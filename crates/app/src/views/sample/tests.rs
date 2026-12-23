@@ -291,7 +291,7 @@ fn an_edit_in_a_clip_keeps_what_it_plays() {
 fn slices_become_a_track_in_one_step() {
     let mut t = Table::pool();
     let tracks = t.desk().p.tracks.len();
-    t.press("Slices to a new track");
+    t.press("Slice to keys");
     let p = &t.desk().p;
     assert_eq!(p.tracks.len(), tracks + 1);
     let track = p.tracks.last().expect("track");

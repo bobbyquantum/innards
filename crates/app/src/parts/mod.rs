@@ -70,6 +70,27 @@ pub fn place_hue(desk: &Desk, place: &Place) -> Hue {
     track.map_or(NEUTRAL, |t| hue_of(t))
 }
 
+/// Knobs that ask for the key of the song: named so, with a choice for each.
+pub fn asks_for_key(s: &innards_engine::ParamSpec) -> bool {
+    match s.name.as_str() {
+        "key" => s.choices.len() == 12,
+        "scale" => s.choices.len() == innards_song::SCALES.len(),
+        _ => false,
+    }
+}
+
+/// Set a device up for a song: the preset, and the song's key where the
+/// device wants to know it and the preset has no wish of its own.
+pub fn dress(d: &mut innards_song::Device, preset: Option<&innards_devices::Preset>, key: innards_song::Key) {
+    if let Some(p) = preset {
+        innards_content::compose::apply(d, p);
+    }
+    for s in d.param_specs().iter().filter(|s| asks_for_key(s)) {
+        let v = if s.name == "key" { key.root } else { key.scale };
+        d.params.entry(s.name.clone()).or_insert(v as f32);
+    }
+}
+
 /// What people call a sample: factory sounds are files in folders, but read
 /// as names; the user's own keep their spelling.
 pub fn sample_name(name: &str) -> String {
@@ -99,11 +120,12 @@ fn node_label(desk: &Desk, device: u64, path: &[innards_engine::NodeId], node: i
     patch.and_then(|p| p.node(node)).map_or(String::new(), |n| innards_song::proper_name(&n.label))
 }
 
-pub fn place_icon(place: &Place) -> Icon {
+pub fn place_icon(desk: &Desk, place: &Place) -> Icon {
     match place {
         Place::Home => Icon::Menu,
         Place::Song => Icon::Synth,
         Place::Mixer => Icon::Mixer,
+        Place::Clip(c) if desk.p.clip(*c).is_some_and(|c| c.1.notes().is_none()) => Icon::Waveform,
         Place::Clip(_) => Icon::Piano,
         Place::Track(_) => Icon::Fx,
         Place::Patch { .. } => Icon::Cable,

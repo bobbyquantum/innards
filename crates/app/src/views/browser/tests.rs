@@ -215,3 +215,14 @@ struct Nothing;
 impl innards_ui::App for Nothing {
     fn frame(&mut self, _: &mut innards_ui::Ui) {}
 }
+
+#[test]
+fn tuning_effects_know_the_key_of_the_song() {
+    let mut desk = Desk::offline();
+    desk.open(innards_song::Project::default(), None);
+    desk.edit("Key", |p| p.key = innards_song::Key { root: 9, scale: 2 });
+    desk.add_stock("tune", None);
+    let id = desk.sel.device.expect("added");
+    let of = |desk: &Desk, k: &str| desk.p.device(id).expect("device").1.params.get(k).copied();
+    assert_eq!((of(&desk, "key"), of(&desk, "scale")), (Some(9.0), Some(2.0)));
+}

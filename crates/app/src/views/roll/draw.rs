@@ -228,7 +228,7 @@ impl Roll {
         let text = match face {
             Face::Drums => "Click a step to place a hit; drag to paint a row.",
             _ if self.prefs.step => "Play notes on the letter keys or a keyboard: they are written at the red line.",
-            Face::Words if self.prefs.pencil => "Drag to draw a note, then type the word it sings.",
+            Face::Words if self.prefs.pencil => "Drag to draw notes, or just type the words below.",
             _ if self.prefs.pencil => "Drag to draw a note, as long as you like.",
             _ => "Double-click to add a note, or press B and draw.",
         };

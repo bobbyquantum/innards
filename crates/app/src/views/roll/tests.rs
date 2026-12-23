@@ -500,6 +500,23 @@ fn words() {
 }
 
 #[test]
+fn words_come_before_the_tune() {
+    let mut p = fixture::song();
+    let (track, _) = p.tracks.iter().find_map(|t| Some((t.id, t.clips.iter().find(|c| c.name == "Tune")?))).expect("a singer");
+    p.add_notes(track, 40 * 3840, 3840, "Silent", vec![Note::new(0.0, 1.0, 64, 0.8).lyric("oh")]);
+    let mut b = bed(p, "Silent");
+    b.click_on("words").key("cmd+a");
+    b.view.type_text("hello there my old friend");
+    b.run(2).key("enter");
+    let n = b.notes();
+    assert_eq!(n.iter().map(|n| n.start / 960).collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5]);
+    assert_eq!((n[0].lyric.as_str(), n[5].lyric.as_str()), ("hel-", "friend"));
+    assert!(n.iter().all(|n| n.key == 64));
+    b.undo().undo();
+    assert_eq!(b.notes().len(), 1);
+}
+
+#[test]
 fn step_input() {
     let mut b = bed(blank(), "Blank");
     b.key("i").shoot("step input");

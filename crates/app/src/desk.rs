@@ -885,17 +885,19 @@ impl Desk {
             let track = track.unwrap_or_else(|| p.add_track(&title, TrackKind::Instrument, hue));
             if effect {
                 let id = p.add_insert(track, patch);
-                if let (Some(s), Some(d)) = (settings, p.device_mut(id)) {
-                    innards_content::compose::apply(d, s);
+                let key = p.key;
+                if let Some(d) = p.device_mut(id) {
+                    crate::parts::dress(d, settings, key);
                 }
                 return (track, id);
             }
             let id = name_after_sound(p, track, |p| {
                 let old = p.track(track).and_then(|t| t.instrument.as_ref()).map(|d| (d.id, d.patch.name == patch.name));
                 let (id, same) = old.unwrap_or_else(|| (p.set_instrument(track, patch), true));
+                let key = p.key;
                 match (settings, p.device_mut(id)) {
                     // The same instrument keeps what was rewired in it.
-                    (Some(s), Some(d)) if same => innards_content::compose::apply(d, s),
+                    (Some(_), Some(d)) if same => crate::parts::dress(d, settings, key),
                     _ => crate::parts::plate::exchange(p, id, patch, settings),
                 }
                 id

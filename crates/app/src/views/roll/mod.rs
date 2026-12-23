@@ -192,6 +192,8 @@ impl Roll {
         if self.keyboard {
             self.escape(ui, desk);
             self.commands(ui, desk, &s, face);
+        } else if self.offer_quantise(ui, desk, &s) {
+            self.keyboard = true;
         }
         let place = ui.id(("roll", clip));
         self.shown = Some(place);

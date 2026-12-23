@@ -248,7 +248,7 @@ impl Shell {
             .map(|(p, label)| Depth {
                 label,
                 hue: crate::parts::place_hue(&self.desk, p),
-                icon: crate::parts::place_icon(p),
+                icon: crate::parts::place_icon(&self.desk, p),
             })
             .collect();
         let inner = Rect { y: r.y + 14.0, h: r.h - 14.0, ..r };
@@ -311,6 +311,9 @@ impl App for Shell {
         self.dialogs(ui);
         self.palette(ui);
         self.first_steps(ui, r);
+        if let Some(at) = self.piano_at.filter(|_| self.desk.has_song()) {
+            self.keys.lesson(ui, &self.desk, at);
+        }
         self.notices(ui);
         self.title(ui);
 

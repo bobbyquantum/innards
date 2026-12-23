@@ -433,6 +433,8 @@ impl Arrange {
             }
             Grab::Edge { top } => lanes::scale_from(l, &lanes::spec(t, &l.target)?, &self.chosen.ticks, top)?,
             Grab::Rest => self.point_here(desk, track, lane, press.at, time, press.cmd)?,
+            // Nothing to choose yet, so it can only be meant as drawing.
+            Grab::Nothing if l.points.is_empty() => PointEdit::Free { drawn: Default::default(), last: at },
             Grab::Nothing => {
                 desk.sel.clips.clear();
                 self.chosen.ticks.clear();

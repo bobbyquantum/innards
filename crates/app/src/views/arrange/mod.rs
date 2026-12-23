@@ -230,6 +230,7 @@ impl Arrange {
         self.draw_playhead(ui, desk, &lay, &time);
         self.empty(ui, desk, &p, &lay);
         self.invite(ui, desk, &p, &lay);
+        self.offer_controls(ui, desk, &p, &lay);
         self.edge_of_heads(ui, r);
         (self.layout, self.time) = (lay, time);
     }
@@ -585,7 +586,7 @@ impl Arrange {
             let c = clips::place(c, &s.time, r.inset_xy(0.0, 3.0));
             ui.p.fill(c, 2.0, hue.ink.alpha(0.38));
         }
-        let Some(l) = t.automation.get(i) else { return lanes::draw_empty(ui, r) };
+        let Some(l) = t.automation.get(i) else { return };
         let mine = self.chosen.track == t.id && self.chosen.lane == i;
         let mut flag = None;
         if let Some(Gesture::Points { track, lane, edit }) = &self.gesture
@@ -698,6 +699,36 @@ impl Arrange {
             let line = rect(lay.lanes.x + 16.0, r.y, lay.lanes.w - 24.0, r.h);
             ui.p.text_in(line, Align::Left, text, &theme::body().size(12.5).color(theme::BONE_DIM));
         });
+    }
+
+    /// Where automation is shown but none chosen yet, the usual controls are
+    /// one click away; the menu on the left has all of them.
+    fn offer_controls(&mut self, ui: &mut Ui, desk: &mut Desk, p: &Project, lay: &Layout) {
+        let mut picked = None;
+        for row in &lay.rows {
+            let track = p.track(row.track).filter(|t| t.automation.is_empty());
+            let (Some(t), Some(r)) = (track, row.lanes.first()) else { continue };
+            let bounds = if row.class == Class::Master { lay.floor } else { lay.lanes };
+            ui.clip(bounds, 0.0, |ui| {
+                let mut line = rect(bounds.x + 16.0, r.center().y - 12.0, bounds.w - 24.0, 24.0);
+                let st = theme::body().size(12.5).color(theme::BONE_DIM);
+                let w = ui.p.text_in(line, Align::Left, "Automate", &st);
+                line.skip_left(w + 10.0);
+                for (target, name) in lanes::usual(p, t) {
+                    let b = Button::new(&name).id((t.id, "usual", &name)).framed().tip(&name, "Draw how it moves over time.");
+                    let at = line.take_left(b.width(ui, line.h));
+                    line.skip_left(6.0);
+                    ui.name(&format!("automate {name}"), at);
+                    if b.show(ui, at).clicked {
+                        picked = Some((t.id, target));
+                    }
+                }
+            });
+        }
+        if let Some((track, target)) = picked {
+            desk.select_track(track);
+            self.run(ui, desk, acts::Act::Lane(acts::LaneAct::Add(target)));
+        }
     }
 
     /// Loop range and swept time, over all tracks.

@@ -44,6 +44,10 @@ fn differs(d: &Device, a: &Anatomy, preset: Option<&Preset>) -> bool {
         preset.and_then(|p| p.params.iter().find(|q| q.0 == name)).map_or(default, |q| q.1)
     };
     let knob = |s: &innards_engine::ParamSpec| {
+        // That comes from the song.
+        if crate::parts::asks_for_key(s) {
+            return false;
+        }
         let v = d.params.get(&s.name).copied().unwrap_or(s.default);
         (v - want(&s.name, s.default)).abs() > 1e-4 * (s.max - s.min).abs()
     };
@@ -73,10 +77,10 @@ pub fn step(desk: &mut Desk, a: &Anatomy, id: u64, by: i32) {
 
 fn wear(desk: &mut Desk, id: u64, preset: &Preset) {
     desk.drag("Choose preset", id_of(&("preset", id)), |p| {
-        let track = p.device(id).map_or(0, |d| d.0.id);
+        let (track, key) = (p.device(id).map_or(0, |d| d.0.id), p.key);
         name_after_sound(p, track, |p| {
             if let Some(d) = p.device_mut(id) {
-                innards_content::compose::apply(d, preset);
+                crate::parts::dress(d, Some(preset), key);
             }
         });
     });

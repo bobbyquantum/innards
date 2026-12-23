@@ -202,7 +202,7 @@ impl SampleView {
         if sample.slices.is_empty() {
             return desk.notice("No hits found to slice at");
         }
-        let (title, hue) = (s.stem().to_string(), desk.next_hue());
+        let (title, hue) = (format!("{} slices", s.stem()), desk.next_hue());
         let map = desk.p.tempo_map();
         let start = s.id().and_then(|c| desk.p.clip(c)).map_or(desk.grid.floor(desk.cursor), |c| c.1.start);
         let n = sample.len();
@@ -220,10 +220,13 @@ impl SampleView {
             .map(|(key, (a, b))| Note { start: at(a), len: (at(b) - at(a)).max(1), key, ..Note::new(0.0, 0.0, key, 0.9) })
             .collect();
         let len = at(n).max(1);
+        let shown = title.clone();
         let make = |p: &mut innards_song::Project, name: &str| {
             let t = p.add_track(&title, TrackKind::Instrument, hue);
             p.set_instrument(t, &samplers::slices(&title, name));
             p.add_notes(t, start, len, &title, notes);
+            // The slices take over; both at once would only be louder.
+            s.id().and_then(|c| p.clip_mut(c)).into_iter().for_each(|c| c.muted = true);
             t
         };
         let track = if s.sample.slices.is_empty() {
@@ -236,7 +239,8 @@ impl SampleView {
             desk.edit("Slice to new track", |p| make(p, &s.name))
         };
         desk.select_track(track);
-        desk.notice(format!("The track “{}” plays the slices, from {} up", s.stem(), innards_song::note_name(36)));
+        let muted = if s.clip.is_some() { ". The clip is muted" } else { "" };
+        desk.notice(format!("“{shown}” plays them from {} up{muted}", innards_song::note_name(36)));
     }
 
     /// A new track that plays the sample at all pitches.

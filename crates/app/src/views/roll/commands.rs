@@ -151,6 +151,18 @@ impl Roll {
         }
     }
 
+    /// Right after a recording the arrangement still has the keys, but this
+    /// one can only mean the notes. True if it was used.
+    pub(super) fn offer_quantise(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Scene) -> bool {
+        let what = Do::Tool(Tool::Quantise);
+        let c = Command::new("Quantise").category("Notes").shortcut("q").icon(Icon::Magnet);
+        let used = ui.command(c.enabled(self.can(what, desk, s)));
+        if used {
+            self.act(ui, desk, what);
+        }
+        used
+    }
+
     fn zoom(&mut self, ui: &mut Ui, k: f32) {
         let Some(w) = self.geo.as_ref().map(|g| g.grid.w) else { return };
         if let Some(look) = self.shown.and_then(|p| self.looks.get_mut(&p)) {

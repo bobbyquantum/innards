@@ -56,9 +56,7 @@ pub fn add(desk: &mut Desk, track: u64, at: usize, patch: &Arc<Patch>, preset: O
     let spot = fitting(&desk.p, track, patch, at)?;
     let id = desk.edit(&format!("Add {}", patch.name), |p| {
         let mut d = p.make_device(patch);
-        if let Some(s) = preset {
-            innards_content::compose::apply(&mut d, s);
-        }
+        crate::parts::dress(&mut d, preset, p.key);
         let id = d.id;
         name_after_sound(p, track, |p| {
             if spot == Spot::Instrument

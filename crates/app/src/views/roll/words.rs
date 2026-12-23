@@ -4,14 +4,14 @@
 use std::sync::{Arc, Weak};
 
 use innards_dsp::singer;
-use innards_song::Note;
+use innards_song::{Note, Tick};
 use innards_ui::widgets::{TextField, TextStatus};
 use innards_ui::{Align, Icon, Key, Rect, Ui, rect, theme};
 
 use super::Roll;
 use super::scene::{Geo, Scene};
 use crate::desk::Desk;
-use crate::notes::{Phrase, Pick};
+use crate::notes::{Phrase, Pick, harmony};
 
 #[derive(Default)]
 pub struct Words {
@@ -70,8 +70,10 @@ impl Roll {
         let hair = ui.p.hair();
         ui.p.hline(r.x, r.right(), r.y, hair, theme::EDGE);
         let mut r = r.inset_xy(10.0, 4.0);
-        let p = self.phrase(&s).or_all();
-        let count = r.take_right(130.0);
+        // One picked note is just the one drawn last: a line is for all, and
+        // for a single word there is the field on the note.
+        let p = if self.pick().len() > 1 { self.phrase(&s) } else { all(&s.notes) };
+        let count = r.take_right(170.0);
         let field = TextField::new("words").icon(Icon::Voice).keep_focus();
         let field = field.placeholder("Type the words: one syllable for each note, - holds the vowel");
         let typing = ui.has_focus(field.id(ui));
@@ -105,15 +107,36 @@ impl Roll {
             }
             _ => {}
         }
+        let (n, m) = (syllables.len(), p.pick.len());
         if out.status == TextStatus::Submitted {
             ui.clear_focus();
+            if n > m && m == s.notes.len() {
+                self.write_tune(desk, &s, p, &syllables);
+            }
         }
         self.words.line = line;
-        let (n, m) = (syllables.len(), p.pick.len());
         let over = n > m;
-        let text = format!("{n} on {m} {}", if m == 1 { "note" } else { "notes" });
-        let st = theme::small().color(if over { theme::WARN } else { theme::BONE_DIM });
+        let text = match (over, m) {
+            (true, m) if m == s.notes.len() => format!("Enter adds {} {}", n - m, if n - m == 1 { "note" } else { "notes" }),
+            (_, 1) => format!("{n} on 1 note"),
+            _ => format!("{n} on {m} notes"),
+        };
+        let st = theme::small().color(if over { theme::BONE } else { theme::BONE_DIM });
         ui.p.text_in(count, Align::Right, &text, &st);
+    }
+
+    /// Words without notes get some, one beat each, to be moved into a tune.
+    fn write_tune(&mut self, desk: &mut Desk, s: &Scene, mut p: Phrase, syllables: &[String]) {
+        let beat = (s.bar / 4).max(1);
+        let last = p.order().last().map(|i| p.notes[*i].clone());
+        let key = last.as_ref().map_or(harmony::nearest_tone(s.key, 60, 0), |n| n.key);
+        let from = last.map_or(0, |n| (n.end() + beat - 1).div_euclid(beat) * beat);
+        let missing = (syllables.len() - p.notes.len()) as Tick;
+        p.add((0..missing).map(|i| Note { start: from + i * beat, len: beat, key, vel: 0.8, ..Default::default() }));
+        p.pick = (0..p.notes.len()).collect();
+        p.sing(syllables);
+        self.put_growing(desk, s, "Write words", p);
+        self.set_pick(Pick::new());
     }
 
     /// The field on a note while its syllable is typed.

@@ -550,6 +550,22 @@ fn automation_by_hand() {
 }
 
 #[test]
+fn an_empty_lane_offers_the_usual_controls() {
+    let mut p = fixture::song();
+    let id = p.tracks.iter().find(|t| t.instrument.is_some()).expect("instrument").id;
+    p.track_mut(id).unwrap().show_automation = true;
+    p.track_mut(id).unwrap().automation.clear();
+    let mut t = Test::new(p);
+    t.h.click_on("automate Pitch bend");
+    t.go();
+    assert_eq!(t.p().track(id).unwrap().automation[0].target, Target::Bend);
+    // A plain drag draws, as long as there is nothing to choose.
+    let r = t.page.view.layout.row(id).unwrap().lanes[0];
+    t.drag(vec2(t.at(0, 1.0).x, r.bottom() - 8.0), vec2(t.at(0, 3.0).x, r.y + 8.0));
+    assert!(t.p().track(id).unwrap().automation[0].points.len() >= 2);
+}
+
+#[test]
 fn a_flat_line_can_be_pulled() {
     let mut p = fixture::song();
     let id = p.tracks[0].id;
