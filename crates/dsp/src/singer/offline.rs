@@ -7,7 +7,8 @@ use super::{presets::Preset, table, text};
 /// Sing notes given as (start seconds, length seconds, MIDI note, lyric),
 /// sorted by start, and return mono audio from time 0 with a short tail.
 /// Vowels land on the starts. Lyrics follow [`text::assign`]; notes that
-/// touch are sung legato. Unknown to the voice are chords: one note at a time.
+/// touch are sung legato. One singer sings one note at a time, so chords need
+/// a call per voice.
 pub fn sing(notes: &[(f64, f64, f32, &str)], preset: &Preset, sr: f32) -> Vec<f32> {
     sing_with(notes, preset, sr, &[], 1)
 }

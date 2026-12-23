@@ -787,7 +787,7 @@ mod tests {
         let mut seen = std::collections::HashMap::new();
         for line in include_str!("dict.txt").lines().filter(|l| !l.starts_with('#')) {
             let w: Vec<&str> = line.split_whitespace().collect();
-            assert!(w.len() % 2 == 0, "odd line: {line}");
+            assert!(w.len().is_multiple_of(2), "odd line: {line}");
             for p in w.chunks(2) {
                 for c in p[1].chars().filter(|c| *c != '\'') {
                     assert!(Phone::from_code(c).is_some(), "{} has a bad code {c}", p[0]);
