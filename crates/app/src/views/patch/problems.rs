@@ -8,7 +8,7 @@ use innards_ui::widgets::Button;
 use innards_ui::{Align, Icon, Rect, Ui, rect, vec2};
 
 use super::actions::Do;
-use super::{Here, PatchView};
+use super::{Here, PatchView, edits};
 use crate::desk::Desk;
 
 pub(super) struct Problem {
@@ -32,12 +32,104 @@ pub(super) struct Trouble {
 /// How long it is talked about after it has calmed down.
 const TALK: f64 = 6.0;
 
+/// How far beyond full scale; 0 stands for beyond all numbers.
+fn how_loud(peak: f32) -> String {
+    if peak == 0.0 || peak >= 1000.0 {
+        "without end".into()
+    } else {
+        format!("{} too loud", innards_ui::widgets::Unit::Db.format(20.0 * peak.max(1.0).log10()))
+    }
+}
+
+/// A multiplier that brings this peak back below full scale.
+fn down_from(peak: f32) -> f32 {
+    10f32.powf((-peak.log10() - 0.5).floor()).max(1e-4)
+}
+
+/// The cables that leave the device.
+fn way_out(root: &Patch) -> Vec<Edge> {
+    root.edges.iter().copied().filter(|e| root.node(e.to.node).is_some_and(|n| matches!(n.kind, NodeKind::Output(_)))).collect()
+}
+
+/// What [`held_down`] remembers of a device.
+struct Heard {
+    /// Its peak, and when it was heard.
+    last: Option<(f32, f64)>,
+    mended: f64,
+}
+
+impl Default for Heard {
+    fn default() -> Self {
+        Self { last: None, mended: -10.0 }
+    }
+}
+
+/// The peak of a device that is held down for being far too loud, or was a
+/// moment ago; 0 if it grew beyond all numbers. For everywhere else than its
+/// wiring, which knows the same.
+pub fn held_down(ui: &mut Ui, desk: &Desk, device: u64) -> Option<f32> {
+    let id = innards_ui::Id::new(("held down", device));
+    let now = ui.time();
+    let t = desk.studio.device(device).map(|h| h.trouble()).unwrap_or_default();
+    let m = ui.state::<Heard>(id);
+    m.last = m.last.filter(|l| now - l.1 < TALK);
+    if (t.hot > 0.0 || t.lost) && now >= m.mended + 1.0 {
+        m.last = Some((t.hot.max(m.last.map_or(0.0, |l| l.0)), now));
+    }
+    m.last.map(|l| l.0).filter(|_| desk.studio.error(device).is_none())
+}
+
+/// What to say about a device that is held down, and what helps.
+pub fn loudness(root: &Patch, peak: f32) -> (String, Option<&'static str>) {
+    if looping(root, &mut vec![]).is_some() {
+        return (format!("A loop inside grew {}, so it is held down.", how_loud(peak)), Some("Tame the loop"));
+    }
+    if peak == 0.0 {
+        return ("Something inside went beyond all numbers and began again.".into(), None);
+    }
+    let fix = (!way_out(root).is_empty()).then_some("Turn it down");
+    (format!("This is {}, so it is held down.", how_loud(peak)), fix)
+}
+
+/// Do what [`loudness`] offers, without looking at the wiring.
+pub fn calm(ui: &mut Ui, desk: &mut Desk, device: u64, peak: f32) {
+    let Some(mut root) = desk.p.device(device).map(|d| d.1.patch.clone()) else { return };
+    let path = looping(&root, &mut vec![]);
+    let (what, prim, by) = match path {
+        Some(_) => ("Tame the loop", Prim::Tanh, None),
+        None => ("Turn it down", Prim::Mul, Some(down_from(peak))),
+    };
+    let Some(p) = innards_engine::patch_at_mut(&mut root, &path.unwrap_or_default()) else { return };
+    let cables = if by.is_some() { way_out(p) } else { back_edges(p) };
+    let label = crate::parts::nodeface::title(&NodeKind::Prim(prim.clone())).to_lowercase();
+    for e in cables {
+        let at = |id: NodeId| p.node(id).and_then(|n| n.pos);
+        let middle = at(e.from.node).zip(at(e.to.node)).map(|(a, b)| [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]);
+        let id = edits::insert(p, e, &label, NodeKind::Prim(prim.clone()), middle.unwrap_or_default());
+        if let Some(by) = by {
+            edits::set_input(p, Port { node: id, port: 1 }, by);
+        }
+        if middle.is_some() {
+            super::actions::step_aside(p, None, id);
+        } else if let Some(n) = p.node_mut(id) {
+            n.pos = None;
+        }
+    }
+    desk.edit(what, |p| {
+        if let Some(d) = p.device_mut(device) {
+            d.patch = root;
+        }
+    });
+    // It takes a moment to come down.
+    let mended = ui.time();
+    *ui.state::<Heard>(innards_ui::Id::new(("held down", device))) = Heard { last: None, mended };
+}
+
 /// What to say about too much noise, and what would help.
 fn too_much(t: Trouble, root: &Patch, path: &[NodeId]) -> Problem {
     let p = patch_at(root, path);
     let mut out = Problem { text: String::new(), nodes: HashSet::new(), fix: None, elsewhere: None };
-    let db = innards_ui::widgets::Unit::Db.format(20.0 * t.peak.max(1.0).log10());
-    let how = if t.peak == 0.0 || t.peak >= 1000.0 { "without end".to_string() } else { format!("{db} too loud") };
+    let how = how_loud(t.peak);
     let loops = p.map_or(vec![], back_edges);
     if !loops.is_empty() {
         out.text = format!("A loop feeds itself more than it loses: it grew {how}.");
@@ -48,11 +140,9 @@ fn too_much(t: Trouble, root: &Patch, path: &[NodeId]) -> Problem {
         out.elsewhere = Some(up);
     } else {
         out.text = if t.peak == 0.0 { "Something was divided or raised beyond all numbers and began again.".into() } else { format!("This is {how}.") };
-        let ends: Vec<Edge> =
-            root.edges.iter().copied().filter(|e| root.node(e.to.node).is_some_and(|n| matches!(n.kind, NodeKind::Output(_)))).collect();
+        let ends = way_out(root);
         if t.peak > 0.0 && path.is_empty() && !ends.is_empty() {
-            let down = 10f32.powf((-t.peak.log10() - 0.5).floor()).max(1e-4);
-            out.fix = Some(("Turn it down", Do::Tame(ends, Prim::Mul, Some(down))));
+            out.fix = Some(("Turn it down", Do::Tame(ends, Prim::Mul, Some(down_from(t.peak)))));
         } else if !path.is_empty() {
             out.elsewhere = Some(vec![]);
         }
@@ -82,7 +172,9 @@ fn back_edges(p: &Patch) -> Vec<Edge> {
 
 /// The first patch inside with a loop in it.
 fn looping(p: &Patch, path: &mut Vec<NodeId>) -> Option<Vec<NodeId>> {
-    if !back_edges(p).is_empty() {
+    // A loop that runs has a sample of delay in it.
+    let waits = p.nodes.iter().any(|n| matches!(n.kind, NodeKind::Prim(Prim::Delay1)));
+    if waits && !back_edges(p).is_empty() {
         return Some(path.clone());
     }
     p.nodes.iter().find_map(|n| {

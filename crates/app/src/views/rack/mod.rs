@@ -553,4 +553,4 @@ fn from(p: &Project, bus: u64) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

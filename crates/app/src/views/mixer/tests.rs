@@ -138,6 +138,34 @@ fn slots_carry_devices_between_channels() {
     assert_eq!(s.shell.desk.p.tracks[3].inserts.len(), 1);
 }
 
+/// A channel whose device is held down says so in every width.
+#[test]
+fn what_is_held_down_says_so_and_is_mended_in_the_mixer() {
+    let mut s = Stage::new();
+    let t = s.shell.desk.p.tracks[0].clone();
+    let clipper = t.inserts[0].id;
+    crate::views::rack::tests::overload(&mut s.shell.desk, clipper);
+    let play = |s: &mut Stage, seconds: f32| {
+        for _ in 0..(seconds * 60.0) as usize {
+            s.shell.desk.run(1.0 / 60.0);
+            s.h.frame(&mut s.shell);
+        }
+    };
+    play(&mut s, 4.0);
+    if let Ok(dir) = std::env::var("SHEETS") {
+        s.h.screenshot(&std::path::Path::new(&dir).join("mixer-held.png")).unwrap();
+    }
+    s.h.click_on(&format!("too loud {}", t.name));
+    play(&mut s, 0.5);
+    if let Ok(dir) = std::env::var("SHEETS") {
+        s.h.screenshot(&std::path::Path::new(&dir).join("mixer-held-menu.png")).unwrap();
+    }
+    s.h.click_on("Turn it down");
+    play(&mut s, 3.0);
+    assert!(s.h.find(&format!("too loud {}", t.name)).is_none());
+    assert_eq!(s.shell.desk.studio.device(clipper).unwrap().trouble(), Default::default());
+}
+
 #[test]
 fn channels_are_renamed() {
     let mut s = Stage::new();

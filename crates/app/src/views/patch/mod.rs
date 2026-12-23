@@ -10,7 +10,7 @@ mod hints;
 pub mod inside;
 mod inspector;
 mod probes;
-mod problems;
+pub mod problems;
 mod words;
 #[cfg(test)]
 mod craft;

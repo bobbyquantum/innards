@@ -18,11 +18,12 @@ use std::sync::Arc;
 use innards_engine::{Patch, VoiceMode};
 use innards_song::{Project, Target};
 use innards_ui::theme::{self, Hue};
-use innards_ui::widgets::beneath;
+use innards_ui::widgets::{Button, beneath};
 use innards_ui::{Edit, Icon, Rect, Sense, Ui, Vec2, rect, vec2};
 
 use crate::desk::{Desk, Place, name_after_sound};
 use crate::parts::hand::Hand;
+use crate::views::patch::problems;
 use anatomy::Anatomy;
 use layout::{Plan, plan};
 
@@ -262,23 +263,40 @@ impl Plate {
         act
     }
 
-    /// A patch that doesn't compile says so.
+    /// A patch that doesn't compile says so, and so does one that is held
+    /// down for being far too loud.
     fn trouble(&self, ui: &mut Ui, desk: &mut Desk, cx: &Cx, r: Rect) {
-        let Some(e) = desk.studio.error(cx.id) else { return };
-        let text = format!("{} You hear the last version that worked.", plainly(e));
+        let loud = problems::held_down(ui, desk, cx.id);
+        let (text, fix) = match (desk.studio.error(cx.id), loud) {
+            (Some(e), _) => (format!("{} You hear the last version that worked.", plainly(e)), None),
+            (None, Some(peak)) => {
+                let Some((_, d)) = desk.p.device(cx.id) else { return };
+                let (text, fix) = problems::loudness(&d.patch, peak);
+                (text, fix.map(|f| (f, peak)))
+            }
+            _ => return,
+        };
         let st = theme::small().color(theme::BONE);
         let w = r.w - 60.0;
-        let h = ui.p.paragraph_height(w, &text, &st) + 16.0;
+        let words = ui.p.paragraph_height(w, &text, &st);
+        let h = words + 16.0 + if fix.is_some() { 30.0 } else { 0.0 };
         // Over the first picture; the knobs still work.
         let bar = rect(r.x + 8.0, r.y + HEAD + 8.0, r.w - 16.0, h);
         let hair = ui.p.hair();
         ui.p.plate(bar, theme::R_CONTROL, theme::FILM.alpha(0.96), hair.max(1.0), theme::WARN.alpha(0.7));
-        ui.p.icon(Icon::Warning, vec2(bar.x + 17.0, bar.center().y), 15.0, theme::WARN);
-        ui.p.paragraph(rect(bar.x + 34.0, bar.y + 8.0, w, h), innards_ui::Align::Left, &text, &st);
+        ui.p.icon(Icon::Warning, vec2(bar.x + 17.0, bar.y + 8.0 + words * 0.5), 15.0, theme::WARN);
+        ui.p.paragraph(rect(bar.x + 34.0, bar.y + 8.0, w, words), innards_ui::Align::Left, &text, &st);
         let resp = ui.interact(ui.id("trouble"), bar, Sense::CLICK);
         ui.name("trouble", bar);
         if resp.hovered {
             ui.set_cursor(innards_ui::Cursor::Pointer);
+        }
+        if let Some((name, peak)) = fix {
+            let bw = (ui.p.text_width(name, &theme::strong()) + 28.0).min(w);
+            let at = rect(bar.x + 34.0, bar.bottom() - 32.0, bw, 24.0);
+            if Button::new(name).framed().show(ui, at).clicked {
+                return problems::calm(ui, desk, cx.id, peak);
+            }
         }
         if resp.clicked {
             crate::parts::dive(ui, desk, Place::Patch { device: cx.id, path: vec![] }, r);
