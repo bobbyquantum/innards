@@ -184,6 +184,9 @@ impl Ramp {
     }
 }
 
+/// Seconds a mouth that has gone silent is still computed.
+const RING_OUT: f32 = 0.05;
+
 /// Most host samples in one control tick (at 192 kHz and beyond).
 const MOST: usize = 64;
 
@@ -245,6 +248,8 @@ struct Singer {
     /// Fixed part of this singer's lateness, 0..1.
     lag: f32,
     swell: f32,
+    /// Seconds since the last sound was let go.
+    quiet: f32,
 
     glottis: &'static Glottis,
     tone: Tone,
@@ -355,6 +360,7 @@ impl Singer {
             sway: [0.0; 2],
             lag: 0.0,
             swell: 1.0,
+            quiet: 0.0,
             glottis: Glottis::shared(),
             tone: Tone::default(),
             phase: 0.0,
@@ -456,7 +462,30 @@ impl Singer {
         self.advance();
         self.shape_mouth(now[inp::MOUTH]);
         self.tracks.step(self.dt);
-        self.sing(&now, soon);
+        if self.resting() {
+            self.ready = [[0.0; MOST], [self.sung; MOST]];
+            self.note_out.now = self.sung;
+        } else {
+            self.sing(&now, soon);
+            self.render();
+        }
+    }
+
+    /// Between phrases, once the last sound has rung out, there is nothing
+    /// to compute.
+    fn resting(&mut self) -> bool {
+        if self.stage != Stage::Silent || !self.tracks.silent() {
+            self.quiet = 0.0;
+            return false;
+        }
+        let audible = self.quiet <= RING_OUT || self.ready[0][..self.every].iter().any(|x| x.abs() > 1e-6);
+        if audible {
+            self.quiet += self.dt;
+        } else {
+            self.tract.clear();
+            (self.low, self.dc, self.shelf) = ([0.0; 2], [0.0; 2], 0.0);
+        }
+        !audible
     }
 
     /// Decide whether it is time to begin the next queued event.
@@ -699,10 +728,13 @@ impl Singer {
         self.shimmer = 0.05 * drift + 0.12 * c[inp::GROWL];
         self.growl = c[inp::GROWL];
 
-        let shape = self.shape(c, hz);
-        self.tract.set(&shape, n);
-        self.formants = shape.freq;
-        self.even_out(&shape, c, hz);
+        // Formants move slowly enough for every other step.
+        if self.tick & 1 == 0 {
+            let shape = self.shape(c, hz);
+            self.tract.set(&shape, 2.0 * n);
+            self.formants = shape.freq;
+            self.even_out(&shape, c, hz);
+        }
 
         // Held notes bloom a little, then settle.
         let bloom = if self.stage == Stage::Vowel {
@@ -772,7 +804,7 @@ impl Singer {
     /// follow it with a gain, so that no vowel or note sticks out.
     fn even_out(&mut self, s: &Shape, c: &Ctl, hz: f32) {
         self.level_wait = self.level_wait.wrapping_sub(1);
-        if self.level_wait.is_multiple_of(16) {
+        if self.level_wait.is_multiple_of(8) {
             let g = c[inp::GENDER] + 0.5;
             let l0 = log2(hz);
             let mut f = s.freq;
@@ -889,7 +921,6 @@ impl Kernel for Singer {
             self.listen(edge(inp::GATE, i), edge(inp::TRIG, i));
             if self.used >= self.every {
                 self.control(sane(inputs, i));
-                self.render();
                 self.used = 0;
             }
             out[i] = self.ready[0][self.used];

@@ -98,15 +98,22 @@ impl Neutral {
         let p = self.edge_pole;
         self.edge[0] = (1.0 + p) * x - p * self.edge[0];
         self.edge[1] = (1.0 + p) * self.edge[0] - p * self.edge[1];
-        // Whole groups of four, so that this vectorises.
-        let n = self.used.next_multiple_of(4).min(STAGES);
-        let mut input = [0.0; STAGES];
-        input[0] = self.edge[1] as f64;
-        input[1..n].copy_from_slice(&self.v[..n - 1]);
-        for i in 0..n {
-            let (u, v) = (self.u[i], self.v[i]);
-            self.u[i] = self.cos[i] * u - self.sin[i] * v + self.gain[i] * input[i];
-            self.v[i] = self.sin[i] * u + self.cos[i] * v;
+        // Four stages at a time, last first, so that each finds its
+        // neighbour's previous output still in place.
+        let first = self.edge[1] as f64;
+        for g in (0..self.used.div_ceil(4)).rev() {
+            let i = 4 * g;
+            let before = if g > 0 { self.v[i - 1] } else { first };
+            let four = |a: &[f64; STAGES]| -> [f64; 4] { [a[i], a[i + 1], a[i + 2], a[i + 3]] };
+            let (u, v, c, s, k) = (four(&self.u), four(&self.v), four(&self.cos), four(&self.sin), four(&self.gain));
+            let input = [before, v[0], v[1], v[2]];
+            let (mut nu, mut nv) = ([0.0; 4], [0.0; 4]);
+            for j in 0..4 {
+                nu[j] = c[j] * u[j] - s[j] * v[j] + k[j] * input[j];
+                nv[j] = s[j] * u[j] + c[j] * v[j];
+            }
+            self.u[i..i + 4].copy_from_slice(&nu);
+            self.v[i..i + 4].copy_from_slice(&nv);
         }
         self.v[self.used - 1] as f32
     }
@@ -166,17 +173,6 @@ impl Svf {
     }
 }
 
-/// A resonance paired with an antiresonance, unity gain at DC. It glides by
-/// ramping its coefficients every sample: steps at control rate would add
-/// images of the voice around multiples of 6 kHz.
-#[derive(Clone, Copy, Default)]
-struct PoleZero {
-    /// a1, a2, a3, k of a state-variable filter, then band and high gain.
-    c: [f32; 6],
-    ramp: [f32; 6],
-    s: [f32; 2],
-}
-
 /// Frequency and damping of the bilinear prototype whose digital pole (or
 /// zero) sits exactly where [`rotation`] would put it.
 fn prototype([hz, bw]: [f32; 2], sr: f32) -> (f32, f32) {
@@ -187,35 +183,63 @@ fn prototype([hz, bw]: [f32; 2], sr: f32) -> (f32, f32) {
     (g, 2.0 * (1.0 - r * r) / d / g)
 }
 
-impl PoleZero {
-    /// Pole and zero as Hz and bandwidth, reached in `n` samples.
-    fn glide(&mut self, pole: [f32; 2], zero: [f32; 2], sr: f32, n: f32) {
+/// Sections computed at once: five formants, nose, mouth and a spare.
+const SECTIONS: usize = 8;
+const NOSE: usize = FORMANTS;
+const MOUTH: usize = FORMANTS + 1;
+
+/// Resonances, each paired with an antiresonance, unity gain at DC. They
+/// glide by ramping their coefficients every sample: steps at control rate
+/// would add images of the voice around multiples of 6 kHz.
+/// Like the stages of the neutral tube
+/// each reads what its neighbour put out one sample ago.
+#[derive(Clone, Copy, Default)]
+struct Sections {
+    c: [[f32; SECTIONS]; 6],
+    ramp: [[f32; SECTIONS]; 6],
+    s: [[f32; SECTIONS]; 2],
+    out: [f32; SECTIONS],
+}
+
+impl Sections {
+    /// Pole and zero of section `i` as Hz and bandwidth, reached in `n`
+    /// samples.
+    fn glide(&mut self, i: usize, pole: [f32; 2], (gz, kz): (f32, f32), sr: f32, n: f32) {
         let (g, k) = prototype(pole, sr);
-        let (gz, kz) = prototype(zero, sr);
         let a1 = 1.0 / (1.0 + g * (g + k));
         let r = g / gz;
         let to = [a1, g * a1, g * g * a1, k, kz * r, r * r];
-        if self.c[0] == 0.0 {
-            self.c = to;
+        let fresh = self.c[0][i] == 0.0;
+        for (j, to) in to.into_iter().enumerate() {
+            if fresh {
+                self.c[j][i] = to;
+            }
+            self.ramp[j][i] = (to - self.c[j][i]) / n;
         }
-        self.ramp = std::array::from_fn(|i| (to[i] - self.c[i]) / n);
     }
     #[inline]
     fn tick(&mut self, x: f32) -> f32 {
-        self.c.iter_mut().zip(&self.ramp).for_each(|(c, r)| *c += r);
-        let [a1, a2, a3, k, band, high] = self.c;
-        let v3 = x - self.s[1];
-        let v1 = a1 * self.s[0] + a2 * v3;
-        let v2 = self.s[1] + a2 * self.s[0] + a3 * v3;
-        self.s = [2.0 * v1 - self.s[0], 2.0 * v2 - self.s[1]];
-        high * (x - k * v1 - v2) + band * v1 + v2
+        for (c, r) in self.c.iter_mut().zip(&self.ramp) {
+            for i in 0..SECTIONS {
+                c[i] += r[i];
+            }
+        }
+        let mut input = [x; SECTIONS];
+        input[1..].copy_from_slice(&self.out[..SECTIONS - 1]);
+        let [a1, a2, a3, k, band, high] = &self.c;
+        let [s1, s2] = &mut self.s;
+        for i in 0..SECTIONS {
+            let v3 = input[i] - s2[i];
+            let v1 = a1[i] * s1[i] + a2[i] * v3;
+            let v2 = s2[i] + a2[i] * s1[i] + a3[i] * v3;
+            s1[i] = 2.0 * v1 - s1[i];
+            s2[i] = 2.0 * v2 - s2[i];
+            self.out[i] = high[i] * (input[i] - k[i] * v1 - v2) + band[i] * v1 + v2;
+        }
+        self.out[MOUTH]
     }
-    fn damp(&mut self, k: f32) {
-        self.s[0] *= k;
-        self.s[1] *= k;
-    }
-    fn size(&self) -> f32 {
-        self.s[0].abs() + self.s[1].abs()
+    fn clear(&mut self) {
+        (self.s, self.out) = ([[0.0; SECTIONS]; 2], [0.0; SECTIONS]);
     }
 }
 
@@ -239,10 +263,10 @@ pub struct Tract {
     /// Size the neutral tube was computed for.
     size: f32,
     tube: Neutral,
-    formants: [PoleZero; FORMANTS],
+    sections: Sections,
+    /// The neutral resonances that the formants replace.
+    replaced: [(f32, f32); FORMANTS],
     leak: f32,
-    nose: PoleZero,
-    mouth: PoleZero,
     noise: [Svf; 2],
     noise_gain: [f32; 2],
     flat: Svf,
@@ -257,12 +281,11 @@ impl Tract {
             sr,
             size: 0.0,
             tube: Neutral::new(),
-            formants: [PoleZero::default(); FORMANTS],
+            sections: Sections::default(),
+            replaced: [(1.0, 1.0); FORMANTS],
             // While the glottis is open the first formant loses energy into
             // the trachea: up to 60 Hz more bandwidth.
             leak: PI * 60.0 / sr,
-            nose: PoleZero::default(),
-            mouth: PoleZero::default(),
             noise: [Svf::default(); 2],
             noise_gain: [0.0; 2],
             flat,
@@ -273,12 +296,8 @@ impl Tract {
     pub fn clear(&mut self) {
         self.tube.clear();
         self.noise.iter_mut().for_each(Svf::clear);
-        self.sections().for_each(|p| p.s = [0.0; 2]);
+        self.sections.clear();
         self.flat.clear();
-    }
-
-    fn sections(&mut self) -> impl Iterator<Item = &mut PoleZero> {
-        self.formants.iter_mut().chain([&mut self.nose, &mut self.mouth])
     }
 
     /// Take on a new shape over the next `n` samples.
@@ -287,17 +306,19 @@ impl Tract {
         if (s.size - self.size).abs() > 1e-3 {
             self.size = s.size;
             self.tube.resize(s.size, sr);
+            self.replaced = std::array::from_fn(|i| prototype([(i as f32 + 0.5) * SPACING * s.size, neutral_bw(i)], sr));
         }
-        for (i, f) in self.formants.iter_mut().enumerate() {
-            let old = [(i as f32 + 0.5) * SPACING * self.size, neutral_bw(i)];
-            f.glide([s.freq[i].min(0.47 * sr), s.bw[i]], old, sr, n);
+        for i in 0..FORMANTS {
+            self.sections.glide(i, [s.freq[i].min(0.47 * sr), s.bw[i]], self.replaced[i], sr, n);
         }
         // Coupling the nose in: a pole near 270 Hz and a zero that moves up
         // away from it.
         let open = s.nasal;
-        self.nose.glide([280.0, 100.0], [280.0 + 190.0 * open, 100.0 + 40.0 * open], sr, n);
+        let zero = prototype([280.0 + 190.0 * open, 100.0 + 40.0 * open], sr);
+        self.sections.glide(NOSE, [280.0, 100.0], zero, sr, n);
         let w = 0.35 * s.zero[0] + 150.0;
-        self.mouth.glide([s.zero[0], w], [s.zero[0], w * (1.0 - 0.93 * s.zero[1])], sr, n);
+        let zero = prototype([s.zero[0], w * (1.0 - 0.93 * s.zero[1])], sr);
+        self.sections.glide(MOUTH, [s.zero[0], w], zero, sr, n);
         for i in 0..2 {
             let [hz, bw, gain] = s.noise[i];
             self.noise[i].set(hz, bw, sr);
@@ -313,11 +334,10 @@ impl Tract {
         if sum < 1e-12 {
             self.tube.clear();
         }
-        for p in self.sections() {
-            bad |= blown(p.size());
-            if p.size() < 1e-15 {
-                p.s = [0.0; 2];
-            }
+        let ringing: f32 = self.sections.s.iter().flatten().map(|x| x.abs()).sum();
+        bad |= blown(ringing);
+        if ringing < 1e-15 {
+            self.sections.clear();
         }
         for f in self.noise.iter_mut().chain([&mut self.flat]) {
             bad |= f.broken();
@@ -332,12 +352,11 @@ impl Tract {
     /// glottis is open right now (0..1).
     #[inline]
     pub fn voice(&mut self, x: f32, open: f32) -> f32 {
-        let mut y = self.tube.tick(x);
-        self.formants[0].damp(1.0 - self.leak * open);
-        for f in &mut self.formants {
-            y = f.tick(y);
-        }
-        self.mouth.tick(self.nose.tick(y))
+        let y = self.tube.tick(x);
+        let loss = 1.0 - self.leak * open;
+        self.sections.s[0][0] *= loss;
+        self.sections.s[1][0] *= loss;
+        self.sections.tick(y)
     }
 
     /// Noise from a constriction near the front of the mouth.
