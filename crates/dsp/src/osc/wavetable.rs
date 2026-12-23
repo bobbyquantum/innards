@@ -20,7 +20,7 @@ pub const DEF: KernelDef = KernelDef {
     kind: "wavetable",
     title: "Wavetable",
     group: "oscillator",
-    doc: "Sweeps through a bank of single-cycle waves. Config text names the bank: analog, pwm, vowels, choir, organ, pipes, digital, glass, growl, sweep, bell, comb, sync, fifths, fold, fm, bits, metal, breath, reed. Config points (x, y), if given, draw your own cycle instead.",
+    doc: "Sweeps through a bank of single-cycle waves. Config text names the bank: analog, pwm, vowels, choir, organ, pipes, digital, glass, growl, sweep, bell, comb, sync, fifths, fold, fm, bits, metal, breath, reed. Several names separated by commas load several banks, picked by `bank`. Config points (x, y), if given, draw your own cycle instead.",
     inputs: &[
         port("hz", 220.0, 20.0, 8000.0, "frequency"),
         port("position", 0.3, 0.0, 1.0, "place in the bank, blended smoothly"),
@@ -28,6 +28,7 @@ pub const DEF: KernelDef = KernelDef {
         port("warp mode", 0.0, 0.0, 3.0, "0 sync, 1 bend, 2 mirror, 3 fold"),
         port("pm", 0.0, -2.0, 2.0, "phase modulation in cycles"),
         port("trig", 0.0, 0.0, 1.0, "restarts the cycle, band-limited"),
+        port("bank", 0.0, 0.0, 15.0, "which of the banks named in the config, counting from 0"),
     ],
     outputs: &["out"],
     telemetry: "position, then one cycle of the current wave (as many points as fit)",
@@ -453,16 +454,25 @@ enum Warp {
     Fold,
 }
 
+/// What is being played: a bank and how it is bent.
+#[derive(Clone, Copy, PartialEq)]
+struct Source {
+    bank: usize,
+    warp: Warp,
+}
+
 struct Wavetable {
-    bank: Arc<Bank>,
+    /// Never empty.
+    banks: Vec<Arc<Bank>>,
     sr: f32,
     p: f32,
     pm: f32,
-    warp: Warp,
+    now: Source,
     /// Wave folder memory (first-order antiderivative antialiasing).
     fold: f32,
-    /// Blend after a change of warp mode: old mode and its remaining weight.
-    from: Warp,
+    /// Blend after a change of bank or warp mode: the old one and its
+    /// remaining weight.
+    from: Source,
     fade: f32,
     blep: Blep,
     dc: DcBlock,
@@ -481,19 +491,20 @@ fn bend(p: f32, k: f32) -> f32 {
 
 impl Wavetable {
     fn new(c: &MakeCtx, cfg: &Config) -> Self {
-        let bank = if cfg.points.len() >= 2 {
-            Arc::new(Bank::drawn(&cfg.points))
+        let banks = if cfg.points.len() >= 2 {
+            vec![Arc::new(Bank::drawn(&cfg.points))]
         } else {
-            bank(cfg.text.as_deref().unwrap_or("analog"))
+            cfg.text.as_deref().unwrap_or("analog").split(',').map(|n| bank(n.trim())).collect()
         };
+        let start = Source { bank: 0, warp: Warp::Sync };
         Self {
-            bank,
+            banks,
             sr: c.sample_rate,
             p: 0.0,
             pm: 0.0,
-            warp: Warp::Sync,
+            now: start,
             fold: 0.0,
-            from: Warp::Sync,
+            from: start,
             fade: 0.0,
             blep: Blep::new(),
             dc: DcBlock::new(c.sample_rate),
@@ -504,16 +515,17 @@ impl Wavetable {
 
     /// The warped wave at phase `p`, moving `inc` cycles per sample.
     #[inline(always)]
-    fn value(&self, warp: Warp, p: f32, inc: f32, w: f32) -> f32 {
+    fn value(&self, from: Source, p: f32, inc: f32, w: f32) -> f32 {
         let pos = self.pos;
+        let bank = &self.banks[from.bank];
         if w <= 0.0 {
-            return self.bank.at(p, pos, inc);
+            return bank.at(p, pos, inc);
         }
-        match warp {
+        match from.warp {
             Warp::Sync => {
                 let r = 1.0 + 7.0 * w;
                 let q = p * r;
-                self.bank.at(q - q.floor(), pos, inc * r)
+                bank.at(q - q.floor(), pos, inc * r)
             }
             Warp::Bend => {
                 let k = crate::math::exp2(3.5 * w);
@@ -521,15 +533,15 @@ impl Wavetable {
                 // Local speed of the bent phase, by its derivative.
                 let (s, c) = (sin2pi(0.5 * p), sin2pi(0.5 * p + 0.25));
                 // …with room for the steepness changing within the kernel.
-                self.bank.at(q, pos, 1.4 * inc * k / (s * s + k * k * c * c))
+                bank.at(q, pos, 1.4 * inc * k / (s * s + k * k * c * c))
             }
             Warp::Mirror => {
                 let q = (1.0 - (2.0 * p - 1.0).abs()).min(0.999_999);
-                let a = self.bank.at(p, pos, inc);
-                a + (self.bank.at(q, pos, 2.0 * inc) - a) * w
+                let a = bank.at(p, pos, inc);
+                a + (bank.at(q, pos, 2.0 * inc) - a) * w
             }
             // Leaves headroom for the harmonics folding adds.
-            Warp::Fold => self.bank.at(p, pos, inc * (1.0 + 2.0 * w)),
+            Warp::Fold => bank.at(p, pos, inc * (1.0 + 2.0 * w)),
         }
     }
 
@@ -537,7 +549,7 @@ impl Wavetable {
     /// mirror (a bend) have one.
     fn corner(&mut self, i: usize, ago: f32, p0: f32, p1: f32, inc: f32, w: f32) {
         let e = 0.25 * inc.abs().min(0.1);
-        let at = |s: &Self, p: f32| s.value(s.warp, p.clamp(0.0, 0.999_999), inc, w);
+        let at = |s: &Self, p: f32| s.value(s.now, p.clamp(0.0, 0.999_999), inc, w);
         let before = at(self, p0);
         let after = at(self, p1);
         self.blep.step(i, ago, after - before);
@@ -565,17 +577,19 @@ impl Kernel for Wavetable {
                 2 => Warp::Mirror,
                 _ => Warp::Fold,
             };
-            if mode != self.warp && self.fade <= 0.0 {
-                self.from = self.warp;
-                self.warp = mode;
+            let last = (self.banks.len() - 1) as f32;
+            let want = Source { bank: fin(inp[6][i], 0.0, last).round() as usize, warp: mode };
+            if want != self.now && self.fade <= 0.0 {
+                self.from = self.now;
+                self.now = want;
                 self.fade = 1.0;
             }
             let e = self.p + inc;
-            if w > 0.0 && matches!(self.warp, Warp::Sync | Warp::Mirror) && !(0.0..1.0).contains(&e) {
+            if w > 0.0 && matches!(self.now.warp, Warp::Sync | Warp::Mirror) && !(0.0..1.0).contains(&e) {
                 let ago = if e >= 1.0 { (e - 1.0) / speed } else { e / speed };
                 let (p0, p1) = if e >= 1.0 { (0.999_999, 0.0) } else { (0.0, 0.999_999) };
                 self.corner(i, ago, p0, p1, speed, w);
-            } else if self.warp == Warp::Mirror && w > 0.0 && (self.p < 0.5) != (e < 0.5) {
+            } else if self.now.warp == Warp::Mirror && w > 0.0 && (self.p < 0.5) != (e < 0.5) {
                 let ago = (e - 0.5) / speed;
                 self.corner(i, ago, 0.499_99, 0.500_01, speed, w);
             }
@@ -588,7 +602,7 @@ impl Kernel for Wavetable {
                 self.corner(i, 0.0, self.p, to.min(0.999_999), speed, w);
                 self.p = to.min(0.999_999);
             }
-            let mut y = self.value(self.warp, self.p, inc, w);
+            let mut y = self.value(self.now, self.p, inc, w);
             if self.fade > 0.0 {
                 let old = self.value(self.from, self.p, inc, w);
                 y += (old - y) * self.fade;
@@ -601,7 +615,7 @@ impl Kernel for Wavetable {
             let w = fin(inp[2][i], 0.0, 1.0);
             let x0 = self.fold;
             self.fold = x;
-            let y = if self.warp == Warp::Fold && w > 0.0 { fold(x0, x, w) } else { x };
+            let y = if self.now.warp == Warp::Fold && w > 0.0 { fold(x0, x, w) } else { x };
             // Banks have no dc, warping them makes some.
             out[0][i] = self.dc.next(y);
         }
@@ -625,7 +639,7 @@ impl Kernel for Wavetable {
         *first = self.pos;
         let k = 1.0 / wave.len().max(1) as f32;
         for (i, y) in wave.iter_mut().enumerate() {
-            *y = self.bank.at(i as f32 * k, self.pos, k * 0.5);
+            *y = self.banks[self.now.bank].at(i as f32 * k, self.pos, k * 0.5);
         }
         out.len()
     }
@@ -718,6 +732,23 @@ mod tests {
         let mode: Vec<f32> = (0..20_000).map(|i| (i / 5000) as f32).collect();
         let x = wt("analog", &[("position", &[0.0]), ("warp mode", &mode), ("warp", &[0.5]), ("hz", &[80.0])], 20_000);
         assert!(max_step(&x) < 0.25, "{}", max_step(&x));
+    }
+
+    #[test]
+    fn banks_can_be_switched_while_playing() {
+        let pick: Vec<f32> = (0..20_000).map(|i| (i / 5000) as f32).collect();
+        let x = wt("analog, organ, choir", &[("position", &[0.0]), ("bank", &pick), ("hz", &[80.0])], 20_000);
+        // Each stretch is the bank of that name (from 3 on, the last one).
+        let mut steepest = 0.0f32;
+        for (k, name) in ["analog", "organ", "choir", "choir"].iter().enumerate() {
+            let alone = wt(name, &[("position", &[0.0]), ("hz", &[80.0])], 20_000);
+            let at = k * 5000 + 1200..(k + 1) * 5000;
+            let off = x[at.clone()].iter().zip(&alone[at]).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+            assert!(off < 0.02, "{name}: {off}");
+            steepest = steepest.max(max_step(&alone));
+        }
+        // No jump at the switch that the waves don't have themselves.
+        assert!(max_step(&x) < 1.05 * steepest, "{} against {steepest}", max_step(&x));
     }
 
     #[test]
