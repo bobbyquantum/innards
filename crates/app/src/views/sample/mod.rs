@@ -30,7 +30,7 @@ use crate::desk::{Desk, id_of};
 use crate::parts::peaks::Peaks;
 use jobs::{Job, Poll};
 use ops::{Op, Range};
-use subject::{Subject, Which, set_window};
+use subject::{Subject, Which, fit_window, set_window};
 
 /// Free space beside the sound, as a share of its length.
 const AIR: f64 = 0.012;
@@ -65,6 +65,8 @@ struct Work {
     op: Op,
     range: Range,
     from: Subject,
+    /// Made for the song's tempo.
+    fit: bool,
     job: Job<Sample>,
 }
 
@@ -97,7 +99,12 @@ struct Prefs {
 struct Geo {
     wave: Rect,
     marks: Rect,
+    ruler: Rect,
+    map: Rect,
+    gutter: Rect,
     x: Axis,
+    /// In the dock: no map and no controls.
+    small: bool,
 }
 
 impl Geo {
@@ -117,11 +124,14 @@ impl Geo {
     }
 }
 
+type Outlines = (Arc<Sample>, Vec<Arc<Peaks>>);
+
 #[derive(Default)]
 pub struct SampleView {
     looks: HashMap<u64, Look>,
     /// Outlines of the sample shown last: one per channel, then all.
-    outlines: Option<(Arc<Sample>, Vec<Arc<Peaks>>)>,
+    outlines: Option<Outlines>,
+    tracing: Option<(Arc<Sample>, Job<Vec<Arc<Peaks>>>)>,
     spectro: spectro::Spectro,
     curve: curve::Curve,
     player: player::Player,
@@ -143,6 +153,7 @@ pub struct SampleView {
     /// Keys are meant for this view.
     keyboard: bool,
     was_down: bool,
+    was_small: bool,
     geo: Option<Geo>,
 }
 
@@ -173,6 +184,7 @@ impl SampleView {
         };
         let small = r.h < 340.0 || r.w < 640.0;
         self.arrive(&s);
+        self.outline(ui, &s.sample, desk.is_offline());
         self.find_keyboard(ui, r, small);
         if self.keyboard {
             self.escape(ui, desk);
@@ -182,14 +194,16 @@ impl SampleView {
         let strip = r.take_top(if small { 30.0 } else { 44.0 });
         let panel = if small { Rect::ZERO } else { r.take_bottom(panel::HEIGHT) };
         let map = if small { Rect::ZERO } else { r.take_top(40.0) };
+        // The names of the notes stand beside the picture.
+        let gutter = if self.prefs.pitch { r.take_left(curve::MARGIN) } else { Rect::ZERO };
         let ruler = r.take_top(18.0);
         let marks = r.take_top(32.0);
         let look = self.look(ui, &s, r, small);
-        let geo = Geo { wave: r, marks, x: look.x };
+        let geo = Geo { wave: r, marks, ruler, map, gutter, x: look.x, small };
         self.geo = Some(geo);
 
         self.strip(ui, desk, &s, strip, small);
-        self.hands(ui, desk, &s, &geo, ruler, map, small);
+        self.hands(ui, desk, &s, &geo);
         if !panel.is_empty() {
             self.panel(ui, desk, &s, panel);
         }
@@ -199,7 +213,7 @@ impl SampleView {
             None => return,
         };
         self.player.update(ui, desk);
-        self.draw(ui, desk, &s, &geo, ruler, map, look.tall, small);
+        self.draw(ui, desk, &s, &geo, look.tall);
     }
 
     /// Take over the results of work in the background.
@@ -229,12 +243,12 @@ impl SampleView {
             }
             Poll::Done(new) => new,
         };
-        let Some(Work { op, range, from, .. }) = self.work.take() else { return which };
+        let Some(Work { op, range, from, fit, .. }) = self.work.take() else { return which };
         // Changed meanwhile, for example by undo.
         if !Subject::find(desk, &which).is_some_and(|s| Arc::ptr_eq(&s.sample, &from.sample)) {
             return which;
         }
-        self.land(desk, &from, &op, range, new);
+        self.land(desk, &from, &op, range, new, fit);
         ui.request_redraw();
         self.renamed(desk, which)
     }
@@ -248,10 +262,14 @@ impl SampleView {
     }
 
     /// Put an edited sample into the song.
-    fn land(&mut self, desk: &mut Desk, from: &Subject, op: &Op, range: Range, new: Sample) {
+    fn land(&mut self, desk: &mut Desk, from: &Subject, op: &Op, range: Range, new: Sample, fit: bool) {
         let (old, len) = (from.len(), new.len());
         let moved = |x: f64| op.moved(range, old, len, x);
+        let ratio = len as f64 / old.max(1) as f64;
         let window = from.clip.as_ref().map(|w| {
+            if fit {
+                return (w.from * ratio, w.to * ratio);
+            }
             let back = |x: f64| if w.audio.reverse { len as f64 - x } else { x };
             let (a, b) = (back(moved(from.flip(w.from))), back(moved(from.flip(w.to))));
             if (a - b).abs() < 1.0 { (0.0, len as f64) } else { (a.min(b), a.max(b)) }
@@ -260,7 +278,7 @@ impl SampleView {
         let id = from.id();
         let name = desk.edit_sample(op.name(), &from.name, id, new, |p, _| {
             if let (Some(id), Some((a, b))) = (id, window.filter(|_| resized)) {
-                set_window(p, id, a, b);
+                (if fit { fit_window } else { set_window })(p, id, a, b);
             }
         });
         self.of = Some((id, name));
@@ -287,14 +305,37 @@ impl SampleView {
         let n = s.len();
         self.cursor = self.cursor.min(n);
         self.pick = self.pick.map(|(a, b)| (a.min(n), b.min(n))).filter(|(a, b)| a < b);
-        if !self.outlines.as_ref().is_some_and(|o| Arc::ptr_eq(&o.0, &s.sample)) {
-            let one = |c: &Vec<f32>| Arc::new(Peaks::new(&Arc::new(Sample::mono("", s.sample.sample_rate, c.clone()))));
-            let mut all: Vec<_> = s.sample.channels.iter().map(one).collect();
-            if all.len() > 1 {
-                all.push(Arc::new(Peaks::new(&s.sample)));
-            }
-            self.outlines = Some((s.sample.clone(), all));
+    }
+
+    /// Outlines of the sample; those of long ones come from a thread.
+    fn outline(&mut self, ui: &mut Ui, s: &Arc<Sample>, patient: bool) {
+        const SHORT: usize = 1 << 20;
+        if self.outlines.as_ref().is_some_and(|o| Arc::ptr_eq(&o.0, s)) {
+            return;
         }
+        if s.len() * s.channels.len() < SHORT {
+            self.outlines = Some((s.clone(), outlines(s)));
+            self.tracing = None;
+            return;
+        }
+        if !self.tracing.as_ref().is_some_and(|t| Arc::ptr_eq(&t.0, s)) {
+            let sample = s.clone();
+            self.tracing = Some((s.clone(), Job::new(ui.waker(), ui.time(), move || outlines(&sample))));
+        }
+        let Some((_, job)) = &mut self.tracing else { return };
+        match job.poll(patient) {
+            Poll::Working => {}
+            Poll::Failed => self.outlines = Some((s.clone(), vec![])),
+            Poll::Done(o) => self.outlines = Some((s.clone(), o)),
+        }
+        if self.outlines.as_ref().is_some_and(|o| Arc::ptr_eq(&o.0, s)) {
+            self.tracing = None;
+        }
+    }
+
+    /// The outlines, if they are of this sample.
+    fn outlines_of(&self, s: &Subject) -> Option<&[Arc<Peaks>]> {
+        self.outlines.as_ref().filter(|o| Arc::ptr_eq(&o.0, &s.sample) && !o.1.is_empty()).map(|o| &o.1[..])
     }
 
     fn key_of(s: &Subject, small: bool) -> u64 {
@@ -366,10 +407,12 @@ impl SampleView {
         let down = ui.pointer_down();
         if !small {
             self.keyboard = true;
+        } else if !self.was_small {
+            self.keyboard = false;
         } else if down && !self.was_down && !ui.any_popup_open() {
             self.keyboard = ui.pointer().is_some_and(|p| r.contains(p));
         }
-        self.was_down = down;
+        (self.was_down, self.was_small) = (down, small);
     }
 
     fn escape(&mut self, ui: &mut Ui, desk: &mut Desk) {
@@ -412,7 +455,7 @@ impl SampleView {
         let (sample, task) = (s.sample.clone(), op.clone());
         let job = Job::new(ui.waker(), ui.time(), move || task.apply(&sample, range));
         let Some(from) = Subject::find(desk, &s.id().map_or(Which::Pool(s.name.clone()), Which::Clip)) else { return };
-        self.work = Some(Work { op, range, from, job });
+        self.work = Some(Work { op, range, from, fit: false, job });
         ui.request_redraw();
     }
 
@@ -476,6 +519,16 @@ impl SampleView {
             desk.seal();
         }
     }
+}
+
+/// One outline per channel, then one of all.
+fn outlines(s: &Arc<Sample>) -> Vec<Arc<Peaks>> {
+    let one = |c: &Vec<f32>| Arc::new(Peaks::new(&Arc::new(Sample::mono("", s.sample_rate, c.clone()))));
+    let mut all: Vec<_> = s.channels.iter().map(one).collect();
+    if all.len() > 1 {
+        all.push(Arc::new(Peaks::new(s)));
+    }
+    all
 }
 
 /// Seconds, as exact as the zoom deserves.

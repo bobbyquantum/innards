@@ -74,7 +74,8 @@ pub fn fade_handles(s: &Subject, geo: &Geo) -> Option<[Vec2; 2]> {
 }
 
 impl SampleView {
-    pub(super) fn hands(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Subject, geo: &Geo, ruler: Rect, map: Rect, small: bool) {
+    pub(super) fn hands(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Subject, geo: &Geo) {
+        let (ruler, map, small) = (geo.ruler, geo.map, geo.small);
         if !map.is_empty() {
             self.map(ui, s, geo, map, small);
         }

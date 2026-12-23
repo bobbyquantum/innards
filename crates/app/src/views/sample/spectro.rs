@@ -7,7 +7,6 @@ use innards_dsp::{Sample, measure};
 use innards_ui::theme::{self, Hue};
 use innards_ui::{Painter, Rect, TextureId, TextureKind, Ui, rect};
 
-use super::facts::mono;
 use super::jobs::{Job, Poll};
 
 const COLS: usize = 1024;
@@ -29,7 +28,6 @@ struct Order {
 #[derive(Default)]
 pub struct Spectro {
     of: Option<Arc<Sample>>,
-    mono: Arc<Vec<f32>>,
     whole: Option<Picture>,
     near: Option<Picture>,
     order: Option<Order>,
@@ -42,7 +40,7 @@ impl Spectro {
             for p in self.whole.take().into_iter().chain(self.near.take()) {
                 ui.p.free_texture(p.texture);
             }
-            (self.of, self.mono, self.order) = (Some(s.clone()), Arc::new(mono(s)), None);
+            (self.of, self.order) = (Some(s.clone()), None);
         }
         let n = s.len() as f64;
         loop {
@@ -63,9 +61,12 @@ impl Spectro {
             }
             let (a, b) = (from.min(to).max(0.0), from.max(to).min(n));
             let Some((from, to)) = self.missing(a, b, n) else { return };
-            let (x, sr) = (self.mono.clone(), s.sample_rate);
+            let s = s.clone();
             let job = Job::new(ui.waker(), ui.time(), move || {
-                let picture = measure::spectrogram(&x[from as usize..to as usize], sr, COLS, ROWS);
+                let part = from as usize..to as usize;
+                let both = s.left()[part.clone()].iter().zip(&s.right()[part]);
+                let x: Vec<f32> = both.map(|(l, r)| 0.5 * (l + r)).collect();
+                let picture = measure::spectrogram(&x, s.sample_rate, COLS, ROWS);
                 picture.iter().map(|v| (v * 255.0) as u8).collect()
             });
             self.order = Some(Order { from, to, job });
@@ -101,8 +102,9 @@ impl Spectro {
     /// `from` is the greater one.
     pub fn draw(&self, p: &mut Painter, r: Rect, from: f64, to: f64, hue: Hue) {
         let (a, b) = (from.min(to), from.max(to));
-        let near = self.near.as_ref().filter(|p| p.from <= a.max(0.0) && p.to >= b.min(self.mono.len() as f64));
-        let near = near.filter(|_| b - a < self.mono.len() as f64 * 0.4);
+        let Some(n) = self.of.as_ref().map(|s| s.len() as f64) else { return };
+        let near = self.near.as_ref().filter(|p| p.from <= a.max(0.0) && p.to >= b.min(n));
+        let near = near.filter(|_| b - a < n * 0.4);
         let Some(pic) = near.or(self.whole.as_ref()) else { return };
         let ramp = [theme::FILM.alpha(0.0), hue.dim.alpha(0.55), hue.bright.alpha(0.95)];
         // Only where there is sound; the texture would repeat.

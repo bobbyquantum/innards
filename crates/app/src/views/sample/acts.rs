@@ -8,7 +8,7 @@ use innards_song::{Note, PPQ, Tick, TrackKind};
 use innards_ui::{Command, Icon, Ui};
 
 use super::ops::{Op, longest_blend};
-use super::subject::{Subject, set_window};
+use super::subject::{Subject, fit_window};
 use super::{Found, SampleView, facts};
 use crate::desk::Desk;
 
@@ -177,14 +177,18 @@ impl SampleView {
             if (time - 1.0).abs() < 1e-4 {
                 return desk.notice("It is at the song's tempo already");
             }
-            return self.begin_on(ui, desk, s, Op::Stretch { time, semitones: 0.0 }, (0, s.len()));
+            self.begin_on(ui, desk, s, Op::Stretch { time, semitones: 0.0 }, (0, s.len()));
+            if let Some(w) = &mut self.work {
+                w.fit = true;
+            }
+            return;
         };
         let (id, from, to) = (w.id, w.from, w.to);
         desk.edit("Fit to tempo", |p| {
             if let Some(innards_song::Content::Audio(a)) = p.clip_mut(id).map(|c| &mut c.content) {
                 a.rate = s.song_bpm / bpm;
             }
-            set_window(p, id, from, to);
+            fit_window(p, id, from, to);
         });
     }
 

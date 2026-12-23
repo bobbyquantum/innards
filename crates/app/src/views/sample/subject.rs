@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use innards_dsp::Sample;
-use innards_song::{AudioClip, Clip, Content, Project, TempoMap, Tick};
+use innards_song::{AudioClip, Clip, Content, PPQ, Project, TempoMap, Tick};
 use innards_ui::theme::{self, Hue};
 
 use super::ops::Range;
@@ -158,6 +158,18 @@ pub fn set_window(p: &mut Project, id: u64, from: f64, to: f64) {
         }
         None => clip.len = len,
     }
+}
+
+/// Like [`set_window`], after the sound took on the song's tempo: a clip that
+/// lasts whole beats goes on lasting them.
+pub fn fit_window(p: &mut Project, id: u64, from: f64, to: f64) {
+    let map = p.tempo_map();
+    let Some((c, a)) = p.clip(id).and_then(|(_, c)| Some((c, parts(c)?))) else { return };
+    let len = c.loop_len.unwrap_or(c.len);
+    let Some(sr) = p.samples.get(&a.sample).map(|s| s.sample_rate as f64) else { return };
+    let seconds = map.seconds((c.start + len) as f64) - map.seconds(c.start as f64);
+    let to = if len % PPQ == 0 { from + seconds * a.rate * sr } else { to };
+    set_window(p, id, from, to);
 }
 
 #[cfg(test)]

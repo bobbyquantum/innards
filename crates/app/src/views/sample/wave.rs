@@ -22,8 +22,8 @@ struct Light {
 }
 
 impl SampleView {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn draw(&mut self, ui: &mut Ui, desk: &Desk, s: &Subject, geo: &Geo, ruler: Rect, map: Rect, tall: f32, small: bool) {
+    pub(super) fn draw(&mut self, ui: &mut Ui, desk: &Desk, s: &Subject, geo: &Geo, tall: f32) {
+        let (ruler, map, small) = (geo.ruler, geo.map, geo.small);
         let r = geo.wave;
         let (from, to) = (geo.at(r.x), geo.at(r.right()));
         let patient = desk.is_offline();
@@ -52,6 +52,10 @@ impl SampleView {
             self.window(ui, s, geo);
         }
         self.overlays(ui, desk, s, geo, ruler);
+        if self.prefs.pitch {
+            let names = rect(geo.gutter.x, r.y, geo.gutter.w, r.h);
+            ui.clip(names, 0.0, |ui| self.curve.names(ui, names, desk.p.key));
+        }
         if !map.is_empty() {
             self.draw_map(ui, s, geo, map);
         }
@@ -85,20 +89,20 @@ impl SampleView {
                 ui.p.vline(geo.px(i as f64 * beat), r.y, r.bottom(), hair, theme::EDGE.alpha(if strong { 0.9 } else { 0.4 }));
             }
         }
-        for lane in lanes(r, s) {
+        for lane in lanes(r, s, self.prefs.pitch || self.prefs.spectrogram) {
             ui.p.hline(r.x, r.right(), lane.center().y, hair, theme::EDGE.alpha(0.8));
         }
     }
 
     fn sound(&self, ui: &mut Ui, s: &Subject, geo: &Geo, tall: f32, dim: bool) {
-        let Some((_, outlines)) = &self.outlines else { return };
+        let Some(outlines) = self.outlines_of(s) else { return };
         let hue = s.hue;
-        let k = if dim { 0.4 } else { 1.0 };
+        let k = if dim { 0.3 } else { 1.0 };
         let bright = Light { body: hue.base.alpha(0.82 * k), core: hue.bright.alpha(k), glow: if dim { 0.0 } else { 0.55 } };
         let faint = Light { body: hue.dim.alpha(0.5 * k), core: hue.dim.alpha(0.8 * k), glow: 0.0 };
         let r = geo.wave;
-        let place = lanes(r, s);
-        // Two channels in a flat strip are drawn as one.
+        let place = lanes(r, s, dim);
+        // Behind other things, or in a flat strip, two channels are drawn as one.
         let shown = if place.len() == 1 { &outlines[outlines.len() - 1..] } else { &outlines[..] };
         for (lane, peaks) in place.iter().zip(shown) {
             let Some(w) = &s.clip else {
@@ -128,7 +132,8 @@ impl SampleView {
         let (lo, hi) = (geo.at(r.x).max(0.0), geo.at(r.right()).min(s.len() as f64));
         const STEPS: [f64; 19] =
             [1e-5, 2e-5, 5e-5, 1e-4, 2e-4, 5e-4, 1e-3, 2e-3, 5e-3, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0];
-        let beat = s.beat().filter(|b| b * geo.x.scale > 3.0);
+        // Too near for beats, milliseconds tell more.
+        let beat = s.beat().filter(|b| (3.0..1200.0).contains(&(b * geo.x.scale)));
         let (unit, step) = match beat {
             Some(b) => {
                 let step = [0.25, 1.0, 4.0, 16.0, 64.0].into_iter().find(|k| k * b * geo.x.scale > 38.0).unwrap_or(256.0);
@@ -170,8 +175,9 @@ impl SampleView {
         ui.p.hline(r.x, r.right(), geo.marks.bottom(), hair, theme::EDGE.alpha(0.7));
         ui.clip(rect(r.x, geo.marks.y, r.w, r.bottom() - geo.marks.y), 0.0, |ui| {
             let mut free = f32::MIN;
-            for (i, at) in marks.slices.iter().enumerate() {
-                let x = geo.px(s.flip(*at as f64));
+            let mut flags: Vec<(usize, f32)> = marks.slices.iter().map(|at| geo.px(s.flip(*at as f64))).enumerate().collect();
+            flags.sort_by(|a, b| a.1.total_cmp(&b.1));
+            for (i, x) in flags {
                 if x < r.x - 30.0 || x > r.right() + 10.0 {
                     continue;
                 }
@@ -268,7 +274,7 @@ impl SampleView {
     }
 
     fn draw_map(&self, ui: &mut Ui, s: &Subject, geo: &Geo, r: Rect) {
-        let Some((_, outlines)) = &self.outlines else { return };
+        let Some(outlines) = self.outlines_of(s) else { return };
         let Some(all) = outlines.last() else { return };
         ui.p.fill(r, 0.0, theme::PLATE.alpha(0.5));
         let hair = ui.p.hair();
@@ -300,6 +306,9 @@ impl SampleView {
         }
         if let Some((_, job)) = &self.search {
             busy.push(("Listening", job.since, false));
+        }
+        if self.tracing.is_some() {
+            busy.push(("Drawing", f64::MAX, false));
         }
         if self.prefs.spectrogram && self.spectro.working() {
             busy.push(("Drawing", f64::MAX, false));
@@ -355,9 +364,9 @@ impl SampleView {
     }
 }
 
-/// One lane per channel, if there is height for it.
-fn lanes(r: Rect, s: &Subject) -> Vec<Rect> {
-    let n = if r.h > 190.0 { s.sample.channels.len().clamp(1, 2) } else { 1 };
+/// One lane per channel, if there is height for it and nothing else to see.
+fn lanes(r: Rect, s: &Subject, behind: bool) -> Vec<Rect> {
+    let n = if r.h > 190.0 && !behind { s.sample.channels.len().clamp(1, 2) } else { 1 };
     (0..n).map(|i| r.row(i, n, 2.0).inset_xy(0.0, (r.h * 0.03).min(12.0) / n as f32)).collect()
 }
 

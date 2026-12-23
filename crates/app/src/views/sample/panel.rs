@@ -346,7 +346,7 @@ impl SampleView {
             self.describe(desk, s, "Clear slices", |s| s.slices.clear());
         }
         let text = match n {
-            0 => "Or double-click above the waveform".to_string(),
+            0 => "Double-click above the wave".to_string(),
             1 => "1 slice".into(),
             n => format!("{n} slices, ← → to hear them"),
         };

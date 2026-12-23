@@ -22,7 +22,8 @@ pub struct Curve {
     pub off: f32,
 }
 
-const KEYS: f32 = 38.0;
+/// Width of the margin with the names of the notes.
+pub const MARGIN: f32 = 32.0;
 
 /// The nearest note that belongs to the key.
 pub fn target(note: f32, key: Key) -> f32 {
@@ -47,7 +48,9 @@ impl Curve {
         self.job = None;
         let sung = || self.points.iter().filter(|p| p.voiced);
         let (lo, hi) = sung().fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p.note), h.max(p.note)));
-        self.span = if lo > hi { (57.0, 69.0) } else { (lo.floor() - 1.5, (hi.ceil() + 1.5).max(lo.floor() + 9.0)) };
+        let half = ((hi - lo) / 2.0 + 1.5).max(5.0);
+        let middle = if lo > hi { 63.0 } else { (lo + hi) / 2.0 };
+        self.span = (middle - half, middle + half);
         let off: f32 = sung().map(|p| (p.note - target(p.note, key)).abs() * 100.0).sum();
         self.off = off / sung().count().max(1) as f32;
     }
@@ -82,9 +85,20 @@ impl Curve {
                 ui.p.fill(body, 0.0, theme::BONE.alpha(if root { 0.045 } else { 0.02 }));
                 ui.p.hline(r.x, r.right(), y, hair, theme::EDGE.alpha(if root { 1.0 } else { 0.6 }));
             }
-            if row > 11.0 || (inside && row > 7.0) || root {
+        }
+    }
+
+    /// Names of the notes, in a margin beside the picture.
+    pub fn names(&self, ui: &mut Ui, r: Rect, key: Key) {
+        let hair = ui.p.hair();
+        let row = r.h / (self.span.1 - self.span.0);
+        ui.p.vline(r.right() - hair, r.y, r.bottom(), hair, theme::EDGE);
+        for k in self.span.0.ceil() as i32..=self.span.1.floor() as i32 {
+            let inside = key.contains(k.clamp(0, 127) as u8);
+            let root = (k - key.root as i32).rem_euclid(12) == 0;
+            let at = rect(r.x + 6.0, self.y(r, k as f32) - 7.0, r.w - 6.0, 14.0);
+            if (row > 11.0 || (inside && row > 7.0) || root) && at.y > r.y && at.bottom() < r.bottom() {
                 let color = if inside { theme::BONE_DIM } else { theme::BONE_FAINT };
-                let at = rect(r.x + 6.0, y - 7.0, KEYS, 14.0);
                 ui.p.text_in(at, Align::Left, &note_name(k.clamp(0, 127) as u8), &theme::number().size(10.0).color(color));
             }
         }

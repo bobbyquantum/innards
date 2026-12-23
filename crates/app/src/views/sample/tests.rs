@@ -142,7 +142,7 @@ fn every_edit_makes_a_new_sample() {
         t.shell.desk.undo();
         t.run(3);
         assert!(Arc::ptr_eq(&t.sample(), &before), "{name}");
-        assert!(!t.shell.desk.can_undo().is_some_and(|u| u == name), "{name}");
+        assert!(t.shell.desk.can_undo().is_none_or(|u| u != name), "{name}");
     }
 }
 
@@ -307,6 +307,64 @@ fn slices_become_a_track_in_one_step() {
 }
 
 #[test]
+fn a_clip_is_fitted_to_the_tempo() {
+    for tape in [false, true] {
+        let mut t = Table::clip();
+        t.shell.desk.edit("Tempo", |p| p.tempo[0].bpm = 100.0);
+        t.shell.views.sample.prefs.tape = tape;
+        t.run(3);
+        let n = t.sample().len() as f64;
+        t.press("Fit to song");
+        if tape {
+            assert!((t.audio().rate - 100.0 / 112.0).abs() < 1e-3);
+            assert_eq!(t.sample().len() as f64, n);
+        } else {
+            assert!((t.sample().len() as f64 / n - 1.12).abs() < 0.01);
+            assert_eq!(t.audio().rate, 1.0);
+        }
+        // Still one bar, now at the song's pace.
+        assert!((t.the_clip().loop_len.expect("repeats") - 3840).abs() < 12, "{tape}: {:?}", t.the_clip().loop_len);
+        t.shell.desk.undo();
+        t.run(3);
+        assert_eq!((t.sample().len() as f64, t.audio().rate), (n, 1.0));
+    }
+}
+
+#[test]
+fn backwards_clips_are_edited_where_they_look() {
+    let mut t = Table::clip();
+    t.press("Play backwards");
+    assert!(t.audio().reverse);
+    let n = t.sample().len();
+    t.select(5000.0, 15_000.0);
+    let (a, b) = t.view().pick.expect("selected");
+    assert!(a.abs_diff(n - 15_000) < 300 && b.abs_diff(n - 5000) < 300, "{a} {b}");
+    t.picture("sample-clip-backwards");
+    t.press("Silence");
+    let s = t.sample();
+    assert_eq!(s.left()[n - 10_000], 0.0);
+}
+
+#[test]
+fn in_the_dock_keys_wait_for_a_click() {
+    let mut t = Table::clip();
+    t.shell.desk.surface();
+    let track = t.desk().p.tracks[3].id;
+    t.shell.desk.select_track(track);
+    t.shell.desk.sel.clips = [t.clip].into();
+    t.shell.desk.dock = crate::desk::Dock::Clip;
+    t.shell.dock_open = true;
+    t.run(30);
+    let (a, b) = (t.at(20_000.0, 0.5), t.at(60_000.0, 0.5));
+    t.h.key("m");
+    t.run(3);
+    assert_eq!(t.sample().slices.len(), 16, "not meant for the sample");
+    t.h.drag(a, b);
+    t.run(3).key("t");
+    assert_eq!(t.audio().sample, "hats edit 1");
+}
+
+#[test]
 fn what_is_shown_may_vanish() {
     let mut t = Table::clip();
     let g = t.view().geo.expect("geo");
@@ -384,6 +442,17 @@ fn sample_pictures() {
         }
         t.run(20).picture(&format!("sample-{title}{}", keys.replace([' ', '+'], "-")));
     };
+    if wanted("dock") {
+        let mut t = Table::new(Place::Clip, (w, h), 2.0);
+        let (id, track) = (t.clip, t.desk().p.tracks[3].id);
+        t.shell.desk.surface();
+        t.shell.desk.select_track(track);
+        t.shell.desk.sel.clips = [id].into();
+        t.shell.desk.dock = crate::desk::Dock::Clip;
+        t.shell.dock_open = true;
+        t.shell.desk.toggle_play();
+        t.run(100).picture("sample-dock");
+    }
     show("hats", "hats", false);
     show("clip", "hats", true);
     for (title, name) in [

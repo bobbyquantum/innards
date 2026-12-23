@@ -159,10 +159,10 @@ impl Op {
 /// Apply `f` to the range, eased in and out over `edge` frames.
 fn ramp(s: &mut Sample, (a, b): Range, edge: usize, f: impl Fn(f32) -> f32) {
     for c in &mut s.channels {
-        for i in a..b {
-            let near = (i - a).min(b - 1 - i);
+        for (i, x) in c[a..b].iter_mut().enumerate() {
+            let near = i.min(b - a - 1 - i);
             let t = if near >= edge { 1.0 } else { (near + 1) as f32 / (edge + 1) as f32 };
-            c[i] += (f(c[i]) - c[i]) * t;
+            *x += (f(*x) - *x) * t;
         }
     }
 }
