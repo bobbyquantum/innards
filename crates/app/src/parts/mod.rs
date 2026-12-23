@@ -3,6 +3,7 @@
 pub mod catalogue;
 pub mod ear;
 pub mod hand;
+pub mod jobs;
 pub mod looks;
 pub mod miniature;
 pub mod payload;

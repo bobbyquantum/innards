@@ -1021,7 +1021,15 @@ impl Painter {
             at += 1;
         });
         let cut: String = s.chars().take(keep).collect();
-        format!("{}…", cut.trim_end())
+        // "Theme, …" would look like a slip.
+        format!("{}…", cut.trim_end_matches(|c: char| c.is_whitespace() || ",.;:–-".contains(c)))
+    }
+
+    /// As [`ellipsize`](Self::ellipsize), but nothing at all if that would
+    /// leave too little to tell one name from another.
+    pub fn shorten(&mut self, s: &str, style: &TextStyle, max_w: f32) -> Option<String> {
+        let short = self.ellipsize(s, style, max_w);
+        (short == s || short.chars().count() > 3).then_some(short)
     }
 
     /// Break text into lines of at most `max_w` (at spaces and newlines).

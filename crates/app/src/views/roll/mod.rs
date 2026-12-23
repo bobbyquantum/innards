@@ -420,7 +420,7 @@ impl Roll {
     fn rows(&self, s: &Scene, face: Face) -> Rows {
         match (face, self.sounds.get(&s.id)) {
             (Face::Drums, Some(d)) => Rows::Sounds(d.rows()),
-            _ => Rows::Keys,
+            _ => Rows::Keys(s.key),
         }
     }
 

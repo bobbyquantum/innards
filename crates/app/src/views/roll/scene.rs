@@ -99,33 +99,34 @@ impl Scene {
 /// What the rows of the grid stand for, from the bottom up.
 #[derive(Clone)]
 pub enum Rows {
-    Keys,
+    /// Named as in the key of the song.
+    Keys(Key),
     Sounds(Arc<Vec<Sound>>),
 }
 
 impl Rows {
     pub fn count(&self) -> usize {
         match self {
-            Rows::Keys => 128,
+            Rows::Keys(_) => 128,
             Rows::Sounds(s) => s.len(),
         }
     }
     pub fn key(&self, row: i32) -> Option<u8> {
         let row = usize::try_from(row).ok()?;
         match self {
-            Rows::Keys => (row < 128).then_some(row as u8),
+            Rows::Keys(_) => (row < 128).then_some(row as u8),
             Rows::Sounds(s) => s.get(row).map(|s| s.key),
         }
     }
     pub fn row(&self, key: u8) -> Option<i32> {
         match self {
-            Rows::Keys => Some(key as i32),
+            Rows::Keys(_) => Some(key as i32),
             Rows::Sounds(s) => s.iter().position(|s| s.key == key).map(|i| i as i32),
         }
     }
     pub fn name(&self, key: u8) -> String {
         match self {
-            Rows::Keys => note_name(key),
+            Rows::Keys(k) => k.note_name(key),
             Rows::Sounds(s) => s.iter().find(|s| s.key == key).map_or_else(|| note_name(key), |s| s.name.clone()),
         }
     }

@@ -985,3 +985,93 @@ fn how_long_a_frame_takes() {
         println!("{what}: median {:.2} ms, best {:.2}, 95% {:.2}", times[times.len() / 2], times[0], times[times.len() * 95 / 100]);
     }
 }
+
+// ---- recordings ----------------------------------------------------------------
+
+impl Test {
+    fn audio(&self, track: usize) -> AudioClip {
+        match self.clip(track, 0).content {
+            Content::Audio(a) => a,
+            Content::Notes(_) => panic!("not a recording"),
+        }
+    }
+    /// The handles of the first clip of a track.
+    fn handles(&self, track: usize) -> super::sound::Handles {
+        let c = self.clip(track, 0);
+        let v = &self.page.view;
+        super::clips::handles(&c, &self.p().tempo_map(), &v.time, self.clip_rect(c.id)).expect("handles")
+    }
+}
+
+#[test]
+fn fades_and_level_have_handles_on_the_clip() {
+    let mut t = Test::new(fixture::song());
+    let before = t.p().clone();
+    let was = t.audio(3);
+    let h = t.handles(3);
+    t.drag(h.fade_in, h.fade_in + vec2(60.0, 4.0));
+    assert!(t.audio(3).fade_in > 0.05, "{}", t.audio(3).fade_in);
+    assert_eq!(t.page.desk.can_undo(), Some("Fade in"));
+    assert_eq!(t.audio(3).fade_out, was.fade_out);
+    // The handle is where it was let go, and goes no further than the other.
+    let there = t.handles(3).fade_in;
+    assert!((there.x - h.fade_in.x - 60.0).abs() < 16.0);
+    t.drag(there, there + vec2(4000.0, 0.0));
+    let c = t.clip(3, 0);
+    let map = t.p().tempo_map();
+    let long = (map.seconds(c.end() as f64) - map.seconds(c.start as f64)) as f32;
+    assert!(t.audio(3).fade_in + t.audio(3).fade_out <= long + 1e-3);
+    // Where nothing was moved the clips stay where they are.
+    assert_eq!(t.clip(3, 0).start, before.tracks[3].clips[0].start);
+    t.page.desk.undo();
+    t.undoes_to(&before);
+    assert_eq!(t.audio(3), was);
+    t.go();
+
+    let level = t.handles(3).level.expect("level");
+    t.drag(level, level + vec2(0.0, 30.0));
+    assert_eq!(t.audio(3).gain_db, -6.0);
+    assert_eq!(t.page.desk.can_undo(), Some("Change clip level"));
+    let at = t.handles(3).level.expect("level");
+    t.h.double_click(at);
+    t.go();
+    assert_eq!(t.audio(3).gain_db, 0.0);
+
+    // Esc forgets it.
+    t.h.wait(600);
+    let h = t.handles(3);
+    t.h.drag_hold(h.fade_out, h.fade_out + vec2(-50.0, 0.0)).key("escape").release(MouseButton::Primary);
+    t.go();
+    assert_eq!(t.audio(3).fade_out, was.fade_out);
+}
+
+#[test]
+fn recordings_stretch_by_their_corner() {
+    let mut t = Test::new(fixture::song());
+    let before = t.p().clone();
+    let c = t.clip(3, 0);
+    let (r, bar, was) = (t.clip_rect(c.id), t.p().bar(), t.audio(3));
+    let frames = t.p().samples.get(&was.sample).expect("sample").len() as f64;
+    let corner = vec2(r.right() - 2.0, r.bottom() - 4.0);
+    t.drag(corner, corner + vec2(-t.bars(2.0), 0.0));
+    let new = t.clip(3, 0);
+    assert_eq!(new.len, c.len - 2 * bar);
+    assert_eq!(t.page.desk.can_undo(), Some("Stretch clip"));
+    let a = t.audio(3);
+    let k = new.len as f64 / c.len as f64;
+    let len = |t: &Test, a: &AudioClip| t.p().samples.get(&a.sample).expect("stretched").len() as f64;
+    assert!((len(&t, &a) - frames * k).abs() < 2.0, "same pitch, other length");
+    assert_eq!((a.rate, a.sample != was.sample), (was.rate, true));
+    // Back to where it was: made from the first one again, not from this one.
+    let r = t.clip_rect(c.id);
+    let corner = vec2(r.right() - 2.0, r.bottom() - 4.0);
+    t.drag(corner, corner + vec2(t.bars(2.0), 0.0));
+    let (first, back) = (t.p().samples.get(&was.sample).cloned(), t.p().samples.get(&t.audio(3).sample).cloned());
+    assert_eq!(t.clip(3, 0).len, c.len);
+    let (first, back) = (first.expect("first"), back.expect("back"));
+    let far = first.left().iter().zip(back.left()).fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+    assert!(far < 1e-3, "{far}");
+    t.page.desk.undo();
+    t.undoes_to(&before);
+    assert_eq!(t.audio(3), was);
+}

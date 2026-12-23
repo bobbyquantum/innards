@@ -7,7 +7,7 @@ use innards_dsp::{Sample, measure};
 use innards_ui::theme::{self, Hue};
 use innards_ui::{Painter, Rect, TextureId, TextureKind, Ui, rect};
 
-use super::jobs::{Job, Poll};
+use crate::parts::jobs::{Job, Poll};
 
 const COLS: usize = 1024;
 const ROWS: usize = 224;

@@ -721,7 +721,7 @@ impl Roll {
             for i in 0..tones {
                 let root = harmony::nearest_tone(s.key, 53, i);
                 let keys = harmony::Stamp { inversion: 0, open: false, ..self.tools.stamp }.keys(s.key, root);
-                let name = harmony::name(&keys).unwrap_or_else(|| note_name(root));
+                let name = harmony::name(&keys, s.key).unwrap_or_else(|| s.key.note_name(root));
                 let minor = keys.len() > 1 && keys[1] - keys[0] == 3;
                 let degree = roman(i, minor);
                 let b = Button::new(&degree).id(("degree", i)).framed().hue(hue).tip(&name, "Add this chord at the cursor.");
@@ -734,7 +734,7 @@ impl Roll {
             at.take_top(8.0);
         }
         let last = self.chord_before(s, cursor);
-        let after = if last.is_empty() { None } else { harmony::name(&last) };
+        let after = if last.is_empty() { None } else { harmony::name(&last, s.key) };
         let title = after.map_or("How to begin".to_string(), |n| format!("After {n}"));
         ui.p.text_in(at.take_top(16.0), Align::Left, &title, &theme::small());
         at.take_top(2.0);

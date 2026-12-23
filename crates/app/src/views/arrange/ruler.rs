@@ -16,7 +16,7 @@ use crate::desk::{Desk, id_of};
 
 const OVERVIEW: f32 = 28.0;
 const MARKS: f32 = 19.0;
-const TEMPO: f32 = 18.0;
+const TEMPO: f32 = 20.0;
 const BARS: f32 = 26.0;
 /// The part of the bars that belongs to the loop range.
 const LOOP: f32 = 9.0;
@@ -272,9 +272,11 @@ impl Arrange {
     #[allow(clippy::too_many_arguments)]
     fn flag_of(&mut self, ui: &mut Ui, desk: &mut Desk, i: usize, m: &innards_song::Marker, room: Rect, x: f32, moving: bool) {
         let st = theme::small().size(10.5).color(theme::BONE);
-        let w = (ui.p.text_width(&m.name, &st) + 16.0).max(20.0);
         let naming = self.rename.as_ref().is_some_and(|n| n.0 == Named::Marker(i));
-        let r = rect(room.x, room.y + 2.0, if naming { w.max(110.0) } else { w.min(room.w - 1.0) }, room.h - 4.0);
+        // Without room for a name there is a plain flag; pointing at it tells.
+        let name = ui.p.shorten(&m.name, &st, room.w - 13.0);
+        let w = name.as_ref().map_or(9.0, |n| ui.p.text_width(n, &st) + 14.0);
+        let r = rect(room.x, room.y + 2.0, if naming { w.max(110.0) } else { w.min(room.w - 1.0).max(6.0) }, room.h - 4.0);
         let resp = ui.interact(ui.id(("marker", i)), r, Sense::CLICK | Sense::DRAG);
         ui.name(&format!("marker {}", m.name), r);
         let lit = ui.animate_bool(resp.id.with("lit"), resp.hovered || moving);
@@ -285,7 +287,9 @@ impl Arrange {
         if self.rename_here(ui, desk, Named::Marker(i), r.inset_xy(6.0, 0.0)) {
             return;
         }
-        ui.p.text_in(r.inset_xy(7.0, 0.0), Align::Left, &m.name, &st);
+        if let Some(n) = name {
+            ui.p.text_in(rect(r.x + 7.0, r.y, r.w, r.h), Align::Left, &n, &st);
+        }
         if resp.hovered || resp.held {
             ui.set_cursor(if resp.dragging { Cursor::Grabbing } else { Cursor::Pointer });
         }
@@ -334,22 +338,47 @@ impl Arrange {
             let at = self.grid(desk).snap(time.tick(lane.pointer.x) as Tick).max(0);
             add_tempo(desk, at);
         }
+        // How fast it goes is how high the line runs.
+        let (low, high) = p.tempo.iter().fold((f64::MAX, f64::MIN), |(l, h), q| (l.min(q.bpm), h.max(q.bpm)));
+        let y = |bpm: f64| {
+            let u = if high > low { (bpm - low) / (high - low) } else { 0.5 };
+            r.bottom() - 4.0 - u as f32 * (r.h - 8.0)
+        };
+        let mut line = Vec::new();
+        for (i, q) in p.tempo.iter().enumerate() {
+            let (a, b) = (time.px(q.tick), p.tempo.get(i + 1).map_or(r.right(), |n| time.px(n.tick)));
+            if b >= r.x && a <= r.right() {
+                let y = y(q.bpm);
+                line.extend([vec2(a.max(r.x - 2.0), y), vec2(b.min(r.right() + 2.0), y)]);
+            }
+        }
+        ui.p.polyline(&line, (1.0, theme::BONE_DIM));
         let mut gone = None;
+        let mut before = f32::MIN;
         for (i, q) in p.tempo.iter().enumerate() {
             let next = p.tempo.get(i + 1).map_or(r.right(), |n| time.px(n.tick)).min(r.right());
             let x = time.px(q.tick);
             let left = x.max(r.x);
-            if next <= r.x + 4.0 || x > r.right() {
+            // Many changes in a row are one curve, not a row of points.
+            let crowded = (x - before).min(next - x) < 7.0;
+            before = x;
+            if next <= r.x || x > r.right() {
                 continue;
             }
-            ui.p.hline(left, next, r.bottom() - 2.0, 1.0, theme::BONE_FAINT.alpha(0.7));
-            let grip = rect(x - 4.0, r.y, 9.0, r.h);
+            let reach = if crowded { ((next - x) * 0.5).clamp(1.0, 4.0) } else { 4.0 };
+            let grip = rect(x - reach, r.y, reach * 2.0 + 1.0, r.h);
             let resp = ui.interact(ui.id(("tempo point", i)), grip, Sense::CLICK | Sense::DRAG);
-            let c = if resp.hovered || resp.held { theme::BONE } else { theme::BONE_DIM };
-            let m = vec2(x, r.bottom() - 2.0);
-            ui.p.polygon(&[m + vec2(-3.5, 0.0), m + vec2(0.0, -3.5), m + vec2(3.5, 0.0), m + vec2(0.0, 3.5)], c);
-            if (resp.hovered || resp.held) && i > 0 {
+            let lit = resp.hovered || resp.held;
+            if (lit || !crowded) && x >= r.x - 4.0 {
+                let m = vec2(x, y(q.bpm));
+                let c = if lit { theme::BONE } else { theme::BONE_DIM };
+                ui.p.polygon(&[m + vec2(-3.5, 0.0), m + vec2(0.0, -3.5), m + vec2(3.5, 0.0), m + vec2(0.0, 3.5)], c);
+            }
+            if lit && i > 0 {
                 ui.set_cursor(Cursor::ResizeX);
+            }
+            if lit && crowded {
+                value_flag(ui, vec2(x, r.y), &Unit::Bpm.format(q.bpm as f32));
             }
             if resp.drag_started && i > 0 && self.gesture.is_none() {
                 self.gesture = Some(Gesture::Tempo { index: i, from: time.tick(resp.drag_origin().x), tick: q.tick });
@@ -359,7 +388,7 @@ impl Arrange {
                     gone = Some(i);
                 }
             });
-            self.bpm(ui, desk, i, q.bpm, rect(left + 7.0, r.y, 46.0f32.min(next - left - 8.0), r.h - 3.0));
+            self.bpm(ui, desk, i, q.bpm, rect(left + 7.0, r.y + 1.0, next - left - 12.0, r.h - 2.0));
         }
         if let Some(i) = gone.filter(|i| *i > 0) {
             desk.edit("Delete tempo change", |p| {
@@ -371,12 +400,17 @@ impl Arrange {
     }
 
     fn bpm(&self, ui: &mut Ui, desk: &mut Desk, i: usize, bpm: f64, r: Rect) {
-        if r.w < 24.0 {
+        let st = theme::number().size(10.5);
+        let w = ui.p.text_width(&Unit::Bpm.format(bpm as f32), &st) + 13.0;
+        if r.w < w {
             return;
         }
+        // Written into the line, as heights are on maps.
+        let r = rect(r.x, r.y, w, r.h);
+        ui.p.fill(r.inset_xy(0.0, 2.0), 2.0, theme::PLATE);
         let mut v = bpm as f32;
-        let f = NumberField::new("").id(("bpm", i)).range(ValueRange::linear(20.0, 300.0)).unit(Unit::None);
-        let resp = f.align(Align::Left).style(theme::number().size(10.5)).tip("Tempo from here on, in beats per minute").show(ui, r, &mut v);
+        let f = NumberField::new("").id(("bpm", i)).range(ValueRange::linear(20.0, 300.0)).unit(Unit::Bpm);
+        let resp = f.align(Align::Left).style(st).tip("Tempo from here on, in beats per minute").show(ui, r, &mut v);
         if resp.edit.changed {
             desk.drag("Change tempo", id_of(&("tempo", i)), |p| {
                 if let Some(q) = p.tempo.get_mut(i) {

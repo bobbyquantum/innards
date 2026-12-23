@@ -4,6 +4,7 @@
 //! * [`ops`] — edits as plain functions on a project.
 //! * [`gesture`] — drags, previewed on a copy until the button is released.
 //! * [`input`] — what the pointer does on the stage.
+//! * [`sound`] — handles on recordings: fades, level, stretching.
 //! * [`acts`] — commands and context menus.
 //! * [`ruler`], [`heads`], [`clips`], [`lanes`] — drawing and their controls.
 
@@ -17,6 +18,7 @@ mod layout;
 mod light;
 mod ops;
 mod ruler;
+mod sound;
 #[cfg(test)]
 mod tests;
 
@@ -25,7 +27,7 @@ use std::collections::BTreeSet;
 use innards_song::{MASTER, PPQ, Project, Tick};
 use innards_ui::theme;
 use innards_ui::widgets::{Axis, Button, playhead};
-use innards_ui::{Align, Icon, Id, Paint, Rect, Sense, Stroke, Ui, Vec2, ease_out_expo, rect, vec2};
+use innards_ui::{Align, Icon, Id, Key, Paint, Rect, Sense, Stroke, Ui, Vec2, ease_out_expo, rect, vec2};
 
 use crate::desk::{Desk, Grid, id_of};
 use clips::{Pictures, Scene};
@@ -91,6 +93,7 @@ pub struct Arrange {
     /// Until when tracks slide to new places instead of jumping.
     sliding: f64,
 
+    stretcher: sound::Stretcher,
     pics: Pictures,
     light: light::Light,
     /// As drawn last, for file drops.
@@ -125,6 +128,7 @@ impl Default for Arrange {
             dyeing: 0,
             pull: None,
             sliding: -1.0,
+            stretcher: sound::Stretcher::default(),
             pics: Pictures::default(),
             light: light::Light::default(),
             layout: Layout::default(),
@@ -154,6 +158,10 @@ impl Arrange {
             self.start_afresh(desk, below);
         }
         self.follow(ui, desk);
+        self.stretcher.poll(ui, desk);
+        if ui.key_pressed(Key::Escape) && self.gesture.is_none() && self.stretcher.stop() {
+            ui.consume_key(Key::Escape);
+        }
 
         let lay = self.lay_out(&desk.p, below);
         let stage = ui.interact(ui.id("stage"), lay.stage(), Sense::CLICK | Sense::DRAG | Sense::SCROLL);
@@ -404,6 +412,7 @@ impl Arrange {
     fn preview(&self, desk: &Desk, dropped: Option<input::Dropping>) -> (Project, BTreeSet<u64>) {
         let mut p = desk.p.clone();
         let mut selected = desk.sel.clips.clone();
+        self.stretcher.preview(&mut p);
         if let Some(g) = &self.gesture
             && let Some(s) = g.apply(&mut p)
         {
@@ -505,6 +514,7 @@ impl Arrange {
                         heard,
                         hover: self.hovered_zone(c.id),
                         lifted: lifted && pass,
+                        busy: self.stretcher.is_on(c.id),
                         nameless: self.rename.as_ref().is_some_and(|n| n.0 == Named::Clip(c.id)),
                     };
                     clips::draw(ui, &mut self.pics, s, c, r, &look);

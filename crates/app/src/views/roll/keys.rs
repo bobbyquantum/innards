@@ -31,7 +31,7 @@ impl Roll {
         }
         let lit = self.sounding(desk, s);
         ui.clip(r, 0.0, |ui| match &geo.rows {
-            Rows::Keys => self.keyboard(ui, s, geo, r, &lit),
+            Rows::Keys(_) => self.keyboard(ui, s, geo, r, &lit),
             Rows::Sounds(sounds) => self.heads(ui, desk, s, geo, r, &lit, sounds),
         });
         if let Rows::Sounds(sounds) = &geo.rows {
@@ -167,7 +167,7 @@ impl Roll {
             let line = rect(r.x, geo.row_y(row) + h * 0.5 - 7.0, r.w - 10.0, 14.0);
             let right = is_black(k);
             let area = if right { rect(r.x + 4.0, line.y, short - 6.0, 14.0) } else { line };
-            p.text_in(area, if right { Align::Left } else { Align::Right }, &note_name(k), &st);
+            p.text_in(area, if right { Align::Left } else { Align::Right }, &s.key.note_name(k), &st);
         }
         p.fill(rect(r.x, r.y, 5.0, r.h), 0.0, Paint::horizontal(theme::FILM.alpha(0.55), theme::FILM.alpha(0.0)));
     }

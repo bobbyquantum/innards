@@ -242,13 +242,15 @@ fn stamps_and_names() {
     assert_eq!(s.keys(C_MAJOR, 60), [64, 67, 71, 72]);
     s = Stamp { kind: 2, open: true, ..Stamp::default() };
     assert_eq!(s.keys(C_MAJOR, 60), [60, 67, 75]);
-    assert_eq!(name(&[57, 60, 64, 67]).as_deref(), Some("Am7"));
-    assert_eq!(name(&[52, 57, 60]).as_deref(), Some("Am/E"));
-    assert_eq!(name(&[60, 61, 62]), None);
-    assert_eq!(name(&[]), None);
+    assert_eq!(name(&[57, 60, 64, 67], A_MINOR).as_deref(), Some("Am7"));
+    assert_eq!(name(&[52, 57, 60], A_MINOR).as_deref(), Some("Am/E"));
+    assert_eq!(name(&[60, 61, 62], A_MINOR), None);
+    assert_eq!(name(&[], A_MINOR), None);
+    assert_eq!(name(&[56, 60, 63], C_MAJOR).as_deref(), Some("A♭"));
+    assert_eq!(name(&[56, 59, 62], A_MINOR).as_deref(), Some("G♯dim"));
     for (what, k) in CHORDS.iter().skip(1) {
         let keys: Vec<u8> = k.iter().map(|s| 48 + s).collect();
-        assert!(name(&keys).is_some_and(|n| n.starts_with('C')), "{what}");
+        assert!(name(&keys, C_MAJOR).is_some_and(|n| n.starts_with('C')), "{what}");
     }
 }
 

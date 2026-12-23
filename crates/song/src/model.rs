@@ -77,7 +77,40 @@ impl Key {
     }
     pub fn name(&self) -> String {
         let scale = SCALES.get(self.scale as usize).map_or("", |s| s.0);
-        format!("{} {scale}", NOTE_NAMES[self.root as usize % 12])
+        format!("{} {scale}", self.spell(self.root))
+    }
+
+    /// A pitch class as musicians write it in this key: G♯ in A minor, but
+    /// A♭ in C minor.
+    pub fn spell(&self, pc: u8) -> &'static str {
+        // Fifths from C along the line … B♭ F C G D …, where every name has a
+        // place of its own.
+        let fifths = |pc: u8| pc as i32 % 12 * 7 % 12;
+        let has = |step: u8| SCALES.get(self.scale as usize).is_some_and(|s| s.1.contains(&step));
+        let minor = has(3) && !has(4);
+        let bend = if minor { 3 } else { 0 };
+        // The spelling of the root that needs fewer signs; both need six in
+        // F♯ major and E♭ minor.
+        let root = fifths(self.root);
+        let signs = root - bend;
+        let root = if signs > 6 || signs == 6 && minor { root - 12 } else { root };
+        // What lies outside the scale is mostly a leading note or borrowed
+        // from the parallel key.
+        let low = root - if minor { 6 } else { 4 };
+        let at = low + (fifths(pc) - low).rem_euclid(12);
+        // No E♯♯ or B♭♭.
+        let at = if at > 11 { at - 12 } else if at < -8 { at + 12 } else { at };
+        const LINE: [&str; 20] =
+            ["F♭", "C♭", "G♭", "D♭", "A♭", "E♭", "B♭", "F", "C", "G", "D", "A", "E", "B", "F♯", "C♯", "G♯", "D♯", "A♯", "E♯"];
+        LINE[(at + 8) as usize]
+    }
+
+    /// 68 → "G♯4" in A minor.
+    pub fn note_name(&self, key: u8) -> String {
+        let name = self.spell(key % 12);
+        // C♭ belongs to the octave above it.
+        let octave = key as i32 / 12 - if name == "C♭" { 0 } else { 1 };
+        format!("{name}{octave}")
     }
 }
 
