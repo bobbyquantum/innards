@@ -146,6 +146,22 @@ fn expand(
     for node in &patch.nodes {
         let node_key = path_key(key, node.id);
         let node_path = format!("{path}/{}", node.label);
+        if node.off && !patch.is_boundary(node.id) {
+            let in_aliases: Vec<usize> = (0..node.kind.num_inputs())
+                .map(|_| {
+                    ctx.aliases.push(SymRef::Unconnected);
+                    ctx.aliases.len() - 1
+                })
+                .collect();
+            let outs: Vec<SymRef> = (0..node.kind.num_outputs())
+                .map(|p| node.kind.through(p).map_or(SymRef::Unconnected, |i| SymRef::Alias(in_aliases[i])))
+                .collect();
+            for (p, s) in outs.iter().enumerate() {
+                ctx.sources.push(((node_key, p), *s));
+            }
+            slots.push(Slot::Sub { in_aliases, outs });
+            continue;
+        }
         slots.push(match &node.kind {
             NodeKind::Prim(p) => {
                 let idx = ctx.nodes.len();
@@ -216,13 +232,13 @@ fn expand(
                 node: *idx,
                 port: e.from.port,
             }),
-            (NodeKind::Sub(_), Slot::Sub { outs, .. }) => outs[e.from.port],
+            (_, Slot::Sub { outs, .. }) => outs[e.from.port],
             (NodeKind::Input(i), _) => bindings.get(*i).copied().unwrap_or(SymRef::Unconnected),
             _ => unreachable!(),
         };
         match (&to.kind, &slots[ti]) {
             (NodeKind::Prim(_), Slot::Prim(idx)) => ctx.nodes[*idx].1[e.to.port] = src,
-            (NodeKind::Sub(_), Slot::Sub { in_aliases, .. }) => {
+            (_, Slot::Sub { in_aliases, .. }) => {
                 ctx.aliases[in_aliases[e.to.port]] = src
             }
             (NodeKind::Output(i), _) => outputs[*i] = src,

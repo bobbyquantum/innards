@@ -99,6 +99,7 @@ impl PatchBuilder {
             label,
             kind,
             pos: None,
+            off: false,
         });
         id
     }

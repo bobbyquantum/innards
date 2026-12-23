@@ -40,6 +40,8 @@ pub struct NodeDef {
     pub kind: KindDef,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pos: Option<[f32; 2]>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -106,6 +108,7 @@ impl LibraryWriter {
                     NodeKind::Output(i) => KindDef::Output(*i),
                 },
                 pos: n.pos,
+                off: n.off,
             })
             .collect();
         let edges = p
@@ -176,6 +179,7 @@ impl<'a> LibraryReader<'a> {
                     KindDef::Output(i) => NodeKind::Output(*i),
                 },
                 pos: n.pos,
+                off: n.off,
             });
         }
         self.stack.pop();

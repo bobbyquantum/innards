@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::graph::{Edge, Node, NodeId, NodeKind, Patch, Port};
+use crate::prim::Prim;
 
 /// Nodes with the cables between them, for copy and paste.
 #[derive(Clone, Debug, Default)]
@@ -70,7 +71,7 @@ impl Patch {
             } else {
                 self.fresh_label(&n.label)
             };
-            self.nodes.push(Node { id, label, kind: n.kind.clone(), pos });
+            self.nodes.push(Node { id, label, kind: n.kind.clone(), pos, off: n.off });
         }
         for e in &f.edges {
             self.edges.push(Edge {
@@ -152,7 +153,7 @@ impl Patch {
         }
         let label = self.fresh_label(name);
         self.nodes.retain(|n| !set.contains(&n.id));
-        self.nodes.push(Node { id: gid, label, kind: NodeKind::Sub(Arc::new(inner)), pos: Some(center) });
+        self.nodes.push(Node { id: gid, label, kind: NodeKind::Sub(Arc::new(inner)), pos: Some(center), off: false });
         self.edges = outside;
         Some(gid)
     }
@@ -246,4 +247,52 @@ fn unique(taken: &[String], base: &str) -> String {
         return base.into();
     }
     (2..).map(|i| format!("{base} {i}")).find(|n| !taken.contains(n)).unwrap_or_default()
+}
+
+/// A version of `root` whose outputs carry what comes out of `port`, found
+/// in the sub-patch at `path`: for listening inside a device. `poly` tells
+/// whether voices have to be summed first.
+pub fn listen_at(root: &Arc<Patch>, path: &[NodeId], at: Port, poly: bool) -> Option<Arc<Patch>> {
+    let mut top = Patch::clone(root);
+    let mut from = at;
+    if let Some((first, rest)) = path.split_first() {
+        let NodeKind::Sub(inner) = &mut top.node_mut(*first)?.kind else { return None };
+        *inner = tap(inner, rest, at)?;
+        from = port(*first, inner.outputs.len() - 1);
+    }
+    top.node(from.node)?;
+    if poly {
+        let sum = top.add_node("listen sum".into(), NodeKind::Prim(Prim::VoiceSum), [0.0; 2]);
+        top.connect(from, port(sum, 0)).ok()?;
+        from = port(sum, 0);
+    }
+    // Control signals can be thousands: keep them from hurting anyone.
+    let safe = top.add_node("listen clamp".into(), NodeKind::Prim(Prim::Clamp), [0.0; 2]);
+    let low = top.add_node("listen low".into(), NodeKind::Prim(Prim::Const(-1.0)), [0.0; 2]);
+    let soft = top.add_node("listen level".into(), NodeKind::Prim(Prim::Mul), [0.0; 2]);
+    let level = top.add_node("listen half".into(), NodeKind::Prim(Prim::Const(0.5)), [0.0; 2]);
+    top.connect(from, port(safe, 0)).ok()?;
+    top.connect(port(low, 0), port(safe, 1)).ok()?;
+    top.connect(port(safe, 0), port(soft, 0)).ok()?;
+    top.connect(port(level, 0), port(soft, 1)).ok()?;
+    let outs: Vec<NodeId> =
+        top.nodes.iter().filter(|n| matches!(n.kind, NodeKind::Output(_))).map(|n| n.id).collect();
+    for o in outs {
+        top.connect(port(soft, 0), port(o, 0)).ok()?;
+    }
+    Some(Arc::new(top))
+}
+
+/// `p` with one more output, carrying `at` from the sub-patch at `path`.
+fn tap(p: &Arc<Patch>, path: &[NodeId], at: Port) -> Option<Arc<Patch>> {
+    let mut p = Patch::clone(p);
+    let mut from = at;
+    if let Some((first, rest)) = path.split_first() {
+        let NodeKind::Sub(inner) = &mut p.node_mut(*first)?.kind else { return None };
+        *inner = tap(inner, rest, at)?;
+        from = port(*first, inner.outputs.len() - 1);
+    }
+    let out = p.add_output("listen", [0.0; 2]);
+    p.connect(from, port(out, 0)).ok()?;
+    Some(Arc::new(p))
 }

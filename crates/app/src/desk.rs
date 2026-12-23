@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use innards_content::{factory, songs};
 use innards_dsp::Sample;
-use innards_engine::{Event, NodeId, Patch, patch_at, patch_at_mut};
+use innards_engine::{Event, Fragment, NodeId, Patch, Port, Signal, listen_at, node_key, patch_at, patch_at_mut};
 use innards_song::*;
 use innards_ui::Rect;
 
@@ -71,6 +71,16 @@ pub enum Clipboard {
     /// (track, clip) with starts relative to the first.
     Clips(Vec<(u64, Clip)>),
     Device(Box<Device>),
+    /// Parts of a device's wiring.
+    Nodes(Fragment),
+}
+
+/// A place inside a device that is heard instead of the device's output.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listen {
+    pub device: u64,
+    pub path: Vec<NodeId>,
+    pub port: Port,
 }
 
 /// Grid for snapping, in fractions of a quarter note.
@@ -134,6 +144,7 @@ pub struct Desk {
     /// Where on the window the next dive starts (see `parts::dive`).
     pub dive_from: Option<Rect>,
     levels: HashMap<u64, Meter>,
+    listen: Option<Listen>,
     /// Smoothed playhead.
     now: f64,
 
@@ -190,6 +201,7 @@ impl Desk {
             moves: 0,
             dive_from: None,
             levels: HashMap::new(),
+            listen: None,
             now: 0.0,
             recording: None,
             notices: Vec::new(),
@@ -227,6 +239,7 @@ impl Desk {
             self.levels.insert(t.id, self.studio.meter(t.id));
         }
         self.follow_clock(dt);
+        self.check_listening();
         if let Some(t) = &mut self.recording {
             t.notes.extend(self.studio.recorded());
             if let Some(m) = &mut t.mic {
@@ -267,7 +280,7 @@ impl Desk {
                 self.notice(format!("Playing through {}", out.device));
                 self.studio = s;
                 self.sound = Sound::Live(out);
-                self.studio.sync(&self.p);
+                self.sync();
                 self.studio.seek(self.cursor);
                 self.midi = Some(Midi::open(self.studio.live_sender()));
                 self.aim_live();
@@ -283,13 +296,58 @@ impl Desk {
         self.notices.push(Notice { text: text.into(), bad: true });
     }
 
+    // ---- listening inside -------------------------------------------------------
+
+    /// Hear one signal inside a device instead of its output; `None` goes
+    /// back to normal. Only the running engine knows: nothing is saved and
+    /// nothing can be undone. Ends by itself when that device is left.
+    pub fn listen_to(&mut self, to: Option<Listen>) {
+        if self.listen != to {
+            self.listen = to;
+            self.sync();
+        }
+    }
+    pub fn listening(&self) -> Option<&Listen> {
+        self.listen.as_ref()
+    }
+
+    fn check_listening(&mut self) {
+        let Some(l) = &self.listen else { return };
+        let here = match self.place() {
+            Place::Patch { device, .. } | Place::Circuit { device, .. } => *device == l.device,
+            _ => false,
+        };
+        let there = self.p.device(l.device).and_then(|d| patch_at(&d.1.patch, &l.path)?.node(l.port.node)).is_some();
+        if !here || !there {
+            self.listen_to(None);
+        }
+    }
+
+    /// Bring the engine up to date with the project.
+    fn sync(&mut self) {
+        match self.with_listening() {
+            Some(p) => self.studio.sync(&p),
+            None => self.studio.sync(&self.p),
+        }
+    }
+
+    fn with_listening(&self) -> Option<Project> {
+        let l = self.listen.as_ref()?;
+        let key = (node_key(innards_engine::level_key(&l.path), l.port.node), l.port.port);
+        let poly = self.studio.device(l.device).and_then(|h| h.info().signals.get(&key)).is_some_and(|t| t.signal == Signal::Poly);
+        let mut p = self.p.clone();
+        let d = p.device_mut(l.device)?;
+        d.patch = listen_at(&d.patch, &l.path, l.port, poly)?;
+        Some(p)
+    }
+
     // ---- editing ---------------------------------------------------------------
 
     /// Change the project as one undo step.
     pub fn edit<R>(&mut self, name: &str, f: impl FnOnce(&mut Project) -> R) -> R {
         self.history.record(name, None, &self.p);
         let r = f(&mut self.p);
-        self.studio.sync(&self.p);
+        self.sync();
         r
     }
 
@@ -298,7 +356,7 @@ impl Desk {
     pub fn drag<R>(&mut self, name: &str, key: u64, f: impl FnOnce(&mut Project) -> R) -> R {
         self.history.record(name, Some(key), &self.p);
         let r = f(&mut self.p);
-        self.studio.sync(&self.p);
+        self.sync();
         r
     }
 
@@ -329,7 +387,7 @@ impl Desk {
     }
 
     fn after_time_travel(&mut self) {
-        self.studio.sync(&self.p);
+        self.sync();
         self.sel.clips.retain(|c| self.p.clip(*c).is_some());
         self.sel.track = self.sel.track.filter(|t| self.p.track(*t).is_some());
         self.sel.device = self.sel.device.filter(|d| self.p.device(*d).is_some());
@@ -640,7 +698,7 @@ impl Desk {
         self.saved = self.history.revision;
         self.sel = Selection::default();
         self.cursor = 0;
-        self.studio.sync(&self.p);
+        self.sync();
         self.studio.seek(0);
         if let Some(t) = self.p.tracks.first().map(|t| t.id) {
             self.select_track(t);

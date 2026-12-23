@@ -515,3 +515,47 @@ fn circuits_run_as_nodes_and_survive_component_changes() {
     let mut v = [0.0; WATCH_LEN];
     assert!(h.read_watch(0, &mut v) > 4);
 }
+
+#[test]
+fn switched_off_nodes_pass_their_signal_on_or_fall_silent() {
+    let mut b = PatchBuilder::new("t");
+    let x = b.konst(3.0);
+    let k = b.konst(5.0);
+    let y = b.mul(x, k);
+    b.output("left", y);
+    let p = b.build();
+    assert_eq!(sound(&p)[0], 15.0);
+    let mut off = (*p).clone();
+    off.node_mut(y.node).unwrap().off = true;
+    assert_eq!(sound(&off)[0], 3.0);
+    // The switch is saved.
+    let back = file::load(&file::save(&std::sync::Arc::new(off.clone()))).unwrap();
+    assert!(back.node(y.node).unwrap().off);
+    // A sound source has nothing to pass on.
+    let mut b = PatchBuilder::new("t");
+    let o = b.kernel("osc", "osc", innards_dsp::Config::default(), &[]);
+    b.output("left", o.first());
+    let mut p = (*b.build()).clone();
+    p.node_mut(o.first().node).unwrap().off = true;
+    assert!(sound(&p).iter().all(|x| *x == 0.0));
+}
+
+#[test]
+fn listening_inside_a_sub_patch_brings_its_signal_out() {
+    let mut inner = PatchBuilder::new("inner");
+    let a = inner.konst(0.5);
+    let n = inner.voice_gate();
+    let y = inner.mul(a, n);
+    inner.output("out", y);
+    let inner = inner.build();
+    let mut b = PatchBuilder::new("t");
+    let s = b.instance1("inner", &inner, &[]);
+    let s = b.voice_sum(s);
+    b.output("left", s);
+    let p = b.build();
+    let sub = p.nodes.iter().find(|n| n.label == "inner").unwrap().id;
+    let heard = listen_at(&p, &[sub], Port { node: a.node, port: 0 }, false).unwrap();
+    assert_eq!(sound(&heard)[0], 0.25);
+    let heard = listen_at(&p, &[sub], Port { node: n.node, port: 0 }, true).unwrap();
+    compile(&heard, &CompileOptions::new(SR, 4), &mut ParamRegistry::default()).unwrap();
+}

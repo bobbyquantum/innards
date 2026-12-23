@@ -47,6 +47,29 @@ impl NodeKind {
             NodeKind::Output(_) => 0,
         }
     }
+
+    /// The input that a switched-off node passes on to output `port`:
+    /// the one of the same name, or the first one of whatever changes a
+    /// signal. Sound sources have none and fall silent.
+    pub fn through(&self, port: usize) -> Option<usize> {
+        let (ins, outs) = match self {
+            NodeKind::Prim(p) => (p.input_names(), p.output_names()),
+            NodeKind::Sub(p) => (p.inputs.clone(), p.outputs.clone()),
+            _ => return None,
+        };
+        if let Some(i) = ins.iter().position(|n| Some(n) == outs.get(port)) {
+            return Some(i);
+        }
+        let source = matches!(self, NodeKind::Prim(Prim::Kernel(k)) if k.def().is_none_or(|d| {
+            matches!(d.group, "oscillator" | "physical" | "sampler" | "voice")
+        }));
+        let sound = |n: &str| ["in", "left", "right", "l", "r"].contains(&n);
+        let first = match self {
+            NodeKind::Sub(_) => ins.iter().position(|n| sound(n)),
+            _ => Some(0),
+        };
+        first.filter(|_| !source && !ins.is_empty())
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -56,6 +79,8 @@ pub struct Node {
     pub kind: NodeKind,
     /// Position in the editor, if it has been placed.
     pub pos: Option<[f32; 2]>,
+    /// Switched off: takes no part in the sound. See [`NodeKind::through`].
+    pub off: bool,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -178,6 +203,7 @@ impl Patch {
             label,
             kind,
             pos: Some(pos),
+            off: false,
         });
         id
     }

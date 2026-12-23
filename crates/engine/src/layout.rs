@@ -17,6 +17,17 @@ pub fn layout(
     size: &dyn Fn(&Node) -> Option<[f32; 2]>,
     port_y: &dyn Fn(&Node, usize, bool) -> f32,
 ) -> HashMap<NodeId, [f32; 2]> {
+    layout_spaced(p, size, port_y, GAP[0], &|_| GAP[1])
+}
+
+/// Like [`layout`], with your own space between columns, and below each box.
+pub fn layout_spaced(
+    p: &Patch,
+    size: &dyn Fn(&Node) -> Option<[f32; 2]>,
+    port_y: &dyn Fn(&Node, usize, bool) -> f32,
+    column_gap: f32,
+    gap: &dyn Fn(&Node) -> f32,
+) -> HashMap<NodeId, [f32; 2]> {
     let nodes: Vec<&Node> = p.nodes.iter().filter(|n| size(n).is_some()).collect();
     let boxes: Vec<[f32; 2]> = nodes.iter().filter_map(|n| size(n)).collect();
     let index: HashMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
@@ -29,6 +40,8 @@ pub fn layout(
             Some((a, port_y(nodes[a], e.from.port, false), b, port_y(nodes[b], e.to.port, true)))
         })
         .collect();
+    // Heights include the space below.
+    let boxes: Vec<[f32; 2]> = boxes.iter().zip(&nodes).map(|(b, n)| [b[0], b[1] + gap(n)]).collect();
     let n = nodes.len();
     let forward = forward_edges(n, &nodes, &wires);
     let column = columns(n, &nodes, &forward);
@@ -79,7 +92,7 @@ pub fn layout(
         for &i in c {
             out.insert(nodes[i].id, [x + (w - boxes[i][0]) * 0.5, y[i]]);
         }
-        x += w + GAP[0];
+        x += w + column_gap;
     }
     let top = out.values().map(|p| p[1]).fold(f32::MAX, f32::min);
     for p in out.values_mut() {
@@ -161,11 +174,11 @@ fn median(v: &mut [f32]) -> Option<f32> {
 }
 
 fn stack(col: &[usize], boxes: &[[f32; 2]], y: &mut [f32]) {
-    let total: f32 = col.iter().map(|&i| boxes[i][1] + GAP[1]).sum();
+    let total: f32 = col.iter().map(|&i| boxes[i][1]).sum();
     let mut at = -total * 0.5;
     for &i in col {
         y[i] = at;
-        at += boxes[i][1] + GAP[1];
+        at += boxes[i][1];
     }
 }
 
@@ -175,7 +188,7 @@ fn settle(want: &[(f32, usize)], boxes: &[[f32; 2]], y: &mut [f32]) {
     // (sum of (wish − offset in block), members, height, start)
     let mut blocks: Vec<(f32, Vec<usize>, f32)> = Vec::new();
     for &(w, i) in want {
-        blocks.push((w, vec![i], boxes[i][1] + GAP[1]));
+        blocks.push((w, vec![i], boxes[i][1]));
         while blocks.len() > 1 {
             let k = blocks.len();
             let start = |b: &(f32, Vec<usize>, f32)| b.0 / b.1.len() as f32;
@@ -193,7 +206,7 @@ fn settle(want: &[(f32, usize)], boxes: &[[f32; 2]], y: &mut [f32]) {
         let mut at = sum / members.len() as f32;
         for i in members {
             y[i] = at;
-            at += boxes[i][1] + GAP[1];
+            at += boxes[i][1];
         }
     }
 }
