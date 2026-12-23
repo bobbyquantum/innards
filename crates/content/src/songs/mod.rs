@@ -4,6 +4,7 @@ use innards_song::Project;
 
 mod ambient;
 mod cinema;
+mod funk;
 mod jungle;
 mod lofi;
 mod synthwave;
@@ -24,6 +25,7 @@ pub struct Song {
 /// In start screen order.
 pub const SONGS: &[Song] = &[
     synthwave::SONG,
+    funk::SONG,
     lofi::SONG,
     ambient::SONG,
     techno::SONG,
