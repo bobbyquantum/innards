@@ -5,6 +5,7 @@ use innards_song::Project;
 mod ambient;
 mod lofi;
 mod synthwave;
+mod techno;
 
 #[derive(Clone, Copy)]
 pub struct Song {
@@ -23,6 +24,7 @@ pub const SONGS: &[Song] = &[
     synthwave::SONG,
     lofi::SONG,
     ambient::SONG,
+    techno::SONG,
 ];
 
 pub fn find(id: &str) -> Option<&'static Song> {
