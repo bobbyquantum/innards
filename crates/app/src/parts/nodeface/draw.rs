@@ -286,6 +286,15 @@ pub fn symbol(p: &mut Painter, prim: &Prim, r: Rect, hue: Hue, x: Option<f32>) {
             p.arc(c, r.h * 0.38, 2.36, 5.0, (1.8, hue.base));
             p.line(c, c + Vec2::polar(5.0, r.h * 0.3), (1.4, ink));
         }
+        // Another height for every note.
+        Prim::VoiceRandom => {
+            p.hline(r.x, r.right(), c.y, 1.0, theme::BONE_FAINT);
+            for (i, y) in [-0.35f32, 0.8, -0.85, 0.3, 0.95, -0.55].into_iter().enumerate() {
+                let q = vec2(r.x + r.w * (i as f32 + 0.5) / 6.0, c.y - y * r.h * 0.46);
+                p.vline(q.x, c.y.min(q.y), c.y.max(q.y), 1.0, hue.dim);
+                p.with_glow(0.6, |p| p.circle(q, 1.7, hue.base));
+            }
+        }
         p2 if p2.arity() == 1 => {
             let line: Vec<Vec2> = unit_curve(p2).iter().map(|q| vec2(r.x + r.w * q.x, r.bottom() - r.h * q.y)).collect();
             p.with_glow(0.4, |p| p.polyline(&line, (1.4, hue.base)));

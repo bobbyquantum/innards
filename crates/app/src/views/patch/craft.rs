@@ -209,6 +209,13 @@ fn parts_are_found_by_everyday_words() {
     h.view.move_to(q).key("a").wait(200).type_text("random");
     h.wait(200);
     h.shot("find-random");
+    if std::env::var("SHOTS").is_ok() {
+        h.view.key("escape").wait(200).key("a").wait(200).type_text("additive");
+        h.wait(200);
+        h.shot("find-additive");
+        h.view.key("escape").wait(200).key("a").wait(200).type_text("random");
+        h.wait(200);
+    }
     let all = h.shell.views.patch.finder.names();
     for want in ["Random", "Chaos", "Sample & hold", "Noise", "LFO"] {
         assert!(all.iter().take(12).any(|n| *n == want), "{want} is not among {all:?}");

@@ -44,7 +44,7 @@ pub(super) fn chip(p: &mut Painter, r: Rect, k: &KernelSpec, def: &KernelDef, li
     let mut q = Pic { p, r, h, def, live };
     match k.kind.as_str() {
         "osc" | "supersaw" | "op" | "fm4" | "chaos" | "noise" | "wavetable" | "pulse.train" | "click" => q.wave(&k.kind),
-        "additive" => q.bars(live.telemetry, 1.4, "partials"),
+        "additive" => q.partials(),
         "modal" => q.modes(live.telemetry, true),
         "membrane" => q.membrane(),
         "piano" => q.bars(live.telemetry, 1.0, "partials"),
@@ -56,6 +56,7 @@ pub(super) fn chip(p: &mut Painter, r: Rect, k: &KernelSpec, def: &KernelDef, li
         "env.points" => q.points(&k.config.points),
         "steps" => q.steps(&k.config.points),
         "quantize" => q.quantize(),
+        "s&h" if live.history.len() < 2 => q.faint(160, |t| 0.08 + 0.84 * hash((t * 7.0) as usize + 5)),
         "slew" | "s&h" | "follow" => q.slow(),
         "svf" | "ladder" | "acid" | "comb" | "formant" | "eqband" | "tilt" | "crossover" | "dcblock" | "allpass" => {
             q.filter(&k.kind)
@@ -242,6 +243,32 @@ impl Pic<'_> {
             let b = rect(c.x, c.bottom() - h, c.w, h);
             let col = self.h.dim.mix(self.h.bright, y);
             self.p.with_glow(y * 0.7, |p| p.fill(b, 1.0, col));
+        }
+    }
+
+    /// The strength of each overtone; at rest, what the settings ask for.
+    fn partials(&mut self) {
+        if self.live.telemetry.iter().any(|x| x.abs() > 1e-4) {
+            return self.bars(self.live.telemetry, 1.4, "partials");
+        }
+        let v = |name: &str| self.v(name);
+        let count = v("partials").clamp(1.0, 64.0);
+        let (odd, even) = ((1.0 - v("odd even")).min(1.0), (1.0 + v("odd even")).min(1.0));
+        let (comb, wide, slide) = (v("comb"), v("comb width").max(1.0), v("comb phase"));
+        let level = |i: usize| {
+            let n = i as f32 + 1.0;
+            let notch = 1.0 - comb * (0.5 + 0.5 * (TAU * (i as f32 / wide + slide)).cos());
+            10f32.powf(v("tilt") * n.log2() / 20.0) * if i % 2 == 0 { odd } else { even } * notch * (count - i as f32).clamp(0.0, 1.0)
+        };
+        // In a small picture the first ones have to do.
+        let n = (count.ceil() as usize).min((self.r.w / 3.0) as usize).max(1);
+        let all: Vec<f32> = (0..n).map(level).collect();
+        let top = all.iter().fold(1e-3f32, |m, x| m.max(*x));
+        let (r, col) = (self.r, self.h.dim);
+        for (i, x) in all.iter().enumerate() {
+            let c = r.col(i, n, if n > 32 { 1.0 } else { 2.0 });
+            let h = (c.h * 0.92 * (x / top).sqrt()).max(1.0);
+            self.p.fill(rect(c.x, c.bottom() - h, c.w, h), 1.0, col);
         }
     }
 
