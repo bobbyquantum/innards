@@ -428,7 +428,7 @@ impl Rack {
             let resp = ui.interact(ui.id(("jump", d.id)), c, Sense::CLICK | Sense::DRAG);
             ui.name(&format!("go to {}", d.name), c);
             let on = desk.sel.device == Some(d.id);
-            let icon = crate::parts::category_icon(&d.patch.meta.category);
+            let icon = crate::parts::patch_icon(&d.patch);
             let color = if d.bypass { theme::BONE_FAINT } else if on { theme::BONE } else { ui.hover_mix(&resp, theme::BONE_DIM, theme::BONE) };
             if on {
                 ui.p.fill(c, theme::R_CONTROL, theme::BONE.alpha(0.12));
@@ -437,7 +437,7 @@ impl Rack {
             if resp.hovered {
                 ui.set_cursor(Cursor::Pointer);
             }
-            ui.tooltip(&resp, || Tip::new(d.name.clone()).text("Click to show it, drag to move it in the chain."));
+            ui.tooltip(&resp, || Tip::new(crate::parts::title(&d.name)).text("Click to show it, drag to move it in the chain."));
             if t.instrument.as_ref().is_some_and(|i| i.id == d.id) {
                 turns = vec![c.right()];
             } else {

@@ -215,7 +215,7 @@ pub fn paint(p: &mut Painter, b: &Board, now: Option<(&Moment, &Motion)>, s: &St
         }
         None => (still, 0.0),
     };
-    if s.detail == Detail::Sketch && zoom < 0.3 {
+    if s.detail == Detail::Sketch && zoom < 0.16 {
         return speck(p, b, 1.0 / zoom, still);
     }
     if let Some(n) = s.net {

@@ -85,11 +85,12 @@ fn card(ui: &mut Ui, r: Rect, s: &StockCircuit) -> bool {
     ui.p.stroke(r, theme::R_PLATE, ui.p.hair(), theme::EDGE.mix(theme::BONE_DIM, lit));
     let mut inner = r.inset(10.0);
     let title = inner.take_bottom(18.0);
-    ui.p.text_in(title, Align::Left, s.title, &theme::body());
+    let name = crate::parts::sentence(s.title);
+    ui.p.text_in(title, Align::Left, &name, &theme::body());
     inner.take_bottom(4.0);
     ui.scope(s.key, |ui| schematic::draw(ui, &s.circuit, inner, None, Detail::Sketch));
     if !s.circuit.blurb.is_empty() {
-        ui.tooltip(&resp, || innards_ui::Tip::new(s.title).text(s.circuit.blurb.clone()));
+        ui.tooltip(&resp, || innards_ui::Tip::new(name).text(s.circuit.blurb.clone()));
     }
     resp.clicked
 }

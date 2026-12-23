@@ -17,7 +17,7 @@ pub fn board(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, src: Option<&Source>, ti
     if resp.hovered {
         ui.set_cursor(Cursor::Pointer);
     }
-    ui.tooltip(&resp, || Tip::new(b.circuit.name.clone()).text("Double-click to open the circuit."));
+    ui.tooltip(&resp, || Tip::new(crate::parts::sentence(&b.circuit.name)).text("Double-click to open the circuit."));
     if resp.double_clicked {
         let path = b.path.clone();
         crate::parts::dive(ui, desk, Place::Circuit { device: cx.id, path, node: b.node }, r);

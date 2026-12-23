@@ -33,7 +33,7 @@ pub struct State {
 /// The least width the header can live with.
 pub fn least(ui: &mut Ui, desk: &Desk, id: u64, a: &Anatomy) -> f32 {
     let Some((_, d)) = desk.p.device(id) else { return 0.0 };
-    let name = ui.p.text_width(&d.name, &theme::strong()).min(150.0);
+    let name = ui.p.text_width(&crate::parts::title(&d.name), &theme::strong()).min(150.0);
     let voices = if a.is_instrument() { 66.0 } else { 0.0 };
     let side = if d.has_sidechain() { 24.0 } else { 0.0 };
     34.0 + name + 12.0 + 92.0 + voices + side + 56.0
@@ -155,7 +155,7 @@ impl Plate {
         }
         x.take_right(4.0);
 
-        let name_w = ui.p.text_width(&d.name, &theme::strong()).min(150.0).ceil() + 2.0;
+        let name_w = ui.p.text_width(&crate::parts::title(&d.name), &theme::strong()).min(150.0).ceil() + 2.0;
         let name = x.take_left(name_w);
         act = self.name(ui, desk, cx, &d, name).or(act);
         x.take_left(8.0);
@@ -207,7 +207,7 @@ impl Plate {
             }
             return None;
         }
-        ui.p.text_in(r, Align::Left, &d.name, &theme::strong());
+        ui.p.text_in(r, Align::Left, &crate::parts::title(&d.name), &theme::strong());
         let resp = ui.interact(ui.id("name"), r, Sense::CLICK | Sense::DRAG);
         ui.name(&format!("name {}", cx.id), r);
         if resp.double_clicked {

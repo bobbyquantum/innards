@@ -15,7 +15,7 @@ use crate::desk::{Desk, Place};
 use crate::parts::hand::Hand;
 use crate::parts::payload::DevicePayload;
 use crate::parts::plate::DeviceMove;
-use crate::parts::{dive, hue_of, tight_name, track_icon};
+use crate::parts::{dive, hue_of, tight_name, title, track_icon};
 use analyser::Analyser;
 
 const GAP: f32 = 6.0;
@@ -352,8 +352,8 @@ impl Mixer {
         power(ui, desk, t, d, lamp);
         let text = rect(r.x + 18.0, r.y, r.w - 22.0, r.h);
         let color = if d.bypass { theme::BONE_FAINT } else { theme::BONE.alpha(0.8 + 0.2 * hover) };
-        tight_name(ui, text, &d.name, &theme::small().color(color));
-        ui.tooltip(&resp, || Tip::new(d.name.clone()).value(d.preset.as_deref().map_or(String::new(), innards_song::proper_name)).text("Double-click for its wiring. Drag to move it, with ⌥ to copy."));
+        tight_name(ui, text, &title(&d.name), &theme::small().color(color));
+        ui.tooltip(&resp, || Tip::new(title(&d.name)).value(d.preset.as_deref().map_or(String::new(), innards_song::proper_name)).text("Double-click for its wiring. Drag to move it, with ⌥ to copy."));
         if resp.pressed {
             self.chosen = vec![t.id];
             chain::select(desk, t.id, Some(d.id));
@@ -427,7 +427,7 @@ fn power(ui: &mut Ui, desk: &mut Desk, t: &Track, d: &Device, r: Rect) {
         ui.p.with_glow(glow, |p| p.circle(r.center(), 2.75, hue_of(t).base));
     }
     let does = if d.bypass { "Switch on" } else { "Bypass" };
-    ui.tooltip(&resp, || Tip::new(d.name.clone()).text(if d.bypass { "Click to switch it on." } else { "Click to bypass it." }));
+    ui.tooltip(&resp, || Tip::new(title(&d.name)).text(if d.bypass { "Click to switch it on." } else { "Click to bypass it." }));
     if resp.clicked {
         desk.edit(does, |p| {
             if let Some(d) = p.device_mut(d.id) {

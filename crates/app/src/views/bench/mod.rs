@@ -421,11 +421,18 @@ impl Bench {
         }
         let mut middle = rect(left.x, left.y, right.right() - left.x, left.h);
         if middle.w > 120.0 {
-            let name = o.circuit.name.clone();
+            let name = crate::parts::sentence(&o.circuit.name);
             let w = ui.p.text_width(&name, &theme::strong()) + 10.0;
             ui.p.text_in(middle.take_left(w.min(middle.w)), Align::Left, &name, &theme::strong());
             let blurb = ui.p.ellipsize(&o.circuit.blurb, &theme::small(), middle.w);
             ui.p.text_in(middle, Align::Left, &blurb, &theme::small());
+            // The whole of it, for as long as one cares to read.
+            let about = rect(left.x, left.y, right.right() - left.x, left.h);
+            let resp = ui.interact(ui.id("about"), about, Sense::HOVER);
+            ui.name("about the circuit", about);
+            if blurb != o.circuit.blurb {
+                ui.tooltip(&resp, || Tip::new(&name).text(&o.circuit.blurb));
+            }
         }
     }
 

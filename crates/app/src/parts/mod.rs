@@ -126,6 +126,24 @@ pub fn sample_name(name: &str) -> String {
     if name.starts_with(innards_song::file::FACTORY) { innards_song::proper_name(last) } else { last.into() }
 }
 
+/// A name as a title: it begins with a capital, whoever wrote it.
+pub fn title(name: &str) -> String {
+    let mut c = name.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+}
+
+/// A stock circuit's name as everything else is written: "Diode Clipper" is
+/// a "Diode clipper", but "RC Low-Pass" stays an "RC low-pass".
+pub fn sentence(name: &str) -> String {
+    let word = |w: &str| {
+        let mut c = w.chars();
+        let plain = c.next().is_some_and(char::is_uppercase) && w.len() > 1 && c.all(|c| !c.is_uppercase());
+        if plain { w.to_lowercase() } else { w.to_string() }
+    };
+    let words = name.split_inclusive([' ', '-']).enumerate();
+    words.map(|(i, w)| if i == 0 || w.trim_end_matches([' ', '-']).len() < 2 { w.to_string() } else { word(w) }).collect()
+}
+
 pub fn place_name(desk: &Desk, place: &Place) -> String {
     let device = |d: &u64| desk.p.device(*d).map(|d| d.1);
     match place {
@@ -135,7 +153,7 @@ pub fn place_name(desk: &Desk, place: &Place) -> String {
         Place::Clip(c) => desk.p.clip(*c).map_or(String::new(), |c| c.1.name.clone()),
         Place::Track(t) => desk.p.track(*t).map_or(String::new(), |t| t.name.clone()),
         Place::Patch { device: d, path } => match path.split_last() {
-            None => device(d).map_or(String::new(), |d| d.name.clone()),
+            None => device(d).map_or(String::new(), |d| title(&d.name)),
             Some((last, up)) => node_label(desk, *d, up, *last),
         },
         Place::Circuit { device: d, path, node } => node_label(desk, *d, path, *node),
@@ -164,11 +182,28 @@ pub fn place_icon(desk: &Desk, place: &Place) -> Icon {
 
 pub fn track_icon(t: &Track) -> Icon {
     match t.kind {
-        TrackKind::Instrument if t.instrument.as_ref().is_some_and(|d| d.patch.meta.category == "drums") => Icon::Drum,
-        TrackKind::Instrument => Icon::Piano,
+        TrackKind::Instrument => t.instrument.as_ref().map_or(Icon::Piano, |d| patch_icon(&d.patch)),
         TrackKind::Audio => Icon::Waveform,
         TrackKind::Bus => Icon::Mixer,
     }
+}
+
+/// What an instrument looks like. A sampler looks like what was sampled.
+pub fn patch_icon(p: &innards_engine::Patch) -> Icon {
+    let kinds = [
+        ("choir", "voice"),
+        ("vocal", "voice"),
+        ("voice", "voice"),
+        ("guitar", "guitar"),
+        ("string", "strings"),
+        ("brass", "brass"),
+        ("upright", "bass"),
+        ("flute", "winds"),
+    ];
+    let category = p.meta.category.as_str();
+    let name = p.name.to_lowercase();
+    let sampled = kinds.iter().find(|k| category == "sampler" && name.contains(k.0));
+    category_icon(sampled.map_or(category, |k| k.1))
 }
 
 /// Icon for a device category as in `Meta::category`.
@@ -179,12 +214,15 @@ pub fn category_icon(category: &str) -> Icon {
         "keys" => Icon::Piano,
         "acoustic" | "physical" => Icon::Sine,
         "voice" | "vocal" => Icon::Voice,
-        "strings" | "guitar" => Icon::Sine,
-        "brass" | "winds" => Icon::Speaker,
-        "bells" | "mallets" => Icon::Envelope,
+        "strings" => Icon::Strings,
+        "guitar" => Icon::Guitar,
+        "brass" => Icon::Brass,
+        "winds" => Icon::Winds,
+        "bells" => Icon::Bell,
+        "mallets" => Icon::Mallets,
         "circuit" => Icon::Circuit,
         "synth" => Icon::Synth,
-        "bass" => Icon::Saw,
+        "bass" => Icon::Bass,
         "eq" | "filter" => Icon::Fader,
         "dynamics" => Icon::Envelope,
         "amps" => Icon::Speaker,
@@ -198,5 +236,18 @@ pub fn category_icon(category: &str) -> Icon {
         "mixing" => Icon::Mixer,
         "utility" => Icon::Knob,
         _ => Icon::Fx,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn circuits_are_named_like_everything_else() {
+        let names = ["Diode Clipper", "RC Low-Pass", "OTA Two-Pole", "Bridged-T Kick", "FET Compressor, Stereo Pair", "Snare"];
+        let read = names.map(sentence);
+        assert_eq!(read, ["Diode clipper", "RC low-pass", "OTA two-pole", "Bridged-T kick", "FET compressor, stereo pair", "Snare"]);
+        assert_eq!((title("strum, close to the amp"), title("")), ("Strum, close to the amp".into(), String::new()));
     }
 }
