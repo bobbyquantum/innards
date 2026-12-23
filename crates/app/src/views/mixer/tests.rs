@@ -108,6 +108,13 @@ fn solo_mute_sends_and_outputs() {
     s.h.drag(r.center(), r.center() + vec2(25.0, 0.0));
     s.settle();
     assert!(s.shell.desk.p.tracks[0].sends[0].gain_db > was);
+    // Before or after the fader.
+    s.h.click_on(&format!("pre Bass {}", bus.name));
+    s.settle();
+    assert!(s.shell.desk.p.tracks[0].sends[0].pre);
+    s.h.click_on(&format!("pre Bass {}", bus.name));
+    s.settle();
+    assert!(!s.shell.desk.p.tracks[0].sends[0].pre);
     s.h.click_on("output Lead");
     s.settle();
     let menu = s.at(&bus.name);
@@ -211,4 +218,30 @@ fn a_send_can_bring_its_own_reverb() {
     assert_eq!(s.shell.desk.p.tracks[0].sends[0].to, bus.id);
     s.shell.desk.undo();
     assert!(s.shell.desk.p.tracks[0].sends.is_empty());
+}
+
+#[test]
+fn slim_strips_unfold_when_chosen() {
+    let mut desk = Desk::offline();
+    desk.open(fixture::song(), None);
+    desk.edit("Many", |p| {
+        for i in 0..14 {
+            p.add_track(&format!("Extra {i}"), TrackKind::Instrument, 0.3);
+        }
+    });
+    let id = desk.p.tracks[0].id;
+    desk.select_track(id);
+    let mut mixer = Mixer::default();
+    let mut h = Headless::new(1200, 300, 1.0).expect("gpu");
+    let mut run = |h: &mut Headless, desk: &mut Desk| {
+        for _ in 0..20 {
+            h.wait(17).frame(&mut innards_ui::View(|ui: &mut innards_ui::Ui| mixer.show(ui, desk, rect(0.0, 0.0, 1200.0, 300.0))));
+        }
+    };
+    run(&mut h, &mut desk);
+    let name = desk.p.tracks[0].name.clone();
+    let bus = h.find(&format!("add send {name}"));
+    assert!(bus.is_some());
+    assert!(h.find("Width").is_some());
+    assert!(h.find("add send Extra 0").is_none());
 }

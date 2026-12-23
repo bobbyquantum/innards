@@ -24,6 +24,9 @@ const SLOT: f32 = 20.0;
 /// Enough height for one column with everything below each other.
 const TALL: f32 = 420.0;
 
+/// Width of a strip in two columns.
+const OPEN: f32 = 172.0;
+
 /// How much a channel strip shows.
 #[derive(Clone, Copy, PartialEq)]
 enum Look {
@@ -31,7 +34,8 @@ enum Look {
     Tall,
     /// Two columns: the dock while all channels fit.
     Low,
-    /// Level, pan, and devices as lights: the dock with many channels.
+    /// Level, pan, and devices as lights: the dock with many channels. The
+    /// selected one shows as much as the low ones.
     Slim,
 }
 
@@ -81,7 +85,7 @@ impl Mixer {
         let (look, w, side) = match tall {
             true if strips(112.0) + wide < r.w => (Look::Tall, 112.0, wide),
             true => (Look::Tall, 98.0, if r.w < 1200.0 { 240.0 } else { wide }),
-            false if strips(172.0) + wide < r.w => (Look::Low, 172.0, wide),
+            false if strips(OPEN) + wide < r.w => (Look::Low, OPEN, wide),
             false => (Look::Slim, 84.0, if r.w < 1200.0 { 250.0 } else { wide }),
         };
         if r.w > side * 2.2 {
@@ -111,19 +115,22 @@ impl Mixer {
                 x += GAP * 2.0;
             }
             for t in group {
-                places.push((t, x));
+                // Slim ones unfold when they are selected: there are the
+                // devices, the sends and the width.
+                let (w, look) = if look == Look::Slim && desk.sel.track == Some(t.id) { (OPEN, Look::Low) } else { (w, look) };
+                places.push((t, x, w, look));
                 x += w + GAP;
             }
         }
-        let to = desk.sel.track.and_then(|id| places.iter().find(|p| p.0.id == id)).map(|p| rect(p.1, 0.0, w, 1.0));
+        let to = desk.sel.track.and_then(|id| places.iter().find(|p| p.0.id == id)).map(|p| rect(p.1, 0.0, p.2, 1.0));
         let last = ui.id("shown");
         let moved = *ui.state::<Option<u64>>(last) != desk.sel.track;
         *ui.state::<Option<u64>>(last) = desk.sel.track;
         ScrollArea::new("strips").horizontal().scroll_to(to.filter(|_| moved)).show(ui, r, |ui, content| {
-            for (t, x) in &places {
-                let c = rect(content.x + x, content.y, w, content.h);
+            for (t, x, w, look) in &places {
+                let c = rect(content.x + x, content.y, *w, content.h);
                 if !c.intersect(r).is_empty() {
-                    self.channel(ui, desk, t, c, look);
+                    self.channel(ui, desk, t, c, *look);
                 }
             }
             vec2(x - GAP, r.h)
@@ -261,19 +268,27 @@ impl Mixer {
     /// Two columns: devices and sends on the left, the level on the right.
     fn low(&mut self, ui: &mut Ui, desk: &mut Desk, t: &Track, group: &[u64], r: Rect) {
         let mut x = r;
+        // In a small window every line counts.
+        let gap = if r.h < 190.0 { 3.0 } else { 6.0 };
         let right = x.take_right(64.0);
         x.take_right(8.0);
         strip::level(ui, desk, &mut self.hand, t, group, right);
         strip::output(ui, desk, t, x.take_bottom(23.0));
         x.take_bottom(3.0);
         strip::mute_solo(ui, desk, t, group, x.take_bottom(22.0));
-        x.take_bottom(6.0);
+        x.take_bottom(gap);
+        if x.h > 150.0 {
+            strip::width(ui, desk, &mut self.hand, t, x.take_bottom(28.0));
+            x.take_bottom(2.0);
+        }
         strip::pan(ui, desk, &mut self.hand, t, x.take_bottom(28.0));
-        x.take_bottom(6.0);
-        let sends = if t.id == MASTER { 0 } else { (t.sends.len() + 1).min(((x.h * 0.45) / strip::ROW) as usize) };
+        x.take_bottom(gap);
+        // Sends also get the room that the devices leave.
+        let left = (x.h - (gap - 3.0) - SLOT * (t.devices().count() + 1) as f32).max(x.h * 0.45);
+        let sends = if t.id == MASTER { 0 } else { (t.sends.len() + 1).min((left / strip::ROW) as usize) };
         if sends > 0 {
             strip::sends(ui, desk, &mut self.hand, t, x.take_bottom(sends as f32 * strip::ROW), sends);
-            x.take_bottom(3.0);
+            x.take_bottom(gap - 3.0);
         }
         self.inserts(ui, desk, t, x);
     }

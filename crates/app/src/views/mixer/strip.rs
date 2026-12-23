@@ -6,9 +6,9 @@ use innards_ui::theme::{self, Hue};
 use innards_ui::widgets::*;
 use innards_ui::{Align, Cursor, Edit, Icon, Rect, Sense, Tip, Ui, rect, vec2};
 
-use crate::desk::{Desk, id_of};
+use crate::desk::{Desk, Place, id_of};
 use crate::parts::hand::Hand;
-use crate::parts::{hue_of, tight_name};
+use crate::parts::{dive, hue_of, tight_name};
 
 /// Quietest and loudest a fader goes.
 const FADER: (f32, f32) = (-60.0, 6.0);
@@ -148,10 +148,22 @@ fn buses(p: &Project, t: &Track) -> Vec<u64> {
 /// One line per send, and one for a new one. Returns the height used.
 pub fn sends(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, r: Rect, most: usize) -> f32 {
     let mut y = r.y;
-    for (i, s) in t.sends.iter().enumerate().take(most) {
+    // The last line says how many don't fit.
+    let shown = if t.sends.len() > most { most.saturating_sub(1) } else { t.sends.len() };
+    for (i, s) in t.sends.iter().enumerate().take(shown) {
         let row = rect(r.x, y, r.w, ROW);
         send(ui, desk, hand, t, i, s, row);
         y += ROW;
+    }
+    if shown < t.sends.len() && most > 0 {
+        let row = rect(r.x, y, r.w, ROW);
+        y += ROW;
+        let resp = add_row(ui, ("more sends", t.id), row, &format!("{} more", t.sends.len() - shown));
+        let names = || t.sends[shown..].iter().filter_map(|s| desk.p.track(s.to)).map(|b| b.name.clone()).collect::<Vec<_>>().join(", ");
+        ui.tooltip(&resp, || Tip::new(names()).text("Click for the large mixer, which has more room."));
+        if resp.clicked && *desk.place() != Place::Mixer {
+            dive(ui, desk, Place::Mixer, row);
+        }
     }
     let free: Vec<u64> = buses(&desk.p, t).into_iter().filter(|b| !t.sends.iter().any(|s| s.to == *b)).collect();
     if t.sends.len() < most.min(15) && t.id != MASTER {
@@ -258,8 +270,13 @@ fn send(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, i: usize, s: &
     let number = if resp.held || resp.hovered || r.w > 92.0 { db(s.gain_db) } else { String::new() };
     let w = ui.p.text_in(text, Align::Right, &number, &n);
     text.take_right(w + if w > 0.0 { 5.0 } else { 0.0 });
-    let label = if s.pre { format!("{name} ·pre") } else { name.clone() };
-    ui.p.text_in(text, Align::Left, &label, &theme::small().color(theme::BONE.alpha(0.9)));
+    // Whether it listens before the fader. Behind it, as usual, that is only
+    // mentioned when one looks.
+    let mark = if s.pre || (on > 0.0 && r.w > 60.0) { text.take_right(24.0) } else { Rect::default() };
+    if mark.w > 0.0 {
+        text.take_right(4.0);
+    }
+    ui.p.text_in(text, Align::Left, &name, &theme::small().color(theme::BONE.alpha(0.9)));
     if resp.hovered || resp.held {
         ui.set_cursor(Cursor::ResizeX);
     }
@@ -280,9 +297,23 @@ fn send(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, i: usize, s: &
         });
     }
     let (mut pre, mut remove) = (false, false);
+    if mark.w > 0.0 {
+        let q = mark.centered(mark.w, 13.0);
+        let m = ui.interact(ui.id(("pre", t.id, i)), q, Sense::CLICK);
+        ui.name(&format!("pre {} {}", t.name, name), q);
+        let c = if s.pre { hue.bright } else { ui.hover_mix(&m, theme::BONE_FAINT, theme::BONE).alpha(on) };
+        ui.p.stroke(q, 2.0, ui.p.hair(), c.alpha(0.7));
+        ui.p.text_in(q, Align::Center, "PRE", &theme::engraved().size(8.0).color(c));
+        if m.hovered {
+            ui.set_cursor(Cursor::Pointer);
+        }
+        let text = if s.pre { "It takes the sound before the fader: the fader doesn't change what is sent." } else { "Click to take the sound before the fader." };
+        ui.tooltip(&m, || Tip::new("Before the fader").value(if s.pre { "On" } else { "Off" }).text(text));
+        pre = m.clicked;
+    }
     ui.context_menu(&resp, |m| {
         m.heading(&format!("Send to {name}"));
-        pre = m.check("Before the fader", s.pre);
+        pre |= m.check("Before the fader", s.pre);
         remove = m.item_with(Icon::Trash, "Remove send", "");
     });
     if pre {
