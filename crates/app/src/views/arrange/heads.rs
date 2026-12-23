@@ -6,9 +6,9 @@ use innards_ui::theme;
 use innards_ui::widgets::{Button, HuePicker, Knob, Level, Meter, Slider, TextField, TextStatus, Unit, ValueRange};
 use innards_ui::{Align, Cursor, Icon, Id, Placement, Rect, Response, Sense, Tip, Ui, rect, vec2};
 
-use super::acts::{self, Act, LaneAct};
+use super::acts::{self, Act};
 use super::gesture::{Gesture, sort_markers};
-use super::lanes::{self, Grab};
+use super::lanes::{self, Grab, LaneAct};
 use super::layout::{Class, DEFAULT_H, Layout, Row};
 use super::{Arrange, Named, track_id};
 use crate::desk::{Desk, Dock, id_of};
@@ -164,6 +164,37 @@ impl Arrange {
             strip(desk, t.id, "Mute track", |s| s.mute = !s.mute);
         }
         ui.name(&format!("mute {}", t.name), r);
+        self.automation_button(ui, desk, t, line);
+    }
+
+    /// Always there, so that one sees where something moves by itself.
+    fn automation_button(&mut self, ui: &mut Ui, desk: &mut Desk, t: &Track, line: &mut Rect) {
+        let n = t.automation.len();
+        let count = line.take_right(13.0);
+        let at = line.take_right(20.0);
+        let at = at.centered(20.0, at.h.min(19.0));
+        line.take_right(2.0);
+        let hue = hue_of(t);
+        let names: Vec<String> = t.automation.iter().take(4).map(|l| lanes::target_name(&desk.p, t, &l.target).0).collect();
+        let more = if n > names.len() { format!(" and {} more", n - names.len()) } else { String::new() };
+        let text = match n {
+            0 => "Draw how any fader or knob of this track moves over the song.".into(),
+            _ if t.show_automation => format!("Fold it away: {}{more}.", names.join(", ")),
+            _ => format!("{}{more}. Click to see and change how it moves.", names.join(", ")),
+        };
+        let b = Button::icon(Icon::Automation).id((t.id, "automation")).on(t.show_automation).hue(hue);
+        let clicked = b.tip_key("Automation", &text, acts::keys_of(&Act::ShowAutomation)).show(ui, at).clicked;
+        ui.name(&format!("automation {}", t.name), at);
+        if n > 0 {
+            let c = if t.show_automation { hue.bright } else { hue.base };
+            ui.p.text_in(count, Align::Left, &n.to_string(), &theme::number().size(10.0).color(c));
+            // Over the button's own, which is as grey as those without.
+            ui.p.icon(Icon::Automation, at.center(), 14.0, c);
+        }
+        if clicked {
+            desk.select_track(t.id);
+            self.run(ui, desk, Act::ShowAutomation);
+        }
     }
 
     fn head_name(&mut self, ui: &mut Ui, desk: &mut Desk, t: &Track, r: Rect) {
@@ -184,8 +215,13 @@ impl Arrange {
         let pan = r.take_right(20.0).centered(18.0, 18.0f32.min(r.h));
         let mut v = t.strip.pan;
         let range = ValueRange::linear(-1.0, 1.0);
-        let k = Knob::new("").id((t.id, "pan")).range(range).unit(Unit::Pan).default(0.0).hue(hue).tip("Pan");
-        self.edit_strip(ui, desk, t.id, "Pan", |ui, v| k.show(ui, pan, v), &mut v, |s, v| s.pan = v);
+        let k = Knob::new("").id((t.id, "pan")).range(range).unit(Unit::Pan).default(0.0).hue(hue);
+        let k = k.tip(if t.lane(&Target::Pan).is_some() { "Pan, moved by automation" } else { "Pan. Right-click to automate it." });
+        let k = match lanes::moved(desk, t, &Target::Pan) {
+            Some(now) => k.modulated(now),
+            None => k,
+        };
+        self.edit_strip(ui, desk, t.id, Target::Pan, |ui, v| k.show(ui, pan, v), &mut v, |s, v| s.pan = v);
         ui.name(&format!("pan {}", t.name), pan);
         r.take_right(8.0);
         let value = r.take_right(32.0);
@@ -193,8 +229,13 @@ impl Arrange {
         ui.p.text_in(value, Align::Right, &text, &theme::number().size(10.5).color(theme::BONE_DIM));
         r.take_right(4.0);
         let mut v = t.strip.gain_db;
-        let s = Slider::new("").id((t.id, "gain")).range(ValueRange::FADER).unit(Unit::Db).default(0.0).hue(hue).tip("Volume");
-        self.edit_strip(ui, desk, t.id, "Volume", |ui, v| s.show(ui, r, v), &mut v, |s, v| s.gain_db = v);
+        let s = Slider::new("").id((t.id, "gain")).range(ValueRange::FADER).unit(Unit::Db).default(0.0).hue(hue);
+        let s = s.tip(if t.lane(&Target::Gain).is_some() { "Volume, moved by automation" } else { "Volume. Right-click to automate it." });
+        let s = match lanes::moved(desk, t, &Target::Gain) {
+            Some(now) => s.modulated(now),
+            None => s,
+        };
+        self.edit_strip(ui, desk, t.id, Target::Gain, |ui, v| s.show(ui, r, v), &mut v, |s, v| s.gain_db = v);
         ui.name(&format!("volume {}", t.name), r);
     }
 
@@ -204,12 +245,13 @@ impl Arrange {
         ui: &mut Ui,
         desk: &mut Desk,
         track: u64,
-        name: &str,
+        target: Target,
         show: impl FnOnce(&mut Ui, &mut f32) -> Response,
         v: &mut f32,
         set: impl FnOnce(&mut innards_song::Strip, f32),
     ) {
         let resp = show(ui, v);
+        let name = if target == Target::Gain { "Volume" } else { "Pan" };
         if resp.edit.changed {
             desk.drag(name, id_of(&(track, name)), |p| {
                 if let Some(t) = p.track_mut(track) {
@@ -220,6 +262,7 @@ impl Arrange {
         if resp.edit.ended {
             desk.seal();
         }
+        lanes::offer(ui, desk, &resp, track, &target);
     }
 
     fn head_input(&mut self, ui: &mut Ui, desk: &mut Desk, t: &Track, row: &Row, resp: &Response) {
@@ -354,11 +397,9 @@ impl Arrange {
         let resp = b.show(ui, at);
         ui.name(&format!("target {} {i}", t.name), at);
         if resp.clicked {
-            ui.toggle_popup(resp.id, at);
+            self.picker.toggle(ui, resp.id, at, t.id);
         }
-        let mut picked = None;
-        ui.menu(resp.id, |m| picked = lanes::menu(m, p, t));
-        let Some(target) = picked else { return };
+        let Some(target) = self.picker.show(ui, resp.id, p) else { return };
         desk.select_track(t.id);
         // An unused lane shows the new control itself; others stay.
         let unused = t.automation.get(i).is_some_and(|l| l.points.is_empty()) && t.lane(&target).is_none();

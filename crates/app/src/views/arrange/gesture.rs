@@ -4,11 +4,11 @@
 
 use std::collections::BTreeSet;
 
-use innards_song::{MASTER, Marker, Point, Project, Tick};
-use innards_ui::Vec2;
+use innards_song::{MASTER, Marker, Project, Tick};
 
 use super::ops::{self, Across};
 use super::sound;
+pub use crate::parts::lanes::{PointEdit, Press};
 
 #[derive(Clone, Debug)]
 pub enum Gesture {
@@ -44,22 +44,6 @@ pub enum Part {
     All,
 }
 
-/// Values are positions 0..1 on the knob.
-#[derive(Clone, Debug)]
-pub enum PointEdit {
-    /// `held` are indices; `lead` is the one under the pointer.
-    Move { held: Vec<usize>, lead: usize, from: (f64, f32), by: (Tick, f32) },
-    Bend { index: usize, from: f32, start: f32, bend: f32 },
-    /// Drawn by hand: (time, value), `last` is where the pointer was.
-    Free { drawn: std::collections::BTreeMap<Tick, f32>, last: (f64, f32) },
-    /// A new point.
-    Add { tick: Tick, unit: f32 },
-    /// Stretch values away from `pivot`.
-    Scale { held: Vec<usize>, pivot: f32, edge: f32, by: f32 },
-    /// Choose points; changes nothing.
-    Choose { from: f64, to: f64 },
-}
-
 impl Gesture {
     /// Name of the undo step; `None` if it only selects.
     pub fn name(&self) -> Option<&'static str> {
@@ -78,10 +62,8 @@ impl Gesture {
             Gesture::Tempo { .. } => "Move tempo change",
             Gesture::Reorder { .. } => "Move track",
             Gesture::Height { .. } => "Track height",
-            Gesture::Points { edit: PointEdit::Choose { .. }, .. } | Gesture::Band { .. } => return None,
-            Gesture::Points { edit: PointEdit::Free { .. }, .. } => "Draw automation",
-            Gesture::Points { edit: PointEdit::Add { .. }, .. } => "Add point",
-            Gesture::Points { .. } => "Change automation",
+            Gesture::Points { edit, .. } => return edit.name(),
+            Gesture::Band { .. } => return None,
         })
     }
 
@@ -97,11 +79,9 @@ impl Gesture {
             Gesture::Tempo { index, tick, .. } => p.tempo.get(*index).is_some_and(|m| m.tick != *tick),
             Gesture::Reorder { track, to } => place_of(p, *track) != Some(*to),
             Gesture::Height { start, h, .. } => start != h,
-            Gesture::Points { edit: PointEdit::Move { by, .. }, .. } => *by != (0, 0.0),
-            Gesture::Points { edit: PointEdit::Bend { start, bend, .. }, .. } => start != bend,
-            Gesture::Points { edit: PointEdit::Scale { by, .. }, .. } => *by != 1.0,
-            Gesture::Points { edit: PointEdit::Choose { .. }, .. } | Gesture::Band { .. } => false,
-            Gesture::Points { .. } | Gesture::Draw { .. } => true,
+            Gesture::Points { edit, .. } => edit.matters(),
+            Gesture::Band { .. } => false,
+            Gesture::Draw { .. } => true,
         }
     }
 
@@ -166,22 +146,4 @@ pub fn place_of(p: &Project, track: u64) -> Option<usize> {
 /// Sort markers after an edit.
 pub fn sort_markers(m: &mut [Marker]) {
     m.sort_by_key(|m| m.tick);
-}
-
-/// Sort points and drop doubles; of two at the same time the later stays.
-pub fn sort_points(points: &mut Vec<Point>) {
-    points.sort_by_key(|q| q.tick);
-    points.reverse();
-    points.dedup_by_key(|q| q.tick);
-    points.reverse();
-}
-
-/// Where the button went down.
-#[derive(Clone, Copy, Debug)]
-pub struct Press {
-    pub at: Vec2,
-    pub tick: f64,
-    pub shift: bool,
-    pub alt: bool,
-    pub cmd: bool,
 }

@@ -20,6 +20,8 @@ pub struct History {
     open: Option<u64>,
     /// Counts up with every change; for "unsaved changes".
     pub revision: u64,
+    /// Counts the steps ever made, taken back and made again.
+    turns: u64,
 }
 
 impl History {
@@ -31,6 +33,7 @@ impl History {
             return;
         }
         self.open = gesture;
+        self.turns += 1;
         self.redo.clear();
         self.undo.push(Step { name: name.into(), before: p.clone() });
         if self.undo.len() > LIMIT {
@@ -49,16 +52,31 @@ impl History {
         }
     }
 
+    /// The same number as long as the last step is the same one.
+    pub fn top(&self) -> u64 {
+        self.turns
+    }
+
+    /// Take the last step up again: edits with this key belong to it.
+    pub fn go_on(&mut self, name: &str, gesture: u64) {
+        if let Some(s) = self.undo.last_mut() {
+            s.name = name.into();
+            self.open = Some(gesture);
+        }
+    }
+
     /// The gesture is over.
     pub fn seal(&mut self) {
         self.open = None;
     }
 
     pub fn undo(&mut self, p: &mut Project) -> Option<String> {
+        self.turns += 1;
         swap(&mut self.undo, &mut self.redo, p, &mut self.revision, &mut self.open)
     }
 
     pub fn redo(&mut self, p: &mut Project) -> Option<String> {
+        self.turns += 1;
         swap(&mut self.redo, &mut self.undo, p, &mut self.revision, &mut self.open)
     }
 

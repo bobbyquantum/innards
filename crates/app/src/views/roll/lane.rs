@@ -117,19 +117,13 @@ impl Roll {
         let now = if desk.playing() { desk.now() - s.base() as f64 } else { f64::MIN };
         let pick = self.pick();
         ui.clip(r, 0.0, |ui| {
+            ui.p.fill(r, 0.0, theme::FILM.alpha(0.55));
+            super::curve::bar_lines(ui, s, geo, r);
             let p = &mut ui.p;
-            p.fill(r, 0.0, theme::FILM.alpha(0.55));
             for (v, k) in [(1.0, 0.5), (0.5, 0.3)] {
                 p.hline(r.x, r.right(), y_of(r, v), p.hair(), theme::EDGE.alpha(k));
             }
             let (from, to) = geo.visible();
-            let bar = (s.bar as f64 * geo.x.scale) as f32;
-            let every = [1, 4, 16, 64].into_iter().find(|n| bar * *n as f32 > 9.0).unwrap_or(256) * s.bar;
-            let mut t = (from + s.base()).div_euclid(every) * every;
-            while t < to + s.base() {
-                p.vline(geo.px(t - s.base()), r.y, r.bottom(), p.hair(), theme::EDGE);
-                t += every;
-            }
             // Many notes on little room get thinner stems.
             let seen = s.notes.iter().filter(|n| n.start < to && n.end() > from).count();
             let room = r.w / (seen.max(1) as f32);
@@ -169,15 +163,11 @@ impl Roll {
             }
         });
         let h = plan.lane_head;
-        let st = theme::small().size(if plan.small { 10.0 } else { 10.5 });
-        ui.p.text_in(rect(h.x + if plan.small { 4.0 } else { 8.0 }, h.y + 4.0, h.w - 5.0, 14.0), Align::Left, "Velocity", &st);
         if h.h > 60.0 && !plan.small {
             let st = theme::number().size(10.0).color(theme::BONE_FAINT);
             for (v, t) in [(1.0, "100"), (0.5, "50")] {
                 let y = y_of(r, v);
-                if y > h.y + 24.0 || v < 1.0 {
-                    ui.p.text_in(rect(h.x, y - 7.0, h.w - 6.0, 14.0), Align::Right, t, &st);
-                }
+                ui.p.text_in(rect(h.x, y - 7.0, h.w - 6.0, 14.0), Align::Right, t, &st);
             }
         }
     }

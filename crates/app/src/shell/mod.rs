@@ -304,6 +304,9 @@ impl Shell {
 impl App for Shell {
     fn frame(&mut self, ui: &mut Ui) {
         self.desk.tick(ui.dt());
+        if !ui.pointer_down() && self.desk.no_button(ui.dt()) {
+            ui.request_redraw_after(0.1);
+        }
         self.ear.listen(&self.desk, ui.dt());
         self.keys.play(ui, &self.desk);
         self.commands(ui);

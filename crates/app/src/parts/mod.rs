@@ -6,6 +6,7 @@ pub mod ear;
 pub mod hand;
 pub mod head;
 pub mod jobs;
+pub mod lanes;
 pub mod looks;
 pub mod miniature;
 pub mod nodeface;
