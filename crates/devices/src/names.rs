@@ -26,6 +26,7 @@ const NAMES: &[(&str, &str)] = &[
     ("sampler.guitar", "Muted guitar"),
     ("sampler.hits", "Big hits"),
     ("sampler.chops", "Vocal chops"),
+    ("popvox", "Pop vocal"),
     ("choir", "Backing choir"),
     ("freqshift", "Frequency shift"),
 ];
@@ -34,7 +35,10 @@ const NAMES: &[(&str, &str)] = &[
 pub fn name(id: &str, built: &str) -> String {
     let known = NAMES.iter().find(|n| n.0 == id).map(|n| n.1);
     let mut c = known.unwrap_or(built).chars();
-    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+    let first = c.next().map_or(String::new(), |f| f.to_uppercase().collect());
+    // Sentence case, but "EQ" stays.
+    let rest = c.as_str();
+    first + &if rest.contains(char::is_lowercase) { rest.to_lowercase() } else { rest.into() }
 }
 
 #[cfg(test)]

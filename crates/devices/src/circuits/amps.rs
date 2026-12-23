@@ -122,7 +122,7 @@ const CLEAN_LEVEL: Loudness = Loudness {
 };
 
 pub fn clean() -> Arc<Patch> {
-    let mut b = device("Clean Amp", "guitar", "Chime, headroom, springs and a slow tremolo: the clean amplifier that starts to sing when pushed.", 0.5);
+    let mut b = device("Clean Amp", "amps", "Chime, headroom, springs and a slow tremolo: the clean amplifier that starts to sing when pushed.", 0.5);
     let x = b.stereo_in();
     let guitar = b.instance1("guitar input", &input_level(), &[x.l, x.r]);
     let y = b.instance1("preamp", &one_stage(), &[guitar]);
@@ -192,7 +192,7 @@ const CRUNCH_LEVEL: Loudness = Loudness {
 };
 
 pub fn crunch() -> Arc<Patch> {
-    let mut b = device("Crunch Amp", "guitar", "Two gain stages and a hard-working power amp: breaks up when you dig in, rocks when you turn it up.", 0.07);
+    let mut b = device("Crunch Amp", "amps", "Two gain stages and a hard-working power amp: breaks up when you dig in, rocks when you turn it up.", 0.07);
     let x = b.stereo_in();
     let guitar = b.instance1("guitar input", &input_level(), &[x.l, x.r]);
     let y = b.instance1("preamp", &two_stage(5.5, [5.0, 6.5, 4.5]), &[guitar]);
@@ -243,7 +243,7 @@ fn tight_boost() -> Arc<Patch> {
 }
 
 pub fn highgain() -> Arc<Patch> {
-    let mut b = device("High-Gain Amp", "guitar", "Tight, saturated and gated: riffs, palm mutes and leads that never end.", 0.98);
+    let mut b = device("High-Gain Amp", "amps", "Tight, saturated and gated: riffs, palm mutes and leads that never end.", 0.98);
     let x = b.stereo_in();
     let guitar = b.instance1("guitar input", &input_level(), &[x.l, x.r]);
     let y = b.instance1("tight boost", &tight_boost(), &[guitar]);
@@ -302,7 +302,7 @@ const BASS_LEVEL: Loudness = Loudness {
 };
 
 pub fn bass() -> Arc<Patch> {
-    let mut b = device("Bass Amp", "bass", "Growl on top, foundation underneath: a valve amplifier with a clean path beside it.", 0.03);
+    let mut b = device("Bass Amp", "amps", "Growl on top, foundation underneath: a valve amplifier with a clean path beside it.", 0.03);
     let x = b.stereo_in();
     let bass = b.instance1("bass input", &input_level(), &[x.l, x.r]);
     let split = b.knob(hz("split", 110.0, 30.0, 500.0, "Only what lies above goes through the amplifier. Higher settings keep the lows clean and tight."));

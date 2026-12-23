@@ -295,7 +295,7 @@ pub fn wah_presets() -> Vec<Preset> {
 // ---- phaser --------------------------------------------------------------
 
 pub fn fetphaser() -> Arc<Patch> {
-    let mut b = device("Transistor Phaser", "modulation", "Four field-effect transistors turned slowly like dimmers: the soft, chewy swirl of old pedals.", 0.75);
+    let mut b = device("Transistor Phaser", "movement", "Four field-effect transistors turned slowly like dimmers: the soft, chewy swirl of old pedals.", 0.75);
     let x = b.stereo_in();
     let mono = b.mono(x);
     let rate = b.instance1("speed", &speed(hz("rate", 0.35, 0.03, 8.0, "Speed of the swirl when sync is off."), false, 1), &[]);
@@ -340,7 +340,7 @@ pub fn fetphaser_presets() -> Vec<Preset> {
 // ---- ring modulator ------------------------------------------------------
 
 pub fn ringmod() -> Arc<Patch> {
-    let mut b = device("Ring Modulator", "modulation", "Multiplies the sound with a tone in a ring of diodes: bells, robots, broken radios, tremolo.", 0.52);
+    let mut b = device("Ring Modulator", "movement", "Multiplies the sound with a tone in a ring of diodes: bells, robots, broken radios, tremolo.", 0.52);
     let x = b.stereo_in();
     let hertz = b.knob(hz("frequency", 220.0, 0.5, 5000.0, "The tone it is multiplied with. Below 15 Hz you hear it as a tremolo, above as clangorous sidebands."));
     let wobble = b.knob(semitones("wobble", 0.0, 0.0, 24.0, "How far an LFO bends the tone."));
