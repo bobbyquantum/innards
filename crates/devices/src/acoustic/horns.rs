@@ -78,7 +78,7 @@ fn desk() -> Arc<Patch> {
     }
     let (l, r) = (b.sum(&sides[0]), b.sum(&sides[1]));
     let lips = b.instance("lips", &lips(), &[l, r, note, lungs[1]]);
-    let more = b.ratio(count, 1.0, 0.62);
+    let more = b.ratio(count, 1.0, 0.68);
     let even = b.instance1("key balance", &parts::key_gain(1.3, -0.6), &[]);
     let gain = b.mul(more, even);
     let (l, r) = (b.mul(lips[0], gain), b.mul(lips[1], gain));
