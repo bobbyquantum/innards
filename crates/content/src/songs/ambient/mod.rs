@@ -198,7 +198,9 @@ fn build() -> Project {
     s.clip(far, 52.0, 3.0, "the tune, unfinished", 3.0, mel("a4:3 d5:1 | e5:4 | a4:3.5"));
 
     let lamps = s.synth("Lamps", "ensemble.strings", "velvet curtain", 0.10);
-    let chords = ["F#m9", "F#m9", "Dmaj9", "A/C#", "Bm9", "F#m7", "Gmaj7", "Dadd9", "Bm9", "E"];
+    // The seventh is A over G: the cello rests on C♯ there, and a D beside it
+    // would rub.
+    let chords = ["F#m9", "F#m9", "Dmaj9", "A/C#", "Bm9", "F#m7", "A/G", "D/F#", "Bm9", "E"];
     s.clip(lamps, LAMPS, 10.0, "ten windows", 10.0, voicing(&chords, 58, 4.0));
     s.clip(lamps, EBB, 3.0, "one still burning", 3.0, mel("(d3 a3 f#4 a4):11.5"));
 

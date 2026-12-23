@@ -577,5 +577,15 @@ fn returns(s: &mut Composer, to: &Buses) {
     let tape = s.fx(master, "tape", "Studio machine");
     s.set(tape, &[("hiss", 0.0), ("wow", 0.03), ("flutter", 0.03)]);
     let end = s.fx(master, "master", "Gentle finish");
-    s.set(end, &[("glue", 0.3), ("density", 0.1), ("air", 1.8), ("tilt", 0.4), ("loudness", 4.5)]);
+    s.set(end, &[("glue", 0.3), ("density", 0.1), ("air", 1.8), ("tilt", 0.4), ("loudness", 4.5), ("shave", 0.4), ("ceiling", -1.2)]);
+    // Verses drive with the lights dimmed, so that a chorus is a chorus.
+    let steps: Vec<_> = [
+        (INTRO, 4.2), (THEME_AT, 4.8), (VERSE_1, 3.6), (PRE_1, 3.6), (CHORUS_1, 5.6), (VERSE_2, 3.7), (PRE_2, 3.7), (CHORUS_2, 5.8),
+        (BRIDGE_AT, 4.5), (LAST_AT, 6.1), (CLIMB_AT, 6.3), (HOME_AT, 4.5),
+    ]
+    .windows(2)
+    .flat_map(|w| [w[0], (w[1].0 - 0.02, w[0].1)])
+    .chain([(HOME_AT, 4.5)])
+    .collect();
+    s.automate(master, end, "loudness", &steps);
 }
