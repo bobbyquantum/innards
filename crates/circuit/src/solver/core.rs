@@ -13,15 +13,20 @@ const REFINED: f64 = 1e-5;
 /// Solves with the same factors before working out their inverse.
 const INVERT_AFTER: u32 = 8;
 const REFINEMENTS: usize = 5;
-/// Newton iterations before falling back to stepping the sources.
+/// Newton iterations before falling back to more patient methods.
 const PLAIN_ITERATIONS: usize = 12;
 /// Hard limit on Newton iterations per step, fallback included.
-const MAX_ITERATIONS: usize = 80;
+const MAX_ITERATIONS: usize = 120;
+/// Iterations given to source stepping.
+const STEPPING: usize = 24;
 /// Iterations given to a circuit that is falling over (see
 /// [`Core::topple`]), and how hard they are braked: a deviation grows
 /// 1 / (1 − 1 / BRAKE) times per iteration.
-const TOPPLING: usize = 16;
-const BRAKE: f64 = 1.25;
+const TOPPLING: usize = 60;
+const BRAKE: f64 = 1.1;
+/// It has come to rest when no junction moves more than this in units of
+/// its sharpness.
+const AT_REST: f64 = 0.05;
 /// Steps to put up with an unstable solution when there seems to be no other.
 const TRUCE: u32 = 256;
 /// Relative change of slopes that old factors are used for.
@@ -342,11 +347,17 @@ pub struct Core {
     i: Vec<f64>,
     slope: Vec<f64>,
     cross: Vec<f64>,
+    /// See `iterate`.
+    brake: Vec<f64>,
+    slow_amps: bool,
     f: Vec<f64>,
     r: Vec<f64>,
     x: Vec<f64>,
     du: Vec<f64>,
     good: Vec<f64>,
+    home: Vec<f64>,
+    /// The last step was given up on.
+    lost: bool,
     p0: Vec<f64>,
     p1: Vec<f64>,
     pub stats: NewtonStats,
@@ -405,11 +416,15 @@ impl Core {
             i: live(),
             slope: live(),
             cross: live(),
+            brake: live(),
+            slow_amps: false,
             f: live(),
             r: live(),
             x: live(),
             du: live(),
             good: live(),
+            home: live(),
+            lost: false,
             p0: live(),
             p1: live(),
             stats: NewtonStats::default(),
@@ -424,8 +439,11 @@ impl Core {
         self.runaway = net.runaway;
         self.truce = 0;
         let z = &net.z;
-        for (to, from) in self.z_ref.chunks_exact_mut(self.rows).zip(z.chunks_exact(sys.rows())) {
-            to[..from.len()].copy_from_slice(from);
+        if self.rows > 0 {
+            let from = z.chunks_exact(sys.rows());
+            for (to, from) in self.z_ref.chunks_exact_mut(self.rows).zip(from) {
+                to[..from.len()].copy_from_slice(from);
+            }
         }
         self.z.copy_from_slice(&self.z_ref);
         self.seg_ref.copy_from_slice(segs);
@@ -552,6 +570,19 @@ impl Core {
         self.is[k] = amps;
     }
 
+    /// The history current that state `k` was solved with in the last step
+    /// (`w` already holds the next one).
+    pub fn history(&self, k: usize) -> f64 {
+        let gv = self.g[k] * self.y[self.np + k];
+        if self.cap[k] { gv - self.is[k] } else { self.is[k] - gv }
+    }
+
+    /// What row `r` reads for the given injections; `push` has the layout of
+    /// `w`, without pot corrections: those are part of `z` already.
+    pub fn reading(&self, r: usize, push: &[f64]) -> f64 {
+        push.iter().zip(self.z[r..].iter().step_by(self.rows)).map(|(w, z)| w * z).sum()
+    }
+
     /// The physical current of port `j`.
     pub fn port_amps(&self, j: usize) -> f64 {
         self.w[j] + self.tilt[j] * self.y[j]
@@ -578,6 +609,8 @@ impl Core {
         self.v.copy_from_slice(&from.v);
         self.v1.copy_from_slice(&from.v1);
         self.is.copy_from_slice(&from.is);
+        self.truce = 0;
+        self.lu_slope.clear();
         self.wake_all();
     }
 
@@ -638,8 +671,9 @@ impl Core {
             for (n, &j) in self.live.iter().enumerate() {
                 self.p[n] = self.base[j];
             }
-            if !self.newton(PLAIN_ITERATIONS, &mut spent) || self.falling() {
-                self.topple(&mut spent);
+            let found = self.newton(PLAIN_ITERATIONS, &mut spent);
+            if !found || self.falling() {
+                self.rescue(found, &mut spent);
             }
             self.y.copy_from_slice(&self.base);
             for (n, &j) in self.live.iter().enumerate() {
@@ -652,6 +686,12 @@ impl Core {
         }
         std::mem::swap(&mut self.v, &mut self.v1);
         self.v.copy_from_slice(&self.y[..np]);
+        if std::mem::take(&mut self.lost) {
+            for (n, &j) in self.live.iter().enumerate() {
+                self.v[j] = self.u[n];
+                self.v1[j] = self.u[n];
+            }
+        }
         if self.stats.steps.is_multiple_of(HOUSEKEEPING) {
             self.housekeeping();
         }
@@ -786,8 +826,10 @@ impl Core {
     /// done, in which case the currents are linearised about the last point,
     /// so that the linear network is satisfied exactly.
     ///
-    /// With `BRAKED`, every junction gets a capacitor that slows it down, so
-    /// that iterations follow the circuit's own movement in fast motion.
+    /// With `BRAKED`, iterations follow the circuit's own movement in fast
+    /// motion: op-amps get a capacitor that slows them down. In circuits
+    /// without any, junctions are held back instead, but only in what they
+    /// are expected to do, not in the currents that result.
     #[inline(always)]
     fn iterate<const BRAKED: bool>(&mut self) -> bool {
         let m = self.live.len();
@@ -803,9 +845,6 @@ impl Core {
             self.slope[n] = slope - self.tilt[j];
             self.cross[n] = cross;
             prev = u;
-            if BRAKED && matches!(self.laws[j], Law::Junction(_)) {
-                self.slope[n] += BRAKE / self.k[n * stride + n].abs().max(1e-3);
-            }
         }
         // f = p + K·i − u
         for ((f, p), u) in self.f[..m].iter_mut().zip(&self.p).zip(&self.u) {
@@ -816,9 +855,15 @@ impl Core {
         // Solve (1 − K·D) du = f, if possible with the factors at hand,
         // refining; the step it takes ends in `f`, linearised currents in `i`.
         let mut fresh = false;
+        if BRAKED {
+            self.apply_brakes(1.0);
+        }
         if BRAKED || !self.factors_fit() {
             self.factorise();
             fresh = true;
+        }
+        if BRAKED && !self.slow_amps {
+            self.apply_brakes(-1.0);
         }
         self.r[..stride].copy_from_slice(&self.f[..stride]);
         self.du[..stride].fill(0.0);
@@ -849,12 +894,15 @@ impl Core {
                 break;
             }
         }
+        if BRAKED && self.slow_amps {
+            self.apply_brakes(-1.0);
+        }
         if !exact {
             self.lu_slope.clear();
         }
 
         // A braked iteration is done when it has all but come to rest.
-        let tolerance = if BRAKED { 1.0 } else { TOLERANCE };
+        let tolerance = if BRAKED { AT_REST } else { TOLERANCE };
         let mut done = exact;
         for (n, &j) in self.live.iter().enumerate() {
             let old = self.u[n];
@@ -864,6 +912,12 @@ impl Core {
             self.u[n] = new;
         }
         done
+    }
+
+    fn apply_brakes(&mut self, sign: f64) {
+        for (g, brake) in self.slope.iter_mut().zip(&self.brake[..self.live.len()]) {
+            *g += sign * brake;
+        }
     }
 
     /// Are the slopes close enough to those the factors were made with for
@@ -917,53 +971,97 @@ impl Core {
     /// within a step, like a trigger half way between its rails? Integrating
     /// with steps this long would balance it there for ever.
     #[inline(always)]
-    fn falling(&self) -> bool {
+    fn falling(&mut self) -> bool {
         if self.live.is_empty() || self.truce > 0 {
             return false;
         }
-        if self.runaway != self.lu.negative {
-            return true;
-        }
-        let stride = padded(self.live.len());
-        self.live.iter().enumerate().any(|(n, &j)| {
-            let k = self.k[n * stride + n];
-            self.clamps[j] && k > 0.0 && self.slope[n] * k < 1.0
-        })
+        self.runaway != self.lu.negative || self.between_rails()
     }
 
-    /// No solution near the last one, or an unstable one: follow the way the
-    /// circuit falls until it comes to rest.
-    #[cold]
-    #[inline(never)]
-    fn topple(&mut self, spent: &mut usize) {
-        self.stats.fallbacks += 1;
-        self.u.copy_from_slice(&self.good);
-        for (n, &j) in self.live.iter().enumerate() {
-            if self.clamps[j] {
-                // A nudge, in case it is balanced perfectly.
-                self.u[n] += 1e-3f64.copysign(self.good[n] - self.p[n]);
+    /// Is there an op-amp with fast positive feedback that neither its rails
+    /// nor anything else holds?
+    #[inline(always)]
+    fn between_rails(&mut self) -> bool {
+        let stride = padded(self.live.len());
+        for n in 0..self.live.len() {
+            let k = self.k[n * stride + n];
+            let loose = self.clamps[self.live[n]] && k > 0.0 && self.slope[n] * k < 1.0;
+            if loose && self.pushes_back(n) {
+                return true;
             }
         }
-        for k in 1..=TOPPLING {
+        false
+    }
+
+    /// Would live port `n` answer a current with the wrong sign, all other
+    /// junctions considered?
+    #[cold]
+    #[inline(never)]
+    fn pushes_back(&mut self, n: usize) -> bool {
+        let stride = padded(self.live.len());
+        self.lu.solve(&self.k[n * stride..][..stride], &mut self.x);
+        self.x[n] > 0.0
+    }
+
+    /// Newton's method found nothing near the last solution, or something
+    /// unstable (`falling`).
+    #[cold]
+    #[inline(never)]
+    fn rescue(&mut self, falling: bool, spent: &mut usize) {
+        self.stats.fallbacks += 1;
+        self.home.copy_from_slice(&self.good);
+        self.p1.copy_from_slice(&self.p);
+        if !falling && self.step_sources(spent) && !self.falling() {
+            return;
+        }
+        self.p.copy_from_slice(&self.p1);
+        if self.topple(spent) {
+            if self.falling() {
+                self.truce = TRUCE;
+            }
+            return;
+        }
+        // Give up on this step: go where the tangents at the last solution
+        // lead, but remember believable junction voltages.
+        self.stats.unconverged += 1;
+        self.u.copy_from_slice(&self.home);
+        self.lu_slope.clear();
+        self.iterate::<false>();
+        self.lost = true;
+    }
+
+    /// Follow the way the circuit falls until it comes to rest.
+    fn topple(&mut self, spent: &mut usize) -> bool {
+        self.u.copy_from_slice(&self.home);
+        let stride = padded(self.live.len());
+        // Op-amps are the slowest part of any loop they are in.
+        self.slow_amps = self.live.iter().any(|&j| self.clamps[j]);
+        for (n, &j) in self.live.iter().enumerate() {
+            let slow = self.clamps[j] == self.slow_amps;
+            let impedance = self.k[n * stride + n].abs().max(1e-3);
+            self.brake[n] = if slow { BRAKE / impedance } else { 0.0 };
+            if self.clamps[j] {
+                // A nudge, in case it is balanced perfectly.
+                self.u[n] += 1e-3f64.copysign(self.home[n] - self.p[n]);
+            }
+        }
+        for _ in 0..TOPPLING {
             *spent += 1;
-            // It starts slowly; don't mistake that for the end.
-            if self.iterate::<true>() && k > TOPPLING / 2 {
-                break;
+            if self.iterate::<true>() {
+                // Beware: it starts slowly, too.
+                self.factorise();
+                if !self.falling() {
+                    break;
+                }
             }
         }
         self.lu_slope.clear();
-        if !self.newton(PLAIN_ITERATIONS, spent) {
-            self.step_sources(spent);
-        } else if self.falling() {
-            self.truce = TRUCE;
-        }
+        self.newton(PLAIN_ITERATIONS, spent)
     }
 
-    /// Newton got lost: walk from the last solution to the new target in
-    /// steps small enough to follow.
-    #[cold]
-    #[inline(never)]
-    fn step_sources(&mut self, spent: &mut usize) {
+    /// Walk from the last solution to the new target in steps small enough
+    /// to follow.
+    fn step_sources(&mut self, spent: &mut usize) -> bool {
         let m = self.live.len();
         let stride = padded(m);
         // The last voltages solve the circuit exactly for this target.
@@ -974,8 +1072,8 @@ impl Core {
             prev = self.good[n];
             axpy(-i, &self.k[n * stride..], &mut self.p0[..stride]);
         }
-        self.p1.copy_from_slice(&self.p);
         let (mut t, mut dt) = (0.0, 0.25);
+        let end = *spent + STEPPING;
         while t < 1.0 {
             let next = f64::min(t + dt, 1.0);
             for n in 0..m {
@@ -986,12 +1084,12 @@ impl Core {
                 t = next;
                 dt *= 2.0;
                 self.good.copy_from_slice(&self.u);
-            } else if *spent < MAX_ITERATIONS {
+            } else if *spent < end {
                 dt *= 0.25;
             } else {
-                self.stats.unconverged += 1;
-                break;
+                return false;
             }
         }
+        true
     }
 }

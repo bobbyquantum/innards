@@ -165,7 +165,7 @@ fn tom() -> Circuit {
             pitch: "Pitch",
             set: 0.4,
             decay: Decay::Pot("Decay", 0.4),
-            regen: 680e3,
+            regen: 750e3,
         },
     );
     d.falling("Bend", 100e3, 0.7, [60, 15], [72, 15], UP);
@@ -173,7 +173,7 @@ fn tom() -> Circuit {
     d.diode("D2", DiodeKind::Germanium, [73, 15], [73, 20]);
     d.diode("D3", DiodeKind::Germanium, [79, 20], [79, 15]);
     d.wire(&[[73, 20], [79, 20]]);
-    d.r("R8", 6.8e3, [76, 20], [76, 26]);
+    d.r("R8", 22e3, [76, 20], [76, 26]);
     d.ground([76, 26]);
     d.wire(&[[84, 30], [96, 30]]);
     d.pot("Level", 100e3, Taper::Log, 0.8, [96, 30], [96, 38], RIGHT);

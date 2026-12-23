@@ -86,8 +86,9 @@ pub enum Term {
     Cond { a: usize, b: usize, g: f64 },
     /// `k` times a device current.
     Port { port: usize, k: f64 },
-    /// The same, for one half of a merged antiparallel pair.
-    Half { port: usize, k: f64 },
+    /// The same, for the half of a merged antiparallel pair that conducts
+    /// `way` (±1) only.
+    Half { port: usize, way: f64, k: f64 },
     State { state: usize, k: f64 },
     Seg { seg: usize, k: f64 },
     /// An unknown branch current.
@@ -545,10 +546,10 @@ impl Builder {
                     if let Term::Port { port: p, k } = *term
                         && p == port
                     {
-                        *term = Term::Half { port, k };
+                        *term = Term::Half { port, way: 1.0, k };
                     }
                 }
-                self.through(t0 + 1, t0, |k| Term::Half { port, k });
+                self.through(t0, t0 + 1, |k| Term::Half { port, way: -1.0, k });
                 return;
             }
         }
