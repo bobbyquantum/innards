@@ -45,6 +45,55 @@ pub fn exp(x: f64) -> f64 {
     y * f64::from_bits(((k as i64 + 1023) as u64) << 52)
 }
 
+/// The natural logarithm, absolute and relative error below 1e-13, for
+/// normal positive `x`.
+#[inline(always)]
+fn ln(x: f64) -> f64 {
+    const LN2: f64 = std::f64::consts::LN_2;
+    // x = m · 2^k with m between √½ and √2.
+    let bits = x.to_bits() + ((1023 << 52) - std::f64::consts::FRAC_1_SQRT_2.to_bits());
+    let k = (bits >> 52) as i64 - 1023;
+    let m = f64::from_bits((bits & ((1 << 52) - 1)) + std::f64::consts::FRAC_1_SQRT_2.to_bits());
+    // 2 atanh s, |s| < 0.172.
+    let s = (m - 1.0) / (m + 1.0);
+    let z = s * s;
+    let z2 = z * z;
+    let a = fma(z, 2.0 / 5.0, 2.0 / 3.0);
+    let b = fma(z, 2.0 / 9.0, 2.0 / 7.0);
+    let c = fma(z, 2.0 / 13.0, 2.0 / 11.0);
+    let d = fma(z, 2.0 / 17.0, 2.0 / 15.0);
+    let y = fma(fma(fma(d, z2, c), z2, b), z2, a);
+    fma(k as f64, LN2, fma(s * z, y, 2.0 * s))
+}
+
+/// WebAssembly has no functions of its own for these, and what stands in for
+/// them took a fifth of a song full of valves.
+const OWN: bool = cfg!(target_family = "wasm");
+
+/// `x^y` for `x` ≥ 0.
+#[inline(always)]
+fn pow(x: f64, y: f64) -> f64 {
+    if !OWN {
+        x.powf(y)
+    } else if x < f64::MIN_POSITIVE {
+        0.0
+    } else {
+        exp(y * ln(x))
+    }
+}
+
+/// `ln(1 + x)` for `x` > 0.
+#[inline(always)]
+fn ln_1p(x: f64) -> f64 {
+    if !OWN {
+        x.ln_1p()
+    } else if x < 1e-5 {
+        x - x * x * (0.5 - x * (1.0 / 3.0))
+    } else {
+        ln(1.0 + x)
+    }
+}
+
 /// Below this many e-folds under 1 A a junction is off: 3e-20 A.
 const OFF: f64 = -45.0;
 /// Above this many e-folds over 1 A (33 A) the exponential continues as a
@@ -188,10 +237,10 @@ impl Koren {
             return (vpk * 1e-9, 1e-9, 0.0);
         } else {
             let e = exp(x);
-            (e.ln_1p(), e / (1.0 + e))
+            (ln_1p(e), e / (1.0 + e))
         };
         let e1 = vpk / self.kp * soft;
-        let i = self.k * e1.powf(self.ex);
+        let i = self.k * pow(e1, self.ex);
         let di = if e1 > 0.0 { self.ex * i / e1 } else { 0.0 };
         let dx_dvpk = -self.kp * vgk * vpk / (root * root * root);
         let de_dvpk = soft / self.kp + vpk / self.kp * dsoft * dx_dvpk;
@@ -242,10 +291,10 @@ impl Law {
                     (x, 1.0)
                 } else {
                     let e = exp(x);
-                    (e.ln_1p(), e / (1.0 + e))
+                    (ln_1p(e), e / (1.0 + e))
                 };
                 let h = soft / c;
-                let i = g * h.powf(*ex);
+                let i = g * pow(h, *ex);
                 (i, ex * i / h * d, 0.0)
             }
             Law::Plate(k) => k.eval(v, prev),
@@ -435,6 +484,21 @@ mod tests {
             x += 0.317;
         }
         assert_eq!(exp(0.0), 1.0);
+    }
+
+    #[test]
+    fn ln_is_accurate() {
+        let mut x = 1e-30;
+        while x < 1e30 {
+            let (a, b) = (ln(x), x.ln());
+            assert!((a - b).abs() < 1e-13 * b.abs().max(1.0), "{x}: {a} {b}");
+            x *= 1.0317;
+        }
+        assert_eq!(ln(1.0), 0.0);
+        // What `ln_1p` leaves to it.
+        for x in [1e-5f64, 3.3e-4, 0.02, 0.7] {
+            assert!((ln(1.0 + x) / x.ln_1p() - 1.0).abs() < 1e-10, "{x}");
+        }
     }
 
     /// Slopes must match the currents, or Newton limps.
