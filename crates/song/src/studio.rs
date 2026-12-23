@@ -379,7 +379,16 @@ impl Studio {
     // ---- transport -----------------------------------------------------------
 
     pub fn play(&self) {
-        self.push(Cmd::Play);
+        self.play_after(0);
+    }
+    /// Count in: the metronome alone for `ticks`, then the song. Until then
+    /// the position stands still.
+    pub fn play_after(&self, ticks: Tick) {
+        self.push(Cmd::Play(ticks as f64));
+    }
+    /// Ticks until the song starts, while it is being counted in.
+    pub fn counting(&self) -> Option<f64> {
+        Some(load(&self.link.counting) as f64).filter(|t| *t > 0.0)
     }
     pub fn stop(&self) {
         self.push(Cmd::Stop);

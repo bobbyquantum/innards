@@ -337,6 +337,81 @@ fn live_notes_play_and_record() {
     assert!(r[0].track == t && (r[0].tick - PPQ as f64).abs() < 1.0, "{r:?}");
 }
 
+/// Where the metronome clicks: loud after silence.
+fn clicks(x: &[f32]) -> Vec<usize> {
+    (0..x.len()).filter(|&i| x[i].abs() > 0.01 && x[i.saturating_sub(400)..i].iter().all(|v| v.abs() <= 0.01)).collect()
+}
+
+#[test]
+fn a_song_can_be_counted_in() {
+    // From the second bar, two bars early.
+    let (mut p, t) = song(vec![]);
+    p.add_notes(t, 4 * PPQ, 4 * PPQ, "", vec![Note::new(0.0, 1.0, 60, 1.0)]);
+    let (mut s, mut a) = Studio::new(SR, 0);
+    s.sync(&p);
+    s.seek(4 * PPQ);
+    s.play_after(8 * PPQ);
+    let x = play(&mut a, 8 * BEAT);
+    let at = clicks(&x);
+    assert_eq!(at.len(), 8, "{at:?}");
+    assert!(at.iter().enumerate().all(|(i, c)| c.abs_diff(i * BEAT) < 20), "{at:?}");
+    assert!(s.playing() && s.counting().is_none());
+    assert_eq!(s.position(), (4 * PPQ) as f64);
+    // The song starts on the very sample, and without the metronome.
+    let x = play(&mut a, BEAT);
+    assert!(near(x[200], 0.25) && near(x[BEAT - 10], 0.25), "{} {}", x[200], x[BEAT - 10]);
+    // Stopping in the middle of a count is the end of it.
+    s.stop();
+    s.seek(0);
+    s.play_after(4 * PPQ);
+    play(&mut a, BEAT);
+    assert!((s.counting().unwrap() - 3.0 * PPQ as f64).abs() < 30.0);
+    s.stop();
+    let x = play(&mut a, 4 * BEAT);
+    assert!(x[4096..].iter().all(|v| *v == 0.0) && s.counting().is_none() && !s.playing());
+}
+
+#[test]
+fn what_is_played_a_little_early_belongs_to_the_first_beat() {
+    let (p, t) = song(vec![]);
+    let (mut s, mut a) = Studio::new(SR, 0);
+    s.sync(&p);
+    s.set_live_target(t);
+    let live = s.live_sender();
+    s.record(true);
+    s.seek(4 * PPQ);
+    s.play_after(4 * PPQ);
+    // For practice, in the second beat of the count.
+    play(&mut a, BEAT);
+    live.send(Event::on(50, 0.5));
+    play(&mut a, BEAT / 2);
+    live.send(Event::off(50));
+    // One key a tenth of a second early and held, one short.
+    play(&mut a, 2 * BEAT + BEAT / 2 - 4800);
+    live.send(Event::on(60, 1.0));
+    live.send(Event::on(64, 1.0));
+    play(&mut a, 2400);
+    live.send(Event::off(64));
+    let x = play(&mut a, BEAT);
+    assert!(near(x[BEAT - 10], 0.25), "a held key sounds on when the song starts: {}", x[BEAT - 10]);
+    live.send(Event::off(60));
+    play(&mut a, 2048);
+    let struck: Vec<_> = s.recorded().into_iter().filter(|r| matches!(r.event, Event::NoteOn { .. })).collect();
+    assert_eq!(struck.iter().map(|r| r.tick).collect::<Vec<_>>(), [(4 * PPQ) as f64; 2]);
+    // The short one stays as long as it was.
+    s.stop();
+    s.seek(4 * PPQ);
+    s.play_after(PPQ);
+    play(&mut a, BEAT - 2048);
+    live.send(Event::on(64, 1.0));
+    play(&mut a, 1024);
+    live.send(Event::off(64));
+    play(&mut a, 1024);
+    let r = s.recorded();
+    let long = (1024.0 / BEAT as f64) * PPQ as f64;
+    assert!((r[1].tick - r[0].tick - long).abs() < 1.0, "{r:?}");
+}
+
 #[test]
 fn audio_clips_play_from_the_pool() {
     let mut p = Project::new("t", 120.0);

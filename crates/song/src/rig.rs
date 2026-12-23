@@ -67,7 +67,8 @@ impl StripShared {
 pub(crate) enum Cmd {
     Rig(Box<Rig>),
     Score(Box<Score>),
-    Play,
+    /// Ticks of metronome to hear first.
+    Play(f64),
     Stop,
     /// Ticks.
     Seek(f64),
@@ -124,6 +125,8 @@ pub(crate) struct Link {
     /// Song position in ticks (f64 bits).
     pub position: AtomicU64,
     pub playing: AtomicBool,
+    /// Ticks until the song starts, while it is being counted in.
+    pub counting: AtomicU32,
     pub load: AtomicU32,
     /// When the start of the song was or would have been heard, on the clock
     /// given to [`AudioSide::set_clock`] (f64 bits); NaN = not known.
@@ -145,6 +148,7 @@ impl Link {
             heard: ArrayQueue::new(256),
             position: AtomicU64::new(0),
             playing: AtomicBool::new(false),
+            counting: AtomicU32::new(0),
             load: AtomicU32::new(0),
             heard_from: AtomicU64::new(f64::NAN.to_bits()),
             mix_delay: AtomicU32::new(0),
@@ -158,6 +162,10 @@ impl Link {
 /// Seconds. In a shorter loop the song would jump about more often than a
 /// buffer has room for.
 const SHORTEST_LOOP: f64 = 0.002;
+
+/// Beats before the start in which a note was meant for the start: closer to
+/// it than to the last eighth of the count-in.
+const EARLY: f64 = 0.25;
 
 type Stereo = [Vec<f32>; 2];
 
@@ -317,6 +325,9 @@ struct Slice {
     beat: f64,
     bpm: f32,
     jump: Jump,
+    /// Where the metronome is, from and to: with the song, or ahead of it
+    /// while counting in.
+    beats: Option<(f64, f64)>,
 }
 
 /// How the song got to where a slice starts.
@@ -325,7 +336,8 @@ enum Jump {
     /// It went on.
     #[default]
     No,
-    /// The loop started over: end the song's notes, not the player's.
+    /// The loop started over, or the song begins after a count-in: end the
+    /// song's notes, not the player's.
     Loop,
     /// Playback starts here or was moved here: end all notes.
     Seek,
@@ -677,6 +689,14 @@ pub struct AudioSide {
     clock: Option<(f64, f64)>,
     /// Where playback began or was moved to; NaN once the loop started over.
     began: f64,
+    /// Frames of count-in still to come before the song starts.
+    count: usize,
+    /// Playback began with a count-in: what was played long before the start
+    /// was for practice.
+    counted: bool,
+    /// Ticks by which each key was struck before the start. It is recorded at
+    /// the start, and as long as it was.
+    ahead: [f64; 128],
     seconds: f64,
     tick: f64,
     /// Beat clock that also runs while stopped.
@@ -707,6 +727,9 @@ impl AudioSide {
             edited: false,
             clock: None,
             began: 0.0,
+            count: 0,
+            counted: false,
+            ahead: [0.0; 128],
             seconds: 0.0,
             tick: 0.0,
             free_beat: 0.0,
@@ -735,14 +758,17 @@ impl AudioSide {
                     self.edited = true;
                     self.discard(|s| Trash::Score(std::mem::replace(&mut s.score, next)));
                 }
-                Cmd::Play => {
+                Cmd::Play(count) => {
                     if !self.playing {
                         self.jump = Jump::Seek;
                         self.began = self.seconds;
+                        self.count = (count * self.frames_per_tick()).round().max(0.0) as usize;
+                        self.counted = self.count > 0;
                     }
                     self.playing = true;
                 }
                 Cmd::Stop => {
+                    self.count = 0;
                     self.release = self.playing;
                     self.free_beat = self.tick / PPQ as f64;
                     self.playing = false;
@@ -759,8 +785,8 @@ impl AudioSide {
                 Cmd::Record(on) => self.record = on,
                 Cmd::Focus(t) => self.focus = t,
                 Cmd::Live(track, ev) => {
-                    if self.record && self.playing {
-                        let _ = self.link.recorded.push((track, self.heard_tick(), ev));
+                    if self.record && self.playing && let Some(tick) = self.recorded_tick(ev) {
+                        let _ = self.link.recorded.push((track, tick, ev));
                     }
                     if self.live.len() < self.live.capacity() {
                         self.live.push((track, ev));
@@ -779,18 +805,46 @@ impl AudioSide {
         }
     }
 
-    /// The song position the player hears while this buffer is being made.
-    fn heard_tick(&self) -> f64 {
+    /// Frames that a tick takes at the tempo of this place.
+    fn frames_per_tick(&self) -> f64 {
+        60.0 / (self.score.tempo.bpm_at(self.tick) * PPQ as f64) * self.sr as f64
+    }
+
+    /// The song position the player hears while this buffer is being made,
+    /// and how many ticks are left until the song starts for them.
+    fn heard_tick(&self) -> (f64, f64) {
         let late = load(&self.link.mix_delay) as f64 / self.sr as f64 + self.clock.map_or(0.0, |(now, heard)| heard - now);
         let tempo = &self.score.tempo;
-        let at = self.seconds - late.max(0.0);
+        let at = self.seconds - late.max(0.0) - self.count as f64 / self.sr as f64;
         match self.looping {
             // Still the end of the round before.
             Some((a, b)) if self.began.is_nan() && at < tempo.seconds(a) => {
-                tempo.tick(tempo.seconds(b) - (tempo.seconds(a) - at)).max(a)
+                (tempo.tick(tempo.seconds(b) - (tempo.seconds(a) - at)).max(a), 0.0)
             }
-            _ if at < self.began => tempo.tick(self.began),
-            _ => tempo.tick(at),
+            _ if at < self.began => {
+                let start = tempo.tick(self.began);
+                (start, (self.began - at) * tempo.bpm_at(start) * PPQ as f64 / 60.0)
+            }
+            _ => (tempo.tick(at), 0.0),
+        }
+    }
+
+    /// Where to record what is played live now. What is struck a little
+    /// before the start belongs to the first beat; `None` for what comes
+    /// earlier in a count-in.
+    fn recorded_tick(&mut self, ev: Event) -> Option<f64> {
+        let (tick, left) = self.heard_tick();
+        let wanted = !self.counted || left <= EARLY * PPQ as f64;
+        match ev {
+            Event::NoteOn { key, velocity, .. } if velocity > 0.0 => {
+                self.ahead[key as usize & 127] = left;
+                wanted.then_some(tick)
+            }
+            Event::NoteOn { key, .. } | Event::NoteOff { key } => {
+                let ahead = std::mem::take(&mut self.ahead[key as usize & 127]);
+                Some(tick + (ahead - left).max(0.0))
+            }
+            _ => wanted.then_some(tick),
         }
     }
 
@@ -840,7 +894,17 @@ impl AudioSide {
         while at < frames && self.slices.len() < self.slices.capacity() {
             let mut n = (frames - at).min(BLOCK);
             let bpm = self.score.tempo.bpm_at(self.tick);
-            if !self.playing {
+            if !self.playing || self.count > 0 {
+                let mut beats = None;
+                let mut jump = Jump::No;
+                if self.playing {
+                    n = n.min(self.count);
+                    let each = self.frames_per_tick().recip();
+                    beats = Some((self.tick - self.count as f64 * each, self.tick - (self.count - n) as f64 * each));
+                    self.count -= n;
+                    // Quiet before the count; keys held by its end stay down.
+                    jump = std::mem::replace(&mut self.jump, Jump::Loop);
+                }
                 self.slices.push(Slice {
                     at,
                     n,
@@ -849,7 +913,8 @@ impl AudioSide {
                     seconds: self.seconds,
                     beat: self.free_beat,
                     bpm: bpm as f32,
-                    jump: Jump::No,
+                    jump: if jump == Jump::Loop { Jump::No } else { jump },
+                    beats,
                 });
                 self.free_beat += n as f64 * bpm / 60.0 / sr;
                 at += n;
@@ -880,6 +945,7 @@ impl AudioSide {
                 beat: self.tick / PPQ as f64,
                 bpm: bpm as f32,
                 jump: std::mem::take(&mut self.jump),
+                beats: Some((self.tick, end_tick)),
             });
             match wrap {
                 Some((start, end)) => {
@@ -917,7 +983,8 @@ impl AudioSide {
         let frames = left.len();
         if self.playing && let Some((now, heard)) = &mut self.clock {
             let late = load(&self.link.mix_delay) as f64 / self.sr as f64;
-            self.link.heard_from.store((*heard + late - self.seconds).to_bits(), Ordering::Relaxed);
+            let count = self.count as f64 / self.sr as f64;
+            self.link.heard_from.store((*heard + late + count - self.seconds).to_bits(), Ordering::Relaxed);
             let on = frames as f64 / self.sr as f64;
             (*now, *heard) = (*now + on, *heard + on);
         }
@@ -952,9 +1019,10 @@ impl AudioSide {
         }
         self.play_audition(left, right);
         self.link.master.write(left, right);
-        if self.click {
+        if self.click || self.counted {
             self.metronome(left, right);
         }
+        store(&self.link.counting, (self.count as f64 / self.frames_per_tick()) as f32);
         self.link.position.store(self.tick.to_bits(), Ordering::Relaxed);
         self.link.playing.store(self.playing, Ordering::Relaxed);
     }
@@ -963,10 +1031,12 @@ impl AudioSide {
         let bar = self.score.bar.max(1.0);
         let ppq = PPQ as f64;
         for s in &self.slices {
+            // A count-in is there to be heard, whatever comes after it.
+            let beats = s.beats.filter(|_| self.click || !s.playing);
             for i in 0..s.n {
-                if s.playing {
-                    let t = s.tick.0 + (s.tick.1 - s.tick.0) * i as f64 / s.n as f64;
-                    let step = (s.tick.1 - s.tick.0) / s.n as f64;
+                if let Some((from, to)) = beats {
+                    let t = from + (to - from) * i as f64 / s.n as f64;
+                    let step = (to - from) / s.n as f64;
                     if t.rem_euclid(ppq) < step {
                         let down = t.rem_euclid(bar) < step;
                         self.tick_sound = Some((0, if down { 1760.0 } else { 1174.7 }));
