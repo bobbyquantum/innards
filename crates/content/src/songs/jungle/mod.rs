@@ -483,6 +483,12 @@ fn drums(c: &mut Composer, bus: &Buses) -> (u64, u64) {
     (kick, snare)
 }
 
+/// A sub belongs below 62 Hz, where one feels it: whatever lies higher goes an octave down.
+fn deep(mut line: Notes) -> Notes {
+    line.iter_mut().filter(|n| n.key >= 36).for_each(|n| n.key -= 12);
+    line
+}
+
 fn bass(c: &mut Composer, bus: &Buses, kick: u64, snare: u64) {
     let sub = c.synth("Sub", "subline", "deep end", 0.96);
     c.tweak(sub, &[("wave", 0.6), ("cutoff", 240.0), ("release", 0.09)]);
@@ -490,7 +496,7 @@ fn bass(c: &mut Composer, bus: &Buses, kick: u64, snare: u64) {
     let reese = custom(c, "Undertow", &undertow::undertow(), 0.0);
     for t in [sub, reese] {
         let d = c.fx(t, "duck", "Follow the kick track");
-        c.set(d, &[("depth", if t == sub { 0.75 } else { 0.6 }), ("release", 0.13)]);
+        c.set(d, &[("depth", if t == sub { 0.45 } else { 0.6 }), ("release", if t == sub { 0.07 } else { 0.13 })]);
         c.sidechain(d, kick);
         c.route(t, bus.bass);
     }
@@ -501,17 +507,17 @@ fn bass(c: &mut Composer, bus: &Buses, kick: u64, snare: u64) {
     c.sidechain(hole, snare);
     let body = c.fx(reese, "eq", "");
     c.set(body, &[("freq 1", 140.0), ("gain 1", 4.0), ("q 1", 0.8), ("freq 4", 2400.0), ("gain 4", 2.0)]);
-    c.mix(sub, -5.5, 0.0);
+    c.mix(sub, -2.5, 0.0);
     // Harmonics, so that the line survives on small speakers.
     let warm = c.fx(sub, "sat", "Bass you hear on a phone");
     c.set(warm, &[("drive", 14.0), ("mix", 0.7)]);
     c.track(sub).inserts.rotate_right(1);
     c.mix(reese, -3.5, 0.0);
 
-    let home = mel(SUB_HOME).gate(0.96);
+    let home = deep(mel(SUB_HOME)).gate(0.96);
     c.clip(sub, DROPS + 4.0, 3.5, "One long root", 3.5, mel("b1:8 e1:6").vel(0.8));
     c.clip(sub, CANOPY, 16.0, "Roots", 8.0, home.clone());
-    let floor = |line: &str| mel(line).gate(0.97);
+    let floor = |line: &str| deep(mel(line)).gate(0.97);
     c.clip(sub, UNDERTOW, 8.0, "Under the reese", 8.0, floor(REESE_ONE));
     c.clip(sub, UNDERTOW + 8.0, 8.0, "Under the reese", 8.0, floor(REESE_TWO));
     c.clip(sub, UNDERTOW + 16.0, 7.0, "Under the reese", 7.0, floor(REESE_ONE).cut(0.0, 28.0));

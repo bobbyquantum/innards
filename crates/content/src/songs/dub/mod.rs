@@ -95,6 +95,12 @@ const BASS_BRIDGE: &str = "
 const BASS_DEEP: &str = "
     c2:.5! .:.25 c2:.25? eb2:.5 c2 .:.5 g1! bb1 c2? | db2:.5! .:.25 db2:.25? f2:.5 db2 .:.5 ab1! c2 bb1?";
 
+/// The same line for the floor of the room: nothing above 62 Hz.
+fn deep(mut line: Notes) -> Notes {
+    line.iter_mut().filter(|n| n.key >= 36).for_each(|n| n.key -= 12);
+    line
+}
+
 // ---- melody ---------------------------------------------------------------------
 
 /// Four notes up, a long one, and a small sigh; then the same a step higher.
@@ -268,6 +274,7 @@ fn build() -> Project {
     let toms = s.synth("Tom rolls", "kit.room", "", 0.06);
     let hands = s.synth("Congas and timbales", "kit.perc", "", 0.09);
     let bass = s.synth("Bass", "upright", "flat-wound thumb", 0.05);
+    let sub = s.synth("Under the floor", "subline", "deep end", 0.03);
     let guitar = s.synth("Skank guitar", "strum", "clean single coil", 0.3);
     let ticking = s.synth("Ticking guitar", "strum", "chug", 0.27);
     let organ = s.synth("Bubble organ", "drawbar", "late candle", 0.34);
@@ -283,6 +290,8 @@ fn build() -> Project {
         s.route(t, drums);
     }
     s.route(bass, riddim);
+    s.route(sub, riddim);
+    s.track(sub).strip.width = 0.0;
     let players = [guitar, ticking, organ, clavi, melodica, horns, voices];
     for t in players {
         s.route(t, band);
@@ -319,6 +328,7 @@ fn build() -> Project {
     for (i, (bar, chords, low, tune, name)) in form.into_iter().enumerate() {
         let seed = 100 + 10 * i as u64;
         play(&mut s, bass, bar, name, line(low, seed));
+        play(&mut s, sub, bar, name, deep(line(low, seed)));
         play(&mut s, guitar, bar, name, skank(chords, seed + 1));
         play(&mut s, organ, bar, name, bubble(chords, seed + 2));
         // The phrase before leans on the leading note. It lands here, in the
@@ -337,12 +347,13 @@ fn build() -> Project {
         play(&mut s, horns, bar, title, sung(brass, seed + 6));
     }
     s.clip(bass, FATHOMS, 8.0, "A semitone apart", 2.0, line(BASS_DEEP, 30));
+    s.clip(sub, FATHOMS, 8.0, "A semitone apart", 2.0, deep(line(BASS_DEEP, 30)));
     s.clip(guitar, FATHOMS, 8.0, "A semitone apart", 2.0, skank(&DEEP, 31));
     s.clip(organ, FATHOMS, 8.0, "A semitone apart", 2.0, bubble(&DEEP, 32));
     s.clip(clavi, FATHOMS, 8.0, "Rubber", 2.0, line(CLAVI_DEEP, 33));
     s.clip(melodica, 2.0, 1.0, "From far away", 1.0, sung(".:.5 g4 c5 d5 eb5:1.5", 34));
     // Where every phrase was heading.
-    for (track, notes) in [(bass, "c2:3!"), (guitar, ".:.5 (g4 c5 eb5):.2!"), (melodica, "c5:3?")] {
+    for (track, notes) in [(bass, "c2:3!"), (sub, "c1:3!"), (guitar, ".:.5 (g4 c5 eb5):.2!"), (melodica, "c5:3?")] {
         s.clip(track, LAST, 1.0, "Home", 1.0, mel(notes));
     }
 
@@ -453,9 +464,11 @@ fn build() -> Project {
     s.set(swirl, &[("rate", 0.13), ("depth", 0.9), ("centre", 3200.0), ("feedback", 0.7), ("stages", 8.0), ("spread", 0.6)]);
     s.automate(hats, swirl, "mix", &[(0.0, 0.0), (TURN - 0.1, 0.0), (TURN, 0.55), (HIGH - 0.1, 0.55), (HIGH, 0.2), (ASHORE, 0.55)]);
 
-    s.tweak(bass, &[("bottom", 5.0), ("definition", -5.0), ("room", 0.0), ("finger noise", 0.1), ("evenness", 0.5)]);
+    s.tweak(bass, &[("bottom", 1.0), ("definition", -5.0), ("room", 0.0), ("finger noise", 0.1), ("evenness", 0.5)]);
     let strip = s.fx(bass, "channel", "Bass");
-    s.set(strip, &[("low cut", 30.0), ("drive", 5.0)]);
+    s.set(strip, &[("low cut", 70.0), ("drive", 5.0)]);
+    // Fingers above, floor below: the string leaves the lowest octave to a sine.
+    s.tweak(sub, &[("wave", 0.5), ("cutoff", 160.0), ("attack", 0.008), ("release", 0.09), ("velocity", 0.25)]);
 
     let cut = s.fx(guitar, "eq", "");
     s.set(cut, &[("low cut", 280.0), ("freq 3", 1900.0), ("gain 3", 2.0), ("high cut", 9000.0)]);
@@ -533,7 +546,7 @@ fn build() -> Project {
 
     // ---- balance ----
     for (track, gain, pan) in [
-        (kick, -4.5, 0.0), (stick, -2.5, 0.0), (hats, -3.0, 0.25), (toms, -9.0, 0.0), (hands, -9.0, -0.3), (bass, -5.0, 0.0),
+        (kick, -4.5, 0.0), (stick, -2.5, 0.0), (hats, -3.0, 0.25), (toms, -9.0, 0.0), (hands, -9.0, -0.3), (bass, -5.0, 0.0), (sub, -0.5, 0.0),
         (guitar, -10.0, 0.35), (ticking, -4.0, -0.45), (organ, -5.0, -0.3), (clavi, -12.0, -0.4), (melodica, -9.0, 0.0), (horns, -9.0, 0.15), (voices, -8.0, -0.1), (box_, -14.0, 0.0),
         (echo, 4.0, 0.0), (alley, 2.0, 0.0), (spring, 2.0, 0.0),
     ] {
@@ -544,12 +557,14 @@ fn build() -> Project {
     let single = |bar, beat| (at(bar, beat - 0.1), at(bar, beat + 0.42));
     // On and off with two fingers, a beat at a time.
     let chop = |bar, beat: i32| (at(bar, beat as f64), at(bar, beat as f64 + 0.62));
-    let faders: [(u64, f32, Windows); 11] = [
+    let low_end: Windows = vec![(4.0, at(22.0, 2.4)), (23.0, 31.0), (32.0, 35.0), (36.0, at(39.0, 1.9)), (40.0, 43.0), (44.0, 60.0), (61.0, 65.0)];
+    let faders: [(u64, f32, Windows); 12] = [
         (kick, -4.5, vec![(3.0, 24.0), (25.0, at(29.0, 1.9)), (30.0, 35.5), (36.0, 43.0), (44.0, 52.3), (56.0, 62.0)]),
         (stick, -2.5, vec![(0.0, 24.0), (25.0, at(29.0, 1.9)), (30.0, 35.5), (36.0, 43.0), (44.0, 52.3), (56.0, 65.0)]),
         (hats, -3.0, vec![(4.0, 23.9), (25.0, 35.0), (36.0, 43.0), (44.0, 53.0), (57.0, 63.0)]),
         (hands, -9.0, vec![(0.0, 43.0), (44.0, 60.0)]),
-        (bass, -5.0, vec![(4.0, at(22.0, 2.4)), (23.0, 31.0), (32.0, 35.0), (36.0, at(39.0, 1.9)), (40.0, 43.0), (44.0, 60.0), (61.0, 65.0)]),
+        (bass, -5.0, low_end.clone()),
+        (sub, -0.5, low_end),
         (guitar, -10.0, vec![
             (4.0, at(20.0, 0.92)), single(21.0, 2.5), (23.0, 24.0), single(25.0, 1.5), (at(26.0, 2.4), 27.0), (28.0, at(30.0, 0.92)),
             single(32.0, 0.5), (at(33.0, 2.4), 34.0), single(35.0, 0.5), single(37.0, 3.5), single(39.0, 1.5), (40.0, 42.0), single(43.0, 0.5),
