@@ -3,6 +3,7 @@
 pub mod catalogue;
 pub mod ear;
 pub mod hand;
+pub mod jobs;
 pub mod looks;
 pub mod miniature;
 pub mod nodeface;
@@ -14,9 +15,9 @@ pub mod supply;
 pub mod thumb;
 pub mod xray;
 
-use innards_song::TrackKind;
+use innards_song::{MASTER, Track, TrackKind};
 use innards_ui::theme::{self, Hue, NEUTRAL};
-use innards_ui::{Icon, Rect, Ui};
+use innards_ui::{Align, Icon, Rect, TextStyle, Ui, rect};
 
 use crate::desk::{Desk, Place};
 
@@ -27,6 +28,35 @@ pub fn dive(ui: &Ui, desk: &mut Desk, to: Place, r: Rect) {
     desk.dive(to);
 }
 
+/// Hue of a track; the master belongs to none.
+pub fn hue_of(t: &Track) -> Hue {
+    if t.id == MASTER { NEUTRAL } else { theme::hue(t.hue) }
+}
+
+/// A name in a narrow place. Rather than cut it off it is made smaller, down
+/// to what can still be read, or broken into two lines.
+pub fn tight_name(ui: &mut Ui, r: Rect, name: &str, style: &TextStyle) {
+    const LEAST: f32 = 10.0;
+    let mut st = *style;
+    while ui.p.text_width(name, &st) > r.w && st.size > LEAST {
+        st = st.size((st.size - 0.5).max(LEAST));
+    }
+    if ui.p.text_width(name, &st) <= r.w {
+        ui.p.text_in(r, Align::Left, name, &st);
+        return;
+    }
+    let lines = ui.p.wrap(name, &st, r.w);
+    let h = LEAST + 1.0;
+    if lines.len() < 2 || r.h < 2.0 * h {
+        // One long word, or too low for two.
+        ui.p.text_in(r, Align::Left, name, &st);
+        return;
+    }
+    let top = r.center().y - h;
+    ui.p.text_in(rect(r.x, top, r.w, h), Align::Left, &lines[0], &st);
+    ui.p.text_in(rect(r.x, top + h, r.w, h), Align::Left, &lines[1..].join(" "), &st);
+}
+
 /// The hue of the track a place belongs to.
 pub fn place_hue(desk: &Desk, place: &Place) -> Hue {
     let track = match place {
@@ -35,7 +65,14 @@ pub fn place_hue(desk: &Desk, place: &Place) -> Hue {
         Place::Patch { device, .. } | Place::Circuit { device, .. } => desk.p.device(*device).map(|d| d.0),
         _ => None,
     };
-    track.map_or(NEUTRAL, |t| theme::hue(t.hue))
+    track.map_or(NEUTRAL, |t| hue_of(t))
+}
+
+/// What people call a sample: factory sounds are files in folders, but read
+/// as names; the user's own keep their spelling.
+pub fn sample_name(name: &str) -> String {
+    let last = name.rsplit('/').next().unwrap_or(name);
+    if name.starts_with(innards_song::file::FACTORY) { innards_song::proper_name(last) } else { last.into() }
 }
 
 pub fn place_name(desk: &Desk, place: &Place) -> String {
@@ -51,13 +88,13 @@ pub fn place_name(desk: &Desk, place: &Place) -> String {
             Some((last, up)) => node_label(desk, *d, up, *last),
         },
         Place::Circuit { device: d, path, node } => node_label(desk, *d, path, *node),
-        Place::Sample(s) => s.rsplit('/').next().unwrap_or(s).into(),
+        Place::Sample(s) => sample_name(s),
     }
 }
 
 fn node_label(desk: &Desk, device: u64, path: &[innards_engine::NodeId], node: innards_engine::NodeId) -> String {
     let patch = desk.p.device(device).and_then(|d| innards_engine::patch_at(&d.1.patch, path));
-    patch.and_then(|p| p.node(node)).map_or(String::new(), |n| n.label.clone())
+    patch.and_then(|p| p.node(node)).map_or(String::new(), |n| innards_song::proper_name(&n.label))
 }
 
 pub fn place_icon(place: &Place) -> Icon {
@@ -73,8 +110,9 @@ pub fn place_icon(place: &Place) -> Icon {
     }
 }
 
-pub fn track_icon(kind: TrackKind) -> Icon {
-    match kind {
+pub fn track_icon(t: &Track) -> Icon {
+    match t.kind {
+        TrackKind::Instrument if t.instrument.as_ref().is_some_and(|d| d.patch.meta.category == "drums") => Icon::Drum,
         TrackKind::Instrument => Icon::Piano,
         TrackKind::Audio => Icon::Waveform,
         TrackKind::Bus => Icon::Mixer,

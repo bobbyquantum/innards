@@ -27,7 +27,7 @@ pub use model::{
 pub use render::{RenderOptions, Rendered, render};
 pub use rig::{AudioSide, MAX_FRAMES};
 pub use innards_engine::Event;
-pub use model::{MASTER, NOTE_NAMES, note_name};
+pub use model::{MASTER, NOTE_NAMES, note_name, proper_name};
 pub use studio::{LiveSender, Meter, Recorded, Studio};
 pub use tempo::{TempoMap, TempoPoint};
 

@@ -1,7 +1,7 @@
 //! Knobs, switches and lists of a faceplate, with automation and a menu.
 
 use innards_engine::{Curve, ParamSpec, Unit as Quantity};
-use innards_song::{NOTE_NAMES, Point, Target};
+use innards_song::{NOTE_NAMES, Point, Target, proper_name};
 use innards_ui::widgets::*;
 use innards_ui::{Align, Edit, Icon, Paint, Placement, Rect, Response, Sense, Ui, rect, theme, vec2};
 
@@ -41,7 +41,7 @@ pub fn read(s: &ParamSpec, v: f32) -> String {
         return format!("{}{}", NOTE_NAMES[key % 12], key as i32 / 12 - 1);
     }
     if !s.choices.is_empty() || s.curve == Curve::Switch || s.unit == Quantity::Beats {
-        return s.format(v);
+        return proper_name(&s.format(v));
     }
     unit(s).format(v)
 }
@@ -112,7 +112,8 @@ pub fn show(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, item: &Item, r: Rect) {
         }
         Control::Segmented | Control::Dropdown => {
             label(ui, r, &s.name);
-            let names: Vec<&str> = s.choices.iter().map(String::as_str).collect();
+            let names: Vec<String> = s.choices.iter().map(|c| proper_name(c)).collect();
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
             let mut chosen = (v - s.min).round().max(0.0) as usize;
             let body = rect(r.x, r.y + 14.0, r.w, 22.0);
             ui.p.fill(body, theme::R_CONTROL, theme::PLATE);
@@ -135,7 +136,7 @@ pub fn show(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, item: &Item, r: Rect) {
                 let cell = r.col(k / count, columns, 6.0).row(k % count, count, 4.0);
                 let on = (v - s.min).round() as usize == k;
                 ui.p.fill(cell, theme::R_CONTROL, theme::PLATE.alpha(0.8));
-                if Button::new(name).id((&s.name, k)).framed().on(on).hue(cx.hue).show(ui, cell).clicked && !on {
+                if Button::new(&proper_name(name)).id((&s.name, k)).framed().on(on).hue(cx.hue).show(ui, cell).clicked && !on {
                     v = s.min + k as f32;
                     edit = Edit::ONCE;
                 }

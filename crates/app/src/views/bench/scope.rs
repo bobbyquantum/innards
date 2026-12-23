@@ -280,7 +280,9 @@ impl Scope {
     fn spectrum(&mut self, ui: &mut Ui, r: Rect, b: &Board, lab: &Lab, probes: &[Probe]) {
         let view = SpectrumView { min_db: -100.0, max_db: 20.0, db_per_octave: 0.0, ..Default::default() };
         view.grid(&mut ui.p, r);
-        let Some(t) = lab.take.as_ref().filter(|t| t.nets == b.nets.count) else { return };
+        let Some(t) = lab.take.as_ref().filter(|t| t.nets == b.nets.count) else {
+            return view.numbers(&mut ui.p, r);
+        };
         let of = std::sync::Arc::as_ptr(t) as usize;
         if self.of != of {
             self.spectra.clear();
@@ -295,12 +297,13 @@ impl Scope {
             });
             curve(ui, r, &self.spectra[i].1, 0.5 / t.step, &view, p.hue().base);
         }
+        view.numbers(&mut ui.p, r);
     }
 
     fn response(&self, ui: &mut Ui, r: Rect, b: &Board, lab: &Lab, probes: &[Probe]) {
         let Some((nyquist, db)) = &lab.response else {
             SpectrumView::default().grid(&mut ui.p, r);
-            return;
+            return SpectrumView::default().numbers(&mut ui.p, r);
         };
         let top = db.iter().flatten().fold(-60.0f32, |m, v| m.max(*v));
         let max_db = ((top + 6.0) / 12.0).ceil() * 12.0;
@@ -313,6 +316,7 @@ impl Scope {
                 curve(ui, r, db, *nyquist, &view, color);
             }
         }
+        view.numbers(&mut ui.p, r);
     }
 }
 

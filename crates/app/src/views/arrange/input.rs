@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use innards_dsp::Sample;
-use innards_song::{Clip, MASTER, PPQ, Project, Tick, TrackKind};
+use innards_song::{AudioClip, Clip, Content, MASTER, PPQ, Project, Tick, TrackKind};
 use innards_ui::theme;
 use innards_ui::widgets::value_flag;
 use innards_ui::{Align, Cursor, Icon, Key, Mods, Rect, Response, Stroke, Ui, Vec2, rect, vec2};
@@ -17,6 +17,7 @@ use super::gesture::{Gesture, Part, PointEdit, Press};
 use super::lanes::{self, Chosen, Grab};
 use super::layout::{BUS_SHARE, Class, Layout, Row, Time};
 use super::ops::{self, Across};
+use super::sound;
 use super::Arrange;
 use crate::desk::{Desk, Dock, Grid, Place};
 use crate::library::Saved;
@@ -57,6 +58,12 @@ fn settle(grid: Grid, free: bool, start: Tick, by: f64) -> Tick {
     }
     let to = grid.snap(start + raw);
     if raw.abs() < (start + raw - to).abs() { 0 } else { to - start }
+}
+
+/// Lines of the grid draw things near them without forcing them there.
+fn magnet(grid: Grid, time: &Time, t: f64) -> f64 {
+    let line = grid.snap(t.round() as Tick) as f64;
+    if grid.on && ((line - t) * time.scale()).abs() < 4.0 { line } else { t }
 }
 
 /// Bar, beat and sixteenth, as in "5.2.3"; what is zero at the end is left out.
@@ -112,7 +119,11 @@ impl Arrange {
         // The selected one of two neighbours is easier to grab.
         let mine = t.clips.iter().filter(|c| selected.contains(&c.id)).find(on);
         match mine.or_else(|| t.clips.iter().rev().find(on)) {
-            Some(c) => Hit::Clip { track: t.id, id: c.id, zone: clips::zone(clips::place(c, time, body), at.x, at.y) },
+            Some(c) => {
+                let r = clips::place(c, time, body);
+                let handles = clips::handles(c, &p.tempo_map(), time, r);
+                Hit::Clip { track: t.id, id: c.id, zone: clips::zone(r, at.x, at.y, handles.as_ref()) }
+            }
             None => Hit::Empty(Some(t.id)),
         }
     }
@@ -159,6 +170,7 @@ impl Arrange {
             (Some(Gesture::Points { edit: PointEdit::Free { .. }, .. }), _) => Cursor::Crosshair,
             (_, Hit::Clip { .. }) if m.cmd && self.gesture.is_none() => Cursor::Crosshair,
             (_, Hit::Clip { zone: Zone::Body, .. }) => Cursor::Default,
+            (_, Hit::Clip { zone: Zone::Level, .. }) => Cursor::ResizeY,
             (_, Hit::Clip { .. }) => Cursor::ResizeX,
             (_, Hit::Lane { .. }) if m.alt => Cursor::Crosshair,
             (_, Hit::Lane { grab: Grab::Point(_), .. }) => Cursor::Move,
@@ -286,6 +298,7 @@ impl Arrange {
 
     fn double_clicked(&mut self, ui: &mut Ui, desk: &mut Desk, lay: &Layout, time: &Time, press: Press, hit: Hit) {
         match hit {
+            Hit::Clip { id, zone: Zone::FadeIn | Zone::FadeOut | Zone::Level, .. } => self.reset_handle(desk, id, hit),
             Hit::Clip { track, id, .. } if !press.cmd && !press.shift => {
                 let (Some(row), Some((_, c))) = (lay.row(track), desk.p.clip(id)) else { return };
                 let r = clips::place(c, time, row.body()).intersect(lay.stage());
@@ -305,6 +318,17 @@ impl Arrange {
         }
     }
 
+    /// A double-click on a handle puts back what it was at first.
+    fn reset_handle(&mut self, desk: &mut Desk, id: u64, hit: Hit) {
+        let Hit::Clip { zone, .. } = hit else { return };
+        let (ids, new) = (BTreeSet::from([id]), AudioClip::default());
+        match zone {
+            Zone::FadeIn => desk.edit("Reset fade in", |p| sound::set_fade(p, &ids, false, new.fade_in)),
+            Zone::FadeOut => desk.edit("Reset fade out", |p| sound::set_fade(p, &ids, true, new.fade_out)),
+            _ => desk.edit("Reset clip level", |p| sound::set_level(p, &ids, new.gain_db)),
+        }
+    }
+
     fn add_point(&mut self, ui: &Ui, desk: &mut Desk, track: u64, lane: usize, press: Press, time: &Time) {
         let Some(edit) = self.point_here(desk, track, lane, press.at, time, press.cmd) else { return };
         if let PointEdit::Add { tick, .. } = edit {
@@ -318,7 +342,10 @@ impl Arrange {
         let r = *self.layout.row(track)?.lanes.get(lane)?;
         let t = time.tick(at.x).round().max(0.0) as Tick;
         let tick = if free { t } else { self.grid(desk).snap(t) };
-        Some(PointEdit::Add { tick, unit: lanes::unit_at(lanes::area(r), at.y) })
+        let track = desk.p.track(track)?;
+        let target = &track.automation.get(lane)?.target;
+        let unit = lanes::whole(target, &lanes::spec(track, target)?, lanes::unit_at(lanes::area(r), at.y), free);
+        Some(PointEdit::Add { tick, unit })
     }
 
     // ---- drags -------------------------------------------------------------------------
@@ -334,12 +361,29 @@ impl Arrange {
                     desk.sel.clips.insert(id);
                 }
                 let ids = desk.sel.clips.clone();
+                let sound = desk.p.clip(id).and_then(|(_, c)| match &c.content {
+                    Content::Audio(a) => Some(a),
+                    Content::Notes(_) => None,
+                });
+                if let Some(a) = sound {
+                    let fade = |out, start| Gesture::Fade { ids: ids.clone(), lead: id, out, start, seconds: start };
+                    match zone {
+                        Zone::FadeIn => return Some(fade(false, a.fade_in)),
+                        Zone::FadeOut => return Some(fade(true, a.fade_out)),
+                        Zone::Level => {
+                            return Some(Gesture::Level { ids, lead: id, from: press.at.y, start: a.gain_db, db: a.gain_db });
+                        }
+                        Zone::Stretch => return Some(Gesture::Stretch { ids: [id].into(), lead: id, from, by: 0 }),
+                        Zone::Right if press.alt => return Some(Gesture::Stretch { ids: [id].into(), lead: id, from, by: 0 }),
+                        _ => {}
+                    }
+                }
                 Some(match zone {
-                    Zone::Body => Gesture::Move { ids, lead: id, from, by: 0, across: Across::Same, copy: press.alt },
                     Zone::Left => Gesture::Edge { ids, lead: id, left: true, looped: false, from, by: 0 },
                     Zone::Right | Zone::Loop => {
                         Gesture::Edge { ids, lead: id, left: false, looped: zone == Zone::Loop, from, by: 0 }
                     }
+                    _ => Gesture::Move { ids, lead: id, from, by: 0, across: Across::Same, copy: press.alt },
                 })
             }
             Hit::Empty(_) => {
@@ -418,7 +462,7 @@ impl Arrange {
         if ui.pointer_down() {
             self.gesture = Some(g);
         } else {
-            self.finish(desk, g);
+            self.finish(ui, desk, g);
         }
         ui.request_redraw();
     }
@@ -456,6 +500,15 @@ impl Arrange {
                 let Some((_, c)) = p.clip(*lead) else { return };
                 let edge = if *left { c.start } else { c.end() };
                 *by = settle(grid, m.cmd, edge, now - *from);
+            }
+            Gesture::Fade { lead, out, seconds, .. } => {
+                let Some((_, c)) = p.clip(*lead) else { return };
+                *seconds = sound::fade_to(&p.tempo_map(), c, *out, if m.cmd { now } else { magnet(grid, time, now) });
+            }
+            Gesture::Level { from, start, db, .. } => *db = sound::pulled(*start, *from - at.y),
+            Gesture::Stretch { lead, from, by, .. } => {
+                let Some((_, c)) = p.clip(*lead) else { return };
+                *by = sound::pull_limit(c, settle(grid, m.cmd, c.end(), now - *from));
             }
             Gesture::Draw { track, a, b, from, .. } => {
                 let (a0, b0) = self.gap(p, *track, *from, *from);
@@ -522,13 +575,16 @@ impl Arrange {
         time: &Time,
     ) {
         let Some(area) = lay.row(track).and_then(|r| r.lanes.get(lane)).map(|r| lanes::area(*r)) else { return };
-        let Some(l) = desk.p.track(track).and_then(|t| t.automation.get(lane)) else { return };
+        let Some(t) = desk.p.track(track) else { return };
+        let Some((l, spec)) = t.automation.get(lane).and_then(|l| Some((l, lanes::spec(t, &l.target)?))) else { return };
         let grid = self.grid(desk);
         let unit = lanes::unit_at(area, at.y);
         match edit {
             PointEdit::Move { lead, from, by, .. } => {
                 let Some(q) = l.points.get(*lead) else { return };
-                let mut d = (settle(grid, m.cmd, q.tick, now - from.0), unit - from.1);
+                let was = spec.to_unit(q.value);
+                let to = lanes::whole(&l.target, &spec, was + unit - from.1, m.cmd);
+                let mut d = (settle(grid, m.cmd, q.tick, now - from.0), to - was);
                 if m.shift {
                     // One direction only: the one that was moved more.
                     let dx = (now - from.0).abs() * time.scale();
@@ -538,7 +594,7 @@ impl Arrange {
             }
             PointEdit::Add { tick, unit: u } => {
                 let t = now.round().max(0.0) as Tick;
-                (*tick, *u) = (if m.cmd { t } else { grid.snap(t) }, unit);
+                (*tick, *u) = (if m.cmd { t } else { grid.snap(t) }, lanes::whole(&l.target, &spec, unit, m.cmd));
             }
             PointEdit::Bend { index, from, start, bend } => {
                 let rising = match (l.points.get(*index), l.points.get(*index + 1)) {
@@ -565,8 +621,13 @@ impl Arrange {
         }
     }
 
-    fn finish(&mut self, desk: &mut Desk, g: Gesture) {
+    fn finish(&mut self, ui: &mut Ui, desk: &mut Desk, g: Gesture) {
         let Some(name) = g.name().filter(|_| g.matters(&desk.p)) else { return };
+        if let Gesture::Stretch { lead, by, .. } = g {
+            // Making the sound takes a while; the song changes when it's done.
+            self.stretcher.begin(ui, desk, lead, by);
+            return self.stretcher.poll(ui, desk);
+        }
         if let Some(clips) = desk.edit(name, |p| g.apply(p)) {
             desk.sel.clips = clips;
         }
@@ -716,8 +777,34 @@ impl Arrange {
                 let row = self.gesture_row(p, lay);
                 self.flag(ui, lay, time, row, *b, &length_text(p, b - a));
             }
+            Some(Gesture::Stretch { lead, by, .. }) => {
+                let (Some((t, c)), Some(k)) = (p.clip(*lead), sound::ratio(&desk.p, *lead, *by)) else { return };
+                let text = format!("{}  {:.0} %", length_text(p, c.len), k * 100.0);
+                self.flag(ui, lay, time, lay.row(t.id), c.end(), &text);
+            }
+            Some(Gesture::Fade { lead, out, .. }) => {
+                self.handle_flag(ui, p, lay, time, *lead, if *out { Zone::FadeOut } else { Zone::FadeIn });
+            }
+            Some(Gesture::Level { lead, .. }) => self.handle_flag(ui, p, lay, time, *lead, Zone::Level),
+            None if self.press.is_none() => {
+                if let Hit::Clip { id, zone, .. } = self.hot {
+                    self.handle_flag(ui, p, lay, time, id, zone);
+                }
+            }
             _ => {}
         }
+    }
+
+    /// What a handle on a recording is set to, above it.
+    #[allow(clippy::too_many_arguments)]
+    fn handle_flag(&self, ui: &mut Ui, p: &Project, lay: &Layout, time: &Time, id: u64, zone: Zone) {
+        let Some((t, c)) = p.clip(id) else { return };
+        let (Content::Audio(a), Some(row)) = (&c.content, lay.row(t.id)) else { return };
+        let r = clips::place(c, time, row.body());
+        let (Some(h), Some(text)) = (clips::handles(c, &p.tempo_map(), time, r), sound::says(a, zone)) else { return };
+        let at = sound::flag_place(&h, zone, r);
+        let x = at.x.clamp(lay.lanes.x + 50.0, lay.lanes.right() - 50.0);
+        value_flag(ui, vec2(x, (r.y - 1.0).max(lay.lanes.y + 22.0)), &text);
     }
 
     fn gesture_row<'l>(&self, p: &Project, lay: &'l Layout) -> Option<&'l Row> {

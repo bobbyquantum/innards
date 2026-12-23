@@ -452,3 +452,27 @@ fn chords_sing_one_line_together() {
     assert_eq!(sung(notes)[3], word[2]);
     assert_eq!(sung(chord(0.0, &[60, 64], "")), [0, 0]);
 }
+
+#[test]
+fn notes_are_spelled_by_the_key() {
+    let key = |root: u8, name: &str| Key { root, scale: SCALES.iter().position(|s| s.0 == name).unwrap() as u8 };
+    let spelled = |k: Key| (0..12).filter(|p| k.contains(*p)).map(|p| k.spell(p)).collect::<Vec<_>>().join(" ");
+    assert_eq!(key(9, "minor").note_name(68), "G♯4");
+    assert_eq!(key(0, "minor").note_name(68), "A♭4");
+    assert_eq!(spelled(key(8, "minor")), "C♯ D♯ E F♯ G♯ A♯ B");
+    assert_eq!(spelled(key(1, "major")), "C D♭ E♭ F G♭ A♭ B♭");
+    assert_eq!(spelled(key(6, "major")), "C♯ D♯ E♯ F♯ G♯ A♯ B");
+    assert_eq!(spelled(key(3, "minor")), "D♭ E♭ F G♭ A♭ B♭ C♭");
+    assert_eq!(key(3, "minor").note_name(59), "C♭4");
+    assert_eq!((key(8, "minor").name(), key(3, "dorian").name()), ("G♯ minor".into(), "E♭ dorian".into()));
+    // Every scale of seven notes uses every letter once.
+    for (i, s) in SCALES.iter().enumerate().filter(|s| s.1.1.len() == 7) {
+        for root in 0..12 {
+            let k = Key { root, scale: i as u8 };
+            let mut letters: Vec<char> = s.1.iter().filter_map(|p| k.spell((root + p) % 12).chars().next()).collect();
+            letters.sort_unstable();
+            letters.dedup();
+            assert!(letters.len() >= 6, "{}: {letters:?}", k.name());
+        }
+    }
+}

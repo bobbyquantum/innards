@@ -8,7 +8,6 @@ mod acts;
 mod curve;
 mod facts;
 mod gesture;
-mod jobs;
 mod ops;
 mod panel;
 mod player;
@@ -28,7 +27,7 @@ use innards_ui::{Key, Rect, Ui, rect, theme};
 
 use crate::desk::{Desk, id_of};
 use crate::parts::peaks::Peaks;
-use jobs::{Job, Poll};
+use crate::parts::jobs::{Job, Poll};
 use ops::{Op, Range};
 use subject::{Subject, Which, fit_window, set_window};
 

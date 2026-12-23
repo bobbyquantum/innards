@@ -157,7 +157,7 @@ impl Shell {
     fn tempo(&mut self, ui: &mut Ui, mut r: Rect) {
         let mut bpm = self.desk.p.tempo_map().bpm_at(self.desk.now()) as f32;
         let tap = r.take_right(30.0);
-        let field = NumberField::new("Tempo").unit(Unit::None).range(ValueRange::stepped(30.0, 300.0, 0.1)).travel(1600.0);
+        let field = NumberField::new("Tempo").unit(Unit::Tenths).range(ValueRange::stepped(30.0, 300.0, 0.1)).travel(1600.0);
         let resp = field.tip("Beats per minute. Drag, or double-click to type.").show(ui, r, &mut bpm);
         if resp.changed() {
             self.set_tempo(bpm as f64);
@@ -246,9 +246,10 @@ impl Shell {
         let mut key = self.desk.p.key;
         ui.menu(id, |m| {
             m.submenu("Root", |m| {
-                for (i, n) in innards_song::NOTE_NAMES.iter().enumerate() {
-                    if m.check(n, key.root == i as u8) {
-                        key.root = i as u8;
+                for root in 0..12 {
+                    let k = innards_song::Key { root, ..key };
+                    if m.check(k.spell(root), key.root == root) {
+                        key.root = root;
                     }
                 }
             });
@@ -287,8 +288,8 @@ impl Shell {
         let (lo, hi) = self.keys.range();
         let tip = format!(
             "Letters play {} to {}. Z and X change the octave, C and V the strength.",
-            innards_song::note_name(lo),
-            innards_song::note_name(hi)
+            self.desk.p.key.note_name(lo),
+            self.desk.p.key.note_name(hi)
         );
         let b = Button::icon(Icon::Piano).on(self.keys.on).tip_key("Play with the letter keys", &tip, "cmd+shift+k");
         if b.show(ui, icon(&mut r)).clicked {

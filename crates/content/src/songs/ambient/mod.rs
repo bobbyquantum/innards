@@ -28,7 +28,7 @@ use crate::compose::*;
 pub const SONG: Song = Song {
     id: "ambient",
     title: "Nobody Winds the Tide Clock",
-    style: "self-playing ambient",
+    style: "Self-playing ambient",
     blurb: "A harbour at night. Open the Short Hand: one held key goes in, and chaos, dice and a memory write the melody.",
     hue: 0.53,
     build,
@@ -82,7 +82,7 @@ fn build() -> Project {
     }
 
     // ---- spaces ------------------------------------------------------------
-    let hall = s.bus("Night Hall", 0.62);
+    let hall = s.bus("Night hall", 0.62);
     let h = s.fx(hall, "hall", "Pad halo");
     s.set(h, &[("mix", 1.0), ("decay", 9.0), ("low cut", 280.0), ("high cut", 6500.0), ("predelay", 0.06), ("width", 1.2)]);
     let halo = s.bus("Halo", 0.66);
@@ -103,7 +103,7 @@ fn build() -> Project {
     let wind_harp = harp::build();
     let waters = [(0.0, 0.0), (DROWNED, 1.0), (UNDERTOW, 2.0), (SLACK, 2.0), (LAMPS, 3.0), (EBB, 4.0)];
 
-    let short = custom(&mut s, "Short Hand", &tide_clock, 0.50);
+    let short = custom(&mut s, "Short hand", &tide_clock, 0.50);
     let d = s.instrument(short);
     s.set(d, &[("almanac", 29.0), ("glass", 0.4), ("material", 4.0), ("line", 11.0), ("memory", 3.0)]);
     for (bar, bars, key, name) in [
@@ -126,7 +126,7 @@ fn build() -> Project {
     s.automate(short, d, "register", &[(0.0, 0.0), (UNDERTOW, -5.0), (33.5, 10.0), (SLACK, 0.0)]);
     s.automate(short, d, "turbulence", &[(0.0, 0.4), (UNDERTOW, 0.6), (33.0, 1.0), (LAMPS, 0.4)]);
 
-    let long = custom(&mut s, "Long Hand", &tide_clock, 0.46);
+    let long = custom(&mut s, "Long hand", &tide_clock, 0.46);
     let d = s.instrument(long);
     s.set(d, &[("almanac", 29.0), ("glass", 0.65), ("material", 5.0), ("line", 7.0), ("memory", 2.0), ("reach", 7.0), ("ring", 12.0), ("low cut", 70.0), ("edge", 0.35), ("tide", 0.5)]);
     for (bar, bars, key, name) in [
@@ -143,7 +143,7 @@ fn build() -> Project {
     s.automate(long, d, "register", &[(0.0, 0.0), (SLACK, 0.0), (EBB, 7.0)]);
     s.automate(long, d, "rust", &[(CLOCK, 0.0), (UNDERTOW, 0.2), (33.5, 0.8), (LAMPS, 0.0)]);
 
-    let harp = custom(&mut s, "Wind Harp", &wind_harp, 0.42);
+    let harp = custom(&mut s, "Wind harp", &wind_harp, 0.42);
     let d = s.instrument(harp);
     for (bar, bars, key, name) in [
         (3.0, DROWNED - 3.0, "d3", "wind on D"),
@@ -159,7 +159,7 @@ fn build() -> Project {
     s.automate(harp, d, "whistle", &[(0.0, 2.0), (DROWNED, 4.0), (UNDERTOW, 3.0), (33.5, 9.0), (LAMPS, 2.0), (EBB, 5.0)]);
 
     // ---- depth and grit ------------------------------------------------------------
-    let deep = s.synth("The Deep", "subline", "deep end", 0.68);
+    let deep = s.synth("The deep", "subline", "deep end", 0.68);
     s.tweak(deep, &[("attack", 2.2), ("release", 2.5), ("sustain", 1.0), ("grit", 0.0), ("velocity", 0.6)]);
     s.clip(deep, 4.0, DROWNED - 4.0, "breath in D", 7.0, mel("d1:10 .:2 d1:9 a1:3 .:4"));
     s.clip(deep, DROWNED, 9.0, "under the street", 9.0, mel("a#1:10 .:2 a#1:7 a1:5 a#1:10 .:2"));
@@ -173,18 +173,18 @@ fn build() -> Project {
     s.clip(hull, UNDERTOW, 7.0, "steel, straining", 7.0, mel("a1:27.6"));
     s.clip(hull, EBB + 1.0, 7.0, "steel, at rest", 7.0, mel("d2:26"));
 
-    let choir = s.synth("Rust Choir", "tangle", "rust choir", 0.99);
+    let choir = s.synth("Rust choir", "tangle", "rust choir", 0.99);
     s.clip(choir, UNDERTOW, 7.0, "voices in the plates", 7.0, mel("a2:12 a#2:8 (a2 c#3):7.6"));
 
     // ---- frozen shore ------------------------------------------------------------
-    let shore = custom(&mut s, "Frozen Shore", &samplers::grains("Frozen Shore", "factory/textures/glass garden"), 0.56);
+    let shore = custom(&mut s, "Frozen shore", &samplers::grains("Frozen shore", "factory/textures/glass garden"), 0.56);
     s.clip(shore, DROWNED, 9.0, "ice on B♭", 9.0, mel("(f4 a4):16 (e4 a4):8 (d4 a4):11"));
     s.clip(shore, EBB, 8.0, "ice on D", 8.0, mel("(f#4 a4):14 (e4 a4):14"));
     let wreck = custom(&mut s, "Wreckage", &samplers::grains("Wreckage", "factory/textures/bow travel"), 0.96);
     s.clip(wreck, UNDERTOW + 1.0, 6.0, "wood and wire", 6.0, mel("a3:12 (a3 a#3):11.6"));
 
     // Under the water a church still keeps the hour.
-    let church = s.synth("Drowned Church", "bells", "village tower", 0.60);
+    let church = s.synth("Drowned church", "bells", "village tower", 0.60);
     let e = s.fx(church, "convolve", "Under the river");
     s.set(e, &[("mix", 0.55)]);
     let e = s.fx(church, "eq", "");
@@ -193,7 +193,7 @@ fn build() -> Project {
     s.clip(church, 53.0, 3.0, "one", 3.0, mel("d3:8"));
 
     // ---- a tune, twice ------------------------------------------------------------
-    let far = s.synth("Far Window", "mallets", "bowed metal", 0.14);
+    let far = s.synth("Far window", "mallets", "bowed metal", 0.14);
     s.clip(far, CLOCK + 2.0, 8.0, "the tune, from far away", 8.0, mel("a4:3 d5:1 | e5:3.5 .:.5 | f5:2 e5:1 d5:1 | b4:3.6 .:.4 | a4:3 d5:1 | e5:2 a5:2 | f5:3 e5:1 | e5:3.8"));
     s.clip(far, 52.0, 3.0, "the tune, unfinished", 3.0, mel("a4:3 d5:1 | e5:4 | a4:3.5"));
 
@@ -291,7 +291,7 @@ fn harbour(s: &mut Composer, hall: u64) {
         if let Some(c) = s.p.clip_mut(c)
             && let Content::Audio(a) = &mut c.content
         {
-            c.name = "wave".into();
+            c.name = "Wave".into();
             a.rate = rate;
             a.start = (k % 3) as f64 * 0.7;
             a.fade_in = 4.5 + (k % 4) as f32 * 0.7;
@@ -306,7 +306,7 @@ fn harbour(s: &mut Composer, hall: u64) {
     s.mix(surf, -5.0, 0.0);
     s.lane(surf, Target::Pan, &[(0.0, -0.4), (6.0, 0.3), (14.0, -0.3), (24.0, 0.4), (34.0, -0.2), (46.0, 0.3), (57.0, -0.4)]);
 
-    let air = s.audio("Night Air", 0.64);
+    let air = s.audio("Night air", 0.64);
     for k in 0..8 {
         let bar = k as f64 * 7.2;
         let c = s.sample(air, bar, (END - bar).min(7.8), "factory/fx/night air", 0.0);

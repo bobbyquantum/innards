@@ -5,11 +5,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use innards_dsp::math::db_to_gain;
-use innards_song::{AudioClip, Clip, Content, Note, Project, TempoMap, Tick, Track};
+use innards_song::{AudioClip, Clip, Content, Note, PPQ, Project, TempoMap, Tick, Track};
 use innards_ui::theme::{self, Hue};
 use innards_ui::{Align, Icon, Rect, Ui, rect, smoothstep, vec2};
 
 use super::layout::Time;
+use super::sound::{self, Handles};
 use crate::desk::id_of;
 use crate::parts::peaks::{PeakCache, Peaks};
 
@@ -21,20 +22,56 @@ pub enum Zone {
     Right,
     /// Upper right edge: repeat.
     Loop,
+    /// Lower right edge of a recording: longer or shorter in time.
+    Stretch,
+    /// Handles on recordings.
+    FadeIn,
+    FadeOut,
+    Level,
 }
 
 /// Room for the name.
 const NAME_H: f32 = 13.0;
+/// Lower clips have no name.
+const NAMED_H: f32 = 30.0;
 
 /// The rectangle of a clip on a track whose clips are drawn in `body`.
 pub fn place(c: &Clip, time: &Time, body: Rect) -> Rect {
     rect(time.px(c.start), body.y, (time.width(c.len) - 1.0).max(1.5), body.h)
 }
 
-pub fn zone(r: Rect, x: f32, y: f32) -> Zone {
+/// Where the notes or the waveform go.
+fn picture(r: Rect) -> Rect {
+    let mut body = r.inset_xy(0.0, 2.0);
+    if r.h >= NAMED_H {
+        body.take_top(NAME_H);
+    }
+    body.inset_xy(0.0, if r.h > 50.0 { 3.0 } else { 1.0 })
+}
+
+/// The handles of a recording drawn in `r`.
+pub fn handles(c: &Clip, tempo: &TempoMap, time: &Time, r: Rect) -> Option<Handles> {
+    Handles::new(c, tempo, time.scale(), r, picture(r), (time.x, time.right()))
+}
+
+/// Height of the part of the right edge that stretches recordings.
+fn stretch_h(r: Rect) -> f32 {
+    if r.h < 36.0 { 0.0 } else { (r.h * 0.28).min(18.0) }
+}
+
+pub fn zone(r: Rect, x: f32, y: f32, handles: Option<&Handles>) -> Zone {
+    if let Some(z) = handles.and_then(|h| h.zone(vec2(x, y))) {
+        return z;
+    }
     let edge = (r.w * 0.25).min(7.0);
     if x > r.right() - edge {
-        if y < r.y + (r.h * 0.45).min(18.0) { Zone::Loop } else { Zone::Right }
+        if y < r.y + (r.h * 0.45).min(18.0) {
+            Zone::Loop
+        } else if handles.is_some() && y > r.bottom() - stretch_h(r) {
+            Zone::Stretch
+        } else {
+            Zone::Right
+        }
     } else if x < r.x + edge {
         Zone::Left
     } else {
@@ -82,18 +119,20 @@ impl NotePic {
         Self { notes: notes.clone(), shape: shape(c), marks, keys, far: None, used: 0 }
     }
 
-    /// Marks in steps of `step` ticks, touching ones of a key joined.
-    fn seen_afar(&mut self, step: Tick) -> &[Mark] {
+    /// Marks in steps of `step` ticks. Touching ones of a key are joined,
+    /// except hits of drums: a pattern is still one from afar.
+    fn seen_afar(&mut self, step: Tick, hits: bool) -> &[Mark] {
         if self.far.as_ref().is_none_or(|f| f.0 != step) {
             let mut last: [Option<usize>; 128] = [None; 128];
             let mut out: Vec<Mark> = Vec::new();
             for m in &self.marks {
                 let from = m.from.div_euclid(step) * step;
                 // Rounded, so that short notes keep the gaps between them.
-                let to = ((m.to + step / 2).div_euclid(step) * step).max(from + step);
+                let to = if hits { from } else { (m.to + step / 2).div_euclid(step) * step };
+                let to = to.max(from + step);
                 let k = m.key as usize & 127;
                 match last[k].map(|i| &mut out[i]) {
-                    Some(l) if from <= l.to && l.again == m.again => {
+                    Some(l) if (if hits { from < l.to } else { from <= l.to }) && l.again == m.again => {
                         l.to = l.to.max(to);
                         l.vel = l.vel.max(m.vel);
                     }
@@ -203,6 +242,8 @@ pub struct Look {
     pub hover: Option<Zone>,
     /// Being dragged.
     pub lifted: bool,
+    /// Something is being made of it in the background.
+    pub busy: bool,
     /// Something else is written where the name goes.
     pub nameless: bool,
 }
@@ -215,12 +256,8 @@ pub fn draw(ui: &mut Ui, pics: &mut Pictures, s: &Scene, c: &Clip, r: Rect, look
         return;
     }
     ground(ui, r, c, look, lit);
-    let named = r.h >= 30.0;
-    let mut body = r.inset_xy(0.0, 2.0);
-    if named {
-        body.take_top(NAME_H);
-    }
-    let body = body.inset_xy(0.0, if r.h > 50.0 { 3.0 } else { 1.0 });
+    let named = r.h >= NAMED_H;
+    let body = picture(r);
     ui.p.save();
     ui.p.push_clip(r.inset_xy(1.0, 0.0), 2.0);
     let fade = if lit { 1.0 } else { 0.3 };
@@ -235,7 +272,13 @@ pub fn draw(ui: &mut Ui, pics: &mut Pictures, s: &Scene, c: &Clip, r: Rect, look
         name(ui, s, c, r, look, lit);
     }
     if let Some(z) = look.hover {
+        if let Some(h) = handles(c, s.tempo, &s.time, r) {
+            sound::handles(ui, &h, z, look);
+        }
         grips(ui, r, z);
+    }
+    if look.busy {
+        sound::busy(ui, r, hue);
     }
 }
 
@@ -259,7 +302,7 @@ fn name(ui: &mut Ui, s: &Scene, c: &Clip, r: Rect, look: &Look, lit: bool) {
     // The name stays in view while any of the clip is.
     let x = (r.x + 6.0).max(s.time.x + 6.0);
     let mut line = rect(x, r.y + 2.0, r.right() - x - 5.0, NAME_H);
-    if line.w < 12.0 || x > s.time.right() {
+    if line.w < 6.0 || x > s.time.right() {
         return;
     }
     let color = if look.selected { theme::BONE } else if lit { look.hue.base } else { theme::BONE_DIM };
@@ -268,7 +311,8 @@ fn name(ui: &mut Ui, s: &Scene, c: &Clip, r: Rect, look: &Look, lit: bool) {
         ui.p.icon(Icon::Mute, vec2(at.x + 5.0, at.center().y), 11.0, theme::BONE_DIM);
     }
     let st = theme::small().size(10.5).color(color);
-    let used = ui.p.text_in(line, Align::Left, &c.name, &st);
+    let Some(short) = ui.p.shorten(&c.name, &st, line.w) else { return };
+    let used = ui.p.text_in(line, Align::Left, &short, &st);
     if c.transpose != 0 && line.w - used > 40.0 {
         let text = format!("{}{}", if c.transpose > 0 { "+" } else { "−" }, c.transpose.unsigned_abs());
         let at = rect(line.x + used + 6.0, line.y, line.w - used - 6.0, line.h);
@@ -304,7 +348,7 @@ fn seams(ui: &mut Ui, s: &Scene, c: &Clip, r: Rect, look: &Look) {
 fn grips(ui: &mut Ui, r: Rect, z: Zone) {
     let bar = |x: f32| rect(x, r.y + 3.0, 2.0, r.h - 6.0);
     match z {
-        Zone::Body => {}
+        Zone::Body | Zone::FadeIn | Zone::FadeOut | Zone::Level => {}
         Zone::Left => ui.p.fill(bar(r.x + 1.0), 1.0, theme::BONE),
         Zone::Right => ui.p.fill(bar(r.right() - 3.0), 1.0, theme::BONE),
         Zone::Loop => {
@@ -314,7 +358,20 @@ fn grips(ui: &mut Ui, r: Rect, z: Zone) {
                 ui.p.icon(Icon::Loop, vec2(r.right() - 12.0, r.y + 9.0), 11.0, theme::BONE);
             }
         }
+        Zone::Stretch => {
+            let h = stretch_h(r);
+            ui.p.fill(rect(r.right() - 3.0, r.bottom() - h, 2.0, h - 2.0), 1.0, theme::BONE);
+            // A spring.
+            let (x, y) = (r.right() - 8.0, r.bottom() - h * 0.5 - 1.0);
+            let wound: Vec<_> = (0..6).map(|i| vec2(x - i as f32 * 3.0, y + if i % 2 == 0 { -3.0 } else { 3.0 })).collect();
+            ui.p.polyline(&wound, (1.25, theme::BONE));
+        }
     }
+}
+
+/// The finest musical step that still leaves gaps between hits.
+fn hit_step(time: &Time) -> Tick {
+    (0..12).map(|i| (PPQ / 8) << i).find(|t| time.width(*t) >= 3.0).unwrap_or(PPQ << 12)
 }
 
 /// How brightly something struck at `from` and let go at `to` still glows.
@@ -340,8 +397,9 @@ fn notes(ui: &mut Ui, pics: &mut Pictures, s: &Scene, c: &Clip, r: Rect, look: &
     }
     // From afar single notes are too many and too small to tell apart.
     let dense = pic.marks.len() as f32 > time.width(c.len) * 0.35;
-    let step = (1.0 / time.scale()).max(1.0).log2().round().exp2() as Tick;
-    let marks = if dense { pic.seen_afar(step) } else { &pic.marks };
+    let drums = look.rows.drums;
+    let step = if drums { hit_step(time) } else { (1.0 / time.scale()).max(1.0).log2().round().exp2() as Tick };
+    let marks = if dense { pic.seen_afar(step, drums) } else { &pic.marks };
     let scale = time.scale() as f32;
     let x0 = time.px(c.start);
     let (left, right) = (time.x - 2.0, time.right() + 2.0);
@@ -360,7 +418,11 @@ fn notes(ui: &mut Ui, pics: &mut Pictures, s: &Scene, c: &Clip, r: Rect, look: &
         }
         let (_, row) = look.rows.of(m.key);
         let y = r.bottom() - row_h * (row + 0.5) - h * 0.5;
-        let w = if look.rows.drums && !dense { wide.clamp(1.5, 4.0) } else { (wide - 0.75).max(1.0) };
+        let w = match (drums, dense) {
+            (true, true) => wide * 0.5,
+            (true, false) => wide.clamp(1.5, 4.0),
+            _ => (wide - 0.75).max(1.0),
+        };
         let calm = (0.42 + 0.5 * m.vel) * if m.again { 0.72 } else { 1.0 };
         let color = hue.base.mix(hue.bright, m.vel * 0.35).alpha(calm);
         let glow = now.map_or(0.0, |n| afterglow(n, c.start + m.from, c.start + m.to, per_second) * (0.4 + 0.6 * m.vel));
@@ -423,24 +485,8 @@ fn wave(ui: &mut Ui, pics: &mut Pictures, s: &Scene, c: &Clip, a: &AudioClip, r:
             }
         }
     }
-    fades(ui, s, c, a, r);
-}
-
-/// Lines over fades long enough to see.
-fn fades(ui: &mut Ui, s: &Scene, c: &Clip, a: &AudioClip, r: Rect) {
-    let ticks = |seconds: f32| s.tempo.tick(s.tempo.seconds(c.start as f64) + seconds as f64) - c.start as f64;
-    let (x0, x1) = (s.time.px(c.start), s.time.px(c.end()));
-    if r.h < 24.0 {
-        return;
-    }
-    let color = theme::BONE.alpha(0.4);
-    let (i, o) = ((ticks(a.fade_in) * s.time.scale()) as f32, (ticks(a.fade_out) * s.time.scale()) as f32);
-    if i > 6.0 {
-        ui.p.line(vec2(x0, r.bottom()), vec2((x0 + i).min(x1), r.y), (1.0, color));
-    }
-    if o > 6.0 {
-        ui.p.line(vec2((x1 - o).max(x0), r.y), vec2(x1, r.bottom()), (1.0, color));
-    }
+    let clip = rect(x0, r.y, time.width(c.len), r.h);
+    sound::fades(ui, s.tempo, c, a, time.scale(), clip);
 }
 
 fn wave_key(c: &Clip, a: &AudioClip, s: &Scene, sample: usize, per_col: f64) -> u64 {
@@ -472,6 +518,8 @@ fn columns(
     let mut out = Vec::with_capacity(last - first);
     // The round being played: (content time where it starts, its seconds).
     let mut round = (f64::NAN, 0.0, 0.0, 0.0);
+    // Is it the first one, or the last?
+    let mut ends = (true, true);
     for i in first..last {
         let t = start + i as f64 * per_col;
         let next = (t + per_col).min(end);
@@ -482,6 +530,7 @@ fn columns(
             let lo = if period.is_some() { shift.max(offset) } else { offset };
             let hi = period.map_or(f64::MAX, |l| shift + l).min(offset + end - start);
             round = (shift, song(shift), song(lo), song(hi));
+            ends = (lo <= offset, hi >= offset + end - start);
         }
         let (_, zero, from, to) = round;
         let (s0, s1) = (tempo.seconds(t), tempo.seconds(next).min(to));
@@ -490,8 +539,9 @@ fn columns(
             if a.reverse { frames - 1.0 - f } else { f }
         };
         let v = peaks.span(place(s0), place(s1.max(s0)));
-        let fade_in = (s0 - from) / a.fade_in.max(0.001) as f64;
-        let fade_out = (to - s0) / a.fade_out.max(0.001) as f64;
+        // The fades belong to the ends of the clip, not to every round.
+        let fade_in = if ends.0 { (s0 - from) / a.fade_in.max(0.001) as f64 } else { 1.0 };
+        let fade_out = if ends.1 { (to - s0) / a.fade_out.max(0.001) as f64 } else { 1.0 };
         let k = gain * fade_in.min(fade_out).clamp(0.0, 1.0) as f32;
         out.push(v.map(|v| (v * k).clamp(-1.0, 1.0)));
     }
@@ -502,7 +552,7 @@ fn columns(
 mod tests {
     use super::*;
     use innards_dsp::Sample;
-    use innards_song::{PPQ, TempoPoint};
+    use innards_song::TempoPoint;
 
     /// Half a second of ramp from 0 to 1 at 120 bpm is one beat.
     fn ramp() -> Peaks {
@@ -542,17 +592,20 @@ mod tests {
         let mut pic = NotePic::new(&c, &notes);
         assert_eq!(pic.marks.len(), 64);
         assert_eq!(pic.keys, 0b11 << 60);
-        assert_eq!(pic.seen_afar(PPQ).len(), 2);
+        assert_eq!(pic.seen_afar(PPQ, false).len(), 2);
+        // Hits stay apart, one for every step and sound.
+        pic.far = None;
+        assert_eq!(pic.seen_afar(PPQ, true).len(), 32);
     }
 
     #[test]
     fn edges_of_clips() {
         let r = rect(100.0, 50.0, 80.0, 60.0);
-        assert_eq!(zone(r, 140.0, 80.0), Zone::Body);
-        assert_eq!(zone(r, 102.0, 80.0), Zone::Left);
-        assert_eq!(zone(r, 178.0, 100.0), Zone::Right);
-        assert_eq!(zone(r, 178.0, 55.0), Zone::Loop);
+        assert_eq!(zone(r, 140.0, 80.0, None), Zone::Body);
+        assert_eq!(zone(r, 102.0, 80.0, None), Zone::Left);
+        assert_eq!(zone(r, 178.0, 100.0, None), Zone::Right);
+        assert_eq!(zone(r, 178.0, 55.0, None), Zone::Loop);
         // Tiny clips can still be moved.
-        assert_eq!(zone(rect(100.0, 50.0, 6.0, 60.0), 103.0, 80.0), Zone::Body);
+        assert_eq!(zone(rect(100.0, 50.0, 6.0, 60.0), 103.0, 80.0, None), Zone::Body);
     }
 }

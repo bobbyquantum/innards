@@ -133,6 +133,8 @@ impl Roll {
             // Many notes on little room get thinner stems.
             let seen = s.notes.iter().filter(|n| n.start < to && n.end() > from).count();
             let room = r.w / (seen.max(1) as f32);
+            // Dense ones step back behind their heads, which say the loudness.
+            let body = (room / 6.0).clamp(0.2, 1.0);
             let (head, wide) = ((room * 0.5).clamp(1.0, 3.0), (room * 0.4).clamp(0.75, 2.0));
             let mut stem = |n: &Note, shift: Tick, on: bool, ghost: bool| {
                 let x = geo.px(n.start + shift);
@@ -150,7 +152,7 @@ impl Roll {
                     p.hline(x, x + (len - 2.0).max(0.0), y, 1.0, c.alpha(0.35 * quiet));
                 }
                 let glow = if room < 3.0 { lit } else { 0.25 + lit };
-                p.with_glow(glow * quiet, |p| p.fill(rect(x, y, wide, r.bottom() - y), 0.5 * wide, c));
+                p.with_glow(glow * quiet, |p| p.fill(rect(x, y, wide, r.bottom() - y), 0.5 * wide, c.alpha(if on { 1.0 } else { body })));
                 if !ghost {
                     p.circle(vec2(x + 0.5 * wide, y), if on { 3.0 } else { head }, if on { s.hue.bright } else { c });
                     if on {

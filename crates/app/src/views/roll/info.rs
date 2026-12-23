@@ -46,7 +46,7 @@ impl Roll {
         if p.pick.len() > 1 {
             let keys: Vec<u8> = p.picked().map(|n| s.sounding(n.key)).collect();
             let together = p.chords(120).len() == 1;
-            let chord = if together && !rows.drums() { harmony::name(&keys) } else { None };
+            let chord = if together && !rows.drums() { harmony::name(&keys, s.key) } else { None };
             let text = chord.unwrap_or_else(|| format!("{} notes", p.pick.len()));
             let c = r.take_left(86.0);
             ui.p.text_in(c, Align::Right, &text, &theme::strong().color(s.hue.base));
@@ -54,7 +54,7 @@ impl Roll {
         }
         let base = s.base();
         let now = [
-            if rows.drums() { rows.name(first.key) } else { innards_song::note_name(first.key) },
+            rows.name(first.key),
             position(first.start + base, s.bar, s.beat),
             length(first.len),
         ];

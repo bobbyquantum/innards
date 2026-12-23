@@ -208,6 +208,7 @@ impl Shell {
         let p = &self.desk.p;
         let (from, to) = p.loop_range;
         let can_loop = to > from;
+        let mut cancel = false;
         let go = ui.modal("Export audio", vec2(460.0, 312.0), &mut open, |ui, mut r| {
             d.only_loop &= can_loop;
             let mut buttons = r.take_bottom(30.0);
@@ -229,9 +230,12 @@ impl Shell {
             let text = format!("{} of audio, WAV, 24 bit, {} kHz.", duration(seconds as f32), self.desk.studio.sample_rate() / 1000.0);
             ui.p.text_in(r.take_top(18.0), Align::Left, &text, &theme::small().color(theme::BONE_DIM));
             let enter = ui.key_pressed(Key::Enter);
-            Button::new("Choose file…").primary().show(ui, buttons.take_right(122.0)).clicked || enter
+            let go = Button::new("Choose file…").primary().show(ui, buttons.take_right(122.0)).clicked;
+            buttons.take_right(8.0);
+            cancel = Button::new("Cancel").show(ui, buttons.take_right(88.0)).clicked;
+            go || enter
         });
-        self.dialogs.export_open = open;
+        self.dialogs.export_open = open && !cancel;
         if go == Some(true) {
             self.dialogs.export_open = false;
             self.dialogs.export(&self.desk, ui.waker());

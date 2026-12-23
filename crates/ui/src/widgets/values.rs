@@ -136,6 +136,8 @@ pub enum Unit {
     /// `×2.00`
     Ratio,
     Bpm,
+    /// A number with one decimal at most.
+    Tenths,
     /// −1..1 written as 50L … C … 50R.
     Pan,
     /// A whole number with this ending.
@@ -184,6 +186,7 @@ impl Unit {
             Unit::Cents => format!("{} ct", signed(v, format!("{:.0}", v.abs()))),
             Unit::Ratio => format!("×{}", digits(v)),
             Unit::Bpm => format!("{} bpm", trim(format!("{v:.2}"))),
+            Unit::Tenths => signed(v, trim(format!("{:.1}", v.abs()))),
             Unit::Pan => {
                 let p = (v * 50.0).round();
                 match p {

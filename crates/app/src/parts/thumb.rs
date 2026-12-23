@@ -11,6 +11,7 @@ use innards_ui::theme::{self, Hue};
 use innards_ui::{Rect, Ui, Vec2, rect, vec2};
 
 use super::xray::{self, Plan, Thing};
+use super::hue_of;
 use crate::desk::{Desk, Place};
 
 /// Picture for the depth rail; false if there is none.
@@ -22,7 +23,7 @@ pub fn place(ui: &mut Ui, desk: &Desk, place: &Place, r: Rect) -> bool {
         }
         Place::Clip(id) => match desk.p.clip(*id) {
             Some((t, c)) => {
-                notes(ui, c, r, theme::hue(t.hue).base);
+                notes(ui, c, r, hue_of(t).base);
                 c.notes().is_some()
             }
             None => false,
@@ -30,7 +31,7 @@ pub fn place(ui: &mut Ui, desk: &Desk, place: &Place, r: Rect) -> bool {
         Place::Patch { device, path } => {
             let Some((t, d)) = desk.p.device(*device) else { return false };
             let Some(p) = patch_at(&d.patch, path) else { return false };
-            patch(ui, p, r, theme::hue(t.hue));
+            patch(ui, p, r, hue_of(t));
             true
         }
         Place::Home => {
@@ -52,7 +53,7 @@ pub fn place(ui: &mut Ui, desk: &Desk, place: &Place, r: Rect) -> bool {
             let Some((t, d)) = desk.p.device(*device) else { return false };
             let kind = patch_at(&d.patch, path).and_then(|p| p.node(*node)).map(|n| &n.kind);
             let Some(NodeKind::Prim(Prim::Circuit { circuit, .. })) = kind else { return false };
-            board(ui, circuit, r, theme::hue(t.hue));
+            board(ui, circuit, r, hue_of(t));
             true
         }
         Place::Sample(name) => match desk.p.samples.get(name) {
@@ -84,7 +85,7 @@ fn mixer(ui: &mut Ui, desk: &Desk, r: Rect) {
     let left = r.x + (r.w - step * all.len() as f32) / 2.0;
     for (i, t) in all.iter().enumerate() {
         let x = left + (i as f32 + 0.5) * step;
-        let hue = theme::hue(t.hue);
+        let hue = hue_of(t);
         ui.p.line(vec2(x, r.y), vec2(x, r.bottom()), (0.6, theme::BONE_FAINT));
         let level = desk.level(t.id).peak[0].max(1e-4).log10() * 20.0;
         let up = |db: f32| r.bottom() - r.h * ((db + 48.0) / 60.0).clamp(0.0, 1.0);
@@ -97,7 +98,7 @@ fn mixer(ui: &mut Ui, desk: &Desk, r: Rect) {
 
 /// Instrument and effects on their wire.
 fn chain(ui: &mut Ui, t: &Track, r: Rect) {
-    let hue = theme::hue(t.hue);
+    let hue = hue_of(t);
     let n = (t.inserts.len() + 1).min(5) as f32;
     let y = r.center().y;
     ui.p.line(vec2(r.x, y), vec2(r.right(), y), (0.8, hue.dim));
@@ -141,7 +142,7 @@ pub fn song(ui: &mut Ui, p: &Project, r: Rect) {
     let end = p.end().max(1) as f32;
     let h = r.h / tracks.len().max(1) as f32;
     for (i, t) in tracks.iter().enumerate() {
-        let hue = theme::hue(t.hue);
+        let hue = hue_of(t);
         for c in &t.clips {
             let x0 = r.x + r.w * c.start as f32 / end;
             let w = (r.w * c.len as f32 / end - 0.5).max(0.5);

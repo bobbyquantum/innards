@@ -32,7 +32,8 @@ innards shot PLACE OUT.png [options]
   --first-steps                      with the notes for beginners
   --do ACTION                        click:NAME, double:NAME, right:NAME, hover:NAME,
                                      key:cmd+k, type:TEXT or drag:NAME>X,Y (stays
-                                     held) before the picture; repeatable
+                                     held) before the picture; repeatable;
+                                     X,Y does for a NAME
 ";
 
 struct Options {
@@ -126,10 +127,19 @@ pub fn command(args: &[String]) -> Result<()> {
     view.screenshot(Path::new(&args[1]))
 }
 
+/// Something with a name, or a point given as X,Y.
+fn spot(view: &Headless, what: &str) -> Option<innards_ui::Vec2> {
+    let point = || {
+        let (x, y) = what.split_once(',')?;
+        Some(vec2(x.parse().ok()?, y.parse().ok()?))
+    };
+    view.find(what).map(|r| r.center()).or_else(point)
+}
+
 /// One thing a user might do.
 fn act(view: &mut Headless, what: &str) -> Result<()> {
     let (verb, rest) = what.split_once(':').context("an action is VERB:WHAT")?;
-    let at = view.find(rest).map(|r| r.center());
+    let at = spot(view, rest);
     let there = || at.with_context(|| format!("there is no `{rest}` to {verb}"));
     match verb {
         "click" => view.click(there()?),
@@ -140,9 +150,8 @@ fn act(view: &mut Headless, what: &str) -> Result<()> {
         "type" => view.type_text(rest),
         "drag" => {
             let (from, to) = rest.split_once('>').context("a drag is NAME>X,Y")?;
-            let (x, y) = to.split_once(',').context("a drag is NAME>X,Y")?;
-            let from = view.find(from).with_context(|| format!("there is no `{from}` to drag"))?;
-            view.drag_hold(from.center(), vec2(x.parse()?, y.parse()?))
+            let from = spot(view, from).with_context(|| format!("there is no `{from}` to drag"))?;
+            view.drag_hold(from, spot(view, to).context("a drag is NAME>X,Y")?)
         }
         _ => bail!("unknown action {verb}"),
     };

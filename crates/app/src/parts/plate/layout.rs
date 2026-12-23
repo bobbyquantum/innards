@@ -100,7 +100,7 @@ fn control(ui: &mut Ui, s: &ParamSpec, full: bool) -> (Control, f32, f32) {
         }
         _ => {
             let d = knob_size(full);
-            (Control::Knob, (label + 10.0).max(d + if full { 20.0 } else { 14.0 }), d + 18.0)
+            (Control::Knob, (label + 14.0).max(d + if full { 20.0 } else { 14.0 }), d + 18.0)
         }
     }
 }
@@ -127,7 +127,7 @@ fn groups(ui: &mut Ui, a: &Anatomy, params: &[usize], full: bool) -> Vec<Group> 
     let knob = |g: &Group| g.items[0].1 == Control::Knob;
     let widest = out.iter().filter(|g| knob(g)).map(|g| g.w).fold(0.0, f32::max);
     for g in out.iter_mut().filter(|g| knob(g)) {
-        if widest <= g.w * 1.5 {
+        if widest <= g.w * 1.6 {
             g.w = widest;
         }
     }

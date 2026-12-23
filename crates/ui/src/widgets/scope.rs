@@ -99,12 +99,10 @@ impl SpectrumView {
         r.y + r.h * (self.max_db - db) / (self.max_db - self.min_db)
     }
 
-    /// Frequency and level lines with small numbers.
+    /// Frequency and level lines. The numbers go on top of the curves: see
+    /// [`numbers`](Self::numbers).
     pub fn grid(&self, p: &mut Painter, r: Rect) {
         let hair = p.hair();
-        let st = theme::number()
-            .size(theme::T_TINY)
-            .color(theme::BONE_DIM.alpha(0.9));
         for hz in [
             30.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0,
         ] {
@@ -112,19 +110,22 @@ impl SpectrumView {
             let x = self.x(r, hz);
             let c = theme::EDGE.alpha(if decade { 0.9 } else { 0.4 });
             p.vline(x, r.y, r.bottom(), hair, c);
-            if decade {
-                let s = if hz >= 1000.0 {
-                    format!("{}k", hz / 1000.0)
-                } else {
-                    format!("{hz}")
-                };
-                p.text(x + 4.0, r.bottom() - 5.0, &s, &st);
-            }
         }
         let mut db = self.max_db - 12.0;
         while db > self.min_db + 1.0 {
             p.hline(r.x, r.right(), self.y(r, db), hair, theme::EDGE.alpha(0.5));
             db -= 12.0;
+        }
+    }
+
+    /// Small numbers at the decades, readable over whatever is drawn there.
+    pub fn numbers(&self, p: &mut Painter, r: Rect) {
+        let st = theme::number().size(theme::T_TINY).color(theme::BONE_DIM);
+        for (hz, s) in [(100.0, "100"), (1000.0, "1k"), (10_000.0, "10k")] {
+            let x = self.x(r, hz) + 4.0;
+            let w = p.text_width(s, &st);
+            p.fill(rect(x - 2.0, r.bottom() - 15.0, w + 4.0, 13.0), 2.0, theme::FILM.alpha(0.72));
+            p.text(x, r.bottom() - 5.0, s, &st);
         }
     }
 }

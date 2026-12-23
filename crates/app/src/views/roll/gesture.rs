@@ -435,14 +435,14 @@ impl Roll {
     /// Move picked notes by ticks and rows. Returns where `lead` ends up.
     pub(super) fn shift_rows(&self, p: &mut Phrase, s: &Scene, rows: &Rows, lead: u8, dt: Tick, by: i32) -> u8 {
         match rows {
-            Rows::Keys if self.prefs.in_key && by != 0 => {
+            Rows::Keys(_) if self.prefs.in_key && by != 0 => {
                 let to = harmony::snap(s.key, (lead as i32 + by).clamp(0, 127) as u8);
                 let steps = harmony::degree(s.key, to) - harmony::degree(s.key, lead);
                 p.shift(dt, 0);
                 p.transpose_in(s.key, steps);
                 harmony::step(s.key, lead, steps)
             }
-            Rows::Keys => {
+            Rows::Keys(_) => {
                 let (lo, hi) = p.keys().unwrap_or((lead, lead));
                 p.shift(dt, by);
                 (lead as i32 + by.clamp(-(lo as i32), 127 - hi as i32)) as u8

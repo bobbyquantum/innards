@@ -1,4 +1,4 @@
-//! The spectrogram behind the waveform: one picture of the whole sample and
+//! The spectrogram above the waveform: one picture of the whole sample and
 //! a sharper one of what is on screen.
 
 use std::sync::Arc;
@@ -7,7 +7,7 @@ use innards_dsp::{Sample, measure};
 use innards_ui::theme::{self, Hue};
 use innards_ui::{Painter, Rect, TextureId, TextureKind, Ui, rect};
 
-use super::jobs::{Job, Poll};
+use crate::parts::jobs::{Job, Poll};
 
 const COLS: usize = 1024;
 const ROWS: usize = 224;

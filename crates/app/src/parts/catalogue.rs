@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 
 use innards_content::songs;
-use innards_song::TrackKind;
+use innards_song::{TrackKind, proper_name};
 use innards_ui::Icon;
 use innards_ui::widgets::PaletteItem;
 
@@ -23,14 +23,6 @@ pub struct Product {
     pub presets: Vec<(&'static str, &'static [&'static str])>,
 }
 
-/// Names on the shelf begin with a capital.
-fn capital(s: &str) -> String {
-    // The dot is for ids.
-    let s = s.replace('.', " ");
-    let mut c = s.chars();
-    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
-}
-
 static SHELF: OnceLock<Vec<Product>> = OnceLock::new();
 
 /// All stock devices. The first call builds every one of them, which takes a
@@ -41,7 +33,7 @@ pub fn stock() -> &'static [Product] {
             let p = innards_devices::patch(d.id)?;
             Some(Product {
                 id: d.id,
-                name: capital(&p.name),
+                name: p.name.clone(),
                 category: p.meta.category.clone(),
                 blurb: p.meta.blurb.clone(),
                 hue: p.meta.hue,
@@ -80,7 +72,7 @@ impl Entry {
     pub fn item(&self) -> PaletteItem {
         let (name, category, icon) = match self {
             Entry::Device { name, category, preset, .. } => match preset {
-                Some(p) => (format!("{p} ({name})"), "Preset".into(), super::category_icon(category)),
+                Some(p) => (format!("{} ({name})", proper_name(p)), "Preset".into(), super::category_icon(category)),
                 None => (name.to_string(), "Add device".into(), super::category_icon(category)),
             },
             Entry::Own(s) => (s.name.clone(), "Add my device".into(), Icon::Star),

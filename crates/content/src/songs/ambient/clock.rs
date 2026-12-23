@@ -12,7 +12,7 @@ use innards_engine::{ParamSpec, Patch, Sig, View, VoiceMode};
 use super::parts::{self, P, dice, hz, pct, secs, semis};
 
 pub fn build() -> Arc<Patch> {
-    let mut b = P::new("Tide Clock");
+    let mut b = P::new("Tide clock");
     b.meta(
         "synth",
         "Hold one key and it composes: a clock with a memory decides when, chaos decides where, five strings take turns.",

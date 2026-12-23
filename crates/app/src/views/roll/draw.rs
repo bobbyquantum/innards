@@ -1,6 +1,6 @@
 //! The grid and the notes on it.
 
-use innards_song::{Note, PPQ, Tick, note_name};
+use innards_song::{Note, PPQ, Tick};
 use innards_ui::theme::{self, Hue};
 use innards_ui::widgets::{is_black, playhead};
 use innards_ui::{Align, Color, Paint, Painter, Rect, Stroke, Ui, Vec2, rect, vec2};
@@ -90,11 +90,11 @@ impl Roll {
             for n in &hover {
                 if let Some(r) = geo.note(n, 0) {
                     p.plate(r, 3.0, s.hue.base.alpha(0.22), 1.0, s.hue.base.alpha(0.85));
-                    if let Rows::Keys = geo.rows
+                    if let Rows::Keys(key) = geo.rows
                         && r.h >= 12.0
                     {
                         let st = theme::number().size(10.0).color(s.hue.bright);
-                        p.text_in(rect(r.x + 5.0, r.y, 40.0, r.h), Align::Left, &note_name(n.key), &st);
+                        p.text_in(rect(r.x + 5.0, r.y, 40.0, r.h), Align::Left, &key.note_name(n.key), &st);
                     }
                 }
             }
@@ -171,7 +171,7 @@ impl Roll {
             let shown = if n.lyric == "-" { "–" } else { &n.lyric };
             p.text_in(inner, Align::Left, shown, &st);
         } else if !words && r.w > 27.0 {
-            p.text_in(inner, Align::Left, &note_name(n.key), &st);
+            p.text_in(inner, Align::Left, &s.key.note_name(n.key), &st);
         }
     }
 
@@ -251,7 +251,7 @@ fn rows(p: &mut Painter, s: &Scene, geo: &Geo) {
             Rows::Sounds(_) => {
                 p.fill(r.inset_xy(0.0, 0.5), 0.0, theme::BONE.alpha(if row % 2 == 0 { 0.028 } else { 0.016 }));
             }
-            Rows::Keys => {
+            Rows::Keys(_) => {
                 let k = row as u8;
                 let sung = s.sounding(k);
                 let light = if scale { s.key.contains(sung) } else { !is_black(sung) };

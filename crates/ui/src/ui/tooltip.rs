@@ -20,9 +20,10 @@ pub struct Tip {
 }
 
 impl Tip {
+    /// The title gets a capital: many controls are known by lower-case names.
     pub fn new(title: impl Into<String>) -> Self {
         Self {
-            title: title.into(),
+            title: crate::widgets::sentence(&title.into()),
             ..Default::default()
         }
     }

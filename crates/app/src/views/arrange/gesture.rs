@@ -8,6 +8,7 @@ use innards_song::{MASTER, Marker, Point, Project, Tick};
 use innards_ui::Vec2;
 
 use super::ops::{self, Across};
+use super::sound;
 
 #[derive(Clone, Debug)]
 pub enum Gesture {
@@ -15,6 +16,12 @@ pub enum Gesture {
     Move { ids: BTreeSet<u64>, lead: u64, from: f64, by: Tick, across: Across, copy: bool },
     /// Drag the left or right edge; `looped` repeats the content.
     Edge { ids: BTreeSet<u64>, lead: u64, left: bool, looped: bool, from: f64, by: Tick },
+    /// The fades of recordings; `lead` is the one whose handle is held.
+    Fade { ids: BTreeSet<u64>, lead: u64, out: bool, start: f32, seconds: f32 },
+    /// Their level. `from` is the height where the pointer took hold.
+    Level { ids: BTreeSet<u64>, lead: u64, from: f32, start: f32, db: f32 },
+    /// Make a recording longer or shorter in time.
+    Stretch { ids: BTreeSet<u64>, lead: u64, from: f64, by: Tick },
     /// Draw a new clip.
     Draw { track: Option<u64>, a: Tick, b: Tick, from: Tick, hue: f32 },
     /// Sweep over empty space: `from` is time and height in the content.
@@ -61,6 +68,10 @@ impl Gesture {
             Gesture::Move { .. } => "Move clips",
             Gesture::Edge { looped: true, .. } => "Loop clip",
             Gesture::Edge { .. } => "Resize clip",
+            Gesture::Fade { out: false, .. } => "Fade in",
+            Gesture::Fade { .. } => "Fade out",
+            Gesture::Level { .. } => "Change clip level",
+            Gesture::Stretch { .. } => "Stretch clip",
             Gesture::Draw { .. } => "Draw clip",
             Gesture::Loop { .. } => "Set loop range",
             Gesture::Marker { .. } => "Move marker",
@@ -78,7 +89,9 @@ impl Gesture {
     pub fn matters(&self, p: &Project) -> bool {
         match self {
             Gesture::Move { by, across, copy, .. } => *by != 0 || *across != Across::Same || *copy,
-            Gesture::Edge { by, .. } => *by != 0,
+            Gesture::Edge { by, .. } | Gesture::Stretch { by, .. } => *by != 0,
+            Gesture::Fade { start, seconds, .. } => start != seconds,
+            Gesture::Level { start, db, .. } => start != db,
             Gesture::Loop { now, start, .. } => now != start && now.1 > now.0,
             Gesture::Marker { index, tick, .. } => p.markers.get(*index).is_some_and(|m| m.tick != *tick),
             Gesture::Tempo { index, tick, .. } => p.tempo.get(*index).is_some_and(|m| m.tick != *tick),
@@ -102,6 +115,9 @@ impl Gesture {
                 }
                 ops::resize(p, ids, *left, *by);
             }
+            Gesture::Fade { ids, out, seconds, .. } => sound::set_fade(p, ids, *out, *seconds),
+            Gesture::Level { ids, start, db, .. } => sound::add_level(p, ids, db - start),
+            Gesture::Stretch { lead, by, .. } => sound::stretch_clip(p, *lead, *by, None),
             Gesture::Draw { track, a, b, hue, .. } => return Some([ops::draw_clip(p, *track, *a, *b, *hue)].into()),
             Gesture::Loop { now, .. } if now.1 > now.0 => {
                 p.loop_range = *now;
@@ -131,7 +147,11 @@ impl Gesture {
     /// The clips being changed.
     pub fn clips(&self) -> Option<&BTreeSet<u64>> {
         match self {
-            Gesture::Move { ids, .. } | Gesture::Edge { ids, .. } => Some(ids),
+            Gesture::Move { ids, .. }
+            | Gesture::Edge { ids, .. }
+            | Gesture::Fade { ids, .. }
+            | Gesture::Level { ids, .. }
+            | Gesture::Stretch { ids, .. } => Some(ids),
             _ => None,
         }
     }

@@ -18,7 +18,7 @@ use innards_engine::{NodeKind, ParamSpec, Patch, PatchBuilder, Unit, View};
 /// Squelch, rewired. Knobs as before, plus `growl`.
 pub fn leaky_squelch() -> Arc<Patch> {
     let mut p = (*innards_devices::patch("squelch").expect("stock device")).clone();
-    p.name = "leaky squelch".into();
+    p.name = "Leaky squelch".into();
     p.meta.blurb = "Squelch with a real diode ladder in its filter and two repairs nobody asked for: \
                     one keeps the bass, one makes it growl. Open filter, then ladder."
         .into();
@@ -103,7 +103,7 @@ fn hz_to_pot() -> Arc<Patch> {
 /// The factory diode ladder with four parts added by hand.
 pub fn leaky_ladder() -> Circuit {
     let mut c = stock::by_key("diode-ladder").expect("factory circuit").circuit;
-    c.name = "Leaky Ladder".into();
+    c.name = "Leaky ladder".into();
     c.blurb = "The diode ladder after a long night with a soldering iron. C5 keeps the bass out of the \
                resonance path, so it stays while the filter screams. C6, R11 and Bridge leak the input into \
                the cutoff transistor Q3: the filter growls at the pitch of the note."

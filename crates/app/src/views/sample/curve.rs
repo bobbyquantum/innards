@@ -4,12 +4,12 @@ use std::sync::Arc;
 
 use innards_dsp::Sample;
 use innards_dsp::pitch::{PitchPoint, track_pitch};
-use innards_song::{Key, note_name};
+use innards_song::Key;
 use innards_ui::theme::{self, Hue};
 use innards_ui::{Align, Color, Rect, Ui, Vec2, rect, vec2};
 
 use super::facts::mono;
-use super::jobs::{Job, Poll};
+use crate::parts::jobs::{Job, Poll};
 
 #[derive(Default)]
 pub struct Curve {
@@ -99,7 +99,7 @@ impl Curve {
             let at = rect(r.x + 6.0, self.y(r, k as f32) - 7.0, r.w - 6.0, 14.0);
             if (row > 11.0 || (inside && row > 7.0) || root) && at.y > r.y && at.bottom() < r.bottom() {
                 let color = if inside { theme::BONE_DIM } else { theme::BONE_FAINT };
-                ui.p.text_in(at, Align::Left, &note_name(k.clamp(0, 127) as u8), &theme::number().size(10.0).color(color));
+                ui.p.text_in(at, Align::Left, &key.note_name(k.clamp(0, 127) as u8), &theme::number().size(10.0).color(color));
             }
         }
     }

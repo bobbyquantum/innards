@@ -624,7 +624,7 @@ impl<'a> Switch<'a> {
         let style = theme::body()
             .size(12.5)
             .color(theme::BONE_DIM.mix(theme::BONE, t));
-        ui.p.text_in(text, Align::Left, self.label, &style);
+        ui.p.text_in(text, Align::Left, &super::sentence(self.label), &style);
         ui.focus_ring(&resp, body, 7.0);
         resp
     }

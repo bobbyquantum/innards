@@ -776,7 +776,7 @@ impl Desk {
             p.samples.insert(name, s);
             let id = p.fresh_id();
             let content = Content::Audio(AudioClip { sample: name.into(), ..Default::default() });
-            let short = name.rsplit('/').next().unwrap_or(name).to_string();
+            let short = crate::parts::sample_name(name);
             let c = Clip { id, start: at, len: (end - at).max(1), name: short, content, ..Default::default() };
             if let Some(t) = p.track_mut(track) {
                 t.clips.push(Arc::new(c));
@@ -924,7 +924,8 @@ impl Desk {
         self.cursor = 0;
         self.sync();
         self.studio.seek(0);
-        if let Some(t) = self.p.tracks.first().map(|t| t.id) {
+        let plays = |t: &&Arc<Track>| t.kind != TrackKind::Bus;
+        if let Some(t) = self.p.tracks.iter().find(plays).or(self.p.tracks.first()).map(|t| t.id) {
             self.select_track(t);
         }
         self.go([]);

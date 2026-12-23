@@ -399,7 +399,7 @@ pub fn draw_clip(p: &mut Project, track: Option<u64>, from: Tick, to: Tick, hue:
 pub fn add_sample(p: &mut Project, track: Option<u64>, at: Tick, name: &str, s: &Arc<Sample>, hue: f32) -> (u64, u64) {
     let map = p.tempo_map();
     let end = map.tick(map.seconds(at as f64) + s.seconds() as f64).ceil() as Tick;
-    let short = name.rsplit('/').next().unwrap_or(name);
+    let short = &crate::parts::sample_name(name);
     if p.samples.get(name).is_none() {
         p.samples.insert(name, s.clone());
     }
@@ -407,7 +407,7 @@ pub fn add_sample(p: &mut Project, track: Option<u64>, at: Tick, name: &str, s: 
     let track = track.filter(ok).unwrap_or_else(|| p.add_track(short, TrackKind::Audio, hue));
     let id = p.fresh_id();
     let content = Content::Audio(AudioClip { sample: name.into(), ..Default::default() });
-    let c = Clip { id, start: at, len: (end - at).max(LEAST), name: short.into(), content, ..Default::default() };
+    let c = Clip { id, start: at, len: (end - at).max(LEAST), name: short.clone(), content, ..Default::default() };
     put(p, track, c, &BTreeSet::new());
     (track, id)
 }

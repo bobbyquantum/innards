@@ -72,8 +72,8 @@ impl Views {
                 }
                 None => hint(ui, r, "Select a track to see its instrument and effects."),
             },
-            Dock::Clip => match desk.sel.clips.first() {
-                Some(&c) => self.dock_clip(ui, desk, r, head, c),
+            Dock::Clip => match desk.sel.clips.first().copied().or_else(|| clip_here(desk)) {
+                Some(c) => self.dock_clip(ui, desk, r, head, c),
                 None => hint(ui, r, "Select a clip to edit it here."),
             },
             Dock::Mixer => self.mixer.show(ui, desk, r),
@@ -115,6 +115,13 @@ impl Views {
             }
         }
     }
+}
+
+/// The clip of the selected track that plays now, or is the next to.
+fn clip_here(desk: &Desk) -> Option<u64> {
+    let (t, now) = (desk.p.track(desk.sel.track?)?, desk.now());
+    let ahead = t.clips.iter().filter(|c| c.end() as f64 > now);
+    ahead.min_by_key(|c| c.start).or(t.clips.last()).map(|c| c.id)
 }
 
 /// One quiet sentence where something could be.

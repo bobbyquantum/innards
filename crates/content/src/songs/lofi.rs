@@ -18,7 +18,7 @@ use crate::factory;
 pub const SONG: Song = Song {
     id: "lofi",
     title: "Umbrella on the Radiator",
-    style: "lo-fi hip hop",
+    style: "Lo-fi hip hop",
     blurb: "A tune on worn electric pianos while it rains. Open the chopped record and the crate of odds and ends, and play them yourself.",
     hue: 0.09,
     build,

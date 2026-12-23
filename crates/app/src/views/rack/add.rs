@@ -151,7 +151,7 @@ impl Adder {
                         let m = &self.stock[*k].patch;
                         (m.name.clone(), if self.query.is_empty() { String::new() } else { m.meta.category.clone() }, category_icon(&m.meta.category))
                     }
-                    Line::Preset(k, q) => (self.stock[*k].presets[*q].name.into(), self.stock[*k].patch.name.clone(), Icon::Tag),
+                    Line::Preset(k, q) => (innards_song::proper_name(self.stock[*k].presets[*q].name), self.stock[*k].patch.name.clone(), Icon::Tag),
                     Line::Own(k) => (self.saved[*k].name.clone(), "my own".into(), Icon::Star),
                 };
                 let resp = ListRow::new(&name).id(("line", i)).detail(&detail).icon(icon).selected(i == current).show(ui, row).response;

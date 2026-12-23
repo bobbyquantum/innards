@@ -225,6 +225,7 @@ impl Analyser {
             view.grid(&mut ui.p, area);
             ui.p.with_opacity(0.3, |p| spectrum(p, area, &self.held, nyquist, &view, theme::NEUTRAL));
             spectrum(&mut ui.p, area, &self.ear.db, nyquist, &view, hue);
+            view.numbers(&mut ui.p, area);
         });
     }
 
@@ -278,7 +279,11 @@ impl Analyser {
             ui.p.text_in(rect(c.x, c.y, c.w, 12.0), Align::Left, label, &theme::engraved());
             let size = if r.w > 200.0 { 24.0 } else { 16.0 };
             let y = c.y + 13.0;
-            ui.p.text_in(rect(c.x, y, c.w, size), Align::Left, &show(v), &theme::number().size(size).color(theme::BONE));
+            let w = ui.p.text_in(rect(c.x, y, c.w, size), Align::Left, &show(v), &theme::number().size(size).color(theme::BONE));
+            if v >= -69.0 && c.w - w > 34.0 {
+                let unit = rect(c.x + w + 4.0, y + size - 15.0, 32.0, 12.0);
+                ui.p.text_in(unit, Align::Left, "LUFS", &theme::small().size(theme::T_TINY));
+            }
         }
         if r.w > 200.0 {
             // From −36 to 0 LUFS, with the usual target for streaming.

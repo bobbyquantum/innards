@@ -6,7 +6,7 @@ pub mod strip;
 use innards_song::{Device, MASTER, Track, TrackKind};
 use innards_ui::theme;
 use innards_ui::widgets::*;
-use innards_ui::{Align, Command, Cursor, Icon, Rect, Sense, Tip, Ui, rect, vec2};
+use innards_ui::{Command, Cursor, Icon, Rect, Sense, Tip, Ui, rect, vec2};
 
 use super::rack::add::{Adder, Purpose};
 use super::rack::chain::{self, Spot};
@@ -15,7 +15,7 @@ use crate::desk::{Desk, Place};
 use crate::parts::hand::Hand;
 use crate::parts::payload::DevicePayload;
 use crate::parts::plate::DeviceMove;
-use crate::parts::{dive, track_icon};
+use crate::parts::{dive, hue_of, tight_name, track_icon};
 use analyser::Analyser;
 
 const GAP: f32 = 6.0;
@@ -131,7 +131,7 @@ impl Mixer {
 
     fn channel(&mut self, ui: &mut Ui, desk: &mut Desk, t: &Track, r: Rect, look: Look) {
         ui.scope(("channel", t.id), |ui| {
-            let hue = theme::hue(t.hue);
+            let hue = hue_of(t);
             let resp = ui.interact(ui.id("ground"), r, Sense::CLICK);
             ui.name(&format!("channel {}", t.name), rect(r.x, r.bottom() - 4.0, r.w, 4.0));
             let on = self.chosen.contains(&t.id);
@@ -148,7 +148,7 @@ impl Mixer {
                 self.choose(ui, desk, t.id);
             }
             let mut x = r.inset_xy(8.0, 6.0);
-            self.title(ui, desk, t, x.take_top(22.0));
+            self.title(ui, desk, t, x.take_top(24.0));
             if resp.double_clicked {
                 dive(ui, desk, Place::Track(t.id), r);
             }
@@ -215,8 +215,8 @@ impl Mixer {
         }
         let mut x = r;
         let icon = x.take_left(16.0);
-        ui.p.icon(track_icon(t.kind), vec2(icon.x + 6.0, icon.center().y), 12.0, theme::hue(t.hue).base);
-        ui.p.text_in(x, Align::Left, &t.name, &theme::strong().size(12.5));
+        ui.p.icon(track_icon(t), vec2(icon.x + 6.0, icon.center().y), 12.0, hue_of(t).base);
+        tight_name(ui, x, &t.name, &theme::strong().size(12.5));
         let resp = ui.interact(ui.id("title"), r, Sense::CLICK);
         ui.name(&format!("title {}", t.name), r);
         if resp.pressed {
@@ -245,7 +245,7 @@ impl Mixer {
         x.take_top(4.0);
         strip::width(ui, desk, &mut self.hand, t, x.take_top(28.0));
         x.take_top(8.0);
-        strip::output(ui, desk, t, x.take_bottom(20.0));
+        strip::output(ui, desk, t, x.take_bottom(23.0));
         x.take_bottom(4.0);
         strip::mute_solo(ui, desk, t, group, x.take_bottom(22.0));
         x.take_bottom(6.0);
@@ -258,7 +258,7 @@ impl Mixer {
         let right = x.take_right(64.0);
         x.take_right(8.0);
         strip::level(ui, desk, &mut self.hand, t, group, right);
-        strip::output(ui, desk, t, x.take_bottom(20.0));
+        strip::output(ui, desk, t, x.take_bottom(23.0));
         x.take_bottom(3.0);
         strip::mute_solo(ui, desk, t, group, x.take_bottom(22.0));
         x.take_bottom(6.0);
@@ -312,7 +312,7 @@ impl Mixer {
         let last = row(shown);
         if rows > 0 {
             let hidden = all.len() - shown;
-            let text = if hidden > 0 { format!("{hidden} more") } else { "effect".into() };
+            let text = if hidden > 0 { format!("{hidden} more") } else { "Effect".into() };
             let resp = strip::add_row(ui, "add effect", last, &text);
             ui.name(&format!("add effect {}", t.name), last);
             ui.tooltip(&resp, || Tip::new("Add an effect"));
@@ -340,7 +340,7 @@ impl Mixer {
 
     fn slot(&mut self, ui: &mut Ui, desk: &mut Desk, t: &Track, d: &Device, r: Rect) {
         let r = r.inset_xy(0.0, 1.0);
-        let hue = theme::hue(t.hue);
+        let hue = hue_of(t);
         let resp = ui.interact(ui.id(("slot", d.id)), r, Sense::CLICK | Sense::DRAG);
         ui.name(&format!("slot {}", d.id), r);
         let on = desk.sel.device == Some(d.id);
@@ -352,8 +352,8 @@ impl Mixer {
         power(ui, desk, t, d, lamp);
         let text = rect(r.x + 18.0, r.y, r.w - 22.0, r.h);
         let color = if d.bypass { theme::BONE_FAINT } else { theme::BONE.alpha(0.8 + 0.2 * hover) };
-        ui.p.text_in(text, Align::Left, &d.name, &theme::small().color(color));
-        ui.tooltip(&resp, || Tip::new(d.name.clone()).value(d.preset.clone().unwrap_or_default()).text("Double-click for its wiring. Drag to move it, with ⌥ to copy."));
+        tight_name(ui, text, &d.name, &theme::small().color(color));
+        ui.tooltip(&resp, || Tip::new(d.name.clone()).value(d.preset.as_deref().map_or(String::new(), innards_song::proper_name)).text("Double-click for its wiring. Drag to move it, with ⌥ to copy."));
         if resp.pressed {
             self.chosen = vec![t.id];
             chain::select(desk, t.id, Some(d.id));
@@ -424,7 +424,7 @@ fn power(ui: &mut Ui, desk: &mut Desk, t: &Track, d: &Device, r: Rect) {
         ui.p.ring(r.center(), 2.75, 1.0, color);
     } else {
         let glow = 0.8 + resp.hovered as u8 as f32;
-        ui.p.with_glow(glow, |p| p.circle(r.center(), 2.75, theme::hue(t.hue).base));
+        ui.p.with_glow(glow, |p| p.circle(r.center(), 2.75, hue_of(t).base));
     }
     let does = if d.bypass { "Switch on" } else { "Bypass" };
     ui.tooltip(&resp, || Tip::new(d.name.clone()).text(if d.bypass { "Click to switch it on." } else { "Click to bypass it." }));

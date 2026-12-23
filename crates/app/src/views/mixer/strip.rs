@@ -8,6 +8,7 @@ use innards_ui::{Align, Cursor, Edit, Icon, Rect, Sense, Tip, Ui, rect, vec2};
 
 use crate::desk::{Desk, id_of};
 use crate::parts::hand::Hand;
+use crate::parts::{hue_of, tight_name};
 
 /// Quietest and loudest a fader goes.
 const FADER: (f32, f32) = (-60.0, 6.0);
@@ -35,7 +36,7 @@ pub fn change(desk: &mut Desk, hand: &mut Hand, id: u64, what: &str, edit: Edit,
 /// Fader with its scale, meter and numbers. `group` moves along by the same
 /// number of dB.
 pub fn level(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, group: &[u64], r: Rect) {
-    let hue = theme::hue(t.hue);
+    let hue = hue_of(t);
     let mut r = r;
     let numbers = r.take_bottom(17.0);
     r.take_bottom(3.0);
@@ -99,13 +100,13 @@ pub fn move_faders(desk: &mut Desk, hand: &mut Hand, id: u64, group: &[u64], gai
 /// Pan as a line with the position lit from the middle.
 pub fn pan(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, r: Rect) {
     let mut v = t.strip.pan;
-    let edit = Slider::new("Pan").id(("pan", t.id)).range(ValueRange::linear(-1.0, 1.0)).unit(Unit::Pan).default(0.0).hue(theme::hue(t.hue)).show(ui, r, &mut v).edit;
+    let edit = Slider::new("Pan").id(("pan", t.id)).range(ValueRange::linear(-1.0, 1.0)).unit(Unit::Pan).default(0.0).hue(hue_of(t)).show(ui, r, &mut v).edit;
     change(desk, hand, t.id, "Pan", edit, |s| s.pan = v);
 }
 
 pub fn width(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, r: Rect) {
     let mut v = t.strip.width;
-    let edit = Slider::new("Width").id(("width", t.id)).range(ValueRange::linear(0.0, 2.0)).unit(Unit::Percent).default(1.0).hue(theme::hue(t.hue)).show(ui, r, &mut v).edit;
+    let edit = Slider::new("Width").id(("width", t.id)).range(ValueRange::linear(0.0, 2.0)).unit(Unit::Percent).default(1.0).hue(hue_of(t)).show(ui, r, &mut v).edit;
     change(desk, hand, t.id, "Width", edit, |s| s.width = v);
 }
 
@@ -125,7 +126,7 @@ pub fn mute_solo(ui: &mut Ui, desk: &mut Desk, t: &Track, group: &[u64], r: Rect
         let on = !t.strip.mute;
         desk.edit(if on { "Mute" } else { "Unmute" }, |p| all.iter().for_each(|id| if let Some(s) = strip_of(p, *id) { s.mute = on }));
     }
-    if has_solo && show(ui, r.col(1, 2, 4.0), t.strip.solo, "S", "Solo", theme::hue(t.hue)) {
+    if has_solo && show(ui, r.col(1, 2, 4.0), t.strip.solo, "S", "Solo", hue_of(t)) {
         let on = !t.strip.solo;
         // Alone, unless ⌘ is held: then together with the others.
         let together = ui.mods().cmd;
@@ -156,7 +157,7 @@ pub fn sends(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, r: Rect, 
     if t.sends.len() < most.min(15) && t.id != MASTER {
         let row = rect(r.x, y, r.w, ROW);
         y += ROW;
-        let resp = add_row(ui, ("add send", t.id), row, "send");
+        let resp = add_row(ui, ("add send", t.id), row, "Send");
         ui.name(&format!("add send {}", t.name), row);
         ui.tooltip(&resp, || Tip::new("Send").text("Give part of the sound to a bus, for a shared reverb or echo."));
         let menu = ui.id(("send menu", t.id));
@@ -298,7 +299,7 @@ pub fn output(ui: &mut Ui, desk: &mut Desk, t: &Track, r: Rect) {
     x.take_left(10.0);
     let arrow = x.take_right(10.0).center();
     ui.p.icon(Icon::ChevronDown, arrow, 8.0, c);
-    ui.p.text_in(x, Align::Left, &name, &theme::small().color(c));
+    tight_name(ui, x, &name, &theme::small().color(c));
     ui.tooltip(&resp, || Tip::new("Goes to").value(name.clone()));
     let menu = ui.id(("outputs", t.id));
     if resp.clicked {

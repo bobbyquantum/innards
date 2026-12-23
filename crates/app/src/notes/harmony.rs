@@ -1,6 +1,6 @@
 //! Scales, chords, and which chord could come next.
 
-use innards_song::{Key, NOTE_NAMES, SCALES};
+use innards_song::{Key, SCALES};
 
 /// Semitones of the scale's tones above its root.
 pub fn tones(key: Key) -> &'static [u8] {
@@ -130,10 +130,10 @@ impl Stamp {
 
 /// Name of a chord from its keys: `F♯m7/A`. `None` if it is no chord known
 /// here.
-pub fn name(keys: &[u8]) -> Option<String> {
+pub fn name(keys: &[u8], key: Key) -> Option<String> {
     let (root, quality, bass) = identify(keys)?;
-    let over = if root == bass { String::new() } else { format!("/{}", NOTE_NAMES[bass as usize]) };
-    Some(format!("{}{quality}{over}", NOTE_NAMES[root as usize]))
+    let over = if root == bass { String::new() } else { format!("/{}", key.spell(bass)) };
+    Some(format!("{}{quality}{over}", key.spell(root)))
 }
 
 /// Pitch class of the root, quality, pitch class of the bass.
@@ -284,7 +284,7 @@ fn voiced(d: usize, pcs: Vec<u8>, last: &[u8], key: Key) -> Next {
     let q = quality(&rel).unwrap_or("");
     let more = if pcs.len() > 3 { "7" } else { "" };
     Next {
-        name: format!("{}{q}", NOTE_NAMES[pcs[0] as usize % 12]),
+        name: format!("{}{q}", key.spell(pcs[0])),
         roman: format!("{}{more}", roman(d, &pcs)),
         feel: FEEL[d],
         keys,
