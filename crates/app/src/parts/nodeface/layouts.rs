@@ -1,0 +1,76 @@
+//! Finding places for the parts of a patch that has none can take 40 ms:
+//! several frames. The window has a thread for that; whatever needs a layout
+//! appears when it is there. Tests and pictures simply wait.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
+
+use innards_engine::{NodeId, Patch};
+
+use super::scene::{Key, Scene, key};
+
+pub type Places = HashMap<NodeId, [f32; 2]>;
+
+thread_local! {
+    static WORKER: RefCell<Option<Worker>> = const { RefCell::new(None) };
+}
+
+struct Worker {
+    jobs: Sender<(Key, Patch)>,
+    done: Receiver<(Key, Places)>,
+    /// `None` while it is being worked out.
+    known: HashMap<Key, Option<Places>>,
+}
+
+/// From now on, nothing on this thread waits for a layout.
+pub fn in_background() {
+    let (jobs, todo) = channel::<(Key, Patch)>();
+    let (tx, done) = channel();
+    std::thread::spawn(move || {
+        for (key, p) in todo {
+            if tx.send((key, find(&p))).is_err() {
+                break;
+            }
+        }
+    });
+    WORKER.set(Some(Worker { jobs, done, known: HashMap::new() }));
+}
+
+fn find(p: &Patch) -> Places {
+    Scene::new(p, &mut HashMap::new()).places()
+}
+
+/// Places for the parts of `p`, none of which has one, if they are found
+/// within `patience`. If not, ask again in the next frame.
+pub fn places(p: &Patch, patience: Duration) -> Option<Places> {
+    WORKER.with_borrow_mut(|w| match w {
+        Some(w) => w.places(p, patience),
+        None => Some(find(p)),
+    })
+}
+
+impl Worker {
+    fn places(&mut self, p: &Patch, patience: Duration) -> Option<Places> {
+        let key = key(p);
+        self.known.extend(self.done.try_iter().map(|(k, places)| (k, Some(places))));
+        if !self.known.contains_key(&key) {
+            if self.known.len() > 300 {
+                self.known.clear();
+            }
+            self.known.insert(key.clone(), None);
+            // Its insides are shared, not copied.
+            if self.jobs.send((key.clone(), p.clone())).is_err() {
+                return Some(find(p));
+            }
+        }
+        let until = std::time::Instant::now() + patience;
+        while self.known.get(&key).is_some_and(Option::is_none) {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            let (k, places) = self.done.recv_timeout(left).ok()?;
+            self.known.insert(k, Some(places));
+        }
+        self.known.get(&key).cloned().flatten()
+    }
+}

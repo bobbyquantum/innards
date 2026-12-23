@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use innards::parts::nodeface;
 use innards::{Desk, Shell, cli, shot};
 use innards_ui::{WindowOptions, run_window};
 
@@ -36,5 +37,6 @@ fn main() -> Result<()> {
 }
 
 fn window(desk: Desk) -> Result<()> {
+    nodeface::layouts::in_background();
     run_window(&mut Shell::new(desk), WindowOptions::default())
 }

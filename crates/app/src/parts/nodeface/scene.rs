@@ -4,14 +4,14 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use innards_engine::{Edge, NodeId, NodeKind, Patch, Port, Prim};
 use innards_ui::theme::Hue;
 use innards_ui::{Cable, Lane, Painter, Rect, Vec2, rect, vec2};
 
 use super::arrange::{Kind, Link, Part, arrange};
-use super::{Face, Role, Shape, docks, route};
+use super::{Face, Role, Shape, docks, layouts, route};
 
 pub struct Item {
     pub id: NodeId,
@@ -253,7 +253,7 @@ struct Line {
 }
 
 /// Where the patch is in memory, how big it is, and its name.
-type Key = (usize, usize, usize, String);
+pub(super) type Key = (usize, usize, usize, String);
 
 thread_local! {
     static OUTLINES: RefCell<HashMap<Key, Rc<Outline>>> = RefCell::default();
@@ -279,26 +279,39 @@ pub fn outline_soon(p: &Patch) -> Option<Rc<Outline>> {
         SPENT.set(Some((last, spent)));
         return None;
     }
+    let mut places = HashMap::new();
+    if unplaced(p, &places) {
+        places = layouts::places(p, Duration::ZERO)?;
+    }
     let begun = Instant::now();
-    let out = outline(p);
+    let out = outline_at(p, places);
     SPENT.set(Some((Instant::now(), spent + ms(begun))));
     Some(out)
 }
 
-fn key(p: &Patch) -> Key {
+pub(super) fn key(p: &Patch) -> Key {
     let place = p.nodes.iter().filter_map(|n| n.pos).map(|p| p[0].to_bits() as usize ^ p[1].to_bits() as usize).sum();
     (p as *const Patch as usize, p.nodes.len() * 1000 + p.edges.len(), place, p.name.clone())
 }
 
+/// Does everything still need a place? Finding them takes a while.
+pub fn unplaced(p: &Patch, places: &HashMap<NodeId, [f32; 2]>) -> bool {
+    p.nodes.iter().all(|n| n.pos.is_none() && !places.contains_key(&n.id))
+}
+
 /// Cached; works for patches that have never been laid out.
 pub fn outline(p: &Patch) -> Rc<Outline> {
+    outline_at(p, HashMap::new())
+}
+
+fn outline_at(p: &Patch, mut places: HashMap<NodeId, [f32; 2]>) -> Rc<Outline> {
     OUTLINES.with_borrow_mut(|all| {
         if all.len() > 300 {
             all.clear();
         }
         all.entry(key(p))
             .or_insert_with(|| {
-                let s = Scene::new(p, &mut HashMap::new());
+                let s = Scene::new(p, &mut places);
                 let boxes = s.items.iter().map(|i| (i.rect(), i.face.shape.is_plate())).collect();
                 let line = |w: &Wire| {
                     let c = s.cable(w);

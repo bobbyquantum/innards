@@ -806,3 +806,88 @@ fn speed_of_patches() {
         println!("{:6.2} ms median {:6.2} ms 95% {:4} nodes  {}", a.0, a.1, a.2, a.3);
     }
 }
+
+/// A stock device seen from the song, playing, and the way into it. `big` is
+/// a synthesizer with all its parts in one patch.
+fn before_the_dive(name: &str) -> (Shell, Headless, Place) {
+    let mut desk = Desk::offline();
+    desk.open(fixture::song(), None);
+    let t = desk.p.tracks[0].id;
+    desk.select_track(t);
+    desk.add_stock(if name == "big" { "thump" } else { name }, None);
+    let device = desk.sel.device.unwrap();
+    if name == "big" {
+        desk.rewire("Open all", device, &[], |p| {
+            while p.nodes.len() < 160 {
+                let Some(id) = p.nodes.iter().find(|n| matches!(n.kind, NodeKind::Sub(_))).map(|n| n.id) else { break };
+                p.dissolve(id);
+            }
+            p.nodes.iter_mut().for_each(|n| n.pos = None);
+        });
+    }
+    desk.toggle_play();
+    let mut shell = Shell::new(desk);
+    shell.arrive();
+    let mut view = Headless::new(1440, 900, 2.0).unwrap();
+    for _ in 0..30 {
+        shell.desk.run(1.0 / 60.0);
+        view.frame(&mut shell);
+    }
+    (shell, view, Place::Patch { device, path: vec![] })
+}
+
+#[test]
+fn a_large_patch_opens_without_holding_up_a_frame() {
+    let (mut shell, mut view, place) = before_the_dive("big");
+    let Place::Patch { device, .. } = place else { panic!() };
+    let patch = shell.desk.p.device(device).unwrap().1.patch.clone();
+    let right = Scene::new(&patch, &mut HashMap::new()).places();
+    nodeface::layouts::in_background();
+    shell.desk.go([place]);
+    view.frame(&mut shell);
+    // The interface went on without it.
+    let empty = |s: &Shell| s.views.patch.levels[&(device, vec![])].scene.items.is_empty();
+    assert!(empty(&shell));
+    for _ in 0..200 {
+        std::thread::sleep(Duration::from_millis(10));
+        view.frame(&mut shell);
+        if !empty(&shell) {
+            break;
+        }
+    }
+    // It looks as if it had been waited for, and is seen from where it should.
+    let l = &shell.views.patch.levels[&(device, vec![])];
+    assert_eq!(l.scene.places(), right);
+    assert_eq!(l.canvas, overview(shell.views.patch.stage, l.scene.bounds));
+}
+
+/// The longest frame while a patch is opened for the first time, with
+/// layouts on their own thread as in the window:
+/// `cargo test -p innards speed_of_opening -- --ignored --nocapture`.
+#[test]
+#[ignore = "takes ten minutes"]
+fn speed_of_opening() {
+    nodeface::layouts::in_background();
+    let mut rows = Vec::new();
+    for name in innards_devices::devices().map(|d| d.id).chain(["big"]) {
+        // The best of three: other programs run too.
+        let mut best = vec![f32::MAX; 60];
+        for _ in 0..3 {
+            let (mut shell, mut view, place) = before_the_dive(name);
+            shell.desk.go([place]);
+            for b in &mut best {
+                shell.desk.run(1.0 / 60.0);
+                let t = std::time::Instant::now();
+                view.frame(&mut shell);
+                let ms = t.elapsed().as_secs_f32() * 1000.0;
+                *b = b.min(ms);
+                std::thread::sleep(Duration::from_millis(16).saturating_sub(t.elapsed()));
+            }
+        }
+        rows.push((best.iter().copied().fold(0.0, f32::max), name));
+    }
+    rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for r in rows.iter().take(12) {
+        println!("longest frame {:5.1} ms  {}", r.0, r.1);
+    }
+}
