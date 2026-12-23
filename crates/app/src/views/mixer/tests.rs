@@ -151,3 +151,21 @@ fn channels_are_renamed() {
     s.shell.desk.undo();
     assert_eq!(s.shell.desk.p.tracks[2].name, "Lead");
 }
+
+#[test]
+fn opening_shows_the_selected_channel() {
+    let mut desk = Desk::offline();
+    desk.open(fixture::song(), None);
+    let mut last = 0;
+    desk.edit("Many", |p| {
+        for i in 0..24 {
+            last = p.add_track(&format!("Extra {i}"), TrackKind::Instrument, 0.3);
+        }
+    });
+    desk.select_track(last);
+    let mut s = Stage { shell: Shell::new(desk), h: Headless::new(1440, 900, 1.0).expect("gpu") };
+    s.shell.desk.go([Place::Mixer]);
+    s.settle();
+    let x = s.at("title Extra 23").x;
+    assert!(x > 0.0 && x < s.at("title Master").x, "at {x}");
+}
