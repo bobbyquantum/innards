@@ -219,7 +219,7 @@ impl Vocoder {
 
 /// Makes a normal voice on a normal carrier come out about as loud as the
 /// voice went in.
-const OUTPUT: f32 = 6.0;
+const OUTPUT: f32 = 14.0;
 
 /// Port order of `vocoder`.
 mod at {

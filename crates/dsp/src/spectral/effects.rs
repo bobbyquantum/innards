@@ -324,7 +324,8 @@ impl Denoise {
         for k in 0..self.power.len() {
             let over = self.power[k] / (self.noise[k] * threshold + 1e-20);
             let over = over.min(1e6);
-            let open = over * over / (1.0 + over * over);
+            let cube = over * over * over;
+            let open = cube / (1.0 + cube);
             let want = floor + (1.0 - floor) * open;
             let g = &mut self.gain[k];
             *g = want.max(*g + (want - *g) * release);
@@ -588,8 +589,11 @@ pub(super) struct Robot {
     raw_env: Vec<f32>,
     env: Vec<f32>,
     envelope: Envelope,
-    /// Zero-phase response of the vocal tract, centred, and its energy.
+    /// One response of the vocal tract, centred, and its energy.
     pulse: Vec<f32>,
+    /// Phase of the response per bin (cos, sin): a short downward chirp. All
+    /// partials peaking at once would be a needle with no headroom left.
+    chirp: Vec<(f32, f32)>,
     energy: f32,
     /// Mean square of the input frame.
     loud: f32,
@@ -629,6 +633,15 @@ impl Robot {
             env: vec![0.0; bins],
             envelope: Envelope::new(bins, bin_hz),
             pulse: vec![0.0; n],
+            chirp: (0..bins)
+                .map(|k| {
+                    let sweep = 0.008 * c.sample_rate / n as f32;
+                    let x = k as f32 / bins as f32;
+                    // Group delay runs from +half to −half the sweep; the
+                    // alternating sign puts the pulse in mid-frame.
+                    turn((0.5 * sweep * (x - x * x) * bins as f32 + 0.5 * k as f32).fract())
+                })
+                .collect(),
             energy: 1.0,
             loud: 0.0,
             hiss: 0.0,
@@ -689,12 +702,12 @@ impl Robot {
     fn shape_pulse(&mut self) {
         let (n, half) = (self.n, self.n / 2);
         for k in 0..=half {
-            // Alternating signs move the pulse to the middle of the frame.
-            let e = if k % 2 == 0 { self.env[k] } else { -self.env[k] };
-            self.re[k] = e;
-            self.re[(n - k) & (n - 1)] = e;
+            let (c, d) = self.chirp[k];
+            let (r, i) = (self.env[k] * c, self.env[k] * d);
+            (self.re[k], self.im[k]) = (r, i);
+            (self.re[(n - k) & (n - 1)], self.im[(n - k) & (n - 1)]) = (r, -i);
         }
-        self.im.fill(0.0);
+        (self.im[0], self.im[half]) = (0.0, 0.0);
         self.fft.inverse(&mut self.re, &mut self.im);
         for ((p, x), w) in self.pulse.iter_mut().zip(&self.re).zip(&self.window) {
             *p = x * w;

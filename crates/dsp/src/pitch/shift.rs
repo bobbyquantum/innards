@@ -74,7 +74,7 @@ impl Kernel for PitchShift {
 /// Subbands of the octaver.
 const BANDS: usize = 64;
 /// Bandwidth relative to the spacing of the bands.
-const WIDTH: f32 = 1.2;
+const WIDTH: f32 = 1.0;
 /// Cascaded one-pole stages per band.
 const STAGES: usize = 4;
 

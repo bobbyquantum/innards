@@ -156,7 +156,7 @@ impl Autotune {
             played
         } else {
             let scale = Scale::from_ports(ctl(i[at::KEY][s], 0.0, 11.0, 0.0), ctl(i[at::SCALE][s], 0.0, 99.0, 0.0));
-            self.picker.pick(f.note, &scale.with_mask(self.custom)) as f32
+            self.picker.pick(f.note, &scale.with_mask(self.custom), dt) as f32
         };
         let speed = ctl(i[at::SPEED][s], 0.0, 2000.0, 0.0) * 1e-3;
         let humanize = ctl(i[at::HUMANIZE][s], 0.0, 1.0, 0.0);
@@ -316,7 +316,7 @@ impl Harmony {
             self.picker.release();
             self.fresh = true;
         }
-        let lead = if f.voiced { self.picker.pick(f.note, &scale) } else { 0 };
+        let lead = if f.voiced { self.picker.pick(f.note, &scale, dt) } else { 0 };
         let glide = 1.0 - (-dt / 0.02).exp();
         for (v, singer) in self.singers.iter_mut().enumerate() {
             for (w, r) in singer.wander.iter_mut().zip(singer.rate) {
