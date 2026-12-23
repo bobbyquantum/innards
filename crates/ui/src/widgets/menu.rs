@@ -95,6 +95,10 @@ impl Menu<'_> {
         let w = self.ui.p.text_width(text, &st) + 18.0;
         self.size.x = self.size.x.max(w);
     }
+    /// Be at least this wide, edges included.
+    pub fn min_width(&mut self, w: f32) {
+        self.size.x = self.size.x.max(w - 2.0 * PAD);
+    }
     /// A row that opens another menu beside it.
     pub fn submenu(&mut self, text: &str, f: impl FnOnce(&mut Menu)) {
         let row = MenuRow {
@@ -382,7 +386,9 @@ impl<'a> Dropdown<'a> {
         ui.p.text_in(inner, Align::Left, text, &st);
         ui.focus_ring(&resp, r, theme::R_CONTROL);
         let mut pick = None;
+        let width = r.w * ui.p.to_window().scale;
         ui.menu(id, |m| {
+            m.min_width(width);
             for (i, item) in items.iter().enumerate() {
                 if m.check(item, i == *chosen) {
                     pick = Some(i);

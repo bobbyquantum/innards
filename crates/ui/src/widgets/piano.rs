@@ -185,7 +185,12 @@ fn horizontal_key(p: &mut Painter, note: u8, r: Rect, lit: f32, hover: bool, hue
         let top = hue.base.alpha(0.25 + 0.3 * l);
         let front = hue.base.mix(hue.bright, l).alpha(0.65 + 0.35 * l);
         let k = k.inset(p.hair());
-        p.lit_fill(k, round, crate::Paint::vertical(top, front), 0.5 + 0.9 * l);
+        p.fill(k, round, crate::Paint::vertical(top, front));
+        // The light comes from the front edge, away from the lettering.
+        let lip = rect(k.x + 1.0, k.bottom() - 2.5, k.w - 2.0, 2.5);
+        p.with_glow(0.7 + 1.1 * l, |p| {
+            p.fill(lip, Radii::bottom(2.0), hue.bright)
+        });
     }
     if note.is_multiple_of(12) && r.w >= 13.0 {
         let c = if lit > 0.0 { hue.ink } else { theme::BONE_DIM };

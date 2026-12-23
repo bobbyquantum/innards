@@ -1,5 +1,5 @@
 //! Running an [`App`]: in a window, or headless for tests and pictures. Both
-//! use the same [`Driver`], so what works in one works in the other.
+//! use the same driver, so what works in one works in the other.
 
 mod headless;
 mod window;

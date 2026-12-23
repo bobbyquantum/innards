@@ -1,11 +1,14 @@
 //! A specimen of everything in the toolkit.
 //!
 //! `cargo run -p innards-ui --release --example gallery -- <outdir>` writes
-//! PNGs; `… -- window` opens it to play with (arrow keys change the sheet).
+//! PNGs; `… -- window` opens it to play with (⌘← and ⌘→ change the sheet);
+//! `… -- bench` measures frame times.
 
+mod bench;
 mod controls;
 mod fake;
 mod foundations;
+mod moments;
 mod patch;
 mod signal;
 mod studio;
@@ -18,20 +21,22 @@ use innards_ui::*;
 pub const W: u32 = 1440;
 pub const H: u32 = 900;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Sheet {
     Foundations,
     Icons,
     Controls,
     Signal,
+    Moments,
     Studio,
 }
 
-const SHEETS: [Sheet; 5] = [
+const SHEETS: [Sheet; 6] = [
     Sheet::Foundations,
     Sheet::Icons,
     Sheet::Controls,
     Sheet::Signal,
+    Sheet::Moments,
     Sheet::Studio,
 ];
 
@@ -39,6 +44,7 @@ struct Gallery {
     sheet: Sheet,
     controls: controls::State,
     signal: signal::State,
+    moments: moments::State,
     studio: studio::State,
 }
 
@@ -48,6 +54,7 @@ impl Gallery {
             sheet,
             controls: controls::State::default(),
             signal: signal::State::default(),
+            moments: moments::State::default(),
             studio: studio::State::default(),
         }
     }
@@ -73,6 +80,7 @@ impl App for Gallery {
             Sheet::Icons => foundations::icons(ui, w),
             Sheet::Controls => controls::sheet(ui, w, &mut self.controls),
             Sheet::Signal => signal::sheet(ui, w, &mut self.signal),
+            Sheet::Moments => moments::sheet(ui, w, &mut self.moments),
             Sheet::Studio => studio::sheet(ui, w, &mut self.studio),
         }
     }
@@ -146,6 +154,9 @@ fn main() -> anyhow::Result<()> {
         };
         return run_window(&mut Gallery::new(Sheet::Studio), options);
     }
+    if dir == "bench" {
+        return bench::run();
+    }
     std::fs::create_dir_all(Path::new(&dir))?;
     let shots = Shots {
         dir: dir.into(),
@@ -161,6 +172,29 @@ fn main() -> anyhow::Result<()> {
     shots.take("4-signal", Sheet::Signal, 2.0, settle)?;
     shots.take("5-studio", Sheet::Studio, 2.0, settle)?;
     shots.take("5-studio-1x", Sheet::Studio, 1.0, settle)?;
+    shots.take("5-moments-a", Sheet::Moments, 2.0, |h, app| {
+        h.click_on("Material").wait(300);
+        h.frame(app);
+        let wood = h.find("Bone china").map_or(vec2(0.0, 0.0), |r| r.center());
+        h.move_to(wood).wait(300);
+        h.frame(app);
+    })?;
+    shots.take("5-moments-b", Sheet::Moments, 2.0, |h, app| {
+        h.drag_hold((130.0, 480.0), (330.0, 560.0)).wait(200);
+        h.frame(app);
+    })?;
+    shots.take("5-moments-c", Sheet::Moments, 2.0, |h, app| {
+        let knob = h.find("Bright").map_or(vec2(0.0, 0.0), |r| r.center());
+        h.move_to(knob).wait(50).type_text("1.2k").wait(300);
+        h.frame(app);
+    })?;
+    shots.take("5-moments-d", Sheet::Moments, 2.0, |h, app| {
+        h.click_on("File name")
+            .key("end")
+            .key("alt+shift+left")
+            .wait(300);
+        h.frame(app);
+    })?;
     shots.take("6-menus", Sheet::Studio, 2.0, |h, app| {
         h.right_click((160.0, 270.0)).wait(200);
         h.frame(app);
