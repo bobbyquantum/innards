@@ -143,7 +143,7 @@ The other devices on their own:
 * `choral`: 82 % in the middle (key 55), 67 % around key 65. For words take
   the default, "clap along" (78 %) or "four round a microphone". Hall is
   what costs words: "evensong" reaches 61 %, "winter boys" and "monks at five"
-  far less, and the swelling ones ("dawn opens", "breath of glass") under
+  20–26 %, and the swelling ones ("dawn opens", "breath of glass") under
   10 %. Those are for vowels.
 * `talkbox`: 61 % at key 52, 70 % at key 45. Clearest presets: "talking
   strings" (77 %) and "robot parade" (71 %). "melting choir" and "wah without
@@ -227,5 +227,5 @@ inside, and every signal between them is a wire you can bend, cut or replace:
   up.
 * Drag in the picture of the head to move tongue and jaw.
 * Nearly as clear as `singer` with the knobs in the middle (89 % and 93 %).
-  `movement` is clearest at 100 %: 120 % loses about 10 points, 140 % about 20.
-  Speaking through the synth instead of the cords (`reed`) loses about 20.
+  `movement` is safe up to 120 % (87 %); at 140 % it is 71 %. Speaking through
+  the synth instead of the cords (`reed`) is understood at 72 %.
