@@ -241,7 +241,7 @@ impl VoiceAllocator {
                 v.pitch = was.pitch;
             }
             glide_to(&mut v, key as f32, glide, self.sr);
-            if was.active && !mono {
+            if was.active && !was.trigger && !mono {
                 // Cutting a wave short clicks: let it fade first.
                 self.voices[i].fading = true;
                 self.waiting[i] = Some(v);
