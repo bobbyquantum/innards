@@ -1,1 +1,33 @@
-//! Project model, sequencer, mixer and render engine.
+//! Songs: the project model, and the engine that plays it.
+//!
+//! * [`model`] — what the user edits. Plain immutable-style data with `Arc`s,
+//!   so a snapshot for undo is one cheap clone.
+//! * [`tempo`] — ticks ↔ seconds.
+//! * [`score`] — the model compiled into sorted events, audio regions and
+//!   automation the audio thread can read.
+//! * [`rig`] — the audio thread: transport, tracks, mixer, worker threads.
+//! * [`studio`] — the host side. [`Studio::sync`] makes the rig match a
+//!   project, whatever changed.
+//! * [`render`](mod@render) — offline bounce through the same rig.
+//! * [`file`] — project folders.
+
+pub mod file;
+pub mod model;
+mod pool;
+pub mod render;
+pub mod rig;
+pub mod score;
+pub mod studio;
+pub mod tempo;
+
+pub use model::{
+    AudioClip, Clip, Content, Device, Key, Lane, Marker, Note, PPQ, Point, Project, SCALES, Send,
+    Strip, Target, Tick, Track, TrackKind, beats,
+};
+pub use render::{RenderOptions, Rendered, render};
+pub use rig::{AudioSide, MAX_FRAMES};
+pub use studio::{LiveSender, Meter, Recorded, Studio};
+pub use tempo::{TempoMap, TempoPoint};
+
+#[cfg(test)]
+mod tests;

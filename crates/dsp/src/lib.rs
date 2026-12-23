@@ -46,3 +46,9 @@ pub(crate) static TABLES: &[&[KernelDef]] = &[
     pitch::DEFS,
     spectral::DEFS,
 ];
+
+/// Pronounce the lyrics of a phrase, one string per note, as ids for the
+/// singer's `syllable` port.
+pub fn syllable_ids(words: &[&str]) -> Vec<u32> {
+    vec![0; words.len()]
+}

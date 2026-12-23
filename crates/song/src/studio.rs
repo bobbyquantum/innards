@@ -1,0 +1,517 @@
+//! The host side: keeps the running rig in step with the project.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use innards_dsp::SamplePool;
+use innards_dsp::math::db_to_gain;
+use innards_engine::{CompileOptions, Engine, Event, Host, NodeKind, Patch, PatchBuilder, Prim, VoiceMode};
+
+use crate::model::{Device, MASTER, Project, Tick, Track, TrackKind};
+use crate::rig::{AudioSide, Cmd, Link, MAX_SENDS, Rig, Slot, Source, StripShared, TAP_LEN, Tap, TrackRt, load, store};
+use crate::score::Score;
+
+/// Levels of one track since they were last read.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Meter {
+    pub peak: [f32; 2],
+    pub rms: [f32; 2],
+    /// Linear fader gain and pan as heard now, automation included.
+    pub gain: f32,
+    pub pan: f32,
+}
+
+/// A live event captured while recording.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Recorded {
+    pub track: u64,
+    pub tick: f64,
+    pub event: Event,
+}
+
+/// Sends live events to whichever track is armed; clone it into MIDI
+/// callbacks.
+#[derive(Clone)]
+pub struct LiveSender {
+    link: Arc<Link>,
+    target: Arc<AtomicU64>,
+}
+
+impl LiveSender {
+    pub fn send(&self, ev: Event) -> bool {
+        let t = self.target.load(Ordering::Relaxed);
+        t != 0 && self.link.cmds.push(Cmd::Live(t, ev)).is_ok()
+    }
+}
+
+struct Running {
+    host: Host,
+    patch: Arc<Patch>,
+    voice: VoiceMode,
+    params: BTreeMap<String, f32>,
+    error: Option<String>,
+}
+
+pub struct Studio {
+    link: Arc<Link>,
+    sr: f32,
+    devices: HashMap<u64, Running>,
+    strips: HashMap<u64, Arc<StripShared>>,
+    last: Option<Project>,
+    shape: Vec<TrackShape>,
+    live_target: Arc<AtomicU64>,
+    latency: usize,
+}
+
+/// The parts of a track that decide how the rig is wired.
+#[derive(Clone, Debug, PartialEq)]
+struct TrackShape {
+    id: u64,
+    instrument: bool,
+    output: Option<u64>,
+    sends: Vec<(u64, bool)>,
+    /// id, bypass, side chain, latency
+    devices: Vec<(u64, bool, Option<u64>, usize)>,
+}
+
+fn silent_patch() -> Arc<Patch> {
+    let mut b = PatchBuilder::new("silence");
+    let z = b.konst(0.0);
+    b.output("left", z);
+    b.build()
+}
+
+impl Studio {
+    /// A silent studio with an empty project. `helpers` extra DSP threads.
+    pub fn new(sample_rate: f32, helpers: usize) -> (Studio, AudioSide) {
+        let link = Arc::new(Link::new());
+        let mut s = Studio {
+            link: link.clone(),
+            sr: sample_rate,
+            devices: HashMap::new(),
+            strips: HashMap::new(),
+            last: None,
+            shape: Vec::new(),
+            live_target: Arc::new(AtomicU64::new(0)),
+            latency: 0,
+        };
+        let p = Project::default();
+        let score = Score::build(&p, &|_, _| None);
+        let rig = s.wire(&p, &mut HashMap::new());
+        let audio = AudioSide::new(link, Box::new(rig), Box::new(score), sample_rate, helpers);
+        s.shape = s.shapes(&p);
+        s.last = Some(p);
+        (s, audio)
+    }
+
+    pub fn sample_rate(&self) -> f32 {
+        self.sr
+    }
+
+    // ---- keeping up with the project ---------------------------------------
+
+    /// Make the engine match `p`. Cheap when little changed; call it after
+    /// every edit, undo and load. Problems are reported per device by
+    /// [`Studio::error`]; everything else keeps playing.
+    pub fn sync(&mut self, p: &Project) {
+        self.collect();
+        let last = self.last.take().unwrap_or_default();
+        let stale = changed_samples(&last.samples, &p.samples);
+        let mut fresh: HashMap<u64, Box<Engine>> = HashMap::new();
+        let mut alive = HashSet::new();
+        for t in p.all_tracks() {
+            let same = stale.is_empty() && last.track(t.id).is_some_and(|o| Arc::ptr_eq(o, t));
+            for d in t.devices() {
+                alive.insert(d.id);
+                if same && self.devices.contains_key(&d.id) {
+                    continue;
+                }
+                self.sync_device(d, p, &stale, &mut fresh);
+            }
+            self.sync_strip(t, p);
+        }
+
+        let shape = self.shapes(p);
+        if shape != self.shape || !fresh.is_empty() {
+            let rig = self.wire(p, &mut fresh);
+            self.push(Cmd::Rig(Box::new(rig)));
+            self.shape = shape;
+        }
+        self.devices.retain(|id, _| alive.contains(id));
+        if score_changed(&last, p) || !stale.is_empty() {
+            let score = Score::build(p, &|dev, name| {
+                let h = &self.devices.get(&dev)?.host;
+                let slot = h.slot(name)?;
+                let info = h.info().params.iter().find(|i| i.slot == slot)?;
+                Some((slot, info.spec.clone()))
+            });
+            self.push(Cmd::Score(Box::new(score)));
+        }
+        if (last.loop_on, last.loop_range) != (p.loop_on, p.loop_range) {
+            let l = p.loop_on.then_some((p.loop_range.0 as f64, p.loop_range.1 as f64));
+            self.push(Cmd::Loop(l));
+        }
+        self.last = Some(p.clone());
+    }
+
+    fn sync_device(&mut self, d: &Device, p: &Project, stale: &HashSet<String>, fresh: &mut HashMap<u64, Box<Engine>>) {
+        let Some(r) = self.devices.get_mut(&d.id) else {
+            let mut opts = CompileOptions::new(self.sr, 1);
+            opts.samples = p.samples.clone();
+            let (made, error) = match Host::new(&d.patch, opts.clone(), d.voice) {
+                Ok(x) => (Ok(x), None),
+                Err(e) => (Host::new(&silent_patch(), opts, d.voice), Some(e.0)),
+            };
+            let Ok((host, engine)) = made else { return };
+            for (k, v) in &d.params {
+                host.set_param(k, *v);
+            }
+            fresh.insert(d.id, Box::new(engine));
+            let run = Running { host, patch: d.patch.clone(), voice: d.voice, params: d.params.clone(), error };
+            self.devices.insert(d.id, run);
+            return;
+        };
+        let resample = !stale.is_empty() && uses_samples(&d.patch, stale);
+        r.host.set_samples(p.samples.clone(), resample);
+        if !Arc::ptr_eq(&r.patch, &d.patch) || resample {
+            r.error = r.host.load(&d.patch).err().map(|e| e.0);
+            r.patch = d.patch.clone();
+            // Knobs new to this version of the patch start at their settings.
+            for (k, v) in &d.params {
+                r.host.set_param(k, *v);
+            }
+        }
+        if r.voice != d.voice {
+            r.voice = d.voice;
+            if let Err(e) = r.host.set_voice_mode(&d.patch, d.voice) {
+                r.error = Some(e.0);
+            }
+        }
+        if r.params != d.params {
+            for (k, v) in &d.params {
+                if r.params.get(k) != Some(v) {
+                    r.host.set_param(k, *v);
+                }
+            }
+            // Knobs put back to default.
+            for k in r.params.keys().filter(|k| !d.params.contains_key(*k)) {
+                if let Some(i) = r.host.info().params.iter().find(|i| i.spec.name == *k) {
+                    r.host.set_param(k, i.spec.default);
+                }
+            }
+            r.params = d.params.clone();
+        }
+    }
+
+    fn sync_strip(&mut self, t: &Track, p: &Project) {
+        let s = self.strips.entry(t.id).or_insert_with(|| Arc::new(StripShared::new()));
+        let gain = |db: f32| if db <= -60.0 { 0.0 } else { db_to_gain(db) };
+        store(&s.gain, gain(t.strip.gain_db));
+        store(&s.pan, t.strip.pan);
+        store(&s.width, t.strip.width);
+        s.audible.store(audible(t, p), Ordering::Relaxed);
+        for (a, send) in s.sends.iter().zip(&t.sends) {
+            store(a, gain(send.gain_db));
+        }
+    }
+
+    fn shapes(&self, p: &Project) -> Vec<TrackShape> {
+        p.all_tracks()
+            .map(|t| TrackShape {
+                id: t.id,
+                instrument: t.instrument.is_some(),
+                output: t.output,
+                sends: t.sends.iter().map(|s| (s.to, s.pre)).collect(),
+                devices: t
+                    .devices()
+                    .map(|d| (d.id, d.bypass, d.sidechain, self.devices.get(&d.id).map_or(0, |r| r.host.latency())))
+                    .collect(),
+            })
+            .collect()
+    }
+
+    /// Build the audio graph: order the tracks, compensate latency.
+    fn wire(&mut self, p: &Project, fresh: &mut HashMap<u64, Box<Engine>>) -> Rig {
+        let tracks: Vec<&Arc<Track>> = p.all_tracks().collect();
+        let index: HashMap<u64, usize> = tracks.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
+        let master = tracks.len() - 1;
+        // What each track hears: (from, send index).
+        let mut hears: Vec<Vec<(usize, Option<usize>)>> = vec![Vec::new(); tracks.len()];
+        for (i, t) in tracks.iter().enumerate().take(master) {
+            let to = t.output.and_then(|o| index.get(&o).copied()).filter(|&o| tracks[o].kind == TrackKind::Bus);
+            hears[to.unwrap_or(master)].push((i, None));
+            for (k, s) in t.sends.iter().enumerate().take(MAX_SENDS) {
+                if let Some(&b) = index.get(&s.to).filter(|&&b| tracks[b].kind == TrackKind::Bus && b != i) {
+                    hears[b].push((i, Some(k)));
+                }
+            }
+        }
+        // Depth-first order; an edge that would close a loop is dropped.
+        let sides: Vec<Vec<(u64, usize)>> = tracks
+            .iter()
+            .map(|t| t.devices().filter_map(|d| Some((d.id, *index.get(&d.sidechain?)?))).collect())
+            .collect();
+        let mut order = Vec::new();
+        let mut mark = vec![0u8; tracks.len()];
+        let mut dropped = HashSet::new();
+        fn visit(
+            i: usize,
+            hears: &[Vec<(usize, Option<usize>)>],
+            sides: &[Vec<(u64, usize)>],
+            mark: &mut [u8],
+            dropped: &mut HashSet<(usize, usize)>,
+            order: &mut Vec<usize>,
+        ) {
+            mark[i] = 1;
+            for j in hears[i].iter().map(|h| h.0).chain(sides[i].iter().map(|s| s.1)) {
+                match mark[j] {
+                    0 => visit(j, hears, sides, mark, dropped, order),
+                    1 => {
+                        dropped.insert((i, j));
+                    }
+                    _ => {}
+                }
+            }
+            mark[i] = 2;
+            order.push(i);
+        }
+        // The master hears everything reachable; start from the others so
+        // disconnected buses still run, and finish with the master.
+        for i in (0..tracks.len()).filter(|&i| i != master) {
+            if mark[i] == 0 {
+                visit(i, &hears, &sides, &mut mark, &mut dropped, &mut order);
+            }
+        }
+        visit(master, &hears, &sides, &mut mark, &mut dropped, &mut order);
+        order.dedup();
+
+        let mut job_of = vec![usize::MAX; tracks.len()];
+        for (j, &i) in order.iter().enumerate() {
+            job_of[i] = j;
+        }
+        let mut late = vec![0usize; tracks.len()];
+        let mut rts = Vec::new();
+        let mut deps = Vec::new();
+        for &i in &order {
+            let t = tracks[i];
+            let heard: Vec<_> = hears[i].iter().copied().filter(|h| !dropped.contains(&(i, h.0))).collect();
+            let arrive = heard.iter().map(|h| late[h.0]).max().unwrap_or(0);
+            let own: usize = t
+                .devices()
+                .filter(|d| !d.bypass)
+                .filter_map(|d| self.devices.get(&d.id))
+                .map(|r| r.host.latency())
+                .sum();
+            late[i] = arrive + own;
+            let sources = heard.iter().map(|&(j, k)| Source::new(job_of[j], k, arrive - late[j])).collect();
+            let mut dep: Vec<usize> = heard.iter().map(|h| job_of[h.0]).collect();
+            let slots = t
+                .devices()
+                .map(|d| {
+                    let side = sides[i]
+                        .iter()
+                        .find(|s| s.0 == d.id && !dropped.contains(&(i, s.1)) && s.1 != i)
+                        .map(|s| job_of[s.1]);
+                    dep.extend(side);
+                    Slot::new(d.id, fresh.remove(&d.id), d.bypass, side)
+                })
+                .collect();
+            dep.sort_unstable();
+            dep.dedup();
+            let shared = self.strips.entry(t.id).or_insert_with(|| Arc::new(StripShared::new())).clone();
+            let sends = t.sends.iter().take(MAX_SENDS).map(|s| s.pre).collect();
+            rts.push(TrackRt::new(t.id, shared, t.instrument.is_some(), slots, sources, sends));
+            deps.push(dep);
+        }
+        self.latency = late[master];
+        Rig::new(rts, deps)
+    }
+
+    fn push(&self, cmd: Cmd) {
+        // The queue is far longer than anything we send between callbacks;
+        // if the audio thread is gone there is nobody to tell.
+        let _ = self.link.cmds.push(cmd);
+    }
+
+    /// Free what the audio thread is done with.
+    pub fn collect(&mut self) {
+        while self.link.trash.pop().is_some() {}
+        for r in self.devices.values() {
+            r.host.collect_garbage();
+        }
+    }
+
+    // ---- transport -----------------------------------------------------------
+
+    pub fn play(&self) {
+        self.push(Cmd::Play);
+    }
+    pub fn stop(&self) {
+        self.push(Cmd::Stop);
+    }
+    pub fn seek(&self, tick: Tick) {
+        self.push(Cmd::Seek(tick as f64));
+        self.link.position.store((tick as f64).to_bits(), Ordering::Relaxed);
+    }
+    pub fn metronome(&self, on: bool) {
+        self.push(Cmd::Click(on));
+    }
+    /// While on and playing, live events are queued for [`Studio::recorded`].
+    pub fn record(&self, on: bool) {
+        self.push(Cmd::Record(on));
+    }
+    /// Stop everything that sounds, including tails.
+    pub fn panic(&self) {
+        self.push(Cmd::Reset);
+    }
+    /// Song position in ticks.
+    pub fn position(&self) -> f64 {
+        f64::from_bits(self.link.position.load(Ordering::Relaxed))
+    }
+    pub fn playing(&self) -> bool {
+        self.link.playing.load(Ordering::Relaxed)
+    }
+    /// Fraction of the audio deadline in use.
+    pub fn load(&self) -> f32 {
+        load(&self.link.load)
+    }
+    /// Total latency compensation in samples.
+    pub fn latency(&self) -> usize {
+        self.latency
+    }
+
+    // ---- live playing --------------------------------------------------------
+
+    pub fn live(&self, track: u64, ev: Event) {
+        self.push(Cmd::Live(track, ev));
+    }
+    /// Track that [`LiveSender`]s play; 0 = none.
+    pub fn set_live_target(&self, track: u64) {
+        self.live_target.store(track, Ordering::Relaxed);
+    }
+    pub fn live_sender(&self) -> LiveSender {
+        LiveSender { link: self.link.clone(), target: self.live_target.clone() }
+    }
+    pub fn recorded(&self) -> Vec<Recorded> {
+        std::iter::from_fn(|| self.link.recorded.pop())
+            .map(|(track, tick, event)| Recorded { track, tick, event })
+            .collect()
+    }
+
+    // ---- looking inside --------------------------------------------------------
+
+    /// Levels of a track. Peaks reset on reading, so read once per frame.
+    pub fn meter(&self, track: u64) -> Meter {
+        let Some(s) = self.strips.get(&track) else { return Meter::default() };
+        Meter {
+            peak: [0, 1].map(|c| f32::from_bits(s.peak[c].swap(0, Ordering::Relaxed))),
+            rms: [0, 1].map(|c| load(&s.rms[c])),
+            gain: load(&s.gain_now),
+            pan: load(&s.pan_now),
+        }
+    }
+
+    /// Choose the track shown by [`Studio::focus_scope`].
+    pub fn focus(&self, track: u64) {
+        self.push(Cmd::Focus(track));
+    }
+    /// Latest master output, oldest first, up to [`TAP_LEN`] samples.
+    pub fn master_scope(&self, left: &mut [f32], right: &mut [f32]) {
+        read_tap(&self.link.master, left, right);
+    }
+    pub fn focus_scope(&self, left: &mut [f32], right: &mut [f32]) {
+        read_tap(&self.link.focus, left, right);
+    }
+
+    /// The running device: probes, telemetry, compile info.
+    pub fn device(&self, id: u64) -> Option<&Host> {
+        self.devices.get(&id).map(|r| &r.host)
+    }
+    pub fn device_mut(&mut self, id: u64) -> Option<&mut Host> {
+        self.devices.get_mut(&id).map(|r| &mut r.host)
+    }
+    /// Why the device's current patch doesn't compile, if it doesn't. The
+    /// last good version keeps playing.
+    pub fn error(&self, id: u64) -> Option<&str> {
+        self.devices.get(&id)?.error.as_deref()
+    }
+}
+
+fn read_tap(t: &Tap, left: &mut [f32], right: &mut [f32]) {
+    let head = t.head.load(Ordering::Acquire) as usize;
+    for (ring, out) in t.data.iter().zip([left, right]) {
+        let n = out.len().min(TAP_LEN);
+        for (i, o) in out[..n].iter_mut().enumerate() {
+            *o = load(&ring[(head + TAP_LEN - n + i) % TAP_LEN]);
+        }
+    }
+}
+
+/// Mute and solo. Soloing a track keeps the buses it plays into and all
+/// effect returns open; soloing a bus keeps everything that feeds it.
+fn audible(t: &Track, p: &Project) -> bool {
+    if t.strip.mute {
+        return false;
+    }
+    if t.id == MASTER || !p.tracks.iter().any(|t| t.strip.solo) || t.strip.solo {
+        return true;
+    }
+    let up = |from: &Track| {
+        let mut out = from.output;
+        let mut n = 0;
+        std::iter::from_fn(move || {
+            let b = p.track(out?)?;
+            out = b.output;
+            n += 1;
+            (n < 64).then_some(b)
+        })
+    };
+    if up(t).any(|b| b.strip.solo) {
+        return true;
+    }
+    t.kind == TrackKind::Bus
+        && (p.tracks.iter().any(|s| s.strip.solo && up(s).any(|b| b.id == t.id))
+            || p.tracks.iter().any(|s| s.sends.iter().any(|s| s.to == t.id)))
+}
+
+fn changed_samples(a: &SamplePool, b: &SamplePool) -> HashSet<String> {
+    let mut out = HashSet::new();
+    if a.same(b) {
+        return out;
+    }
+    for (name, s) in b.iter() {
+        if !a.get(name).is_some_and(|o| Arc::ptr_eq(o, s)) {
+            out.insert(name.clone());
+        }
+    }
+    out.extend(a.iter().filter(|(n, _)| b.get(n).is_none()).map(|(n, _)| n.clone()));
+    out
+}
+
+fn uses_samples(p: &Patch, names: &HashSet<String>) -> bool {
+    p.nodes.iter().any(|n| match &n.kind {
+        NodeKind::Prim(Prim::Kernel(k)) => {
+            k.config.sample.as_ref().is_some_and(|s| names.contains(s))
+                || k.config.zones.iter().any(|z| names.contains(&z.sample))
+        }
+        NodeKind::Sub(c) => uses_samples(c, names),
+        _ => false,
+    })
+}
+
+fn score_changed(a: &Project, b: &Project) -> bool {
+    if a.tempo != b.tempo || a.signature != b.signature || a.tracks.len() != b.tracks.len() {
+        return true;
+    }
+    a.all_tracks().zip(b.all_tracks()).any(|(a, b)| {
+        !Arc::ptr_eq(a, b)
+            && (a.id != b.id
+                || a.automation != b.automation
+                || a.clips.len() != b.clips.len()
+                || a.clips.iter().zip(&b.clips).any(|(x, y)| !Arc::ptr_eq(x, y))
+                // Lanes hold parameter slots, which can change with a patch.
+                || (!b.automation.is_empty()
+                    && a.devices().map(|d| (d.id, Arc::as_ptr(&d.patch))).ne(b.devices().map(|d| (d.id, Arc::as_ptr(&d.patch))))))
+    })
+}

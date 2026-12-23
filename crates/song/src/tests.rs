@@ -1,0 +1,352 @@
+use std::sync::Arc;
+
+use innards_dsp::Sample;
+use innards_engine::{Event, Patch, PatchBuilder, VoiceMode};
+
+use crate::model::*;
+use crate::*;
+
+const SR: f32 = 48_000.0;
+/// One beat at 120 bpm.
+const BEAT: usize = 24_000;
+
+/// Outputs `level` while any note is held.
+fn gate() -> Arc<Patch> {
+    let mut b = PatchBuilder::new("gate");
+    let g = b.voice_gate();
+    let g = b.voice_sum(g);
+    let l = b.param("level", 0.25, 0.0, 1.0);
+    let y = b.mul(g, l);
+    b.output("left", y);
+    b.output("right", y);
+    b.voice_mode(VoiceMode::poly(4));
+    b.build()
+}
+
+/// Constant tone generator that never stops: `level`.
+fn dc() -> Arc<Patch> {
+    let mut b = PatchBuilder::new("dc");
+    let l = b.param("level", 0.25, -1.0, 1.0);
+    b.output("left", l);
+    b.output("right", l);
+    b.build()
+}
+
+fn gain_fx() -> Arc<Patch> {
+    let mut b = PatchBuilder::new("gain");
+    let (l, r) = (b.input("left"), b.input("right"));
+    let k = b.param("amount", 2.0, 0.0, 4.0);
+    let (l, r) = (b.mul(l, k), b.mul(r, k));
+    b.output("left", l);
+    b.output("right", r);
+    b.build()
+}
+
+/// Replaces its input by the side chain.
+fn side_fx() -> Arc<Patch> {
+    let mut b = PatchBuilder::new("side");
+    for n in ["left", "right"] {
+        b.input(n);
+    }
+    let (l, r) = (b.input("side l"), b.input("side r"));
+    b.output("left", l);
+    b.output("right", r);
+    b.build()
+}
+
+fn song(notes: Vec<Note>) -> (Project, u64) {
+    let mut p = Project::new("t", 120.0);
+    let t = p.add_track("a", TrackKind::Instrument, 0.1);
+    p.set_instrument(t, &gate());
+    p.add_notes(t, 0, 4 * PPQ, "c", notes);
+    (p, t)
+}
+
+fn bounce(p: &Project) -> Rendered {
+    let r = render(p, &RenderOptions { tail: 0.0, ..Default::default() }, |_| true);
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    r
+}
+
+/// Where the signal goes from silent to sounding.
+fn onsets(x: &[f32]) -> Vec<usize> {
+    (0..x.len()).filter(|&i| x[i] > 0.01 && (i == 0 || x[i - 1] <= 0.01)).collect()
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.004
+}
+
+#[test]
+fn tempo_changes_map_both_ways() {
+    let m = TempoMap::new(&[
+        TempoPoint { tick: 0, bpm: 120.0 },
+        TempoPoint { tick: 4 * PPQ, bpm: 60.0 },
+        TempoPoint { tick: 8 * PPQ, bpm: 240.0 },
+    ]);
+    assert_eq!(m.seconds((4 * PPQ) as f64), 2.0);
+    assert_eq!(m.seconds((8 * PPQ) as f64), 6.0);
+    assert_eq!(m.bpm_at((5 * PPQ) as f64), 60.0);
+    for t in [0.0, 100.5, 3840.0, 5000.0, 7680.0, 20_000.0] {
+        assert!((m.tick(m.seconds(t)) - t).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn clips_loop_offset_and_cut_their_notes() {
+    let mut c = Clip { start: beats(8.0), len: beats(5.0), offset: beats(1.0), loop_len: Some(beats(2.0)), ..Default::default() };
+    c.content = Content::Notes(Arc::new(vec![Note::new(0.0, 0.5, 60, 1.0), Note::new(1.5, 4.0, 62, 1.0)]));
+    let got: Vec<_> = c.sounding().iter().map(|s| (s.0 as f64 / 960.0, s.1 as f64 / 960.0, s.2)).collect();
+    // Content runs from beat 1 to 6, repeating every 2.
+    assert_eq!(got, [(8.5, 9.0, 1), (9.0, 9.5, 0), (10.5, 11.0, 1), (11.0, 11.5, 0), (12.5, 13.0, 1)]);
+}
+
+#[test]
+fn notes_land_on_the_exact_sample() {
+    let (p, _) = song(vec![Note::new(0.0, 0.5, 60, 1.0), Note::new(1.0, 0.25, 60, 1.0), Note::new(2.123, 0.5, 64, 1.0)]);
+    let r = bounce(&p);
+    assert_eq!(r.left.len(), 4 * BEAT);
+    let want = [0usize, BEAT, (beats(2.123) as f64 / PPQ as f64 * BEAT as f64) as usize];
+    let got = onsets(&r.left);
+    assert_eq!(got.len(), 3, "{got:?}");
+    for (g, w) in got.iter().zip(want) {
+        assert!(g.abs_diff(w) <= 1, "{g} vs {w}");
+    }
+    assert!(near(r.left[1000], 0.25) && r.left[BEAT / 2 + 10] == 0.0);
+}
+
+#[test]
+fn helper_threads_do_not_change_the_sound() {
+    let (mut p, t) = song((0..32).map(|i| Note::new(i as f64 / 8.0, 0.1, 50 + i as u8, 0.7)).collect());
+    let bus = p.add_track("bus", TrackKind::Bus, 0.5);
+    p.add_insert(bus, &gain_fx());
+    for i in 0..6 {
+        let mut copy = (**p.track(t).unwrap()).clone();
+        copy.id = p.fresh_id();
+        copy.output = (i % 2 == 0).then_some(bus);
+        copy.instrument = Some(p.make_device(&gate()));
+        copy.strip.gain_db = -12.0;
+        p.tracks.push(Arc::new(copy));
+    }
+    let opt = |helpers| RenderOptions { helpers, tail: 0.0, ..Default::default() };
+    let (a, b) = (render(&p, &opt(0), |_| true), render(&p, &opt(4), |_| true));
+    assert!(a.left == b.left && a.right == b.right);
+    assert!(a.left.iter().any(|x| *x > 0.1));
+}
+
+#[test]
+fn faders_buses_sends_mute_and_solo() {
+    let mut p = Project::new("t", 120.0);
+    let a = p.add_track("a", TrackKind::Instrument, 0.0);
+    let b = p.add_track("b", TrackKind::Instrument, 0.0);
+    let bus = p.add_track("bus", TrackKind::Bus, 0.0);
+    for t in [a, b] {
+        p.set_instrument(t, &dc());
+        p.add_notes(t, 0, PPQ, "", vec![]);
+    }
+    p.add_insert(bus, &gain_fx());
+    let end = |p: &Project| bounce(p).left[BEAT - 1];
+    assert!(near(end(&p), 0.5));
+    p.track_mut(a).unwrap().output = Some(bus);
+    assert!(near(end(&p), 0.75), "a doubled by the bus");
+    p.track_mut(b).unwrap().sends.push(Send { to: bus, gain_db: -6.0206, pre: false });
+    assert!(near(end(&p), 1.0), "b dry + b at half through the bus");
+    p.track_mut(b).unwrap().strip.gain_db = -6.0206;
+    assert!(near(end(&p), 0.75), "post-fader send follows the fader");
+    p.track_mut(b).unwrap().sends[0].pre = true;
+    assert!(near(end(&p), 0.875), "pre-fader send doesn't");
+    p.track_mut(b).unwrap().sends.clear();
+    p.track_mut(a).unwrap().strip.solo = true;
+    assert!(near(end(&p), 0.5), "soloed track is heard through its bus");
+    p.track_mut(a).unwrap().strip.solo = false;
+    p.track_mut(a).unwrap().strip.mute = true;
+    assert!(near(end(&p), 0.125));
+    p.track_mut(b).unwrap().strip = Strip { pan: 1.0, ..Default::default() };
+    let r = bounce(&p);
+    assert!(r.left[BEAT - 1].abs() < 1e-3 && near(r.right[BEAT - 1], 0.25 * 2f32.sqrt()));
+}
+
+#[test]
+fn routing_loops_are_harmless() {
+    let mut p = Project::new("t", 120.0);
+    let a = p.add_track("a", TrackKind::Bus, 0.0);
+    let b = p.add_track("b", TrackKind::Bus, 0.0);
+    p.track_mut(a).unwrap().output = Some(b);
+    assert_eq!(p.valid_outputs(b), Vec::<u64>::new());
+    p.track_mut(b).unwrap().output = Some(a);
+    p.track_mut(b).unwrap().sends.push(Send { to: b, gain_db: 0.0, pre: false });
+    p.add_notes(a, 0, PPQ, "", vec![]);
+    bounce(&p);
+}
+
+#[test]
+fn side_chain_hears_the_other_track() {
+    let mut p = Project::new("t", 120.0);
+    let a = p.add_track("a", TrackKind::Instrument, 0.0);
+    let d = p.set_instrument(a, &dc());
+    p.device_mut(d).unwrap().set("level", 0.4);
+    p.track_mut(a).unwrap().strip.gain_db = -100.0;
+    let b = p.add_track("b", TrackKind::Audio, 0.0);
+    let fx = p.add_insert(b, &side_fx());
+    p.add_notes(a, 0, PPQ, "", vec![]);
+    assert!(bounce(&p).left[BEAT - 1].abs() < 1e-4);
+    p.device_mut(fx).unwrap().sidechain = Some(a);
+    assert!(near(bounce(&p).left[BEAT - 1], 0.4));
+    p.device_mut(fx).unwrap().bypass = true;
+    assert!(bounce(&p).left[BEAT - 1].abs() < 1e-4);
+}
+
+#[test]
+fn automation_moves_faders_and_knobs() {
+    let mut p = Project::new("t", 120.0);
+    let a = p.add_track("a", TrackKind::Instrument, 0.0);
+    let d = p.set_instrument(a, &dc());
+    p.add_notes(a, 0, 4 * PPQ, "", vec![]);
+    let t = p.track_mut(a).unwrap();
+    let l = t.lane_mut(Target::Param { device: d, name: "level".into() });
+    l.insert(Point::new(3.0, 0.8));
+    l.insert(Point::new(1.0, 0.2));
+    let r = bounce(&p);
+    let at = |x: f64| r.left[(x * BEAT as f64) as usize];
+    assert!(near(at(0.5), 0.2) && (at(2.0) - 0.5).abs() < 0.02 && near(at(3.9), 0.8), "{} {} {}", at(0.5), at(2.0), at(3.9));
+
+    let t = p.track_mut(a).unwrap();
+    t.automation.clear();
+    let l = t.lane_mut(Target::Gain);
+    l.insert(Point { hold: true, ..Point::new(0.0, 0.0) });
+    l.insert(Point::new(2.0, -60.0));
+    let r = bounce(&p);
+    assert!(near(r.left[2 * BEAT - 500], 0.25) && r.left[2 * BEAT + 8000].abs() < 1e-3);
+}
+
+fn play(a: &mut AudioSide, frames: usize) -> Vec<f32> {
+    let (mut l, mut r) = (vec![0.0; frames], vec![0.0; frames]);
+    a.process(&mut l, &mut r);
+    l
+}
+
+#[test]
+fn looping_repeats_seamlessly() {
+    let (mut p, _) = song(vec![Note::new(0.0, 0.25, 60, 1.0)]);
+    p.loop_on = true;
+    p.loop_range = (0, PPQ);
+    let (mut s, mut a) = Studio::new(SR, 0);
+    s.sync(&p);
+    s.play();
+    let x: Vec<f32> = (0..200).flat_map(|_| play(&mut a, 500)).collect();
+    let got = onsets(&x);
+    assert_eq!(got.len(), 5, "{got:?}");
+    for (i, g) in got.iter().enumerate() {
+        assert!(g.abs_diff(i * BEAT) <= 1, "{got:?}");
+    }
+    assert!(s.playing() && s.position() < PPQ as f64);
+}
+
+#[test]
+fn seeking_into_a_note_picks_it_up_and_stop_releases_it() {
+    let (p, _) = song(vec![Note::new(0.0, 4.0, 60, 1.0)]);
+    let (mut s, mut a) = Studio::new(SR, 0);
+    s.sync(&p);
+    s.seek(2 * PPQ);
+    s.play();
+    assert!(near(play(&mut a, 4096)[4000], 0.25));
+    s.stop();
+    assert!(play(&mut a, 4096)[4000].abs() < 1e-4);
+    assert!(!s.playing());
+}
+
+#[test]
+fn edits_while_playing_leave_other_tracks_alone() {
+    let (mut p, t) = song(vec![Note::new(0.0, 4.0, 60, 1.0)]);
+    let (mut s, mut a) = Studio::new(SR, 2);
+    s.sync(&p);
+    s.play();
+    play(&mut a, 4096);
+    // Add tracks, change notes, insert and remove an effect: the held note
+    // must never drop out.
+    type Edit = Box<dyn Fn(&mut Project)>;
+    let steps: Vec<Edit> = vec![
+        Box::new(|p| {
+            let n = p.add_track("new", TrackKind::Instrument, 0.0);
+            p.set_instrument(n, &gate());
+        }),
+        Box::new(move |p| {
+            let c = p.track(t).unwrap().clips[0].id;
+            p.clip_mut(c).unwrap().notes_mut().unwrap().push(Note::new(3.0, 1.0, 70, 0.5));
+        }),
+        Box::new(move |p| {
+            let fx = p.add_insert(t, &gain_fx());
+            p.device_mut(fx).unwrap().set("amount", 1.0);
+        }),
+        Box::new(move |p| {
+            p.track_mut(t).unwrap().inserts.clear();
+        }),
+        Box::new(|p| p.tracks.truncate(1)),
+    ];
+    for (i, f) in steps.iter().enumerate() {
+        f(&mut p);
+        s.sync(&p);
+        let x = play(&mut a, 2048);
+        assert!(x.iter().all(|v| near(*v, 0.25)), "step {i}: {:?}", x.iter().find(|v| !near(**v, 0.25)));
+    }
+    s.sync(&p);
+}
+
+#[test]
+fn live_notes_play_and_record() {
+    let (p, t) = song(vec![]);
+    let (mut s, mut a) = Studio::new(SR, 0);
+    s.sync(&p);
+    s.set_live_target(t);
+    let live = s.live_sender();
+    assert!(live.send(Event::on(60, 1.0)));
+    assert!(near(play(&mut a, 2048)[2000], 0.25), "plays while stopped");
+    live.send(Event::off(60));
+    s.record(true);
+    s.play();
+    play(&mut a, BEAT);
+    live.send(Event::on(64, 0.5));
+    play(&mut a, 64);
+    let r = s.recorded();
+    assert_eq!(r.len(), 1);
+    assert!(r[0].track == t && (r[0].tick - PPQ as f64).abs() < 1.0, "{r:?}");
+}
+
+#[test]
+fn audio_clips_play_from_the_pool() {
+    let mut p = Project::new("t", 120.0);
+    let a = p.add_track("a", TrackKind::Audio, 0.0);
+    let ramp: Vec<f32> = (0..48_000).map(|i| i as f32 / 48_000.0).collect();
+    p.samples.insert("ramp", Arc::new(Sample::mono("ramp", SR, ramp)));
+    let id = p.fresh_id();
+    let content = Content::Audio(AudioClip { sample: "ramp".into(), start: 0.25, fade_in: 0.0, fade_out: 0.0, ..Default::default() });
+    let c = Clip { id, start: PPQ, len: PPQ, content, ..Default::default() };
+    p.track_mut(a).unwrap().clips.push(Arc::new(c));
+    let r = bounce(&p);
+    assert!(r.left[..BEAT - 1].iter().all(|x| *x == 0.0));
+    let mid = r.left[BEAT + BEAT / 2];
+    assert!(near(mid, 0.5), "{mid}");
+}
+
+#[test]
+fn projects_survive_saving() {
+    let (mut p, t) = song(vec![Note::new(0.0, 1.0, 60, 1.0).lyric("la"), Note::new(1.0, 1.0, 62, 0.5).slide()]);
+    let shared = gain_fx();
+    let fx = p.add_insert(t, &shared);
+    p.device_mut(fx).unwrap().set("amount", 1.5);
+    let m = p.add_insert(MASTER, &shared);
+    p.track_mut(t).unwrap().lane_mut(Target::Param { device: m, name: "amount".into() }).insert(Point::new(1.0, 2.0));
+    p.samples.insert("my / loop", Arc::new(Sample::mono("x", 44_100.0, vec![0.5, -0.5, 0.25])));
+    p.samples.insert("factory/kick", Arc::new(Sample::mono("factory/kick", SR, vec![0.1; 10])));
+    let dir = std::env::temp_dir().join(format!("innards-test-{}", std::process::id()));
+    file::save(&p, &dir).unwrap();
+    let q = file::load(&dir, |n| p.samples.get(n).cloned()).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(file::to_text(&p).unwrap(), file::to_text(&q).unwrap());
+    assert_eq!(q.samples.get("my / loop").unwrap().left(), &[0.5, -0.5, 0.25]);
+    assert!(q.samples.get("factory/kick").is_some());
+    let (a, b) = (bounce(&p), bounce(&q));
+    assert!(a.left == b.left);
+    // Two devices with the same patch still share it.
+    assert!(Arc::ptr_eq(&q.track(t).unwrap().inserts[0].patch, &q.master.inserts[0].patch));
+}

@@ -197,6 +197,10 @@ impl std::fmt::Debug for SamplePool {
 }
 
 impl SamplePool {
+    /// Is this the very same pool (not merely equal)?
+    pub fn same(&self, other: &SamplePool) -> bool {
+        Arc::ptr_eq(&self.map, &other.map)
+    }
     pub fn get(&self, name: &str) -> Option<&Arc<Sample>> {
         self.map.get(name)
     }
