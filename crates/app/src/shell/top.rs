@@ -25,9 +25,16 @@ impl Shell {
             self.back(ui, &mut left);
             let name = left.x - start + self.song_name(ui, left);
             // In the middle, but never over the name.
-            let w = TRANSPORT_W;
-            let x = (r.center().x - w / 2.0).max(start + name + 12.0);
-            self.transport(ui, rect(x, r.y, w, r.h));
+            let least = start + name + 12.0;
+            // Narrow windows do without the key and the time signature.
+            let right = RIGHT_W - if ui.is_touch() { 32.0 } else { 0.0 };
+            let mut cells = CELLS.len();
+            while cells > 2 && least + transport_w(cells) > r.right() - right {
+                cells -= 1;
+            }
+            let w = transport_w(cells);
+            let x = (r.center().x - w / 2.0).min(r.right() - right - w).max(least);
+            self.transport(ui, rect(x, r.y, w, r.h), cells);
             taken = x + w;
         }
         self.right_side(ui, r, home, taken);
@@ -59,7 +66,7 @@ impl Shell {
         let name = self.desk.p.name.clone();
         let left = r.x;
         // Beside it: undo and redo, the transport, and the load with its buttons.
-        let free = r.w - 88.0 - TRANSPORT_W - 190.0;
+        let free = r.w - if ui.is_touch() { 30.0 } else { 88.0 } - TRANSPORT_W - 190.0;
         let room = (r.w * 0.15).min(free).max(60.0);
         let shown = ui.p.ellipsize(&name, &theme::strong(), room);
         let w = ui.p.text_width(&shown, &theme::strong());
@@ -80,6 +87,10 @@ impl Shell {
             ui.tooltip(&hover, || Tip::new("Not saved yet").shortcut("cmd+s"));
         }
         r.skip_left(w + 20.0);
+        // For fingers they are in the strip.
+        if ui.is_touch() {
+            return r.x - left;
+        }
         let undo = self.desk.can_undo().map(|s| format!("Undo: {s}"));
         let redo = self.desk.can_redo().map(|s| format!("Redo: {s}"));
         let b = Button::icon(Icon::Undo).enabled(undo.is_some()).tip_key(undo.as_deref().unwrap_or("Undo"), "", "cmd+z");
@@ -94,9 +105,16 @@ impl Shell {
         r.x - left
     }
 
-    fn transport(&mut self, ui: &mut Ui, r: Rect) {
+    fn transport(&mut self, ui: &mut Ui, r: Rect, cells: usize) {
         let mut row = r.flow_x(3.0);
         let mut cell = |w: f32| row.next_centered(w, 30.0);
+        self.transport_buttons(ui, &mut cell);
+        cell(4.0);
+        self.readout(ui, cell(readout_w(cells)), cells);
+    }
+
+    /// `cell` gives the next place, so wide.
+    pub(super) fn transport_buttons(&mut self, ui: &mut Ui, cell: &mut dyn FnMut(f32) -> Rect) {
         let (playing, recording) = (self.desk.playing(), self.desk.is_recording());
 
         let b = Button::icon(Icon::Rewind).tip_key("To the start", "", "enter");
@@ -131,8 +149,6 @@ impl Shell {
         }
         let at = cell(COUNT_W - 3.0);
         self.count_in(ui, Rect { x: at.x - 3.0, ..at });
-        cell(4.0);
-        self.readout(ui, cell(READOUT_W));
     }
 
     /// Beside the metronome: how many bars of it come before a recording.
@@ -165,11 +181,11 @@ impl Shell {
     }
 
     /// Where we are, how fast, in what time and key: one plate, four windows.
-    fn readout(&mut self, ui: &mut Ui, r: Rect) {
+    pub(super) fn readout(&mut self, ui: &mut Ui, r: Rect, cells: usize) {
         let hair = ui.p.hair();
         ui.p.plate(r, theme::R_CONTROL, theme::FILM.alpha(0.75), hair, theme::EDGE);
         let mut x = r;
-        for (i, w) in CELLS.into_iter().enumerate() {
+        for (i, w) in CELLS.into_iter().enumerate().take(cells) {
             let c = x.take_left(w);
             match i {
                 0 => self.clock(ui, c),
@@ -177,13 +193,13 @@ impl Shell {
                 2 => self.signature(ui, c),
                 _ => self.key(ui, c),
             }
-            if i + 1 < CELLS.len() {
+            if i + 1 < cells {
                 ui.p.vline(c.right(), r.y + 6.0, r.bottom() - 6.0, hair, theme::EDGE);
             }
         }
     }
 
-    fn clock(&mut self, ui: &mut Ui, r: Rect) {
+    pub(super) fn clock(&mut self, ui: &mut Ui, r: Rect) {
         let t = self.desk.now().max(0.0);
         let (beats, unit) = self.desk.p.signature;
         let beat = PPQ as f64 * 4.0 / unit as f64;
@@ -393,14 +409,17 @@ impl Shell {
         }
     }
 
-    fn right_side(&mut self, ui: &mut Ui, mut r: Rect, home: bool, taken: f32) {
+    pub(super) fn right_side(&mut self, ui: &mut Ui, mut r: Rect, home: bool, taken: f32) {
         r.take_right(10.0);
         let icon = |r: &mut Rect| r.take_right(32.0).centered(30.0, 30.0);
         let b = Button::icon(Icon::Search).tip_key("Do anything", "Commands, devices, presets, songs by name.", "cmd+k");
-        let at = icon(&mut r);
-        self.search_at = Some(at);
-        if b.show(ui, at).clicked {
-            Palette::open(ui);
+        // For fingers it is in the strip.
+        if home || !ui.is_touch() {
+            let at = icon(&mut r);
+            self.search_at = Some(at);
+            if b.show(ui, at).clicked {
+                Palette::open(ui);
+            }
         }
         let b = Button::icon(Icon::Settings).tip_key("Settings", "", "cmd+,");
         if b.show(ui, icon(&mut r)).clicked {
@@ -443,7 +462,7 @@ impl Shell {
 
     /// How much of its time the sound engine needs. Quiet as long as all is
     /// well.
-    fn load(&mut self, ui: &mut Ui, r: Rect) {
+    pub(super) fn load(&mut self, ui: &mut Ui, r: Rect) {
         // The engine's number is a peak that falls slowly; only its steps
         // need smoothing, or short overloads would go unseen.
         let load = ui.animate_with(ui.id("load"), 0.0, self.desk.studio.load(), 12.0);
@@ -476,9 +495,17 @@ const COUNT_W: f32 = 25.0;
 
 /// Clock, tempo, signature, key.
 const CELLS: [f32; 4] = [104.0, 86.0, 48.0, 92.0];
-const READOUT_W: f32 = CELLS[0] + CELLS[1] + CELLS[2] + CELLS[3];
+/// With the first `n` cells.
+pub(super) fn readout_w(n: usize) -> f32 {
+    CELLS[..n].iter().sum()
+}
 /// Its buttons, the count-in and the readout.
-const TRANSPORT_W: f32 = 5.0 * 33.0 + COUNT_W + 15.0 + READOUT_W;
+const TRANSPORT_W: f32 = 5.0 * 33.0 + COUNT_W + 15.0 + CELLS[0] + CELLS[1] + CELLS[2] + CELLS[3];
+fn transport_w(cells: usize) -> f32 {
+    TRANSPORT_W - readout_w(CELLS.len()) + readout_w(cells)
+}
+/// The buttons at the right with the load.
+const RIGHT_W: f32 = 178.0;
 
 /// A window of the readout that opens a menu.
 fn cell_button(ui: &mut Ui, name: &str, r: Rect, text: &str, tip: &str) -> Response {

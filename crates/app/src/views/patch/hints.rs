@@ -55,7 +55,7 @@ impl Hints {
         let shown = ui.animate_bool(id.with("shown"), next.is_some());
         if shown > 0.01 && !text.is_empty() {
             let line = rect(r.x, r.bottom() - 34.0, r.w, 20.0);
-            ui.p.text_in(line, Align::Center, text, &theme::small().color(theme::BONE_DIM.alpha(0.85 * shown)));
+            ui.p.text_in(line, Align::Center, &ui.hands(text), &theme::small().color(theme::BONE_DIM.alpha(0.85 * shown)));
         }
     }
 }

@@ -24,7 +24,7 @@ pub use shell::{Headless, WindowOptions, run_window};
 pub use shell::{App, View};
 pub use ui::{
     Command, Cursor, Edit, Event, Id, Key, KeyEvent, Mods, MouseButton, Placement, Response, Sense,
-    Shortcut, Spring, Tip, Toast, ToastKind, Ui, Waker,
+    Shortcut, Spring, Tip, Toast, ToastKind, Touch, Ui, Waker,
 };
 
 /// Compiles the examples of the guide.

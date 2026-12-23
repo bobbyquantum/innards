@@ -38,7 +38,7 @@ fn build() -> Arc<Patch> {
     b.stereo_out(y);
 
     b.section("Choir", View::Voice, &["section", "vowel", "size", "breath", "effort", "diction"], Some("singer/throat"));
-    b.section("Together", View::Knobs, &["vibrato", "looseness", "crowd", "spread"], None);
+    b.section("Together", View::Knobs, &["strangers", "phrasing", "breaths", "word starts", "head voice", "vibrato", "looseness", "crowd", "spread"], None);
     b.section("Swell", View::Knobs, &["swell", "opening", "touch"], Some("swell"));
     b.section("Tone", View::Eq, &["body", "presence", "air", "de-ess"], Some("body and presence/eq"));
     b.section("Hall", View::Space, &["hall", "hall length"], Some("hall/hall reverb"));
@@ -125,6 +125,9 @@ fn chorister() -> Arc<Patch> {
     let k = b.knob(swing("looseness", 0.0, "Down is drilled like one voice, up is a crowd that never starts together."));
     t.lean(&mut b, "drift", k, 0.6);
 
+    parts::habits(&mut b, &mut t, None);
+    let other = b.knob(percent("strangers", 0.6, "How different the singers are from each other: other mouths, other vibrato, other breath. At 0% they are siblings."));
+
     let vowel = b.knob(plain("vowel", 3.0, 0.0, 5.0, "What notes without words sing: 0 mm, 1 ooh, 2 oh, 3 ah, 4 eh, 5 ee, and every shade in between."));
     let opening = b.knob(percent("opening", 0.0, "Mouths start on a soft ooh and open to the vowel while the chord swells."));
     let closed = b.konst(1.0);
@@ -138,7 +141,7 @@ fn chorister() -> Arc<Patch> {
 
     let off = b.scale(dice, 5.0);
     let off = b.label(off, "cents off");
-    let throat = parts::throat(&mut b, Timing::Ahead, &t, off, 0.0, wires! { "mouth": mouth });
+    let throat = parts::throat(&mut b, Timing::Ahead, &t, off, 0.0, wires! { "mouth": mouth, "other": other });
     let y = b.mul(throat.out("out"), swell);
     b.output("voice", y);
     finish(b)

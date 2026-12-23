@@ -25,7 +25,9 @@ fn build() -> Arc<Patch> {
     // left open at first, and read 1 by accident; 0 would be a steadier lead.)
     let (cents, looser) = (b.konst(1.0), b.konst(1.0));
     let (cents, looser) = (b.label(cents, "cents off"), b.label(looser, "looser"));
-    let ins: Vec<_> = person.iter().copied().chain([cents, looser]).collect();
+    let other = b.konst(0.0);
+    let other = b.label(other, "somebody else");
+    let ins: Vec<_> = person.iter().copied().chain([cents, looser, other]).collect();
     let lead = b.instance1("singer", &take, &ins);
     let lead = b.voice_sum(lead);
     let lead = b.label(lead, "lead");
@@ -47,7 +49,7 @@ fn build() -> Arc<Patch> {
     let y = b.stage("output", &parts::output(4.0), y, &[]);
     b.stereo_out(y);
 
-    b.section("Singer", View::Voice, &["voice", "size", "breath", "effort", "human", "diction", "touch"], Some("singer/throat"));
+    b.section("Singer", View::Voice, &["voice", "size", "breath", "effort", "human", "phrasing", "breaths", "word starts", "head voice", "diction", "touch"], Some("singer/throat"));
     b.section("Tuning", View::Pitch, &["key", "scale", "snap to", "retune", "throat"], Some("tuning/autotune"));
     b.section("Backing", View::Knobs, &["harmonies", "voice 1", "voice 2", "octave", "double"], Some("harmonies/singers"));
     b.section("Tone", View::Eq, &["body", "presence", "air", "de-ess", "compress"], Some("body and presence/eq"));
@@ -62,6 +64,7 @@ fn take() -> Arc<Patch> {
     let mut t = Traits::inputs(&mut b);
     let cents = b.input("cents off");
     let looser = b.input("looser");
+    let other = b.input("somebody else");
     let k = b.knob(swing("size", 0.0, "Build of the singer: up is bigger and older, down smaller and younger."));
     t.lean(&mut b, "gender", k, -0.4);
     let k = b.knob(swing("breath", 0.0, "More or less air in the voice."));
@@ -76,9 +79,10 @@ fn take() -> Arc<Patch> {
     }
     t.lean(&mut b, "scoop", human, 0.5);
     t.lean(&mut b, "drift", looser, 0.5);
+    parts::habits(&mut b, &mut t, None);
     let wheel = b.mod_wheel();
     t.lean(&mut b, "vibrato", wheel, 0.7);
-    let throat = parts::throat(&mut b, Timing::Ahead, &t, cents, 0.3, vec![]);
+    let throat = parts::throat(&mut b, Timing::Ahead, &t, cents, 0.3, wires! { "other": other });
     b.output("voice", throat.out("out"));
     finish(b)
 }

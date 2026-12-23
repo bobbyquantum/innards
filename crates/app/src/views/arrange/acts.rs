@@ -41,6 +41,8 @@ pub enum Act {
     DeleteTime,
     MuteTrack,
     SoloTrack,
+    /// The microphone, live through the track.
+    HearMe,
     ShowAutomation,
     /// Of all tracks, or of none.
     AllAutomation,
@@ -105,6 +107,7 @@ const ACTS: &[Row] = &[
     (Act::DeleteTime, "Delete time", "Song", "cmd+shift+backspace", Icon::Clock, false),
     (Act::MuteTrack, "Mute track", "Track", "m", Icon::Mute, false),
     (Act::SoloTrack, "Solo track", "Track", "shift+s", Icon::Solo, false),
+    (Act::HearMe, "Hear yourself through this track", "Track", "shift+h", Icon::Headphones, false),
     (Act::ShowAutomation, "Show automation", "Track", "a", Icon::Automation, false),
     (Act::AllAutomation, "Show or hide all automation", "View", "shift+a", Icon::Automation, false),
     (Act::StepTrack(-1), "Previous track", "Track", "up", Icon::ChevronUp, true),
@@ -175,6 +178,7 @@ impl Arrange {
             Act::LoopSelection => clips || desk.sel.range.is_some(),
             Act::MuteTrack | Act::ShowAutomation => track.is_some(),
             Act::RenameTrack | Act::SoloTrack | Act::DuplicateTrack | Act::DeleteTrack => track.is_some_and(|t| t.id != MASTER),
+            Act::HearMe => track.is_some_and(|t| t.kind == TrackKind::Audio),
             Act::StepMarker(_) => !desk.p.markers.is_empty(),
             Act::StepTrack(_) => !desk.p.tracks.is_empty(),
             _ => true,
@@ -382,6 +386,7 @@ impl Arrange {
         match act {
             Act::MuteTrack => change(desk, "Mute track", &|t| t.strip.mute = !t.strip.mute),
             Act::SoloTrack => change(desk, "Solo track", &|t| t.strip.solo = !t.strip.solo),
+            Act::HearMe => desk.hear_live(track),
             Act::ShowAutomation => {
                 desk.look(&[track], |t| t.show_automation = !t.show_automation);
                 if desk.p.track(track).is_some_and(|t| t.show_automation) {
@@ -733,6 +738,9 @@ impl Arrange {
         check(m, out, Act::MuteTrack, "Mute", t.strip.mute);
         if !master {
             check(m, out, Act::SoloTrack, "Solo", t.strip.solo);
+            if t.kind == TrackKind::Audio {
+                check(m, out, Act::HearMe, "Hear yourself", desk.singer() == Some(t.id));
+            }
             m.submenu("Output", |m| {
                 check(m, out, Act::Output(None), "Master", t.output.is_none());
                 for b in desk.p.valid_outputs(t.id).into_iter().filter(|b| *b != MASTER).filter_map(|b| desk.p.track(b)) {

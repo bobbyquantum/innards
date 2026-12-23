@@ -281,6 +281,7 @@ struct Gesture {
 /// Dragging, wheel, arrow keys and double-click for any value control.
 pub(crate) fn adjust(ui: &mut Ui, resp: &Response, value: &mut f32, t: &Travel) -> Edit {
     let fine = if ui.mods().shift { 0.1 } else { 1.0 };
+    ui.note_control(resp);
     let steps = ui.arrow_steps(resp);
     let scroll = ui.scroll_on(resp.id).y;
     let precise = ui.scroll_is_precise();
@@ -379,10 +380,14 @@ pub(crate) fn type_value(
 ) -> Option<Edit> {
     let field = resp.id.with("entry");
     if ui.state::<Entry>(resp.id).text.is_none() {
-        if !(resp.hovered || resp.focused) || resp.held {
-            return None;
-        }
-        let first = ui.take_digits(resp.id, t.unit == Unit::Key)?;
+        let first = if ui.wants_typing(resp.id) {
+            String::new()
+        } else {
+            if !(resp.hovered || resp.focused) || resp.held {
+                return None;
+            }
+            ui.take_digits(resp.id, t.unit == Unit::Key)?
+        };
         ui.state::<Entry>(resp.id).text = Some(first);
         ui.set_focus(field);
     }

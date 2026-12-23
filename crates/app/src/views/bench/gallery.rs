@@ -33,7 +33,7 @@ impl Gallery {
         let choice = ui.modal("Stock circuits", size, &mut open, |ui, mut r| {
             let line = r.take_top(20.0);
             let text = "Click one to put it in place of this circuit. Hold ⌥ to add it beside. Cables stay plugged in, and undo brings everything back.";
-            ui.p.text_in(line, Align::Left, text, &theme::small());
+            ui.p.text_in(line, Align::Left, &ui.hands(text), &theme::small());
             r.skip_top(8.0);
             all.map(|all| cards(ui, r, &all)).unwrap_or_default()
         });

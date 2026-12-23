@@ -157,7 +157,7 @@ impl Shell {
                     ui.p.text_in(row, Align::Left, l, &st);
                 }
                 x.skip_top(4.0);
-                let more = "Always there: click the song's name";
+                let more = &ui.hands("Always there: click the song's name");
                 let row = x.take_top(20.0);
                 let tw = ui.p.text_width(more, &theme::small());
                 let link = Rect { w: tw.min(row.w), ..row };

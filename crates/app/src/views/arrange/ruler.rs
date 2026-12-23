@@ -81,10 +81,15 @@ impl Arrange {
         let end = desk.p.end();
         if end > 0 {
             let seconds = desk.p.tempo_map().seconds(end as f64).round() as u32;
-            let line = rect(r.x + 14.0, r.y + 8.0, r.w - 24.0, 14.0);
+            let line = if self.narrow { rect(r.x + 8.0, r.y + 8.0, r.w - 14.0, 14.0) } else { rect(r.x + 14.0, r.y + 8.0, r.w - 24.0, 14.0) };
             let bars = (end + desk.p.bar() - 1) / desk.p.bar();
+            if !self.narrow {
             ui.p.text_in(line, Align::Left, &format!("{bars} bar{}", if bars == 1 { "" } else { "s" }), &theme::number().size(10.5).color(theme::BONE_DIM));
-            ui.p.text_in(line, Align::Right, &format!("{}:{:02}", seconds / 60, seconds % 60), &theme::number().size(10.5).color(theme::BONE_DIM));
+            }
+            ui.p.text_in(line, if self.narrow { Align::Left } else { Align::Right }, &format!("{}:{:02}", seconds / 60, seconds % 60), &theme::number().size(10.5).color(theme::BONE_DIM));
+        }
+        if self.narrow {
+            return self.corner_menu(ui, desk, r);
         }
         let mut line = rect(r.x + 8.0, r.bottom() - 30.0, r.w - 16.0, theme::H_SMALL + 2.0);
         let mut next = |w: f32| {
@@ -124,6 +129,53 @@ impl Arrange {
         }
         ui.name("along", at);
         self.grid_menu(ui, desk, line);
+    }
+
+    /// Narrow: the same in one menu.
+    fn corner_menu(&mut self, ui: &mut Ui, desk: &mut Desk, r: Rect) {
+        let mut row = rect(r.x, r.bottom() - 34.0, r.w, 34.0);
+        let at = row.take_left(r.w * 0.5);
+        let add = Button::icon(Icon::Plus).id("add").tip("Add a track", "Instrument, audio or bus").show(ui, at);
+        self.add_menu(ui, desk, &add, at);
+        let more = Button::icon(Icon::More).id("view").tip("View", "Zoom, grid and automation.").show(ui, row);
+        ui.name("arrangement menu", row);
+        if more.clicked {
+            ui.toggle_popup(more.id, row);
+        }
+        let mut act = None;
+        let (all, grid) = (Self::shows_automation(&desk.p), desk.grid.step);
+        ui.menu(more.id, |m| {
+            if m.item_with(Icon::Fit, "Show the whole song", "") {
+                act = Some(Act::ZoomAll);
+            }
+            if m.check("Follow the playhead", desk.follow) {
+                desk.follow = !desk.follow;
+            }
+            if m.check("Show all automation", all) {
+                act = Some(Act::AllAutomation);
+            }
+            if m.check("Automation moves with clips", self.along) {
+                act = Some(Act::Along);
+            }
+            m.separator();
+            m.submenu("Grid", |m| {
+                if m.check("Adaptive", desk.grid.on && self.adaptive) {
+                    (desk.grid.on, self.adaptive) = (true, true);
+                }
+                if m.check("Off", !desk.grid.on) {
+                    desk.grid.on = false;
+                }
+                for (i, (name, step)) in GRIDS.iter().enumerate() {
+                    let step = if i == 0 { desk.p.bar() } else { *step };
+                    if m.check(name, desk.grid.on && !self.adaptive && grid == step) {
+                        (desk.grid.on, self.adaptive, desk.grid.step) = (true, false, step);
+                    }
+                }
+            });
+        });
+        if let Some(a) = act {
+            self.run(ui, desk, a);
+        }
     }
 
     fn grid_menu(&mut self, ui: &mut Ui, desk: &mut Desk, room: Rect) {
@@ -209,7 +261,7 @@ impl Arrange {
         let resp = ui.interact(ui.id("overview"), r, Sense::CLICK | Sense::DRAG_NOW | Sense::SCROLL);
         ui.name("overview", r);
         let px = resp.pointer.x;
-        let near = |x: f32| (px - x).abs() < 5.0;
+        let near = |x: f32| (px - x).abs() < 5.0 + time_slack(ui);
         let over = if near(window.x) && window.w > 14.0 {
             Pull::Left
         } else if near(window.right()) && window.w > 14.0 {
@@ -262,7 +314,7 @@ impl Arrange {
             self.run(ui, desk, Act::MarkerAt(here));
         }
         if p.markers.is_empty() {
-            let text = "Double-click to add a marker";
+            let text = &ui.hands("Double-click to add a marker");
             let x = time.px(0).max(r.x) + 8.0;
             let c = theme::BONE_DIM.alpha(0.75 + 0.25 * ui.animate_bool(lane.id.with("lit"), lane.hovered));
             ui.p.text_in(rect(x, r.y, r.right() - x, r.h), Align::Left, text, &theme::small().size(10.5).color(c));
@@ -472,7 +524,10 @@ impl Arrange {
     // ---- bars ----------------------------------------------------------------------------
 
     fn bars(&mut self, ui: &mut Ui, desk: &mut Desk, p: &Project, r: Rect, time: &Time) {
-        let resp = ui.interact(ui.id("bars"), r, Sense::CLICK | Sense::DRAG | Sense::SCROLL);
+        // Fingers scroll here too, but the ends of the loop follow them.
+        let on_end = ui.pointer().is_some_and(|at| matches!(loop_part(p, time, rect(r.x, r.y + 1.0, r.w, LOOP), at.x, at.y), Part::Start | Part::End));
+        let drag = if on_end { Sense::GRIP } else { Sense::DRAG };
+        let resp = ui.interact(ui.id("bars"), r, Sense::CLICK | drag | Sense::SCROLL);
         ui.name("bars", r);
         let strip = rect(r.x, r.y + 1.0, r.w, LOOP);
         self.loop_strip(ui, p, strip, time, &resp);
@@ -556,6 +611,11 @@ impl Arrange {
     }
 }
 
+/// How much further than a mouse fingers reach on a time axis.
+pub(crate) fn time_slack(ui: &Ui) -> f32 {
+    ui.reach(7.0) - 7.0
+}
+
 /// A playhead with an arrow in front of it.
 fn follow_glyph(ui: &mut Ui, r: Rect, c: innards_ui::Color) {
     let m = r.center();
@@ -573,11 +633,11 @@ pub(crate) fn add_tempo(desk: &mut Desk, at: Tick) {
 
 fn loop_part(p: &Project, time: &Time, strip: Rect, x: f32, y: f32) -> Part {
     let (a, b) = p.loop_range;
-    if b <= a || y > strip.bottom() + 1.0 {
+    if b <= a || y > strip.bottom() + 1.0 + time.slack {
         return Part::New;
     }
     let (x0, x1) = (time.px(a), time.px(b));
-    let edge = ((x1 - x0) * 0.3).clamp(2.0, 7.0);
+    let edge = ((x1 - x0) * 0.3).clamp(2.0, 7.0) + time.slack;
     match x {
         _ if (x - x0).abs() < edge => Part::Start,
         _ if (x - x1).abs() < edge => Part::End,

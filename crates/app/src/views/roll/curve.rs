@@ -76,7 +76,7 @@ fn ensure(p: &mut Project, track: u64, target: &Target) -> Option<usize> {
 fn time_of(s: &Scene, geo: &Geo) -> Time {
     let ppq = innards_song::PPQ as f64;
     let axis = Axis { start: (geo.x.start + s.base() as f64) / ppq, scale: geo.x.scale * ppq, ..geo.x };
-    Time { x: geo.grid.x, w: geo.grid.w, axis }
+    Time { x: geo.grid.x, w: geo.grid.w, axis, slack: geo.slack }
 }
 
 impl Roll {
@@ -176,7 +176,9 @@ impl Roll {
     pub(super) fn curve_input(&mut self, ui: &mut Ui, desk: &mut Desk, geo: &Geo, r: Rect, place: Id, target: &Target) {
         let Some(s) = Scene::of(&desk.p, self.clip) else { return };
         let id = ui.id("curve");
-        let resp = ui.interact(id, r, Sense::CLICK | Sense::DRAG | Sense::SCROLL);
+        // A chosen point follows a finger at once.
+        let held = matches!(self.curves.hover, Some(Grab::Point(_) | Grab::Edge { .. })) && self.curves.has_chosen();
+        let resp = ui.interact(id, r, Sense::CLICK | if held { Sense::GRIP } else { Sense::DRAG } | Sense::SCROLL);
         ui.name("lane", r);
         self.pan(ui, id, &resp, geo, place, false);
         let mut p = desk.p.clone();

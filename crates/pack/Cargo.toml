@@ -2,6 +2,7 @@
 name = "innards-pack"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish = false
 description = "`cargo web`: builds the page into dist/ and serves it"
 

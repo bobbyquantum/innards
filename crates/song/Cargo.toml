@@ -2,6 +2,7 @@
 name = "innards-song"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 innards-dsp.workspace = true

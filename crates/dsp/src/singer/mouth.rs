@@ -13,6 +13,7 @@
 //! | `nose` | 0 … 1 | how much sound goes through the nose |
 //! | `shut` | 0 … 1 | 1: the mouth is closed, only a hum gets out |
 //! | `consonants` | audio | hiss of s, sh, f, bursts of t, k, p |
+//! | `creak` | 0 … 1 | cords that swing slowly and unevenly |
 //!
 //! They may go a little beyond their range. The scales are those of the
 //! average man; the size of a throat is put on in the throat, so the same

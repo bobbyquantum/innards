@@ -12,6 +12,7 @@ import { burn } from './maker.js';
 import { hire, share } from './threads.js';
 import { Pace } from './pace.js';
 import { Store } from './store.js';
+import { Fingers } from './touch.js';
 
 const $ = (id) => document.getElementById(id);
 const [film, typed, cover] = [$('film'), $('typed'), $('cover')];
@@ -308,13 +309,17 @@ class Program {
       this.soon();
     }).observe(film);
 
+    // Notches and round corners stay free: the canvas begins beside them.
     const at = (e) => {
       this.mods(e);
-      s.pointer(e.clientX, e.clientY);
+      const box = film.getBoundingClientRect();
+      s.pointer(e.clientX - box.x, e.clientY - box.y);
     };
-    this.on(film, 'pointermove', (e) => e.isPrimary && at(e));
+    new Fingers(this, film, typed);
+    const mouse = (e) => e.isPrimary && !Fingers.is(e);
+    this.on(film, 'pointermove', (e) => mouse(e) && at(e));
     this.on(film, 'pointerdown', (e) => {
-      if (!e.isPrimary) return;
+      if (!mouse(e)) return;
       e.preventDefault();
       this.sound.start();
       if (document.activeElement !== typed) film.focus({ preventScroll: true });
@@ -323,12 +328,11 @@ class Program {
       s.button(e.button, true);
     });
     this.on(film, 'pointerup pointercancel', (e) => {
-      if (!e.isPrimary) return;
+      if (!mouse(e)) return;
       at(e);
       s.button(Math.max(0, e.button), false);
-      if (e.pointerType === 'touch') s.pointer_left();
     });
-    this.on(film, 'pointerleave', () => s.pointer_left());
+    this.on(film, 'pointerleave', (e) => mouse(e) && s.pointer_left());
     this.on(film, 'contextmenu', (e) => e.preventDefault());
     this.on(film, 'wheel', (e) => {
       e.preventDefault();

@@ -9,7 +9,7 @@ use super::kernel::{Ctl, DEF as SINGER, FULL, MOST, Ramp, Singer, inp, sane};
 use super::mouth;
 
 /// The singer's inputs that matter before the throat, in this order.
-const TAKES: [usize; 14] = [
+const TAKES: [usize; 19] = [
     inp::NOTE,
     inp::GATE,
     inp::TRIG,
@@ -24,10 +24,17 @@ const TAKES: [usize; 14] = [
     inp::DRIFT,
     inp::SCOOP,
     inp::MOUTH,
+    inp::PHRASING,
+    inp::ATTACK,
+    inp::REGISTER,
+    inp::BREATHS,
+    inp::OTHER,
 ];
 
 /// Signals before the audio one.
 const SIGNALS: usize = 9;
+/// And the one after it.
+const CREAK: usize = SIGNALS + 1;
 
 pub const DEF: KernelDef = KernelDef {
     kind: "words",
@@ -51,8 +58,13 @@ pub const DEF: KernelDef = KernelDef {
         port("drift", 0.35, 0.0, 1.0, "human imprecision; 0 is a machine"),
         port("scoop", 0.35, 0.0, 1.0, "slides into notes, overshoot on jumps"),
         port("mouth", 3.0, 0.0, 5.0, "vowel of notes without a lyric: 0 mm, 1 ooh, 2 oh, 3 ah, 4 eh, 5 ee"),
+        port("phrasing", 0.0, 0.0, 1.0, "what a singer does unasked: lines that swell and sink, small words in passing, held notes that open up and let go"),
+        port("attack", 0.0, 0.0, 1.0, "how firmly the cords set off words that begin with a vowel"),
+        port("register", 0.0, 0.0, 1.0, "how much `press` gives way above the bridge of the voice"),
+        port("breaths", 0.0, 0.0, 1.0, "breath drawn before a line, where there is time for it; mode 1 only"),
+        port("other", 0.0, 0.0, 1.0, "somebody else of the same kind: other mouth, other habits"),
     ],
-    outputs: &["note", "voice", "press", "breath", "jaw", "tongue", "lips", "nose", "shut", "consonants"],
+    outputs: &["note", "voice", "press", "breath", "jaw", "tongue", "lips", "nose", "shut", "consonants", "creak"],
     telemetry: "as `singer`; the formants are those of the words, before anything bends them",
     make: |c, cfg| Box::new(Words::new(c, cfg)),
 };
@@ -61,6 +73,7 @@ struct Words {
     singer: Singer,
     signal: [Ramp; SIGNALS],
     hiss: [f32; MOST],
+    creak: Ramp,
 }
 
 impl Words {
@@ -69,6 +82,7 @@ impl Words {
             singer: Singer::new(c, cfg.mode == 1),
             signal: [Ramp::default(); SIGNALS],
             hiss: [0.0; MOST],
+            creak: Ramp::default(),
         };
         w.settle();
         w
@@ -84,6 +98,7 @@ impl Words {
         let n = self.singer.every as f32;
         if self.singer.control(c) {
             let w = self.singer.wish;
+            self.creak.to(w.creak, n);
             let [jaw, tongue, lips] = mouth::position(w.formants, c[inp::GENDER]);
             let to = [self.singer.sung, w.voice, press(w.rd), w.breath, jaw, tongue, lips, w.nose, w.shut];
             // Out of silence the mouth is already where it has to be.
@@ -99,6 +114,7 @@ impl Words {
             for r in &mut self.signal {
                 r.to(r.now, n);
             }
+            self.creak.to(0.0, n);
             self.signal[1].to(0.0, n);
             self.signal[3].to(0.0, n);
             self.hiss = [0.0; MOST];
@@ -144,6 +160,10 @@ impl Kernel for Words {
             }
             if let Some(o) = outputs.get_mut(SIGNALS) {
                 o[i] = self.hiss[self.singer.used];
+            }
+            let creak = self.creak.next();
+            if let Some(o) = outputs.get_mut(CREAK) {
+                o[i] = creak;
             }
             self.singer.used += 1;
         }

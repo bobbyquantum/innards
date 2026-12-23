@@ -126,7 +126,7 @@ impl Zones {
             Some(i) => self.fields(ui, desk, &s, i, foot, narrow),
             None => {
                 let text = if s.zones.is_empty() { "Drop a sound on a key, or add one." } else { "Click a zone to change it." };
-                ui.p.text_in(foot, Align::Center, text, &theme::body().color(theme::BONE_DIM));
+                ui.p.text_in(foot, Align::Center, &ui.hands(text), &theme::body().color(theme::BONE_DIM));
             }
         }
         self.shortcuts(ui, desk, &s);

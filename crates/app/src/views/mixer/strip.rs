@@ -271,7 +271,7 @@ fn send(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, i: usize, s: &
     let (name, hue) = bus;
     let r = r.inset_xy(0.0, 1.0);
     let range = ValueRange::FADER;
-    let resp = ui.interact(ui.id(("send", t.id, i)), r, Sense::CLICK | Sense::DRAG_NOW | Sense::SCROLL);
+    let resp = ui.interact(ui.id(("send", t.id, i)), r, Sense::CLICK | Sense::DRAG_NOW | Sense::NUDGE);
     ui.name(&format!("send {} {}", t.name, name), r);
     let at = range.position(s.gain_db);
     let on = ui.animate_bool(resp.id.with("hover"), resp.hovered || resp.held);

@@ -15,9 +15,14 @@ use super::{Arrange, Named, track_id};
 use crate::desk::{Desk, Dock, id_of};
 use crate::parts::{hue_of, track_icon};
 
+/// Width of heads that only have a name.
+pub(super) const NARROW: f32 = 76.0;
+
 fn icon_of(t: &Track) -> Icon {
     if t.id == MASTER { Icon::Speaker } else { track_icon(t) }
 }
+
+const HEAR: &str = "Your microphone, live through the devices of this track. Wear headphones.";
 
 impl Arrange {
     pub(super) fn heads(&mut self, ui: &mut Ui, desk: &mut Desk, p: &Project, lay: &Layout) {
@@ -42,11 +47,13 @@ impl Arrange {
             self.head(ui, desk, p, lay, row);
         }
         self.dye(ui, desk);
+        self.controls_out(ui, desk);
     }
 
     fn add_row(&mut self, ui: &mut Ui, desk: &mut Desk, lay: &Layout) {
         let r = Rect { w: lay.heads.w, ..lay.add };
-        let b = Button::new("Track").with_icon(Icon::Plus).ghost().menu_arrow().tip_key("Add a track", "Instrument, audio or bus", "cmd+t");
+        let b = if self.narrow { Button::icon(Icon::Plus).id("Track") } else { Button::new("Track").with_icon(Icon::Plus).ghost().menu_arrow() };
+        let b = b.tip_key("Add a track", "Instrument, audio or bus", "cmd+t");
         let w = b.width(ui, theme::H_SMALL);
         let at = rect(r.x + 8.0, r.center().y - theme::H_SMALL * 0.5, w, theme::H_SMALL);
         let resp = b.show(ui, at);
@@ -71,7 +78,11 @@ impl Arrange {
         let resp = ui.interact(track_id(ui, t.id, "head"), r, Sense::CLICK | Sense::DRAG);
         ui.name(&format!("head {}", t.name), r);
         self.head_ground(ui, desk, &t, r, row, &resp);
-        self.head_controls(ui, desk, &t, r, &resp);
+        if self.narrow {
+            self.head_name_only(ui, desk, &t, r, &resp);
+        } else {
+            self.head_controls(ui, desk, &t, r, &resp);
+        }
         self.head_input(ui, desk, &t, row, &resp);
         self.head_edge(ui, &t, r);
         for (i, l) in row.lanes.iter().enumerate() {
@@ -109,11 +120,73 @@ impl Arrange {
         let c = if t.strip.mute { theme::BONE_FAINT } else { hue.base };
         ui.p.icon(icon_of(t), vec2(icon.x + 7.0, icon.center().y), 15.0, c);
         let hot = resp.hovered || desk.sel.track == Some(t.id);
-        self.head_buttons(ui, desk, t, &mut top, hot);
+        // A little larger for fingers.
+        let size = if ui.is_touch() { 24.0 } else { 20.0 };
+        self.head_buttons(ui, desk, t, &mut top, hot, size);
         self.head_name(ui, desk, t, top);
         if two {
             let line = r.take_top(r.h.min(22.0));
             self.head_level(ui, desk, t, line);
+        }
+    }
+
+    /// Narrow: what it is, whether it is heard, and how loud it is.
+    fn head_name_only(&mut self, ui: &mut Ui, desk: &mut Desk, t: &Track, r: Rect, resp: &Response) {
+        if resp.clicked {
+            self.out = Some(t.id);
+            ui.open_popup(out_id(), r);
+        }
+        let hue = hue_of(t);
+        let mut r = r.inset_xy(0.0, if r.h > 40.0 { 6.0 } else { 2.0 });
+        r.take_left(9.0);
+        r.take_right(3.0);
+        self.head_meter(ui, desk, t, r.take_right(5.0));
+        r.take_right(3.0);
+        let c = if t.strip.mute { theme::BONE_FAINT } else { hue.base };
+        let two = r.h >= 32.0;
+        let mut top = if two { r.take_top(18.0) } else { r };
+        let icon = top.take_left(18.0);
+        ui.p.icon(icon_of(t), vec2(icon.x + 7.0, icon.center().y), 14.0, c);
+        for (on, text, hue) in [(t.strip.solo, "S", theme::hue(0.235)), (t.strip.mute, "M", theme::NEUTRAL)] {
+            if on && top.w > 14.0 {
+                let at = top.take_right(14.0).centered(14.0, 14.0);
+                ui.p.fill(at, 2.0, hue.base);
+                ui.p.text_in(at, Align::Center, text, &theme::strong().size(9.5).color(hue.ink));
+                top.take_right(2.0);
+            }
+        }
+        let line = if two { r.take_top(18.0) } else { top };
+        let st = theme::strong().size(11.0).color(if t.strip.mute { theme::BONE_DIM } else { theme::BONE });
+        if !self.rename_here(ui, desk, Named::Track(t.id), line) {
+            crate::parts::tight_name(ui, line, &t.name, &st);
+        }
+    }
+
+    /// The controls of a narrow head, beside it and as large as fingers.
+    fn controls_out(&mut self, ui: &mut Ui, desk: &mut Desk) {
+        let Some(t) = self.out.and_then(|t| desk.p.track(t)).cloned() else { return };
+        let mut act = None;
+        let shown = ui.popover(out_id(), vec2(264.0, 142.0), Placement::Right, |ui, mut r| {
+            let mut top = r.take_top(20.0);
+            ui.p.icon(icon_of(&t), top.take_left(20.0).center(), 15.0, hue_of(&t).base);
+            top.take_left(4.0);
+            crate::parts::tight_name(ui, top, &t.name, &theme::strong());
+            r.take_top(6.0);
+            let mut row = r.take_top(40.0);
+            let mut line = row.take_left(180.0);
+            self.head_buttons(ui, desk, &t, &mut line, true, 38.0);
+            if Button::icon(Icon::DiveIn).id("open track").tip("Open", "Its instrument and effects.").show(ui, row.take_right(38.0)).clicked {
+                act = Some(Act::OpenTrack);
+            }
+            r.take_top(4.0);
+            self.head_level(ui, desk, &t, r.take_top(44.0));
+        });
+        if let Some(a) = act {
+            ui.close_popup(out_id());
+            self.run(ui, desk, a);
+        }
+        if shown.is_none() {
+            self.out = None;
         }
     }
 
@@ -125,12 +198,12 @@ impl Arrange {
         m.show(ui, r, &levels);
     }
 
-    fn head_buttons(&mut self, ui: &mut Ui, desk: &mut Desk, t: &Track, line: &mut Rect, hot: bool) {
-        let size = 20.0f32.min(line.h);
+    fn head_buttons(&mut self, ui: &mut Ui, desk: &mut Desk, t: &Track, line: &mut Rect, hot: bool, size: f32) {
+        let size = size.min(line.h);
         let mut next = |gap: f32| {
             let r = line.take_right(size);
             line.take_right(gap);
-            r.centered(size, size.min(19.0))
+            r.centered(size, if size > 20.0 { size } else { size.min(19.0) })
         };
         if t.kind != TrackKind::Bus {
             let on = desk.recording_on().is_some_and(|r| r.0 == t.id);
@@ -165,6 +238,18 @@ impl Arrange {
             strip(desk, t.id, "Mute track", |s| s.mute = !s.mute);
         }
         ui.name(&format!("mute {}", t.name), r);
+        if t.kind == TrackKind::Audio {
+            let on = desk.singer() == Some(t.id);
+            let r = next(3.0);
+            if hot || on {
+                let b = Button::icon(Icon::Headphones).id((t.id, "hear")).on(on).hue(hue_of(t));
+                if b.tip_key("Hear yourself", HEAR, acts::keys_of(&Act::HearMe)).show(ui, r).clicked {
+                    desk.select_track(t.id);
+                    desk.hear_live(t.id);
+                }
+                ui.name(&format!("hear {}", t.name), r);
+            }
+        }
         self.automation_button(ui, desk, t, line);
     }
 
@@ -213,7 +298,9 @@ impl Arrange {
     fn head_level(&mut self, ui: &mut Ui, desk: &mut Desk, t: &Track, mut r: Rect) {
         let hue = hue_of(t);
         r.take_left(1.0);
-        let pan = r.take_right(20.0).centered(18.0, 18.0f32.min(r.h));
+        // Large where there is room: beside a narrow head.
+        let large = r.h > 40.0;
+        let pan = if large { r.take_right(38.0).centered(36.0, 36.0) } else { r.take_right(20.0).centered(18.0, 18.0f32.min(r.h)) };
         let mut v = t.strip.pan;
         let range = ValueRange::linear(-1.0, 1.0);
         let k = Knob::new("").id((t.id, "pan")).range(range).unit(Unit::Pan).default(0.0).hue(hue);
@@ -304,8 +391,11 @@ impl Arrange {
 
     /// The lower edge changes the height.
     fn head_edge(&mut self, ui: &mut Ui, t: &Track, r: Rect) {
-        let edge = rect(r.x, r.bottom() - 4.0, r.w, 5.0);
-        let resp = ui.interact(track_id(ui, t.id, "edge"), edge, Sense::DRAG_NOW);
+        // For fingers it is wider, and has to be held: they come by when they
+        // scroll.
+        let (high, sense) = if ui.is_touch() { (12.0, Sense::DRAG) } else { (4.0, Sense::DRAG_NOW) };
+        let edge = rect(r.x, r.bottom() - high, r.w, high + 1.0);
+        let resp = ui.interact(track_id(ui, t.id, "edge"), edge, sense);
         if resp.hovered || resp.held {
             ui.set_cursor(Cursor::ResizeY);
             ui.p.hline(r.x, r.right(), r.bottom() - 0.5, 1.0, theme::BONE_DIM);
@@ -344,6 +434,9 @@ impl Arrange {
         let resp = ui.interact(track_id(ui, t.id, &format!("lane {i}")), r, Sense::CLICK);
         if resp.pressed {
             desk.select_track(t.id);
+        }
+        if self.narrow {
+            return self.lane_head_narrow(ui, desk, p, t, i, r, &resp);
         }
         ui.p.fill(r, 0.0, theme::FILM.alpha(0.35));
         ui.p.fill(rect(r.x, r.y, 3.0, r.h - 1.0), 0.0, hue.dim.alpha(0.7));
@@ -417,6 +510,40 @@ impl Arrange {
         ui.p.text_in(line, Align::Left, &place, &theme::small().size(10.5));
     }
 
+    /// Only its name and value. A tap folds it; the rest is in its menu.
+    #[allow(clippy::too_many_arguments)]
+    fn lane_head_narrow(&mut self, ui: &mut Ui, desk: &mut Desk, p: &Project, t: &Track, i: usize, r: Rect, resp: &Response) {
+        let hue = hue_of(t);
+        ui.p.fill(r, 0.0, theme::FILM.alpha(0.35));
+        ui.p.fill(rect(r.x, r.y, 3.0, r.h - 1.0), 0.0, hue.dim.alpha(0.7));
+        let mut x = r.inset_xy(9.0, if r.h > 24.0 { 6.0 } else { 0.0 });
+        let Some(l) = t.automation.get(i) else {
+            let b = Button::icon(Icon::Plus).id((t.id, "automate")).tip("Choose a control", "");
+            return self.target_menu(ui, desk, p, t, i, b, x.centered(40.0, 30.0));
+        };
+        let (name, _) = lanes::target_name(p, t, &l.target);
+        let c = if l.off { theme::BONE_FAINT } else { theme::BONE_DIM.mix(theme::BONE, 0.4) };
+        let line = if r.h > 24.0 { x.take_top(15.0) } else { x };
+        crate::parts::tight_name(ui, line, &name, &theme::small().size(10.0).color(c));
+        if let Some(s) = lanes::spec(t, &l.target).filter(|_| r.h > 24.0) {
+            let u = lanes::position(&l.points, &s, desk.now()).filter(|_| !l.off);
+            let v = u.map_or_else(|| lanes::resting(t, &l.target, &s), |u| s.from_unit(u));
+            let text = lanes::format(&l.target, &s, v);
+            ui.p.text_in(x.take_top(15.0), Align::Left, &text, &theme::number().size(10.0).color(hue.base));
+        }
+        if resp.clicked {
+            self.fold(desk, t.id, Some(i), !l.folded);
+        }
+        if resp.secondary_clicked {
+            self.menu_on = (Hit::Lane { track: t.id, lane: i, grab: Grab::Nothing }, 0);
+        }
+        let mut out = None;
+        ui.context_menu(resp, |m| self.lane_menu(m, desk, t.id, i, Grab::Nothing, &mut out));
+        if let Some(a) = out {
+            self.run(ui, desk, a);
+        }
+    }
+
     /// The chevron of a lane. With alt it folds all of the track.
     fn fold_button(&mut self, ui: &mut Ui, desk: &mut Desk, t: &Track, i: usize, at: Rect) {
         let folded = t.automation.get(i).is_some_and(|l| l.folded);
@@ -481,6 +608,10 @@ impl Arrange {
 
 fn rename_id() -> Id {
     Id::new("rename in the arrangement")
+}
+
+fn out_id() -> Id {
+    Id::new("controls of a track")
 }
 
 fn dye_id() -> Id {

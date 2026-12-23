@@ -158,7 +158,9 @@ impl Roll {
     pub(super) fn grid_input(&mut self, ui: &mut Ui, desk: &mut Desk, geo: &Geo, face: Face, place: Id) {
         let Some(s) = Scene::of(&desk.p, self.clip) else { return };
         let id = ui.id("grid");
-        let resp = ui.interact(id, geo.grid, Sense::CLICK | Sense::DRAG | Sense::SCROLL);
+        // The ends of chosen notes follow a finger at once.
+        let end = ui.pointer().filter(|_| ui.is_touch()).and_then(|at| geo.hit(&s, self.pick(), at)).is_some_and(|h| h.part != Part::Body);
+        let resp = ui.interact(id, geo.grid, Sense::CLICK | if end { Sense::GRIP } else { Sense::DRAG } | Sense::SCROLL);
         ui.name("grid", geo.grid);
         self.pan(ui, id, &resp, geo, place, true);
         let stamping = self.tools.stamping();
@@ -505,8 +507,16 @@ impl Roll {
         let x = resp.pointer.x - geo.grid.x;
         let y = geo.grid.bottom() - resp.pointer.y;
         let turn = (if d.y != 0.0 { d.y } else { d.x } * 0.006).exp();
-        look.x.zoom_at(x, pinch);
-        if mods.alt {
+        if pinch != 1.0 && ui.is_pinch_upright() {
+            look.y[which].zoom_at(y, pinch);
+        } else if pinch != 1.0 {
+            look.x.zoom_at(x, pinch);
+        }
+        if ui.is_touch() {
+            // The switches in place of keys are for what is dragged.
+            look.x.scroll(d.x);
+            look.y[which].scroll(-d.y);
+        } else if mods.alt {
             look.y[which].zoom_at(y, turn);
         } else if mods.cmd {
             look.x.zoom_at(x, turn);

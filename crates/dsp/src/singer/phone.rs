@@ -126,19 +126,21 @@ impl Tract {
     }
 }
 
-/// Steady targets: for diphthongs the part that is held.
+/// Steady targets: for diphthongs the part that is held. After Peterson &
+/// Barney (1952); "bit", "bet" and "but" lie half way to Hillenbrand's more
+/// open ones (1995), and "bat" a step beyond, well away from "bet".
 #[rustfmt::skip]
 pub fn tract(p: Phone) -> Tract {
     match p {
         IY => t([270., 2290., 3010.], [310., 2790., 3310.]),
-        IH => t([390., 1990., 2550.], [430., 2480., 3070.]),
-        EH => t([530., 1840., 2480.], [610., 2330., 2990.]),
-        AE => t([660., 1720., 2410.], [860., 2050., 2850.]),
+        IH => t([410.0, 2015.0, 2630.0], [460.0, 2410.0, 3060.0]),
+        EH => t([560.0, 1815.0, 2555.0], [685.0, 2165.0, 2985.0]),
+        AE => t([685.0, 1640.0, 2345.0], [925.0, 1945.0, 2805.0]),
         AA => t([730., 1090., 2440.], [850., 1220., 2810.]),
         AO => t([570.,  840., 2410.], [590.,  920., 2710.]),
         UH => t([440., 1020., 2240.], [470., 1160., 2680.]),
         UW => t([300.,  870., 2240.], [370.,  950., 2670.]),
-        AH => t([640., 1190., 2390.], [760., 1400., 2780.]),
+        AH => t([630.0, 1195.0, 2485.0], [755.0, 1415.0, 2870.0]),
         AX => t([540.0, 1300.0, 2400.], [620.0, 1530.0, 2780.]),
         ER => t([490., 1350., 1690.], [500., 1640., 1960.]),
         EY => t([500.0, 1950.0, 2620.], [560.0, 2380.0, 3040.]),
@@ -146,7 +148,7 @@ pub fn tract(p: Phone) -> Tract {
         AW => t([720., 1250., 2430.], [860., 1450., 2800.]),
         OW => t([500.,  900., 2380.], [560., 1010., 2740.]),
         OY => t([520.,  850., 2400.], [570.,  960., 2720.]),
-        L  => t([350.0, 1250.0, 2900.0], [390.0, 1410.0, 3250.0]),
+        L  => t([350.0, 1350.0, 2900.0], [390.0, 1520.0, 3250.0]),
         R  => t([330.0, 1080.0, 1500.0], [370.0, 1240.0, 1760.0]),
         W  => t([290.,  640., 2200.], [330.,  720., 2560.]),
         Y  => t([265., 2250., 3000.], [300., 2720., 3400.]),
@@ -170,6 +172,26 @@ pub fn offglide(p: Phone) -> Option<Tract> {
         OW => t([340., 790., 2300.], [390., 880., 2680.]),
         _ => return None,
     })
+}
+
+/// Where a "steady" vowel is going: none stands still, and lax ones drift
+/// towards the middle of the mouth, which is half of what tells "bit" from
+/// "beat" (Nearey & Assmann 1986, Hillenbrand et al. 1995). Octaves to add to
+/// F1 and F2 by the end of it.
+#[rustfmt::skip]
+pub fn inherent(p: Phone) -> [f32; 2] {
+    match p {
+        IY => [-0.06, 0.03],
+        IH => [0.17, -0.14],
+        EH => [0.11, -0.13],
+        AE => [0.11, -0.11],
+        AA => [-0.04, 0.08],
+        AO => [0.07, 0.07],
+        UH => [0.10, 0.17],
+        UW => [-0.04, -0.07],
+        AH => [0.00, 0.07],
+        _ => [0.0; 2],
+    }
 }
 
 /// Locus equation of a consonant's place of articulation: the F2 (and F3)

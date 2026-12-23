@@ -24,10 +24,11 @@ pub use headless::Headless;
 pub use window::{WindowOptions, run_window};
 
 use crate::geom::{Vec2, vec2};
-use crate::ui::{Clipboard, Event, Ui, Waker};
+use crate::ui::{Clipboard, Event, Touch, Ui, Waker};
 
-/// Smaller windows come from window managers and from being minimized.
-const LEAST: Vec2 = vec2(480.0, 320.0);
+/// The smallest phones, with a keyboard over half of the screen. Smaller
+/// windows come from window managers and from being minimized.
+const LEAST: Vec2 = vec2(340.0, 300.0);
 
 /// An application, or a single view of one.
 pub trait App {
@@ -67,6 +68,10 @@ impl<F: FnMut(&mut Ui)> App for View<F> {
 pub(crate) struct Driver {
     pub ui: Ui,
     queue: VecDeque<Event>,
+    /// What fingers did, translated: comes before the rest of the queue.
+    inner: VecDeque<Event>,
+    /// Time has been told to the fingers in this run.
+    ticked: bool,
 }
 
 impl Driver {
@@ -74,6 +79,8 @@ impl Driver {
         Ok(Self {
             ui: Ui::new(clipboard, waker)?,
             queue: VecDeque::new(),
+            inner: VecDeque::new(),
+            ticked: false,
         })
     }
 
@@ -83,9 +90,44 @@ impl Driver {
 
     /// Events up to and including the first discrete one, plus the text it
     /// produced.
-    fn next_events(&mut self) -> Vec<Event> {
+    fn next_events(&mut self, now: f64) -> Vec<Event> {
         let mut out = Vec::new();
-        while let Some(e) = self.queue.front() {
+        loop {
+            if self.inner.is_empty() {
+                match self.queue.front() {
+                    Some(&Event::Touch { finger, what, at }) => {
+                        // What a finger is on can depend on what came before.
+                        if what != Touch::Moved && !out.is_empty() {
+                            break;
+                        }
+                        self.queue.pop_front();
+                        self.inner.extend(self.ui.touched(finger, what, at, now));
+                        if what != Touch::Moved && self.inner.is_empty() {
+                            break;
+                        }
+                        // And what it does next on how the first touch was seen.
+                        if what == Touch::Down {
+                            out.extend(self.inner.drain(..));
+                            break;
+                        }
+                        continue;
+                    }
+                    Some(_) => {
+                        let e = self.queue.pop_front();
+                        if matches!(e, Some(Event::PointerMoved(_) | Event::Button { .. } | Event::Scroll { .. } | Event::Pinch(_))) {
+                            self.ui.mouse_used();
+                        }
+                        self.inner.extend(e);
+                    }
+                    None if self.ticked => break,
+                    None => {
+                        self.ticked = true;
+                        self.inner.extend(self.ui.touch_tick(now));
+                        continue;
+                    }
+                }
+            }
+            let Some(e) = self.inner.front() else { break };
             // A key goes to what the pointer is on: let that settle first.
             // And zooming happens where the pointer was, not where it goes.
             let split = match e {
@@ -98,13 +140,13 @@ impl Driver {
             if split {
                 break;
             }
-            let Some(e) = self.queue.pop_front() else {
+            let Some(e) = self.inner.pop_front() else {
                 break;
             };
             let discrete = e.is_discrete();
             out.push(e);
             if discrete {
-                while let Some(Event::Text(_)) = self.queue.front() {
+                while let (true, Some(Event::Text(_))) = (self.inner.is_empty(), self.queue.front()) {
                     out.extend(self.queue.pop_front());
                 }
                 break;
@@ -118,8 +160,9 @@ impl Driver {
     /// [`LEAST`]: it draws for that, and what doesn't fit isn't seen.
     pub fn run(&mut self, app: &mut dyn App, size: Vec2, scale: f32, now: f64) {
         let size = vec2(size.x.max(LEAST.x), size.y.max(LEAST.y));
+        self.ticked = false;
         loop {
-            let events = self.next_events();
+            let events = self.next_events(now);
             // Requests of frames that aren't shown must not get lost.
             let before = std::mem::take(&mut self.ui.out);
             self.ui.begin(size, scale, now, events);
@@ -142,7 +185,7 @@ impl Driver {
             let out = &mut self.ui.out;
             out.quit |= before.quit;
             out.title = out.title.take().or(before.title);
-            if self.queue.is_empty() {
+            if self.queue.is_empty() && self.inner.is_empty() && self.ticked {
                 break;
             }
         }

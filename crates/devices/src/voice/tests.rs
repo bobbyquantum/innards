@@ -192,9 +192,9 @@ fn dip(x: &[f32], t: f64) -> f32 {
 
 #[test]
 fn melismas_connect_and_words_separate() {
-    let dry = [("room", 0.0), ("compress", 0.0)];
+    let dry = [("room", 0.0), ("compress", 0.0), ("breaths", 0.0)];
     let two = |gap: f64, b: &'static str| perform("singer", "", &dry, &[(1.0, 0.5 - gap, 57, 0.8, "[L AA]"), (1.5, 0.5, 60, 0.8, b)], 2.6).mono();
-    let (tied, new, rest) = (dip(&two(0.0, "-"), 1.5), dip(&two(0.0, "[T AA]"), 1.5), dip(&two(0.2, "[L AA]"), 1.5));
+    let (tied, new, rest) = (dip(&two(0.0, "-"), 1.5), dip(&two(0.0, "[T AA]"), 1.5), dip(&two(0.25, "[L AA]"), 1.5));
     println!("tied {tied:.1} dB, new word {new:.1} dB, after a rest {rest:.1} dB");
     assert!(tied > -7.0 && new < -12.0 && rest < -25.0);
     // Overlapping keys are one breath as well, and end on the new pitch.

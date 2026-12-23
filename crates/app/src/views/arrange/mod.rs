@@ -39,7 +39,7 @@ use lanes::Chosen;
 use lanes::blocks::Spot;
 use layout::{Class, Layout, Row, Time};
 pub use ops::{add_sample, put};
-pub(crate) use ruler::add_tempo;
+pub(crate) use ruler::{add_tempo, time_slack};
 
 /// Pixels per quarter note.
 const ZOOM: std::ops::RangeInclusive<f64> = 0.15..=900.0;
@@ -104,6 +104,11 @@ pub struct Arrange {
     /// Vertical zoom.
     zoom: f32,
     head_w: f32,
+    /// Heads with only a name, for narrow screens; the width of others.
+    narrow: bool,
+    wide_w: f32,
+    /// The track whose controls are out, beside its narrow head.
+    out: Option<u64>,
     /// The grid follows the zoom.
     adaptive: bool,
     /// The song shown last, to start afresh with another.
@@ -166,6 +171,9 @@ impl Default for Arrange {
             scroll: 0.0,
             zoom: 1.0,
             head_w: 236.0,
+            narrow: false,
+            wide_w: 236.0,
+            out: None,
             adaptive: true,
             song: None,
             strayed: false,
@@ -193,7 +201,7 @@ impl Default for Arrange {
             pics: Pictures::default(),
             light: light::Light::default(),
             layout: Layout::default(),
-            time: Time { x: 0.0, w: 1.0, axis },
+            time: Time { x: 0.0, w: 1.0, axis, slack: 0.0 },
         }
     }
 }
@@ -214,7 +222,13 @@ impl Arrange {
         self.light.listen(desk);
         let mut below = r;
         let top = below.take_top(ruler::height(&desk.p));
-        self.head_w = self.head_w.clamp(150.0, (r.w * 0.5).max(150.0));
+        self.narrow = r.w < 600.0;
+        if self.narrow {
+            self.head_w = heads::NARROW;
+        } else {
+            self.wide_w = self.wide_w.clamp(150.0, (r.w * 0.5).max(150.0));
+            self.head_w = self.wide_w;
+        }
         if self.song != Some(desk.songs) {
             self.opened.clear();
             self.blocks.clear();
@@ -236,7 +250,8 @@ impl Arrange {
             self.show_lane(ui, desk, &lay);
             lay = self.lay_out(&desk.p, below);
         }
-        let stage = ui.interact(ui.id("stage"), lay.stage(), Sense::CLICK | Sense::DRAG | Sense::SCROLL);
+        let drag = if self.on_handle(ui, desk, &lay) { Sense::GRIP } else { Sense::DRAG };
+        let stage = ui.interact(ui.id("stage"), lay.stage(), Sense::CLICK | drag | Sense::SCROLL);
         self.navigate(ui, desk, &lay);
         let lay = self.lay_out(&desk.p, below);
         let time = self.now_shown(ui, lay.lanes);
@@ -276,7 +291,7 @@ impl Arrange {
     }
 
     fn start_afresh(&mut self, desk: &Desk, below: Rect) {
-        *self = Self { head_w: self.head_w, adaptive: self.adaptive, ..Self::default() };
+        *self = Self { head_w: self.head_w, narrow: self.narrow, wide_w: self.wide_w, adaptive: self.adaptive, ..Self::default() };
         self.song = Some(desk.songs);
         let lay = self.lay_out(&desk.p, below);
         let n = desk.p.tracks.len();
@@ -312,7 +327,7 @@ impl Arrange {
                 self.glide = None;
             }
         }
-        Time { x: lanes.x, w: lanes.w, axis }
+        Time { x: lanes.x, w: lanes.w, axis, slack: time_slack(ui) }
     }
 
     /// Go somewhere smoothly.
@@ -326,7 +341,8 @@ impl Arrange {
     // ---- getting around ------------------------------------------------------
 
     fn navigate(&mut self, ui: &mut Ui, desk: &Desk, lay: &Layout) {
-        let Some(at) = ui.pointer() else { return self.keep_inside(desk, lay) };
+        // A finger that scrolls points at nothing.
+        let at = ui.pointer().unwrap_or(lay.lanes.center());
         let ids = [ui.id("stage"), ui.id("heads"), ui.id("bars"), ui.id("marks"), ui.id("overview"), ui.id("tempo")];
         let (mut d, mut pinch) = (Vec2::ZERO, 1.0);
         for id in ids {
@@ -337,16 +353,21 @@ impl Arrange {
         if d != Vec2::ZERO || pinch != 1.0 {
             let mods = ui.mods();
             let x = (at.x - lay.lanes.x).max(0.0);
-            if mods.cmd || pinch != 1.0 {
+            let upright = pinch != 1.0 && ui.is_pinch_upright();
+            if upright {
+                self.zoom_height(at.y - lay.lanes.y, pinch);
+            }
+            if (mods.cmd || pinch != 1.0) && !ui.is_touch() {
                 let k = pinch * if mods.cmd { (d.y * 0.006).exp() } else { 1.0 };
                 self.zoom_time(x, k);
-            } else if mods.alt {
-                let zoom = (self.zoom * (d.y * 0.005).exp()).clamp(0.3, 3.0);
-                let y = at.y - lay.lanes.y;
-                self.scroll = (self.scroll + y) * zoom / self.zoom - y;
-                self.zoom = zoom;
+            } else if mods.alt && !ui.is_touch() {
+                self.zoom_height(at.y - lay.lanes.y, (d.y * 0.005).exp());
             } else {
-                if mods.shift && d.x == 0.0 {
+                // Two fingers move and zoom at once.
+                if pinch != 1.0 && !upright {
+                    self.zoom_time(x, pinch);
+                }
+                if mods.shift && d.x == 0.0 && !ui.is_touch() {
                     d = vec2(d.y, 0.0);
                 }
                 if d.x != 0.0 {
@@ -365,6 +386,13 @@ impl Arrange {
     /// Direct movement ends a glide where it was going.
     fn settle(&mut self) {
         self.glide = None;
+    }
+
+    /// Zoom the tracks, keeping what is `y` below their top in place.
+    fn zoom_height(&mut self, y: f32, k: f32) {
+        let zoom = (self.zoom * k).clamp(0.3, 3.0);
+        self.scroll = (self.scroll + y) * zoom / self.zoom - y;
+        self.zoom = zoom;
     }
 
     fn zoom_time(&mut self, x: f32, k: f32) {
@@ -589,7 +617,9 @@ impl Arrange {
                         rows,
                         selected: pass,
                         heard,
-                        hover: self.hovered_zone(c.id),
+                        // Fingers don't hover: what is chosen shows its handles.
+                        hover: self.hovered_zone(c.id).or((pass && ui.is_touch()).then_some(clips::Zone::Body)),
+                        finger: pass && ui.is_touch(),
                         lifted: lifted && pass,
                         busy: self.stretcher.is_on(c.id),
                         nameless: self.rename.as_ref().is_some_and(|n| n.0 == Named::Clip(c.id)),
@@ -786,7 +816,7 @@ impl Arrange {
         let Some(r) = lay.row(t.id).map(|r| r.body()) else { return };
         ui.clip(lay.lanes, 0.0, |ui| {
             let line = rect(lay.lanes.x + 16.0, r.y, lay.lanes.w - 24.0, r.h);
-            ui.p.text_in(line, Align::Left, text, &theme::body().size(12.5).color(theme::BONE_DIM));
+            ui.p.text_in(line, Align::Left, &ui.hands(text), &theme::body().size(12.5).color(theme::BONE_DIM));
         });
     }
 
@@ -855,10 +885,13 @@ impl Arrange {
     }
 
     fn edge_of_heads(&mut self, ui: &mut Ui, r: Rect) {
+        if self.narrow {
+            return;
+        }
         // Left of the edge, to leave clips at the very beginning their own.
         let gap = rect(r.x + self.head_w - 3.0, r.y, 1.0, r.h);
         let most = (r.w * 0.5).max(150.0);
-        innards_ui::widgets::splitter(ui, "heads", gap, &mut self.head_w, 150.0..=most, false);
+        innards_ui::widgets::splitter(ui, "heads", gap, &mut self.wide_w, 150.0..=most, false);
     }
 }
 

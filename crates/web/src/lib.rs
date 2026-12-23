@@ -15,7 +15,7 @@ use innards_host::fs::{self, disk};
 use innards_host::time::{Duration, Instant};
 use innards_host::{web, work};
 use innards_ui::shell::page::{Page, Target};
-use innards_ui::{Mods, vec2};
+use innards_ui::{Mods, Touch, vec2};
 use js_sys::{Float32Array, Uint8Array};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
@@ -289,6 +289,22 @@ impl Studio {
 
     pub fn pointer_left(&mut self) {
         self.page.pointer(None);
+    }
+
+    /// A finger came down (0), moved (1), went up (2) or was taken away (3).
+    pub fn touch(&mut self, finger: i32, what: u8, x: f32, y: f32) {
+        let what = match what {
+            0 => Touch::Down,
+            1 => Touch::Moved,
+            2 => Touch::Up,
+            _ => Touch::Cancelled,
+        };
+        self.page.touch(finger as u32 as u64, what, vec2(x, y));
+    }
+
+    /// This screen is made for fingers.
+    pub fn fingers(&mut self, on: bool) {
+        self.page.fingers(on);
     }
 
     pub fn button(&mut self, button: u8, pressed: bool) {

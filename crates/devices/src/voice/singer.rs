@@ -37,7 +37,9 @@ fn build(timing: Timing) -> Arc<Patch> {
     // left open at first, and read 1 by accident; 0 would be a steadier lead.)
     let (cents, looser) = (b.konst(1.0), b.konst(1.0));
     let (cents, looser) = (b.label(cents, "cents off"), b.label(looser, "looser"));
-    let ins: Vec<_> = person.iter().copied().chain([cents, looser]).collect();
+    let other = b.konst(0.0);
+    let other = b.label(other, "somebody else");
+    let ins: Vec<_> = person.iter().copied().chain([cents, looser, other]).collect();
     let lead = b.instance1("singer", &take, &ins);
     let lead = b.voice_sum(lead);
     let lead = b.label(lead, "lead");
@@ -53,7 +55,7 @@ fn build(timing: Timing) -> Arc<Patch> {
     b.stereo_out(y);
 
     b.section("Singer", View::Voice, &["voice", "size", "breath", "effort", "brightness", "growl"], Some("singer/throat"));
-    b.section("Singing", View::Pitch, &["vibrato", "vibrato speed", "vibrato delay", "slide", "looseness", "own expression", "diction", "touch"], Some("singer/throat"));
+    b.section("Singing", View::Pitch, &["phrasing", "breaths", "word starts", "head voice", "vibrato", "vibrato speed", "vibrato delay", "slide", "looseness", "own expression", "diction", "touch"], Some("singer/throat"));
     b.section("Tone", View::Eq, &["body", "presence", "air", "de-ess"], Some("body and presence/eq"));
     b.section("Evenness", View::Reduction, &["compress", "dynamics"], Some("evenness/ride phrases"));
     b.section("Space", View::Space, &["double", "room", "room size"], None);
@@ -79,6 +81,7 @@ fn take(timing: Timing) -> Arc<Patch> {
     let mut t = Traits::inputs(&mut b);
     let cents = b.input("cents off");
     let looser = b.input("looser");
+    let other = b.input("somebody else");
 
     let k = b.knob(swing("size", 0.0, "Build of the singer: up is bigger and older, down smaller and younger."));
     t.lean(&mut b, "gender", k, -0.4);
@@ -113,8 +116,9 @@ fn take(timing: Timing) -> Arc<Patch> {
     let some = b.scale(k, 0.75);
     let some = b.offset(some, 0.25);
     t.times(&mut b, "drift", some);
+    parts::habits(&mut b, &mut t, Some(k));
 
-    let throat = parts::throat(&mut b, timing, &t, cents, 0.0, vec![]);
+    let throat = parts::throat(&mut b, timing, &t, cents, 0.0, wires! { "other": other });
     b.output("voice", throat.out("out"));
     finish(b)
 }
@@ -135,9 +139,11 @@ fn presets() -> Vec<Preset> {
         p("stadium shout", &["rock", "shout", "rough"], &[("voice", voice("Rook")), ("effort", 0.6), ("growl", 0.35), ("slide", 0.35), ("vibrato", 0.7), ("compress", 0.8), ("double", 0.35), ("room", 0.2), ("room size", 0.6), ("level", -3.5)]),
         p("almost a whisper", &["whisper", "breath", "close"], &[("voice", voice("Wren")), ("breath", 0.75), ("effort", -0.5), ("vibrato", 0.3), ("compress", 0.85), ("presence", 3.0), ("air", 3.0), ("room", 0.04), ("de-ess", 0.6), ("level", 1.0)]),
         p("chapel boy", &["choirboy", "pure", "church"], &[("voice", voice("Sprite")), ("size", 0.2), ("vibrato", 0.2), ("looseness", -0.5), ("slide", -0.6), ("breath", 0.05), ("room", 0.3), ("room size", 0.9), ("presence", 4.0), ("compress", 0.3), ("level", -2.0)]),
-        p("ruler straight", &["robot", "tuned", "machine"], &[("voice", voice("Milo")), ("vibrato", 0.0), ("slide", -1.0), ("looseness", -1.0), ("compress", 0.85), ("body", -3.0), ("presence", 4.0), ("air", 4.0), ("double", 0.3), ("touch", 0.1), ("level", -4.0)]),
+        p("ruler straight", &["robot", "tuned", "machine"], &[("voice", voice("Milo")), ("vibrato", 0.0), ("slide", -1.0), ("looseness", -1.0), ("phrasing", 0.0), ("breaths", 0.0), ("word starts", 0.0), ("compress", 0.85), ("body", -3.0), ("presence", 4.0), ("air", 4.0), ("double", 0.3), ("touch", 0.1), ("level", -4.0)]),
         p("old torch singer", &["jazz", "smoky", "slow"], &[("voice", voice("Ada")), ("size", 0.15), ("growl", 0.1), ("slide", 0.5), ("vibrato", 1.6), ("vibrato delay", 1.4), ("vibrato speed", -0.3), ("brightness", -0.2), ("body", 0.0), ("presence", 4.0), ("room", 0.18), ("room size", 0.45), ("level", -2.5)]),
         p("opera house", &["opera", "vibrato", "big"], &[("voice", voice("Bram")), ("size", -0.25), ("effort", 0.35), ("brightness", 0.2), ("vibrato", 2.0), ("vibrato delay", 0.3), ("slide", 0.2), ("compress", 0.25), ("room", 0.35), ("room size", 0.8), ("level", -1.0)]),
+        p("one take, no edits", &["intimate", "expressive", "breath"], &[("voice", voice("Ada")), ("phrasing", 1.35), ("breaths", 1.5), ("head voice", 0.4), ("effort", -0.15), ("slide", 0.2), ("vibrato", 1.15), ("compress", 0.35), ("presence", 4.5), ("body", -0.5), ("air", 4.0), ("room", 0.1), ("room size", 0.35), ("level", -2.0)]),
+        p("over the rooftops", &["soaring", "ballad", "lead"], &[("voice", voice("Milo")), ("phrasing", 1.25), ("breaths", 1.0), ("head voice", 0.35), ("effort", 0.15), ("vibrato", 1.3), ("vibrato delay", 0.8), ("compress", 0.45), ("presence", 3.0), ("air", 3.0), ("double", 0.15), ("room", 0.2), ("room size", 0.6), ("level", -3.0)]),
         p("many of me", &["double", "wide", "dreamy"], &[("voice", voice("Wren")), ("double", 0.85), ("looseness", 0.25), ("breath", 0.2), ("presence", 3.5), ("room", 0.25), ("room size", 0.65), ("level", -1.0)]),
     ]
 }

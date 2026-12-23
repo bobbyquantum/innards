@@ -61,11 +61,12 @@ fn stretch_h(r: Rect) -> f32 {
     if r.h < 36.0 { 0.0 } else { (r.h * 0.28).min(18.0) }
 }
 
-pub fn zone(r: Rect, x: f32, y: f32, handles: Option<&Handles>) -> Zone {
-    if let Some(z) = handles.and_then(|h| h.zone(vec2(x, y))) {
+/// `slack` is that of [`Time`].
+pub fn zone(r: Rect, x: f32, y: f32, handles: Option<&Handles>, slack: f32) -> Zone {
+    if let Some(z) = handles.and_then(|h| h.zone(vec2(x, y), slack)) {
         return z;
     }
-    let edge = (r.w * 0.25).min(7.0);
+    let edge = (r.w * 0.25).min(7.0 + slack);
     if x > r.right() - edge {
         if y < r.y + (r.h * 0.45).min(18.0) {
             Zone::Loop
@@ -248,6 +249,8 @@ pub struct Look {
     /// The track can be heard.
     pub heard: bool,
     pub hover: Option<Zone>,
+    /// Chosen by a finger: the ends show that they can be pulled.
+    pub finger: bool,
     /// Being dragged.
     pub lifted: bool,
     /// Something is being made of it in the background.
@@ -284,6 +287,11 @@ pub fn draw(ui: &mut Ui, pics: &mut Pictures, s: &Scene, c: &Clip, r: Rect, look
             sound::handles(ui, &h, z, look);
         }
         grips(ui, r, z);
+    }
+    if look.finger && r.w > 26.0 {
+        for x in [r.x, r.right()] {
+            crate::parts::pull_tab(&mut ui.p, vec2(x, r.center().y), r.h);
+        }
     }
     if look.busy {
         sound::busy(ui, r, hue);
@@ -422,7 +430,7 @@ fn notes(ui: &mut Ui, pics: &mut Pictures, s: &Scene, c: &Clip, r: Rect, look: &
     let time = &s.time;
     let Some(pic) = pics.note_pic(c) else { return };
     if pic.marks.is_empty() {
-        let text = "Double-click to write notes";
+        let text = &ui.hands("Double-click to write notes");
         if r.w > 170.0 && r.h > 16.0 && c.notes().is_some_and(|n| n.is_empty()) {
             ui.p.text_in(r, Align::Center, text, &theme::small().color(theme::BONE_DIM.alpha(0.8)));
         }
@@ -532,7 +540,7 @@ pub fn crossing(ui: &mut Ui, pics: &mut Pictures, s: &Scene, (a, b): (&Clip, &Cl
     }
     let (Content::Audio(first), Content::Audio(second)) = (&a.content, &b.content) else { return };
     let look = Look {
-        hue, heard, rows: Rows { keys: 0, drums: false }, selected: false, hover: None, lifted: false, busy: false, nameless: true,
+        hue, heard, rows: Rows { keys: 0, drums: false }, selected: false, hover: None, finger: false, lifted: false, busy: false, nameless: true,
     };
     ui.p.save();
     ui.p.push_clip(r, 0.0);
@@ -669,11 +677,11 @@ mod tests {
     #[test]
     fn edges_of_clips() {
         let r = rect(100.0, 50.0, 80.0, 60.0);
-        assert_eq!(zone(r, 140.0, 80.0, None), Zone::Body);
-        assert_eq!(zone(r, 102.0, 80.0, None), Zone::Left);
-        assert_eq!(zone(r, 178.0, 100.0, None), Zone::Right);
-        assert_eq!(zone(r, 178.0, 55.0, None), Zone::Loop);
+        assert_eq!(zone(r, 140.0, 80.0, None, 0.0), Zone::Body);
+        assert_eq!(zone(r, 102.0, 80.0, None, 0.0), Zone::Left);
+        assert_eq!(zone(r, 178.0, 100.0, None, 0.0), Zone::Right);
+        assert_eq!(zone(r, 178.0, 55.0, None, 0.0), Zone::Loop);
         // Tiny clips can still be moved.
-        assert_eq!(zone(rect(100.0, 50.0, 6.0, 60.0), 103.0, 80.0, None), Zone::Body);
+        assert_eq!(zone(rect(100.0, 50.0, 6.0, 60.0), 103.0, 80.0, None, 0.0), Zone::Body);
     }
 }

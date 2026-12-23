@@ -70,7 +70,7 @@ impl<'a> Slider<'a> {
         let mut resp = ui.interact(
             id,
             r,
-            Sense::CLICK | Sense::DRAG_NOW | Sense::SCROLL | Sense::TAB,
+            Sense::CLICK | Sense::DRAG_NOW | Sense::NUDGE | Sense::TAB,
         );
         ui.name(self.label, r);
         let mut line = r;
@@ -319,7 +319,7 @@ impl<'a> Fader<'a> {
         let mut resp = ui.interact(
             id,
             r,
-            Sense::CLICK | Sense::DRAG_NOW | Sense::SCROLL | Sense::TAB,
+            Sense::CLICK | Sense::DRAG_NOW | Sense::NUDGE | Sense::TAB,
         );
         ui.name(self.label, r);
         let travel = Travel {
@@ -581,7 +581,7 @@ impl<'a> NumberField<'a> {
         let mut resp = ui.interact(
             id,
             r,
-            Sense::CLICK | Sense::DRAG_NOW | Sense::SCROLL | Sense::TAB,
+            Sense::CLICK | Sense::DRAG_NOW | Sense::NUDGE | Sense::TAB,
         );
         ui.name(self.label, r);
         let travel = Travel {

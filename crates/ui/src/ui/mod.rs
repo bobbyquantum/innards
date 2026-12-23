@@ -11,6 +11,7 @@ mod response;
 mod system_clipboard;
 mod toast;
 mod tooltip;
+mod touch;
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
@@ -32,6 +33,7 @@ pub(crate) use popup::popup_plate;
 pub use response::{Edit, Response, Sense};
 pub use toast::{Toast, ToastKind};
 pub use tooltip::Tip;
+pub use touch::Touch;
 
 use crate::color::Color;
 use crate::geom::{Rect, Transform, Vec2, rect, vec2};
@@ -39,6 +41,7 @@ use crate::gfx::{Painter, layer};
 use crate::theme::{self, Hue};
 
 const DOUBLE_CLICK_TIME: f64 = 0.35;
+const DOUBLE_TAP_TIME: f64 = 0.42;
 const DRAG_THRESHOLD: f32 = 3.0;
 /// Scrolling sticks to where it began until it pauses this long.
 const SCROLL_STICK: f64 = 0.18;
@@ -120,6 +123,9 @@ pub struct Ui {
     pointer: Vec2,
     pointer_moved: bool,
     mods: Mods,
+    /// Held by a switch on the screen.
+    held_mods: Mods,
+    fingers: touch::Fingers,
     keys: Vec<(KeyEvent, bool)>,
     keys_down: Vec<Key>,
     text: Vec<TextInput>,
@@ -182,6 +188,8 @@ impl Ui {
             pointer: NOWHERE,
             pointer_moved: false,
             mods: Mods::NONE,
+            held_mods: Mods::NONE,
+            fingers: Default::default(),
             keys: Vec::new(),
             keys_down: Vec::new(),
             text: Vec::new(),
@@ -333,9 +341,13 @@ impl Ui {
             Event::FocusLost => {
                 self.mods = Mods::NONE;
                 self.keys_down.clear();
+                self.fingers.forget();
                 self.button(MouseButton::Primary, false);
                 self.button(MouseButton::Middle, false);
             }
+            // The driver has translated them.
+            Event::Touch { .. } => {}
+            Event::Fingers(on) => self.fingers.on = on,
             Event::FilesHovering(on) => self.files_hovering = on,
             Event::FilesDropped(files) => {
                 self.files_hovering = false;
@@ -383,8 +395,8 @@ impl Ui {
         }
         let (at, pos) = self.last_press;
         let again = button == MouseButton::Primary
-            && self.time - at < DOUBLE_CLICK_TIME
-            && pos.distance(self.pointer) < 5.0;
+            && self.time - at < if self.fingers.on { DOUBLE_TAP_TIME } else { DOUBLE_CLICK_TIME }
+            && pos.distance(self.pointer) < if self.fingers.on { 24.0 } else { 5.0 };
         self.clicks = if again { self.clicks + 1 } else { 1 };
         self.last_press = (self.time, self.pointer);
         if button == MouseButton::Primary {
@@ -490,6 +502,7 @@ impl Ui {
     pub(crate) fn end(&mut self) {
         self.draw_drag_ghost();
         self.end_tooltips();
+        self.end_touch();
         self.end_toasts();
         if self.drag.as_ref().is_some_and(|d| d.dropped) {
             self.drag = None;
@@ -741,7 +754,8 @@ impl Ui {
         self.clicks
     }
     pub fn mods(&self) -> Mods {
-        self.mods
+        let (a, b) = (self.mods, self.held_mods);
+        Mods { cmd: a.cmd | b.cmd, shift: a.shift | b.shift, alt: a.alt | b.alt, ctrl: a.ctrl | b.ctrl }
     }
     /// Scroll meant for `id` (which must have [`Sense::SCROLL`]), in logical
     /// window pixels: positive = content moves right / down.

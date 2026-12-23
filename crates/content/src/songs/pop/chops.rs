@@ -38,7 +38,8 @@ pub fn keyboard(p: &mut Project) -> Arc<Patch> {
     let mut zones = Vec::new();
     for chop in &CHOPS {
         for (i, key) in SUNG.into_iter().enumerate() {
-            let ports = [("vibrato", 0.0), ("drift", 0.0), ("scoop", 0.0), ("tension", 0.6)];
+            // A cut-out syllable is no line: nothing swells, nobody breathes.
+            let ports = [("phrasing", 0.0), ("breaths", 0.0), ("vibrato", 0.0), ("drift", 0.0), ("scoop", 0.0), ("tension", 0.6)];
             let mut x = sing_with(&[(0.4, 0.75, key as f32, chop.sounds)], wren, SR, &ports, 1);
             // The vowel lies at 0.4 s: keep a breath of the H before it.
             x.drain(..((0.4 - 0.03) * SR) as usize);

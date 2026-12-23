@@ -211,7 +211,7 @@ fn melodies_are_understood() {
         ("Wren, a line of words", c, words("Wren", 60, LINE, 0.4), 85.0, 90.0),
         ("Bram, a line of words", c, words("Bram", 41, LINE, 0.4), 80.0, 92.0),
         ("Juno, a line of words", c, words("Juno", 57, LINE, 0.4), 80.0, 92.0),
-        ("Rook, a line of words", c, words("Rook", 50, LINE, 0.4), 80.0, 92.0),
+        ("Rook, a line of words", c, words("Rook", 50, LINE, 0.4), 80.0, 90.0),
         ("Milo, la la la", c, words("Milo", 53, "la la la la la la la la la la la la", 0.35), 98.0, 98.0),
         ("Milo, doo doo doo", c, words("Milo", 53, "doo doo doo doo doo doo doo doo doo", 0.35), 98.0, 98.0),
         ("Milo, me me me", c, words("Milo", 53, "me me me me me me me me me me", 0.35), 98.0, 98.0),

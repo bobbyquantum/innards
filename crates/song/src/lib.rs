@@ -11,6 +11,7 @@
 //! * [`render`](mod@render) — offline bounce through the same rig.
 //! * [`file`] — project folders.
 
+mod ear;
 pub mod file;
 pub mod model;
 mod pool;
@@ -25,6 +26,7 @@ pub use model::{
     AudioClip, Clip, Content, Device, Key, Lane, Marker, Note, PPQ, Point, Project, SCALES, Send,
     Strip, Target, Tick, Track, TrackKind, beats,
 };
+pub use ear::EarSender;
 pub use render::{Files, Outcome, Part, RenderOptions, Rendered, Rendering, render, render_into};
 #[cfg(target_family = "wasm")]
 pub use pool::help;

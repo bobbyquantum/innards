@@ -111,7 +111,9 @@ impl<'a> TextArea<'a> {
 
     pub fn show(self, ui: &mut Ui, r: Rect, text: &mut String) -> TextResponse {
         let id = self.id(ui);
-        let mut resp = ui.interact(id, r, Sense::CLICK | Sense::DRAG_NOW | Sense::FOCUS | Sense::SCROLL);
+        // A finger scrolls, and chooses text after a rest.
+        let drag = if ui.is_touch() { Sense::DRAG } else { Sense::DRAG_NOW };
+        let mut resp = ui.interact(id, r, Sense::CLICK | drag | Sense::FOCUS | Sense::UPRIGHT);
         if resp.hovered || resp.held {
             ui.set_cursor(Cursor::Text);
         }

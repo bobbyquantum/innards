@@ -78,8 +78,15 @@ impl Scope {
         ui.p.fill(r, 0.0, theme::PLATE.alpha(0.72));
         let mut r = r.inset_xy(12.0, 0.0);
         r.skip_top(8.0);
+        // Phones need two rows for the same.
         let head = r.take_top(theme::H_SMALL);
-        self.head(ui, head, lab);
+        let second = if r.w < 820.0 {
+            r.skip_top(6.0);
+            r.take_top(theme::H_SMALL)
+        } else {
+            head
+        };
+        self.head(ui, head, second, lab);
         r.skip_top(8.0);
         r.take_bottom(10.0);
         let mut side = r.take_right(SIDE.min(r.w * 0.35));
@@ -95,10 +102,11 @@ impl Scope {
         });
     }
 
-    fn head(&mut self, ui: &mut Ui, r: Rect, lab: &mut Lab) {
+    /// The same row twice if everything fits into one.
+    fn head(&mut self, ui: &mut Ui, r: Rect, second: Rect, lab: &mut Lab) {
         let mut flow = r.flow_x(8.0);
         let mut speed = lab.speed;
-        let slot = flow.next(if r.w > 900.0 { 292.0 } else { 252.0 });
+        let slot = flow.next(if r.w > 900.0 { 292.0 } else { 252.0f32.min(r.w - 148.0) });
         let resp = Segmented::new("speed").show(ui, slot, &mut speed, &SPEEDS.map(|s| s.0));
         if resp.changed() {
             lab.set_speed(speed);
@@ -118,10 +126,15 @@ impl Scope {
         ui.tooltip(&resp, || {
             Tip::new("What goes in").text("The signal of the song, or a silent test tone that only the bench can see. While nothing plays it is always the tone.")
         });
-        if !lab.hears_song() && r.w > 760.0 {
+        let room = match (second.y > r.y, self.mode) {
+            (true, _) => 540.0,
+            (_, Mode::Time) => 944.0,
+            _ => 760.0,
+        };
+        if !lab.hears_song() && r.w > room {
             self.tone(ui, &mut flow, r, lab);
         }
-        let mut right = r;
+        let mut right = second;
         let mut mode = self.mode as usize;
         let resp = Segmented::new("mode").show(ui, right.take_right(194.0), &mut mode, &["Time", "Spectrum", "Response"]);
         ui.tooltip(&resp, || {
@@ -131,11 +144,14 @@ impl Scope {
         lab.wants_response = self.mode == Mode::Response;
         if self.mode == Mode::Time {
             right.take_right(8.0);
-            let b = Button::new("One scale").on(self.together).tip("One scale", "Draw all traces against the same volts and zero line, instead of each as large as it fits.");
-            if b.show(ui, right.take_right(78.0)).clicked {
-                self.together = !self.together;
+            // There is no room for it on phones.
+            if r.w > 430.0 {
+                let b = Button::new("One scale").on(self.together).tip("One scale", "Draw all traces against the same volts and zero line, instead of each as large as it fits.");
+                if b.show(ui, right.take_right(78.0)).clicked {
+                    self.together = !self.together;
+                }
+                right.take_right(8.0);
             }
-            right.take_right(8.0);
             self.zoom(ui, right.take_right(118.0), lab);
         }
     }
@@ -171,7 +187,7 @@ impl Scope {
     fn values(&mut self, ui: &mut Ui, mut r: Rect, b: &Board, lab: &Lab, probes: &mut Vec<Probe>) {
         if probes.is_empty() {
             let style = theme::small();
-            ui.p.paragraph(r, Align::Left, "Click a wire to see its voltage here. Up to four at a time.", &style);
+            ui.p.paragraph(r, Align::Left, &ui.hands("Click a wire to see its voltage here. Up to four at a time."), &style);
             return;
         }
         let row = (r.h / 4.0).min(44.0);
@@ -253,7 +269,7 @@ impl Scope {
     /// Dragging over the trace holds time and moves it by hand.
     fn scrub(&mut self, ui: &mut Ui, r: Rect, lab: &mut Lab) {
         let id = ui.id("scrub");
-        let resp = ui.interact(id, r, Sense::DRAG_NOW | Sense::SCROLL);
+        let resp = ui.interact(id, r, Sense::DRAG_NOW | Sense::NUDGE);
         if resp.hovered {
             ui.set_cursor(Cursor::ResizeX);
         }

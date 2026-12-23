@@ -12,7 +12,7 @@ use innards_host::time::Instant;
 use crate::geom::{Vec2, vec2};
 use crate::shell::surface::Surface;
 use crate::shell::{App, Driver};
-use crate::ui::{Cursor, Event, Key, KeyEvent, Mods, MouseButton, SystemClipboard, Waker};
+use crate::ui::{Cursor, Event, Key, KeyEvent, Mods, MouseButton, SystemClipboard, Touch, Waker};
 
 /// A canvas of the page.
 type Canvas = wgpu::SurfaceTarget<'static>;
@@ -138,6 +138,15 @@ impl<A: App> Page<A> {
 
     pub fn pointer(&mut self, at: Option<Vec2>) {
         self.push(at.map_or(Event::PointerLeft, Event::PointerMoved));
+    }
+
+    pub fn touch(&mut self, finger: u64, what: Touch, at: Vec2) {
+        self.push(Event::Touch { finger, what, at });
+    }
+
+    /// The screen is made for fingers.
+    pub fn fingers(&mut self, on: bool) {
+        self.push(Event::Fingers(on));
     }
 
     /// Numbered as in the DOM.

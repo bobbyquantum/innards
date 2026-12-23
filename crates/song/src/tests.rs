@@ -709,3 +709,65 @@ fn what_was_made_ahead_is_made_anew_after_an_edit() {
     assert!(last < a.heard + 6 * Ahead::PIECE);
     assert!((s.position() / PPQ as f64 - 9.1).abs() < 0.15, "{}", s.position() / PPQ as f64);
 }
+
+/// Sings `x(t)` in pieces of a microphone while a song plays in other pieces.
+/// Gives what came out.
+fn sing(s: &Studio, a: &mut AudioSide, rate: f32, piece: usize, seconds: f32, x: impl Fn(f64) -> f32) -> Vec<f32> {
+    let ear = s.ear();
+    let (mut out, mut put) = (Vec::new(), 0usize);
+    while out.len() < (seconds * SR) as usize {
+        while (put as f64) < (out.len() + 512) as f64 / SR as f64 * rate as f64 {
+            ear.put(rate, (put..put + piece).map(|i| [x(i as f64 / rate as f64); 2]));
+            put += piece;
+        }
+        out.extend(play(a, 512));
+    }
+    out
+}
+
+#[test]
+fn whoever_sings_is_heard_through_the_devices_of_a_track() {
+    let mut p = Project::new("t", 120.0);
+    let t = p.add_track("a", TrackKind::Audio, 0.0);
+    let fx = p.add_insert(t, &gain_fx());
+    let other = p.add_track("b", TrackKind::Audio, 0.0);
+    let (mut s, mut a) = Studio::new(SR, 0);
+    s.sync(&p);
+    let tone = |t: f64| 0.4 * (t * 440.0 * std::f64::consts::TAU).sin() as f32;
+    let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+    assert_eq!(rms(&sing(&s, &mut a, SR, 128, 0.3, tone)), 0.0, "nobody asked for it");
+    // Also when the microphone's clock is another one, and not quite right.
+    for rate in [SR, 44_100.0, 16_000.0, SR * 1.0002] {
+        s.hear(t);
+        let x = sing(&s, &mut a, rate, 128, 3.0, tone);
+        let x = &x[SR as usize..];
+        let through = rms(x) / (0.4 * 0.5f32.sqrt());
+        assert!(through > 0.1, "{rate}: {through}");
+        // No gaps and no clicks: neighbours differ by no more than the tone does.
+        let top = x.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        let steepest = x.windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
+        assert!(steepest < top * 0.062, "{rate}: {steepest} of {top}");
+        assert!(x.chunks(480).all(|c| rms(c) > 0.6 * rms(x)), "{rate}: a gap");
+        s.hear(0);
+        play(&mut a, 4096);
+    }
+    p.device_mut(fx).unwrap().bypass = true;
+    s.sync(&p);
+    s.hear(other);
+    play(&mut a, 512);
+    s.meter(t);
+    sing(&s, &mut a, SR, 128, 0.5, tone);
+    assert!(s.meter(t).peak[0] < 1e-3 && s.meter(other).peak[0] > 0.2);
+}
+
+#[test]
+fn whoever_sings_hears_it_soon() {
+    let mut p = Project::new("t", 120.0);
+    let t = p.add_track("a", TrackKind::Audio, 0.0);
+    let (mut s, mut a) = Studio::new(SR, 0);
+    s.sync(&p);
+    s.hear(t);
+    let x = sing(&s, &mut a, SR, 128, 2.0, |t| if t > 1.5 { 0.4 } else { 0.0 });
+    let at = x.iter().position(|v| *v > 0.05).unwrap() as f32 / SR - 1.5;
+    assert!(at.abs() < 0.012, "{at} s");
+}

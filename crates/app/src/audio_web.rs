@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 
 use anyhow::{Result, bail};
 use crossbeam_queue::SegQueue;
-use innards_song::{AudioSide, LiveSender, MAX_FRAMES, Studio};
+use innards_song::{AudioSide, EarSender, LiveSender, MAX_FRAMES, Studio};
 
 use crate::library::Library;
 use crate::tape::{Heard, Tape};
@@ -144,6 +144,21 @@ impl Microphone {
 
     pub fn finish(self) -> Heard {
         self.tape.finish()
+    }
+}
+
+/// Not in a browser yet.
+pub struct Ears;
+
+impl Ears {
+    pub fn open(_: EarSender) -> Result<Ears> {
+        bail!("in a browser, innards can't hear a microphone yet");
+    }
+    pub fn is_gone(&self) -> bool {
+        false
+    }
+    pub fn is_deaf(&self) -> bool {
+        false
     }
 }
 

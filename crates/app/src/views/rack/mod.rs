@@ -421,10 +421,13 @@ impl Rack {
             dive(ui, desk, Place::Track(track), r);
         }
         x.take_right(8.0);
-        ui.p.icon(track_icon(t), vec2(x.x + 7.0, x.center().y), 13.0, hue.base);
-        x.take_left(20.0);
-        let w = ui.p.text_in(x, Align::Left, &t.name, &theme::strong());
-        x.take_left(w + 14.0);
+        // On phones the name is beside this already.
+        if !desk.dock_alone {
+            ui.p.icon(track_icon(t), vec2(x.x + 7.0, x.center().y), 13.0, hue.base);
+            x.take_left(20.0);
+            let w = ui.p.text_in(x, Align::Left, &t.name, &theme::strong());
+            x.take_left(w + 14.0);
+        }
         // Dots for the devices: a map of the chain when it is longer than
         // the window, and a short way to change its order.
         let chips = x;
@@ -528,7 +531,7 @@ fn slot(ui: &mut Ui, r: Rect, name: &str, text: &str) -> innards_ui::Response {
 }
 
 /// Where the sound of an audio track or bus comes from.
-fn source(ui: &mut Ui, desk: &Desk, t: &Track, r: Rect) {
+fn source(ui: &mut Ui, desk: &mut Desk, t: &Track, r: Rect) {
     let r = Rect { y: r.y + r.h * 0.52 - 48.0, h: 96.0, ..r };
     let hue: Hue = hue_of(t);
     let hair = ui.p.hair();
@@ -544,7 +547,19 @@ fn source(ui: &mut Ui, desk: &Desk, t: &Track, r: Rect) {
         _ if t.id == MASTER => "Everything".into(),
         _ => from(&desk.p, t.id),
     };
-    ui.p.paragraph(rect(r.x + 8.0, r.y + 48.0, r.w - 16.0, 40.0), Align::Center, &text, &theme::small());
+    if t.kind != TrackKind::Audio {
+        ui.p.paragraph(rect(r.x + 8.0, r.y + 48.0, r.w - 16.0, 40.0), Align::Center, &text, &theme::small());
+        return;
+    }
+    ui.p.text_in(rect(r.x, r.y + 44.0, r.w, 16.0), Align::Center, &text, &theme::small());
+    let on = desk.singer() == Some(t.id);
+    let at = rect(r.x + 6.0, r.y + 64.0, r.w - 12.0, 24.0);
+    let b = Button::new(if on { "Hearing you" } else { "Hear me" }).id((t.id, "hear me")).solid().on(on).hue(hue);
+    let text = "Your microphone, live through these devices. Wear headphones, or it hears the speakers too.";
+    if b.tip_key("Hear yourself", text, "shift+h").show(ui, at).clicked {
+        desk.hear_live(t.id);
+    }
+    ui.name("hear me", at);
 }
 
 fn from(p: &Project, bus: u64) -> String {

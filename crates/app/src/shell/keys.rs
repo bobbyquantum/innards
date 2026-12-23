@@ -1,6 +1,7 @@
 //! The computer keyboard as a piano.
 
 use innards_song::Event;
+use innards_ui::widgets::{KeyPlay, Piano};
 use innards_ui::{Align, Icon, Rect, Sense, Tip, Ui, layer, rect, theme};
 
 use crate::desk::Desk;
@@ -74,6 +75,40 @@ impl Keys {
         }
     }
 
+    /// Of the keyboard on the screen.
+    pub fn height(room: Rect) -> f32 {
+        (room.h * 0.3).clamp(96.0, 190.0)
+    }
+
+    /// For fingers: the keys themselves, as many as there is room for.
+    pub fn piano(&mut self, ui: &mut Ui, desk: &Desk, r: Rect) {
+        ui.p.fill(r, 0.0, theme::PLATE);
+        let mut x = r.inset(4.0);
+        let side = x.take_left(44.0);
+        x.take_left(4.0);
+        for (i, (name, icon, by)) in [("Higher", Icon::ChevronUp, 12), ("Lower", Icon::ChevronDown, -12)].into_iter().enumerate() {
+            let at = rect(side.x, side.y + i as f32 * side.h * 0.5, side.w, side.h * 0.5);
+            if super::strip::cell_button(ui, at, name, icon, false, true).clicked {
+                self.base = (self.base + by).clamp(24, 96);
+            }
+        }
+        // White keys as wide as a finger.
+        const WHITES: [i32; 7] = [0, 2, 4, 5, 7, 9, 11];
+        let n = ((x.w / 44.0) as usize).clamp(7, 29) - 1;
+        let first = (self.base - 12 * (n as i32 / 14)).clamp(0, 108);
+        let last = (first + 12 * (n / 7) as i32 + WHITES[n % 7]).min(127);
+        let track = desk.sel.track.and_then(|t| desk.p.track(t)).filter(|t| t.instrument.is_some());
+        let hue = track.map_or(theme::NEUTRAL, |t| crate::parts::hue_of(t));
+        let played = Piano::new("keys").hue(hue).range(first as u8, last as u8).show(ui, x).played;
+        ui.name("keyboard", x);
+        for k in played {
+            self.send(desk, match k {
+                KeyPlay::On(key, vel) => Event::on(key, vel),
+                KeyPlay::Off(key) => Event::off(key),
+            });
+        }
+    }
+
     /// First and last note, for the tooltip.
     pub fn range(&self) -> (u8, u8) {
         (self.base as u8, (self.base + LAYOUT.len() as i32 - 1).min(127) as u8)
@@ -82,7 +117,7 @@ impl Keys {
     /// Under the switch, while the keys are new: which one plays what, and
     /// what it is that plays.
     pub fn lesson(&mut self, ui: &mut Ui, desk: &Desk, under: Rect) {
-        if !self.on || self.known || self.played >= LEARNT || ui.any_popup_open() {
+        if !self.on || self.known || ui.is_touch() || self.played >= LEARNT || ui.any_popup_open() {
             return;
         }
         let (w, h) = (548.0, 178.0);

@@ -13,7 +13,10 @@ Five devices sing the words written on notes:
 Percentages in this guide are the share of words a speech recogniser wrote down
 correctly from sung test lines of 5–9 words, one syllable every 0.42 s. It is
 stricter than a listener, and it counts "1000" for "thousand" as wrong. One
-figure is good to about ±4 points, so read them as a ranking.
+figure is good to about ±4 points, so read them as a ranking. The tables use
+lines the voices were tuned on, which flatters them: those give 86 % over six
+voices, 55 lines never used for tuning give 80 %. Expect the lower one of your
+own words.
 
 ## Voice and range
 
@@ -22,15 +25,15 @@ most voices: keep it for long open vowels.
 
 | `voice` | who | character | range | understood low / middle / high (keys) |
 |---|---|---|---|---|
-| 0 | Ada | soft alto | 53–74 | 79 / 81 / 55 % (56, 62, 69) |
-| 1 | Milo | clear tenor, the safest choice | 48–69 | 81 / 84 / 71 % (51, 58, 65) |
-| 2 | Wren | airy pop soprano | 55–77 | 77 / 77 / 50 % (58, 65, 72) |
-| 3 | Bram | deep bass | 36–60 | 80 / 81 / 78 % (40, 47, 55) |
-| 4 | Sprite | small, like a child | 60–84 | 72 / 43 / 11 % (63, 70, 78) |
-| 5 | Rook | rough rock voice | 45–67 | 86 / 78 / 69 % (48, 55, 62) |
-| 6 | Juno | belting alto | 53–76 | 81 / 83 / 49 % (56, 63, 71) |
+| 0 | Ada | soft alto | 53–74 | 89 / 88 / 77 % (56, 62, 69) |
+| 1 | Milo | clear tenor, the safest choice | 48–69 | 89 / 87 / 82 % (51, 58, 65) |
+| 2 | Wren | airy pop soprano | 55–77 | 83 / 82 / 74 % (58, 65, 72) |
+| 3 | Bram | deep bass | 36–60 | 87 / 84 / 89 % (40, 47, 55) |
+| 4 | Sprite | small, like a child | 60–84 | 84 / 70 / 34 % (63, 70, 78) |
+| 5 | Rook | rough rock voice | 45–67 | 89 / 89 / 88 % (48, 55, 62) |
+| 6 | Juno | belting alto | 53–76 | 88 / 88 / 76 % (56, 63, 71) |
 
-Sprite is a colour, not a narrator: stay below key 65 if the words matter.
+Sprite is a colour, not a narrator: stay below key 67 if the words matter.
 
 ## Speed and phrases
 
@@ -39,15 +42,40 @@ Sprite is a colour, not a narrator: stay below key 65 if the words matter.
 
   | seconds per syllable | 0.2 | 0.28 | 0.42 | 0.6 | 0.9 |
   |---|---|---|---|---|---|
-  | Milo | 64 % | 82 % | 84 % | 77 % | 67 % |
-  | Ada | 62 % | 77 % | 79 % | 71 % | 57 % |
+  | Milo | 79 % | 88 % | 87 % | 87 % | 85 % |
+  | Ada | 71 % | 88 % | 88 % | 85 % | 78 % |
 
-* The singers never need to breathe, but listeners expect it. End a phrase after
-  5–9 words and leave a rest of at least half a beat.
-* Notes that touch are sung in one breath, even if the pitch jumps. For a new
-  attack on a vowel, leave a small gap before the note.
+* End a phrase after 5–9 words and leave a rest of at least half a beat: the
+  singers draw breath in it (see [below](#what-they-do-unasked)), and listeners
+  need it as much.
+* Notes that touch are sung in one breath, even if the pitch jumps. A word that
+  begins with a vowel is set off from the one before by itself (`word starts`).
 * Whole sentences are understood better than loose words, because the ear
   guesses from context.
+
+## What they do unasked
+
+A line is written as notes and words. The rest is habit, and every singer has
+their own. `singer`, `popvox` and `choral` have a knob for each; all the way
+down, the voice sings exactly what is written.
+
+| knob | what it does |
+|---|---|
+| `phrasing` | a line starts gently, comes into its own and tires; high notes are louder, "the" and "of" pass by quickly, held notes open up over a second and let go before they end; slides take 40–80 ms instead of 25; vibrato grows and is never twice the same; a soft last note may creak and sink |
+| `word starts` | the cords close for a moment before "**o**pen" or "**a**ll" when a sounding word comes right before |
+| `breaths` | a breath in before a line, if there are at least 0.12 s of silence |
+| `head voice` | where the voice lightens on its way up: down belts, up turns soft early. The bridge lies near key 63 for men and 68 for women, higher when pushed |
+| `strangers` (`choral`) | how different the people of a section are: size, mouth, vibrato, tuning |
+
+* `word starts` also makes words clearer, by about two in a hundred. Turn it
+  down for a line that should melt.
+* `own expression` at 0 % turns `phrasing` and `word starts` off with the rest.
+* For hard-tuned machines set `phrasing` and `breaths` to 0, as "ruler
+  straight" does. Drums and basses made of a mouth want no breath either.
+* `phrasing` works from what it knows a quarter of a second ahead. A crescendo
+  over eight bars is still yours: automate `effort`.
+* To hear it, start with "one take, no edits" and turn `phrasing`, then
+  `breaths`, to 0 and back.
 
 ## Lyrics on notes
 
@@ -75,32 +103,31 @@ Sprite is a colour, not a narrator: stay below key 65 if the words matter.
 
 ## Words
 
-* Weakest are B at the start of a word ("build" is heard as "put", "bells" as
-  "man") and unstressed little words before them ("could build"). Say it
-  another way: "we **can make** a house of broken glass" was understood in full
-  by two of three voices, "we could build" by none; "picture" by all three where
-  "photograph" became "folder dress".
-* Also often misheard: silver, feather, honey, barefoot, eagles, bags, steered.
-* Always understood: river, water, goodbye, shadows, morning, heart, home, snow,
-  fire, night, love, dream, ocean, garden, smile, window, midnight, tomorrow.
+* Weakest are G and B at the start of a word: "ghost" is heard as "most",
+  "bells are ringing" as "man, we are ringing", "by the bay the boys" as "bye
+  baby boy". One of them in a line is fine ("we could build a house of broken
+  glass" is understood in full by four voices of six), a chain of them is not.
+* Also often misheard: barefoot, eagles, steered, kettle, streetlights, first.
+* Always understood: river, water, goodbye, morning, heart, home, snow,
+  fire, night, love, dream, ocean, garden, smile, midnight, tomorrow.
 * Not measured, but true of any singer: lines full of L, R, W and M blur
   together, so mix in T, K, S and SH; on long and high notes put "ah", "oh",
   "ay" or "eye".
 
 ## Layers
 
-Milo alone: 83 %. Adding to him:
+Milo alone: 93 %. Adding to him:
 
 | what | understood |
 |---|---|
-| effect `tune`, "Radio pop" / "Robot heart" | 81 / 80 % |
-| effect `choir`, "Third and fifth" | 80 % |
-| second `singer` track, "many of me", −9 dB | 79 % |
-| effect `vocal`, "Modern pop lead" | 77 % |
-| knob `double` at 50 / 100 % | 75 / 78 % |
-| `choral` with the same words, chord of three, −12 / −6 / 0 dB | 74 / 75 / 70 % |
-| `choral` on "ooh behind the band" without words, −6 dB | 73 % |
-| `room` 40 %, `room size` 90 % | 63 % |
+| effect `tune`, "Radio pop" | 93 % |
+| effect `choir`, "Third and fifth" | 91 % |
+| second `singer` track, "many of me", −9 dB | 90 % |
+| effect `vocal`, "Modern pop lead" | 88 % |
+| knob `double` at 50 / 100 % | 93 / 91 % |
+| `choral` with the same words, chord of three, −6 dB | 89 % |
+| `choral` on "ooh behind the band" without words, −6 dB | 86 % |
+| `room` 40 %, `room size` 90 % | 71 % |
 
 * A choir costs a few words however quiet it is. Let the lead sing the verse
   alone and bring the choir in for the chorus, where the words repeat.
@@ -113,12 +140,12 @@ Milo alone: 83 %. Adding to him:
 
 The other devices on their own:
 
-* `popvox`: 71 % with Wren, 81 % with Milo. The presets with harmonies drop to
-  39–53 %: use them for hooks.
-* `choral`: 75 % in the middle (key 55), 56 % around key 65. For words take
-  the default, "clap along" (75 %) or "four round a microphone" (79 %). Hall is
-  what costs words: "evensong" reaches 48 %, "winter boys" and "monks at five"
-  about 20 %, and the swelling ones ("dawn opens", "breath of glass") under
+* `popvox`: 82 % with Wren, 93 % with Milo. The presets with harmonies cost more
+  words (39–53 % before the voices got clearer): use them for hooks.
+* `choral`: 82 % in the middle (key 55), 67 % around key 65. For words take
+  the default, "clap along" (78 %) or "four round a microphone". Hall is
+  what costs words: "evensong" reaches 61 %, "winter boys" and "monks at five"
+  20–26 %, and the swelling ones ("dawn opens", "breath of glass") under
   10 %. Those are for vowels.
 * `talkbox`: 61 % at key 52, 70 % at key 45. Clearest presets: "talking
   strings" (77 %) and "robot parade" (71 %). "melting choir" and "wah without
@@ -142,6 +169,22 @@ The other devices on their own:
 * Peaks can pass 0 dBFS on very low notes: keep a limiter on the master.
 * Presence (2–5 kHz) is already lifted. If words sink into the band, first cut
   guitars and synths there by 2–4 dB.
+
+## Measured like a person
+
+`cargo run --release -p innards-dsp --example voice_lab -- Milo [port=value …]`
+measures a singer the way a phonetics lab would. What the voices do now,
+against what the literature reports for trained singers:
+
+| | the singers | people |
+|---|---|---|
+| jitter, cycle to cycle | 0.2–0.9 % (Rook 1.1 %) | 0.2–1 % |
+| shimmer | 0.2–0.5 dB (Rook 2.4) | 0.15–0.4 dB |
+| harmonics over breath | 17–29 dB (Rook 13) | 15–25 dB |
+| first against second harmonic, soft to loud | falls by 6–8 dB | falls by 3–8 dB |
+| slide from note to note, 10–90 % | 40–80 ms (Wren 25: tuned tight) | 60–100 ms |
+| vibrato | 5.5–5.7 Hz, ±0.2–0.45 semitones, after 0.7–1 s | 5–6.5 Hz, ±0.3–1 |
+| voice after the burst, b d g / p t k (Milo) | 0–17 / 50–70 ms | 0–25 / 40–90 ms |
 
 ## From a recording
 
@@ -181,7 +224,10 @@ inside, and every signal between them is a wire you can bend, cut or replace:
 * `focus` on the throat joins two resonances to one that whistles. Together
   with a tongue that snaps to overtones (the group "find an overtone") that is
   overtone singing: hold a low note and move `tongue` or the mod wheel.
+* `creak` is the wire for slow, uneven swings of the cords: the start of an
+  "ah!", the end of a tired line. Feed it by hand for a voice that has just got
+  up.
 * Drag in the picture of the head to move tongue and jaw.
-* As clear as `singer` with the knobs in the middle (82 % and 83 %). `movement`
-  is clearest at 100 %: at 120 % it is 73 %, at 140 % 60 %. Speaking through the
-  synth instead of the cords (`reed`) is understood at 62 %.
+* Nearly as clear as `singer` with the knobs in the middle (89 % and 93 %).
+  `movement` is safe up to 120 % (87 %); at 140 % it is 71 %. Speaking through
+  the synth instead of the cords (`reed`) is understood at 72 %.

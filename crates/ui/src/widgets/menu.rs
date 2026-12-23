@@ -12,6 +12,8 @@ const ROW: f32 = 26.0;
 const PAD: f32 = 5.0;
 const SEPARATOR: f32 = 9.0;
 const HEADING: f32 = 22.0;
+/// Between a menu that is higher than the window and its edges.
+const AIR: f32 = 16.0;
 
 /// Builds the rows of a menu; see [`Ui::menu`].
 pub struct Menu<'u> {
@@ -111,7 +113,9 @@ impl Menu<'_> {
         let id = self.id.with(("submenu", index));
         let open = self.ui.is_open(id);
         let right = chosen && self.ui.key_pressed(Key::Right);
-        if (resp.hovered || right) && !open {
+        // A finger on it may only be scrolling.
+        let pointed = if self.ui.is_touch() { resp.clicked } else { resp.hovered };
+        if (pointed || right) && !open {
             // Opening one closes its siblings.
             self.ui.open_popup(id, resp.rect.inset(-PAD));
         }
@@ -127,8 +131,9 @@ impl Menu<'_> {
     fn draw_row(&mut self, row: &MenuRow, submenu: bool) -> (Response, bool) {
         let index = self.rows;
         self.rows += 1;
-        let r = self.at.take_top(ROW);
         let ui = &mut *self.ui;
+        let height = ui.row_height(ROW);
+        let r = self.at.take_top(height);
         let resp = ui.interact(self.id.with(index), r, Sense::CLICK);
         ui.name(row.text, r);
         let state = ui.state::<MenuState>(self.id);
@@ -159,7 +164,7 @@ impl Menu<'_> {
         }
         let st = theme::body().size(12.5).color(color);
         let keys = Shortcut::parse(row.shortcut).map(|s| s.to_string());
-        let keys = keys.unwrap_or_default();
+        let keys = keys.filter(|_| !ui.is_touch()).unwrap_or_default();
         let kst = theme::small().color(theme::BONE_DIM.alpha(if row.disabled { 0.5 } else { 1.0 }));
         let kw = ui.p.text_width(&keys, &kst);
         ui.p.text_in(x, Align::Right, &keys, &kst);
@@ -170,7 +175,7 @@ impl Menu<'_> {
         ui.p.text_in(x, Align::Left, row.text, &st);
         let w = 18.0 + 22.0 + ui.p.text_width(row.text, &st) + 28.0 + kw;
         self.size.x = self.size.x.max(w);
-        self.size.y += ROW;
+        self.size.y += height;
         (resp, chosen)
     }
 }
@@ -221,8 +226,10 @@ impl Ui {
         let size = if known == Vec2::ZERO {
             vec2(160.0, 40.0)
         } else {
-            known
+            vec2(known.x, known.y.min(self.window().h - AIR))
         };
+        let high = known.y > size.y;
+        let mut f = Some(f);
         let picked = self.popup(id, size, placement, |ui, r| {
             let enter = ui.key_pressed(Key::Enter);
             ui.menu_keys(id);
@@ -231,17 +238,24 @@ impl Ui {
                 ui.p.mul_opacity(0.0);
             }
             let inner = r.inset(PAD);
-            let mut m = Menu {
-                ui,
-                id,
-                at: rect(inner.x, inner.y, inner.w, 1e6),
-                size: Vec2::ZERO,
-                rows: 0,
-                picked: false,
-                enter,
+            let mut rows = |ui: &mut Ui, at: Rect| {
+                let at = rect(at.x, at.y, at.w, 1e6);
+                let mut m = Menu { ui, id, at, size: Vec2::ZERO, rows: 0, picked: false, enter };
+                if let Some(f) = f.take() {
+                    f(&mut m);
+                }
+                (m.size, m.picked)
             };
-            f(&mut m);
-            let (measured, picked) = (m.size, m.picked);
+            let (measured, picked) = if high {
+                let mut out = (Vec2::ZERO, false);
+                super::ScrollArea::new((id, "rows")).show(ui, inner, |ui, at| {
+                    out = rows(ui, at);
+                    out.0
+                });
+                out
+            } else {
+                rows(ui, inner)
+            };
             let measured = vec2(measured.x.max(140.0).ceil(), measured.y) + vec2(PAD, PAD) * 2.0;
             if ui.state::<MenuState>(id).size != measured {
                 ui.state::<MenuState>(id).size = measured;
@@ -305,12 +319,28 @@ impl Ui {
         if !known {
             self.open_modal(id);
         }
+        // Phones have less to give away, and narrow texts take more lines.
+        let small = self.window().w < size.x + 32.0 || self.window().h < size.y + 32.0;
+        let edge = if small { 16.0 } else { 24.0 };
+        let need = size.y - 48.0 - 34.0 + if self.window().w < size.x { 34.0 } else { 0.0 };
+        let size = if small { vec2(size.x, need + 34.0 + 2.0 * edge) } else { size };
         let out = self.modal_plate(id, size, None, |ui, r| {
-            let mut inner = r.inset(24.0);
+            let mut inner = r.inset(edge);
             let head = inner.take_top(20.0);
             ui.p.text_in(head, Align::Left, title, &theme::title());
             inner.take_top(14.0);
-            let out = ui.scope(title, |ui| f(ui, inner));
+            // What doesn't fit scrolls.
+            let out = ui.scope(title, |ui| {
+                if !small || need <= inner.h + 0.5 {
+                    return f(ui, inner);
+                }
+                let mut out = None;
+                crate::widgets::ScrollArea::new("dialog").show(ui, inner, |ui, content| {
+                    out = Some(f(ui, Rect { h: need, ..content }));
+                    vec2(content.w, need)
+                });
+                out.expect("the area shows its content")
+            });
             let cross = rect(r.right() - 44.0, head.center().y - 15.0, 30.0, 30.0);
             let b = Button::icon(Icon::Close).id((title, "close dialog")).ghost();
             (out, b.tip_key("Close", "", "esc").show(ui, cross).clicked)

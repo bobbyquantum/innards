@@ -168,6 +168,13 @@ impl Roll {
         self.frame(ui, desk, r, Some(head), clip);
     }
 
+    /// The middle of a key's row at a time, for tests elsewhere.
+    #[cfg(test)]
+    pub fn place_of(&self, t: innards_song::Tick, key: u8) -> Option<innards_ui::Vec2> {
+        let g = self.geo.as_ref()?;
+        Some(innards_ui::vec2(g.px(t), g.row_y(g.rows.row(key)?) + g.row_h() * 0.5))
+    }
+
     /// Esc has something to do here before it goes up a level.
     pub fn wants_escape(&self) -> bool {
         self.hold.is_some()
@@ -185,7 +192,7 @@ impl Roll {
         };
         self.keep_up(desk, &s);
         // Whoever works in a clip doesn't want to lose it to the playhead.
-        if self.find_keyboard(ui, r, head) && desk.sel.clips.is_empty() {
+        if self.find_keyboard(ui, desk, r, head) && desk.sel.clips.is_empty() {
             desk.sel.clips = [clip].into();
         }
         let kit = self.sounds.entry(clip).or_default().look(&s.track, &s.notes);
@@ -209,7 +216,7 @@ impl Roll {
         let Some(s) = Scene::of(&desk.p, clip) else { return };
         let geo = self.look(ui, desk, &s, place, &plan, face);
         if std::mem::take(&mut self.want_fit) {
-            self.fit(&s, plan.grid.w, plan.grid.h, place, face, plan.small);
+            self.fit(&s, plan.grid.w, plan.grid.h, place, face, plan.small, ui.is_touch());
             ui.request_redraw();
         }
         self.step_input(desk, &s);
@@ -414,12 +421,12 @@ impl Roll {
 
     /// In the dock, keys belong to the view that was clicked last. Returns
     /// whether the dock's editor was clicked just now.
-    fn find_keyboard(&mut self, ui: &mut Ui, r: Rect, head: Option<Rect>) -> bool {
+    fn find_keyboard(&mut self, ui: &mut Ui, desk: &Desk, r: Rect, head: Option<Rect>) -> bool {
         let mut touched = false;
         let down = ui.pointer_down();
-        if head.is_none() {
+        if head.is_none() || desk.dock_alone {
             self.keyboard = true;
-        } else if down && !self.was_down && !ui.any_popup_open() {
+        } else if down && !self.was_down && !ui.any_popup_open() && !desk.is_aside(ui.pointer()) {
             let inside = |p| r.contains(p) || head.is_some_and(|h| h.contains(p));
             self.keyboard = ui.pointer().is_some_and(inside);
             touched = ui.pointer().is_some_and(|p| r.contains(p));
@@ -464,7 +471,7 @@ impl Roll {
         });
         if !look.fitted[which] {
             look.fitted[which] = true;
-            look.y[which] = fit_rows(look.y[which], s, &rows, grid.h, plan.small);
+            look.y[which] = fit_rows(look.y[which], s, &rows, grid.h, plan.small, ui.is_touch());
         }
         if let Some((x, y)) = look.goal {
             let k = 1.0 - (-18.0 * ui.dt() as f64).exp();
@@ -475,7 +482,8 @@ impl Roll {
             ui.request_redraw();
         }
         self.follow(desk, s, place, grid.w);
-        self.geometry(s, place, plan, face, desk.grid.step)
+        let geo = self.geometry(s, place, plan, face, desk.grid.step);
+        Geo { slack: crate::views::arrange::time_slack(ui), ..geo }
     }
 
     fn rows(&self, s: &Scene, face: Face) -> Rows {
@@ -491,7 +499,7 @@ impl Roll {
         let rows = self.rows(s, face);
         let grid = plan.grid;
         let Some(look) = self.looks.get_mut(&place) else {
-            return Geo { grid, x: Axis::new(0.1, 0.01, 2.0), y: Axis::new(14.0, 5.0, 40.0), rows, cell };
+            return Geo { grid, x: Axis::new(0.1, 0.01, 2.0), y: Axis::new(14.0, 5.0, 40.0), rows, cell, slack: 0.0 };
         };
         let (a, b) = s.window();
         let last = s.notes.iter().map(|n| n.end()).max().unwrap_or(0).max(b);
@@ -508,7 +516,7 @@ impl Roll {
         } else {
             y.limit(grid.h, 0.0, n);
         }
-        Geo { grid, x: look.x, y: *y, rows, cell }
+        Geo { grid, x: look.x, y: *y, rows, cell, slack: 0.0 }
     }
 
     /// Turn the page when the playhead leaves it.
@@ -532,7 +540,8 @@ impl Roll {
     }
 
     /// Show the whole loop or clip with all its notes.
-    fn fit(&mut self, s: &Scene, plan_w: f32, plan_h: f32, place: Id, face: Face, small: bool) {
+    #[allow(clippy::too_many_arguments)]
+    fn fit(&mut self, s: &Scene, plan_w: f32, plan_h: f32, place: Id, face: Face, small: bool, finger: bool) {
         let which = (face == Face::Drums) as usize;
         let rows = self.rows(s, face);
         let Some(look) = self.looks.get_mut(&place) else { return };
@@ -541,7 +550,7 @@ impl Roll {
         let pad = 28.0;
         x.scale = ((plan_w - pad) as f64 / (b - a).max(1) as f64).clamp(x.min_scale, x.max_scale);
         x.start = a as f64 - 0.5 * pad as f64 / x.scale;
-        let y = fit_rows(look.y[which], s, &rows, plan_h, small);
+        let y = fit_rows(look.y[which], s, &rows, plan_h, small, finger);
         look.goal = Some((x, y));
     }
 
@@ -612,19 +621,24 @@ fn plays_low(t: &innards_song::Track) -> bool {
     t.instrument.as_ref().is_some_and(device)
 }
 
-/// All rows that have notes, at a comfortable height.
-fn fit_rows(mut y: Axis, s: &Scene, rows: &Rows, h: f32, small: bool) -> Axis {
+/// All rows that have notes, at a comfortable height: more for a finger.
+fn fit_rows(mut y: Axis, s: &Scene, rows: &Rows, h: f32, small: bool, finger: bool) -> Axis {
     if rows.drums() {
         let n = rows.count().max(1) as f64;
-        y.scale = (h as f64 / n).clamp(if small { 16.0 } else { 22.0 }, if small { 30.0 } else { 64.0 });
-        y.start = 0.0;
+        let least = if finger { 26.0 } else if small { 16.0 } else { 22.0 };
+        y.scale = (h as f64 / n).clamp(least, if small { 30.0 } else { 64.0 });
+        // If there isn't room for all, those that are played.
+        let last = s.notes.iter().filter_map(|n| rows.row(n.key)).max().filter(|_| finger);
+        let seen = h as f64 / y.scale;
+        y.start = last.map_or(0.0, |l| (l as f64 + 1.5 - seen).min(n - seen).max(0.0));
         return y;
     }
     let lo = s.notes.iter().map(|n| n.key).min();
     let hi = s.notes.iter().map(|n| n.key).max();
     let middle = harmony::nearest_tone(s.key, if plays_low(&s.track) { 36 } else { 60 }, 0);
     let (lo, hi) = (lo.unwrap_or(middle.saturating_sub(5)) as f64, hi.unwrap_or(middle + 12) as f64 + 1.0);
-    y.scale = (h as f64 / (hi - lo + 5.0)).clamp(if small { 7.0 } else { 13.0 }, if small { 15.0 } else { 20.0 }).round();
+    let least = if finger { 14.0 } else if small { 7.0 } else { 13.0 };
+    y.scale = (h as f64 / (hi - lo + 5.0)).clamp(least, if small && !finger { 15.0 } else { 20.0 }).round();
     y.start = (lo + hi) / 2.0 - h as f64 / y.scale / 2.0;
     if (hi - lo) * y.scale > h as f64 {
         // Too much for the view: from the first notes on.
