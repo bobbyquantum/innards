@@ -7,7 +7,7 @@ A music studio you can open all the way down.
 A song is made of tracks, a track of devices, a device of wired parts, and a
 part of more wired parts, until you reach a single multiplication or a single
 transistor. Every level is a place you can go, look at while it plays, and
-change. Double-click anything to go in, `esc` to come back out.
+change. Double-click anything to go in, `esc` or **Back** to come out.
 
 ```bash
 cargo run --release

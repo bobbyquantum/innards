@@ -404,3 +404,20 @@ fn an_idle_interface_is_not_redrawn() {
         .move_to((600.0, 500.0));
     assert!(h.settle(&mut app, 5000));
 }
+
+/// A message must not lie on the buttons of a dialog.
+#[test]
+fn messages_stay_off_dialogs() {
+    let mut yes = false;
+    let mut h = headless();
+    let mut app = View(|ui: &mut Ui| {
+        ui.toast_floor(ui.window().center().y + 88.0);
+        ui.toast(Toast::new("Something went wrong with something"));
+        ui.modal("Really?", vec2(400.0, 160.0), &mut true, |ui, mut r| {
+            yes |= Button::new("Yes").show(ui, r.take_bottom(30.0)).clicked;
+        });
+    });
+    h.frame(&mut app).wait(900).frame(&mut app).wait(900).frame(&mut app);
+    h.click_on("Yes").frame(&mut app).wait(300).frame(&mut app);
+    assert!(yes);
+}

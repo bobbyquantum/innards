@@ -531,6 +531,7 @@ fn source(ui: &mut Ui, desk: &Desk, t: &Track, r: Rect) {
     ui.p.with_glow(0.5, |p| p.icon(track_icon(t), vec2(r.center().x, r.y + 28.0), 20.0, hue.base));
     let text = match t.kind {
         TrackKind::Audio => match t.clips.len() {
+            0 if desk.recording_on().is_some_and(|(id, _)| id == t.id) => "Recording".into(),
             0 => "No clips yet".into(),
             1 => "One clip".into(),
             n => format!("{n} clips"),

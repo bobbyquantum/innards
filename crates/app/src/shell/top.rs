@@ -19,14 +19,39 @@ impl Shell {
 
         let mut left = r;
         left.skip_left(ui.titlebar_buttons().right().max(14.0) + 6.0);
+        let mut taken = left.x;
         if !home {
-            let name = self.song_name(ui, left);
+            let start = left.x;
+            self.back(ui, &mut left);
+            let name = left.x - start + self.song_name(ui, left);
             // In the middle, but never over the name.
             let w = 5.0 * 33.0 + COUNT_W + 15.0 + READOUT_W;
-            let x = (r.center().x - w / 2.0).max(left.x + name + 12.0);
+            let x = (r.center().x - w / 2.0).max(start + name + 12.0);
             self.transport(ui, rect(x, r.y, w, r.h));
+            taken = x + w;
         }
-        self.right_side(ui, r, home);
+        self.right_side(ui, r, home, taken);
+    }
+
+    /// Inside something: the way out, for those who don't know esc or the
+    /// pictures at the side yet.
+    fn back(&mut self, ui: &mut Ui, r: &mut Rect) {
+        let depth = self.desk.depth();
+        let [.., up, _] = depth else { return };
+        if depth.len() < 3 {
+            return;
+        }
+        let to = format!("Back to {}", crate::parts::place_name(&self.desk, up));
+        // Narrow windows need the room for the transport.
+        let (w, b) = match r.w > 1200.0 {
+            true => (66.0, Button::new("Back").with_icon(Icon::ChevronLeft)),
+            false => (28.0, Button::icon(Icon::ChevronLeft).id("back")),
+        };
+        let b = b.tip_key(&to, "Or click a picture below.", "esc");
+        if b.show(ui, r.take_left(w).centered(w, 28.0)).clicked {
+            self.desk.surface();
+        }
+        r.skip_left(12.0);
     }
 
     /// Returns the width it takes.
@@ -325,7 +350,7 @@ impl Shell {
         }
     }
 
-    fn right_side(&mut self, ui: &mut Ui, mut r: Rect, home: bool) {
+    fn right_side(&mut self, ui: &mut Ui, mut r: Rect, home: bool, taken: f32) {
         r.take_right(10.0);
         let icon = |r: &mut Rect| r.take_right(32.0).centered(30.0, 30.0);
         let b = Button::icon(Icon::Search).tip_key("Do anything", "Commands, devices, presets, songs by name.", "cmd+k");
@@ -334,11 +359,11 @@ impl Shell {
         if b.show(ui, at).clicked {
             Palette::open(ui);
         }
+        let b = Button::icon(Icon::Settings).tip_key("Settings", "", "cmd+,");
+        if b.show(ui, icon(&mut r)).clicked {
+            self.dialogs.settings_open = true;
+        }
         if home {
-            let b = Button::icon(Icon::Settings).tip_key("Settings", "", "cmd+,");
-            if b.show(ui, icon(&mut r)).clicked {
-                self.dialogs.settings_open = true;
-            }
             return;
         }
         let b = Button::icon(Icon::Sampler).on(self.browser_open).tip_key("Browser", "Devices, presets, samples.", "cmd+b");
@@ -362,10 +387,13 @@ impl Shell {
         r.take_right(12.0);
         let m = self.desk.level(MASTER);
         let channels = [0, 1].map(|c| Level { peak: m.peak[c], rms: m.rms[c] });
-        let w = if r.w > 900.0 { 110.0 } else { 46.0 };
-        Meter::new("master").graded().horizontal().show(ui, r.take_right(w).centered(w, 10.0), &channels);
+        // As much as the transport leaves.
+        let w = (r.right() - taken - 14.0).min(110.0);
+        if w >= 24.0 {
+            Meter::new("master").graded().horizontal().show(ui, r.take_right(w).centered(w, 10.0), &channels);
+        }
         r.take_right(12.0);
-        if r.w > 1050.0 {
+        if r.right() - taken > 130.0 {
             self.ear.draw(ui, r.take_right(120.0).centered(120.0, 28.0));
         }
     }

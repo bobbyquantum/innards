@@ -437,7 +437,7 @@ impl Shell {
             row.take_left(104.0);
             super::steps::key_cap(ui, row, "⇧⌘K");
             r.take_top(6.0);
-            keys.picture(ui, r.take_top(126.0));
+            keys.picture(ui, r.take_top(126.0), &desk.p.key);
             r.take_top(14.0);
             heading(ui, &mut r, "Files");
             let mut row = r.take_top(28.0);

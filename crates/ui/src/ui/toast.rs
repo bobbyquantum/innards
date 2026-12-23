@@ -52,6 +52,9 @@ impl Toast {
     }
 }
 
+/// So many at once.
+const MOST: usize = 3;
+
 struct Live {
     toast: Toast,
     key: u64,
@@ -60,6 +63,8 @@ struct Live {
 
 #[derive(Default)]
 pub(super) struct Toasts {
+    /// Where they stand, if not at the bottom of the window.
+    floor: Option<f32>,
     live: Vec<Live>,
     next: u64,
 }
@@ -79,15 +84,31 @@ impl Ui {
             l.until = until;
             return;
         }
+        // More than a few hide what they are about: the oldest leave early.
+        let now = self.time();
+        let n = self.toasts.live.len();
+        for l in self.toasts.live.iter_mut().take((n + 1).saturating_sub(MOST)) {
+            l.until = l.until.min(now);
+        }
         let key = self.toasts.next;
         self.toasts.next += 1;
         self.toasts.live.push(Live { toast, key, until });
         self.request_redraw();
     }
 
+    /// Where messages stand in this frame, to keep them off controls at the
+    /// bottom of the window.
+    pub fn toast_floor(&mut self, y: f32) {
+        self.toasts.floor = Some(y);
+    }
+
     pub(super) fn end_toasts(&mut self) {
         let mut live = std::mem::take(&mut self.toasts.live);
         let win = self.window();
+        // Dialogs have their buttons in the middle of the window.
+        let raised = self.toasts.floor.take().filter(|_| !self.modal_open());
+        let floor = raised.unwrap_or(win.bottom()).clamp(win.y + 120.0, win.bottom().max(win.y + 120.0));
+        let floor = self.animate(Id::new("toast floor"), floor);
         let mut offset = 0.0;
         let now = self.time();
         live.retain(|l| {
@@ -106,7 +127,7 @@ impl Ui {
             let y = self.animate(id.with("y"), offset);
             let (close, h) = self.overlay(layer::TOAST, |ui| {
                 ui.p.mul_opacity(t);
-                let bottom = win.bottom() - 20.0 - y + (1.0 - t) * 8.0;
+                let bottom = floor - 20.0 - y + (1.0 - t) * 8.0;
                 draw(ui, id, &l.toast, win, bottom)
             });
             offset += h + 6.0;

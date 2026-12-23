@@ -639,6 +639,8 @@ impl Arrange {
         let sound = desk.being_sung().map(|s| s.1);
         let (x0, x1) = match sound.as_ref().and_then(|s| s.round()) {
             Some((a, b)) => (time.pxf(a), time.pxf(b)),
+            // The loop went back to its start before where this began.
+            None if desk.now() < from as f64 && desk.p.loop_on => (time.px(desk.p.loop_range.0), time.pxf(desk.now())),
             None => (time.px(from), time.pxf(desk.now())),
         };
         if x1 > x0 {

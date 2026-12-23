@@ -104,12 +104,12 @@ impl Keys {
             let text = ui.p.ellipsize(&text, &theme::strong(), head.w);
             ui.p.text_in(head, Align::Left, &text, &theme::strong());
             x.skip_top(8.0);
-            self.picture(ui, x);
+            self.picture(ui, x, &desk.p.key);
         });
     }
 
-    /// The letter keys with the notes they play.
-    pub fn picture(&self, ui: &mut Ui, r: Rect) {
+    /// The letter keys with the notes they play, spelled as in the song.
+    pub fn picture(&self, ui: &mut Ui, r: Rect, key: &innards_song::Key) {
         let hue = theme::hue(0.555);
         let step = (r.w / 12.4).min(r.h / 3.0);
         let cap = step - 4.0;
@@ -139,7 +139,7 @@ impl Keys {
                 let letter = c.to_uppercase().to_string();
                 let ink = if on { theme::BONE } else { theme::BONE_FAINT };
                 ui.p.text_in(x.take_top(13.0), Align::Left, &letter, &theme::small().size(11.0).color(ink));
-                let label = note.map_or(act.to_string(), innards_song::note_name);
+                let label = note.map_or(act.to_string(), |n| key.note_name(n));
                 let st = theme::small().size(theme::T_TINY).color(theme::BONE_DIM);
                 ui.p.text_in(x.take_bottom(12.0), Align::Right, &label, &st);
             }

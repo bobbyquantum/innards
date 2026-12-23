@@ -423,6 +423,19 @@ fn the_browser_has_a_way_out() {
 }
 
 #[test]
+fn every_room_has_a_way_back() {
+    let (mut shell, mut h) = song("way-back");
+    assert!(h.find("Back").is_none(), "there is nothing above but home");
+    h.key("cmd+shift+m").frame(&mut shell).wait(900).frame(&mut shell);
+    assert_eq!(shell.desk.place(), &Place::Mixer);
+    h.click_on("Back").frame(&mut shell).wait(900).frame(&mut shell);
+    assert_eq!(shell.desk.place(), &Place::Song);
+    // The settings are here, too, not only at home.
+    h.click_on("Settings").frame(&mut shell).wait(400).frame(&mut shell);
+    assert!(h.ui().any_popup_open());
+}
+
+#[test]
 fn no_two_commands_share_a_shortcut() {
     let (mut shell, mut h) = song("shortcuts");
     h.frame(&mut shell);

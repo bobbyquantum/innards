@@ -8,7 +8,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Instant;
 
@@ -219,6 +219,8 @@ pub struct Desk {
     recovery: Recovery,
     /// Unsaved work of an earlier run, to be offered to the user.
     pub leftovers: Vec<Leftover>,
+    /// Goes last.
+    scratch: Option<Scratch>,
     /// Seconds since looking for an output in vain.
     searched: f32,
     versions: Versions,
@@ -229,6 +231,15 @@ struct Audition {
     track: u64,
     key: u8,
     left: f32,
+}
+
+/// A folder that is only needed as long as this is kept.
+struct Scratch(std::path::PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 impl Desk {
@@ -251,7 +262,14 @@ impl Desk {
 
     /// For tests and screenshots: silent, driven by [`Self::run`].
     pub fn offline() -> Self {
-        Self::offline_at(Library::at(&std::env::temp_dir().join("innards-offline")))
+        // Nobody else's: work that one leaves unsaved is offered to the next.
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let n = COUNT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("innards-offline-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut d = Self::offline_at(Library::at(&dir));
+        d.scratch = Some(Scratch(dir));
+        d
     }
 
     /// The same with a library of its own.
@@ -266,6 +284,7 @@ impl Desk {
         Self {
             recovery: Recovery::new(library.root()),
             leftovers: Vec::new(),
+            scratch: None,
             searched: 0.0,
             p: Project::default(),
             songs: 0,

@@ -215,6 +215,8 @@ impl Shell {
             if h != before {
                 self.dock_h = Some(h);
             }
+            // Messages stay off its knobs.
+            ui.toast_floor(gap.y);
             self.dock(ui, dock);
         }
         ui.clip(r, 0.0, |ui| ui.scope("arrange", |ui| self.views.arrange.show(ui, &mut self.desk, r)));
