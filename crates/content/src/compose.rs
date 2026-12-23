@@ -170,9 +170,15 @@ impl Composer {
         }
     }
 
-    /// Supply factory samples and hand over the finished project.
+    /// Supply factory samples and hand over the finished project. Panics if
+    /// an audio clip names a sample that doesn't exist.
     pub fn finish(mut self) -> Project {
         crate::factory::fill(&mut self.p);
+        for c in self.p.tracks.iter().flat_map(|t| &t.clips) {
+            if let Content::Audio(a) = &c.content {
+                assert!(self.p.samples.get(&a.sample).is_some(), "no sample `{}`; factory names start with `factory/`", a.sample);
+            }
+        }
         self.p
     }
 }
