@@ -27,7 +27,9 @@ fn simulate(c: &Circuit, oversample: u32, ctx: &MakeCtx) -> Box<dyn Kernel> {
 }
 
 /// Telemetry, as far as it fits: voltage of every net, then the main
-/// current through every part, then the recent peak voltage of every net.
+/// current through every part, the recent peak voltage of every net, the
+/// current into every terminal, and the state that a [`CircuitSim`] twin
+/// can continue from.
 struct CircuitKernel(CircuitSim);
 
 impl Kernel for CircuitKernel {
@@ -41,10 +43,15 @@ impl Kernel for CircuitKernel {
         self.0.latency()
     }
     fn telemetry(&self, out: &mut [f32]) -> usize {
-        let all = [self.0.net_voltages(), self.0.part_currents(), self.0.net_peaks()];
+        let seen = [
+            self.0.net_voltages(),
+            self.0.part_currents(),
+            self.0.net_peaks(),
+            self.0.terminal_currents(),
+        ];
         let mut n = 0;
-        for (o, x) in out.iter_mut().zip(all.into_iter().flatten()) {
-            *o = *x;
+        for (o, x) in out.iter_mut().zip(seen.into_iter().flatten().copied().chain(self.0.state())) {
+            *o = x;
             n += 1;
         }
         n

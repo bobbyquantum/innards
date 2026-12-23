@@ -2,6 +2,7 @@
 
 pub mod catalogue;
 pub mod ear;
+pub mod schematic;
 pub mod thumb;
 
 use innards_song::TrackKind;

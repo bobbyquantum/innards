@@ -13,6 +13,7 @@ use crate::net::{self, Netlist};
 use crate::oversample::Halfband;
 
 mod core;
+mod state;
 
 use self::core::{Core, Snapshot};
 
