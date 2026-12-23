@@ -160,8 +160,6 @@ const BASS_WALKS: &str = "
     g1:1.25! .:.25 a#1:.5? d2 c2:.75! .:.25 g1? e1
     f1:1.5! c2:.5? e2 f2:.75! .:.25 d#2? a1";
 const BASS_RECORD: &str = "
-    f1:1.5! .:.25 c2? .:.5 g#1:1! c2:.25? c2:.25
-    a#1:1.25! .:.25 d#2:1 .:.5 g#1:.75 .:.25
     f1:1.5! .:.25 c2? .:.5 a#1:1! .:.25 f2?
     d#2:1.25! .:.25 a#1:.5? .:.25 g#1:.5 .:.25 c2:.5! c2:.25? e2";
 const BASS_SOLO: &str = "
@@ -263,8 +261,8 @@ fn crate_of_odds() -> Vec<Zone> {
     .to_vec()
 }
 
-/// The break by slice: sixteenths of a bar, each the number of a key above
-/// 36 (`k` kicks, `s` snares, `t` hats, `g` ghosts; capitals hit harder).
+/// The break played slice by slice, in sixteenths: `k` kicks, `s` snares,
+/// `t` hats, `g` ghosts; capitals hit harder.
 /// Three semitones down, the slices are just as long as our sixteenths.
 fn chop(pattern: &str) -> Notes {
     let mut out = Vec::new();
@@ -275,7 +273,6 @@ fn chop(pattern: &str) -> Notes {
             's' => [38, 44, 50],
             't' => [37, 41, 48],
             'g' => [40, 46, 42],
-            'o' => [58, 58, 58],
             _ => continue,
         };
         let vel = if c.is_uppercase() { 0.95 } else { 0.7 };
@@ -285,7 +282,6 @@ fn chop(pattern: &str) -> Notes {
 }
 
 const BREAK: &str = "
-    K.t.S.kgt.K.S.tg | K.kgS.tgt.K.S.o.
     K.t.S.kgt.K.S.kg | K.kgS.kgS.K.Sss.";
 const BREAK_FILL: &str = "K.kgS.tk.gK.S.ss";
 
@@ -396,7 +392,8 @@ fn build() -> Project {
     let walk = |t: &str, seed| mel(t).at(0.012).human(0.008, 0.06, seed);
     s.clip(bass, TUNE, 8.0, "Down the stairs", 8.0, walk(BASS, 14));
     s.clip(bass, AGAIN, 8.0, "Down the stairs, talking", 8.0, walk(BASS_WALKS, 15));
-    s.clip(bass, RECORD, 4.0, "Under the record", 4.0, walk(BASS_RECORD, 16));
+    // Two bars of the record on its own before anybody joins in.
+    s.clip(bass, RECORD + 2.0, 2.0, "Under the record", 2.0, walk(BASS_RECORD, 16));
     s.clip(bass, SOLO, 8.0, "Under the flute", 8.0, walk(BASS_SOLO, 17));
     s.clip(bass, HOME, 8.0, "Down the stairs, talking", 8.0, walk(BASS_WALKS, 18));
     s.clip(bass, LAST, 4.0, "Last stair", 4.0, walk(BASS_LAST, 19));
@@ -457,7 +454,13 @@ fn build() -> Project {
             let shaker = grid("-o-x-o-x-o-x-o-x", 70, 0.25).times(bars, 4.0);
             rest.extend(shaker.swing(0.25, 0.27).human(0.01, 0.15, 90));
         }
-        if bar == LAST {
+        if bar == AGAIN {
+            // A breath in the middle: the tune goes over the edge alone.
+            for n in [&mut foot, &mut rest] {
+                n.retain(|n| !(beats(14.4)..beats(15.9)).contains(&n.start));
+            }
+        }
+        if bar == LAST || bar == SOLO {
             foot.retain(|n| n.start >= beats(8.0));
         }
         s.clip(kick, bar, bars as f64, name, bars as f64, foot);
@@ -465,7 +468,7 @@ fn build() -> Project {
     }
 
     s.clip(cut, RECORD - 1.0, 1.0, "Somebody else's drummer", 1.0, chop(BREAK_FILL));
-    s.clip(cut, RECORD, 4.0, "Break, reshuffled", 4.0, chop(BREAK));
+    s.clip(cut, RECORD + 2.0, 2.0, "Break, reshuffled", 2.0, chop(BREAK));
     s.clip(cut, LAST + 3.0, 1.0, "Somebody else's drummer", 1.0, chop(BREAK_FILL).thin(0.7, 3).vel(0.8));
 
     // ---- weather ----
@@ -531,6 +534,9 @@ fn build() -> Project {
     let plug = s.fx(player, "stutter", "Hands only");
     s.set(plug, &[("stop time", 12.0)]);
     s.automate(player, plug, "stop", &[(0.0, 0.0), (HOME - 0.55, 0.0), (HOME - 0.549, 1.0), (HOME - 0.03, 1.0), (HOME - 0.029, 0.0)]);
+    // What a stopping tape does below hearing would only push the limiter.
+    let floor = s.fx(player, "eq", "");
+    s.set(floor, &[("low cut", 38.0)]);
     s.lane(player, Target::Gain, &[(0.0, 1.0), (TUNE - 0.02, 1.0), (TUNE, -0.6), (HOME - 0.02, -0.6), (HOME, 0.4), (RAIN + 3.0, 0.4), (END - 1.0, -60.0)]);
 
     // ---- balance ----
@@ -549,8 +555,15 @@ fn build() -> Project {
         }
     }
 
+    // The last words are for the piano.
+    s.lane(felt, Target::Gain, &[(HOME, -10.0), (LAST, -10.0), (RAIN - 0.2, -1.0)]);
+    // Single drops would stick out of a quiet ending like clicks.
+    let drops = s.fx(rain, "limiter", "Safety net");
+    s.set(drops, &[("ceiling", -12.0)]);
+    let glass = s.fx(rain, "eq", "");
+    s.automate(rain, glass, "high cut", &[(0.0, 14_000.0), (TUNE - 1.0, 14_000.0), (TUNE, 8500.0), (RAIN, 8500.0), (RAIN + 3.0, 14_000.0)]);
     // The window: opened a little at both ends of the song.
-    s.lane(rain, Target::Gain, &[(0.0, -60.0), (0.6, -5.0), (TUNE, -12.0), (HOME - 0.5, -12.0), (HOME - 0.3, -6.0), (HOME, -12.0), (LAST, -12.0), (RAIN + 1.0, -6.0), (END - 2.0, -6.0), (END, -60.0)]);
+    s.lane(rain, Target::Gain, &[(0.0, -60.0), (0.6, -7.0), (TUNE, -12.0), (HOME - 0.5, -12.0), (HOME - 0.3, -6.0), (HOME, -12.0), (LAST, -12.0), (RAIN + 1.0, -11.0), (RAIN + 3.0, -7.0), (END - 2.0, -7.0), (END, -60.0)]);
     s.lane(dust, Target::Gain, &[(0.0, -60.0), (0.8, -3.0), (TUNE, -7.0), (RAIN + 1.0, -7.0), (RAIN + 2.0, -60.0)]);
 
     let last = s.fx(MASTER, "master", "Warm vinyl cut");
