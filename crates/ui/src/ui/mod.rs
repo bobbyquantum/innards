@@ -7,6 +7,8 @@ mod id;
 mod input;
 mod popup;
 mod response;
+#[cfg_attr(target_family = "wasm", path = "system_clipboard_web.rs")]
+mod system_clipboard;
 mod toast;
 mod tooltip;
 
@@ -19,7 +21,8 @@ use std::rc::Rc;
 use anyhow::Result;
 
 pub use anim::Spring;
-pub use clipboard::{Clipboard, MemoryClipboard, SystemClipboard};
+pub use clipboard::{Clipboard, MemoryClipboard};
+pub use system_clipboard::SystemClipboard;
 pub use command::{Command, CommandInfo};
 pub use id::Id;
 pub(crate) use id::IdSource;
@@ -528,6 +531,7 @@ impl Ui {
     pub fn titlebar_buttons(&self) -> Rect {
         self.titlebar
     }
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn set_titlebar(&mut self, r: Rect) {
         self.titlebar = r;
     }

@@ -197,7 +197,7 @@ impl Shortcut {
 impl std::fmt::Display for Shortcut {
     /// macOS notation: `⇧⌘S`.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mac = cfg!(target_os = "macos");
+        let mac = innards_host::has_command_key();
         for (on, sym, word) in [
             (self.mods.ctrl, "⌃", "Ctrl+"),
             (self.mods.alt, "⌥", "Alt+"),

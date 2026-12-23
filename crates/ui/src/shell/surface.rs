@@ -1,0 +1,98 @@
+//! Where the picture is shown: a window, or a canvas in a page.
+
+use anyhow::Result;
+
+use crate::gfx::Renderer;
+use crate::gfx::renderer::open_device;
+use crate::shell::Driver;
+
+/// `T` is the window; it can be asked for another surface if one is lost.
+pub struct Surface<T> {
+    window: T,
+    instance: wgpu::Instance,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    renderer: Renderer,
+}
+
+impl<T: Into<wgpu::SurfaceTarget<'static>> + Clone> Surface<T> {
+    /// `size` is in physical pixels.
+    pub async fn open(window: T, size: (u32, u32)) -> Result<Self> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let surface = instance.create_surface(window.clone())?;
+        let (adapter, device, queue) = open_device(&instance, Some(&surface)).await?;
+        let caps = surface.get_capabilities(&adapter);
+        // Colours are already encoded: the target must not encode again.
+        let plain = caps.formats.iter().copied().find(|f| !f.is_srgb());
+        let format = plain.unwrap_or(caps.formats[0]);
+        // Tag the content as sRGB where possible, so that wide displays
+        // don't oversaturate it.
+        let srgb = wgpu::SurfaceColorSpaces::SRGB;
+        let color_space = if caps.color_spaces(format).contains(srgb) {
+            wgpu::SurfaceColorSpace::Srgb
+        } else {
+            wgpu::SurfaceColorSpace::Auto
+        };
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: size.0.max(1),
+            height: size.1.max(1),
+            present_mode: wgpu::PresentMode::AutoVsync,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: caps.alpha_modes[0],
+            view_formats: vec![],
+            color_space,
+        };
+        surface.configure(&device, &config);
+        Ok(Self {
+            window,
+            instance,
+            surface,
+            config,
+            renderer: Renderer::new(device, queue, format),
+        })
+    }
+
+    /// Tells when the graphics are gone for good, which a browser does after
+    /// trouble with a driver.
+    #[cfg(target_family = "wasm")]
+    pub fn on_lost(&self, tell: impl Fn() + Send + 'static) {
+        self.renderer.device.set_device_lost_callback(move |_, _| tell());
+    }
+
+    pub fn resize(&mut self, w: u32, h: u32) {
+        (self.config.width, self.config.height) = (w.max(1), h.max(1));
+        self.surface.configure(&self.renderer.device, &self.config);
+    }
+
+    /// Returns false if there was nothing to draw on; try again then. Calls
+    /// `soon` just before the frame is shown.
+    pub fn present(&mut self, driver: &mut Driver, soon: impl FnOnce()) -> bool {
+        use wgpu::CurrentSurfaceTexture as T;
+        let frame = match self.surface.get_current_texture() {
+            T::Success(f) | T::Suboptimal(f) => f,
+            T::Outdated => {
+                self.surface.configure(&self.renderer.device, &self.config);
+                return false;
+            }
+            // Setting it up again is not enough then.
+            T::Lost => {
+                if let Ok(s) = self.instance.create_surface(self.window.clone()) {
+                    self.surface = s;
+                    self.surface.configure(&self.renderer.device, &self.config);
+                }
+                return false;
+            }
+            // Hidden: drawing resumes with the next event.
+            T::Occluded => return true,
+            _ => return false,
+        };
+        let view = frame.texture.create_view(&Default::default());
+        let size = (self.config.width, self.config.height);
+        self.renderer.render(&mut driver.ui.p, &view, size);
+        soon();
+        self.renderer.queue.present(frame);
+        true
+    }
+}

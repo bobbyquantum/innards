@@ -4,13 +4,20 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+innards-host.workspace = true
 anyhow.workspace = true
 bytemuck = { version = "1.25.2", features = ["derive"] }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
 fontdue = "0.9.5"
 png = "0.18.1"
 pollster = "1.0.3"
 wgpu = "30.0.2"
 winit = "0.30.13"
+
+# In a browser the page has the window, and draws text.
+[target.'cfg(target_family = "wasm")'.dependencies]
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl", "webgpu"] }
 
 # Needs the main thread.
 [[test]]
