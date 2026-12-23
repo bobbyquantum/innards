@@ -5,9 +5,19 @@ use crate::kernel::Rng;
 use crate::math::{note_to_hz, sin2pi};
 
 /// Formant frequencies and bandwidths of an open vowel, Hz.
-pub const AH: &[(f32, f32)] = &[(730.0, 90.0), (1090.0, 110.0), (2440.0, 170.0), (3400.0, 250.0)];
+pub const AH: &[(f32, f32)] = &[
+    (730.0, 90.0),
+    (1090.0, 110.0),
+    (2440.0, 170.0),
+    (3400.0, 250.0),
+];
 /// A close front vowel: low first formant, the hard case for octave errors.
-pub const EE: &[(f32, f32)] = &[(290.0, 60.0), (2250.0, 120.0), (3000.0, 180.0), (3700.0, 250.0)];
+pub const EE: &[(f32, f32)] = &[
+    (290.0, 60.0),
+    (2250.0, 120.0),
+    (3000.0, 180.0),
+    (3700.0, 250.0),
+];
 
 /// Rendered singing and the truth about it.
 pub struct Take {

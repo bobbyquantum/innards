@@ -126,7 +126,10 @@ impl Vocoder {
         // Cascading two sections narrows them by 0.64; this makes neighbours
         // cross near −3 dB.
         let widths: Vec<f32> = (0..bands)
-            .map(|b| (erb_hz(lo + pitch * (b as f32 + 0.5)) - erb_hz(lo + pitch * (b as f32 - 0.5))) * 1.55)
+            .map(|b| {
+                (erb_hz(lo + pitch * (b as f32 + 0.5)) - erb_hz(lo + pitch * (b as f32 - 0.5)))
+                    * 1.55
+            })
             .collect();
         let mut settle = [1.0; MAX];
         for (s, w) in settle.iter_mut().zip(&widths) {
@@ -199,7 +202,13 @@ impl Vocoder {
             } else {
                 let at = (erb(f * ratio) - lo) * scale;
                 let i = at.floor();
-                let get = |i: f32| if i >= 0.0 && i < n as f32 { self.level[i as usize] } else { 0.0 };
+                let get = |i: f32| {
+                    if i >= 0.0 && i < n as f32 {
+                        self.level[i as usize]
+                    } else {
+                        0.0
+                    }
+                };
                 get(i) + (get(i + 1.0) - get(i)) * (at - i)
             };
             let mut g = level * OUTPUT;
@@ -219,7 +228,7 @@ impl Vocoder {
 
 /// Makes a normal voice on a normal carrier come out about as loud as the
 /// voice went in.
-const OUTPUT: f32 = 6.0;
+const OUTPUT: f32 = 14.0;
 
 /// Port order of `vocoder`.
 mod at {
@@ -245,7 +254,11 @@ impl Kernel for Vocoder {
         let follow = 1.0 - (-1.0 / (0.02 * self.sr)).exp();
         for s in 0..o[0].len() {
             let voice = audio(i[at::VOICE][s]);
-            let noise = self.rng.bipolar() * self.hiss * ctl(i[at::NOISE][s], 0.0, 2.0, 0.0) * self.loud * 1.5;
+            let noise = self.rng.bipolar()
+                * self.hiss
+                * ctl(i[at::NOISE][s], 0.0, 2.0, 0.0)
+                * self.loud
+                * 1.5;
             self.voice.run(voice);
             self.left.run(audio(i[at::LEFT][s]) + noise);
             self.right.run(audio(i[at::RIGHT][s]) + noise);
@@ -253,7 +266,11 @@ impl Kernel for Vocoder {
             for b in 0..MAX {
                 let (x, y) = (self.voice.out[b], self.voice.quad[b]);
                 let now = (x * x + y * y).sqrt();
-                let k = if now > self.level[b] { self.rise[b] } else { self.fall[b] };
+                let k = if now > self.level[b] {
+                    self.rise[b]
+                } else {
+                    self.fall[b]
+                };
                 let k = if hold { 0.0 } else { k };
                 self.level[b] += (now - self.level[b]) * k;
                 let (l, r) = (self.left.out[b], self.right.out[b]);
@@ -294,7 +311,12 @@ impl Kernel for Vocoder {
         for b in [&mut self.voice, &mut self.left, &mut self.right] {
             b.reset();
         }
-        for v in [&mut self.level, &mut self.carrier, &mut self.gain, &mut self.step] {
+        for v in [
+            &mut self.level,
+            &mut self.carrier,
+            &mut self.gain,
+            &mut self.step,
+        ] {
             v.fill(0.0);
         }
         self.tick = 0;

@@ -33,7 +33,8 @@ impl Plans {
         let f = tracker.at(time);
         let (pa, pb) = (self.0[a % HISTORY], self.0[b % HISTORY]);
         // A hard step between notes stays a step.
-        let blend = tracker.frame(a).voiced && tracker.frame(b).voiced && (pa.out - pb.out).abs() < 0.5;
+        let blend =
+            tracker.frame(a).voiced && tracker.frame(b).voiced && (pa.out - pb.out).abs() < 0.5;
         let p = match (blend, t < 0.5) {
             (true, _) => Plan {
                 shift: pa.shift + (pb.shift - pa.shift) * t,
@@ -89,7 +90,11 @@ impl Retune {
         // drift faster than this pass through.
         let sustain = ((self.held - 0.08) / 0.27).clamp(0.0, 1.0);
         let seconds = speed / 3.0 + humanize * sustain * 0.35;
-        let k = if seconds < 5e-4 { 1.0 } else { 1.0 - (-dt / seconds).exp() };
+        let k = if seconds < 5e-4 {
+            1.0
+        } else {
+            1.0 - (-dt / seconds).exp()
+        };
         self.correction += (target - sung - self.correction) * k;
         self.correction
     }
@@ -148,22 +153,37 @@ impl Autotune {
             if self.retune.silent > Retune::BREATH {
                 self.picker.release();
             }
-            self.plans.set(&self.src.tracker, Plan { shift: 0.0, out: f.note });
+            self.plans.set(
+                &self.src.tracker,
+                Plan {
+                    shift: 0.0,
+                    out: f.note,
+                },
+            );
             return;
         }
         let played = ctl(i[at::NOTE][s], 0.0, 127.0, 0.0);
         self.target = if played > 0.0 {
             played
         } else {
-            let scale = Scale::from_ports(ctl(i[at::KEY][s], 0.0, 11.0, 0.0), ctl(i[at::SCALE][s], 0.0, 99.0, 0.0));
-            self.picker.pick(f.note, &scale.with_mask(self.custom)) as f32
+            let scale = Scale::from_ports(
+                ctl(i[at::KEY][s], 0.0, 11.0, 0.0),
+                ctl(i[at::SCALE][s], 0.0, 99.0, 0.0),
+            );
+            self.picker.pick(f.note, &scale.with_mask(self.custom), dt) as f32
         };
         let speed = ctl(i[at::SPEED][s], 0.0, 2000.0, 0.0) * 1e-3;
         let humanize = ctl(i[at::HUMANIZE][s], 0.0, 1.0, 0.0);
         let amount = ctl(i[at::AMOUNT][s], 0.0, 1.0, 1.0);
         let fix = self.retune.step(f.note, self.target, speed, humanize, dt);
         let shift = (fix * amount + transpose).clamp(-36.0, 36.0);
-        self.plans.set(&self.src.tracker, Plan { shift, out: f.note + shift });
+        self.plans.set(
+            &self.src.tracker,
+            Plan {
+                shift,
+                out: f.note + shift,
+            },
+        );
     }
 
     /// Pitch, voiced and correction at the time of the audio leaving now.
@@ -171,7 +191,11 @@ impl Autotune {
         let t = (self.src.now - self.src.delay) as f64;
         let f = self.src.tracker.at(t);
         let o = self.plans.order(&self.src.tracker, t, 1.0);
-        let k = if f.voiced && !self.was_voiced { 1.0 } else { smooth_coef(0.002, self.src.sr) };
+        let k = if f.voiced && !self.was_voiced {
+            1.0
+        } else {
+            smooth_coef(0.002, self.src.sr)
+        };
         let correction = if f.voiced { o.shift } else { 0.0 };
         self.shown[0] += (f.note - self.shown[0]) * k;
         self.shown[1] += (correction - self.shown[1]) * k;
@@ -182,14 +206,18 @@ impl Autotune {
 
 impl Kernel for Autotune {
     fn process(&mut self, i: &[&[f32]], o: &mut [&mut [f32]]) {
-        self.src.tracker.set_sensitivity(ctl(i[at::SENSITIVITY][0], 0.0, 1.0, 0.5));
+        self.src
+            .tracker
+            .set_sensitivity(ctl(i[at::SENSITIVITY][0], 0.0, 1.0, 0.5));
         for s in 0..o[0].len() {
             if self.src.push(audio(i[at::LEFT][s]), audio(i[at::RIGHT][s])) {
                 self.decide(i, s);
             }
             let formant = formant_ratio(i[at::FORMANT][s]);
             let plans = &self.plans;
-            let (l, r) = self.layer.run(&mut self.src, 0.0, |t, time| plans.order(t, time, formant));
+            let (l, r) = self
+                .layer
+                .run(&mut self.src, 0.0, |t, time| plans.order(t, time, formant));
             let (dl, dr) = self.src.dry();
             let mix = ctl(i[at::MIX][s], 0.0, 1.0, 1.0);
             o[0][s] = dl + (l - dl) * mix;
@@ -218,8 +246,18 @@ impl Kernel for Autotune {
 
     fn telemetry(&self, out: &mut [f32]) -> usize {
         let f = self.src.tracker.latest();
-        let corrected = f.note + self.plans.0[self.src.tracker.count().saturating_sub(1) % HISTORY].shift;
-        fill(out, &[f.note, self.target, corrected, f.clarity, f.voiced as u8 as f32])
+        let corrected =
+            f.note + self.plans.0[self.src.tracker.count().saturating_sub(1) % HISTORY].shift;
+        fill(
+            out,
+            &[
+                f.note,
+                self.target,
+                corrected,
+                f.clarity,
+                f.voiced as u8 as f32,
+            ],
+        )
     }
 }
 
@@ -233,7 +271,11 @@ fn fill(out: &mut [f32], values: &[f32]) -> usize {
 /// transparent path is used.
 fn formant_ratio(semitones: f32) -> f32 {
     let st = ctl(semitones, -12.0, 12.0, 0.0);
-    if st.abs() < 0.01 { 1.0 } else { exp2(st / 12.0) }
+    if st.abs() < 0.01 {
+        1.0
+    } else {
+        exp2(st / 12.0)
+    }
 }
 
 /// Extra voices in the harmony kernel.
@@ -310,26 +352,37 @@ impl Harmony {
         let dt = self.src.tracker.hop() as f32 / self.src.sr;
         let humanize = ctl(i[hp::HUMANIZE][s], 0.0, 1.0, 0.0);
         let tight = ctl(i[hp::TIGHT][s], 0.0, 1.0, 0.0);
-        let scale = Scale::from_ports(ctl(i[hp::KEY][s], 0.0, 11.0, 0.0), ctl(i[hp::SCALE][s], 0.0, 99.0, 1.0))
-            .with_mask(self.custom);
+        let scale = Scale::from_ports(
+            ctl(i[hp::KEY][s], 0.0, 11.0, 0.0),
+            ctl(i[hp::SCALE][s], 0.0, 99.0, 1.0),
+        )
+        .with_mask(self.custom);
         if !f.voiced {
             self.picker.release();
             self.fresh = true;
         }
-        let lead = if f.voiced { self.picker.pick(f.note, &scale) } else { 0 };
+        let lead = if f.voiced {
+            self.picker.pick(f.note, &scale, dt)
+        } else {
+            0
+        };
         let glide = 1.0 - (-dt / 0.02).exp();
         for (v, singer) in self.singers.iter_mut().enumerate() {
             for (w, r) in singer.wander.iter_mut().zip(singer.rate) {
                 *w = (*w + r * dt).fract();
             }
-            let mut plan = Plan { shift: 0.0, out: f.note };
+            let mut plan = Plan {
+                shift: 0.0,
+                out: f.note,
+            };
             if f.voiced {
                 let steps = ctl(i[hp::STEPS + v][s], -21.0, 21.0, 0.0).round() as i32;
                 let want = (scale.step(lead, steps) - lead) as f32;
                 singer.interval += (want - singer.interval) * if self.fresh { 1.0 } else { glide };
                 // Two incommensurate sines: slow, never repeating audibly.
                 let drift = 0.6 * sin2pi(singer.wander[0]) + 0.4 * sin2pi(2.7 * singer.wander[1]);
-                let shift = singer.interval + tight * (lead as f32 - f.note) + 0.16 * humanize * drift;
+                let shift =
+                    singer.interval + tight * (lead as f32 - f.note) + 0.16 * humanize * drift;
                 plan = Plan {
                     shift: shift.clamp(-36.0, 36.0),
                     out: f.note + shift,
@@ -361,7 +414,9 @@ impl Kernel for Harmony {
                 let late = humanize * (LAG[v] + 0.008 * sin2pi(singer.wander[1]));
                 let plans = &singer.plans;
                 let behind = late.clamp(0.0, LATEST) as f64 * self.src.sr as f64;
-                let (y, _) = singer.layer.run(&mut self.src, behind, |t, time| plans.order(t, time, formant));
+                let (y, _) = singer.layer.run(&mut self.src, behind, |t, time| {
+                    plans.order(t, time, formant)
+                });
                 let y = y * ctl(i[hp::LEVEL + v][s], 0.0, 2.0, 0.0);
                 // Equal-power pan, unity in the centre.
                 let a = 0.125 * (1.0 + PLACE[v] * spread);
@@ -394,7 +449,10 @@ impl Kernel for Harmony {
     fn telemetry(&self, out: &mut [f32]) -> usize {
         let f = self.src.tracker.latest();
         let [a, b, c] = &self.singers;
-        fill(out, &[f.note, f.voiced as u8 as f32, a.note, b.note, c.note])
+        fill(
+            out,
+            &[f.note, f.voiced as u8 as f32, a.note, b.note, c.note],
+        )
     }
 }
 
@@ -431,7 +489,11 @@ impl Kernel for Track {
             self.tracker.push(audio(i[0][s]));
             let f = self.tracker.latest();
             // Jump to a new phrase, glide within one.
-            let k = if f.voiced && !self.was_voiced { 1.0 } else { self.glide };
+            let k = if f.voiced && !self.was_voiced {
+                1.0
+            } else {
+                self.glide
+            };
             self.was_voiced = f.voiced;
             self.note += (f.note - self.note) * k;
             self.level += (f.level - self.level) * self.glide;

@@ -158,7 +158,11 @@ impl Marker {
             .min_by(|a, b| (a.at - t).abs().total_cmp(&(b.at - t).abs()))
             .unwrap_or_default();
         // A layer reading further back than the chain goes.
-        if (best.at - t).abs() > 0.9 * period { Mark { at: t, period } } else { best }
+        if (best.at - t).abs() > 0.9 * period {
+            Mark { at: t, period }
+        } else {
+            best
+        }
     }
 
     fn extend(&mut self, tracker: &Tracker) {
@@ -220,7 +224,11 @@ impl Marker {
         }
         let (a, c) = (score(best.0 - 1), score(best.0 + 1));
         let bend = a - 2.0 * best.1 + c;
-        let off = if bend < -1e-9 { (0.5 * (a - c) / bend).clamp(-0.5, 0.5) } else { 0.0 };
+        let off = if bend < -1e-9 {
+            (0.5 * (a - c) / bend).clamp(-0.5, 0.5)
+        } else {
+            0.0
+        };
         Some(best.0 as f64 + off as f64)
     }
 }
@@ -317,7 +325,12 @@ impl Layer {
     /// samples (humanised harmonies); `order` maps an input time to what is
     /// wanted there.
     #[inline]
-    pub fn run(&mut self, src: &mut Source, behind: f64, order: impl Fn(&Tracker, f64) -> Order) -> (f32, f32) {
+    pub fn run(
+        &mut self,
+        src: &mut Source,
+        behind: f64,
+        order: impl Fn(&Tracker, f64) -> Order,
+    ) -> (f32, f32) {
         let now = src.now as f64;
         // Bounded: every launch moves `decide` forward by at least a sample.
         for _ in 0..4 {
@@ -375,7 +388,9 @@ impl Layer {
         // spanning its own two periods.
         let steady = o.voiced && self.voiced && !transparent(&o);
         // The window may not start in the past, or it would click.
-        g.rise = if steady { natural } else { gap }.min(g.centre - now).max(1.0);
+        g.rise = if steady { natural } else { gap }
+            .min(g.centre - now)
+            .max(1.0);
         g.fall = if o.voiced { natural } else { plain };
         if !steady && now <= before {
             self.grains[self.head].fall = gap;
@@ -390,7 +405,11 @@ impl Layer {
         self.voiced = o.voiced;
         self.next = g.centre + self.spacing;
         // A little early where the newest grain's tail may need adjusting.
-        let lead = if o.voiced { natural * 1.04 + 1.0 } else { self.spacing };
+        let lead = if o.voiced {
+            natural * 1.04 + 1.0
+        } else {
+            self.spacing
+        };
         self.decide = (self.next - lead).max(now + 1.0);
     }
 

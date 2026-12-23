@@ -42,7 +42,11 @@ impl Peaks {
                 from = lowest.max(last.peak + 1);
                 last.to = from;
             }
-            self.0.push(Region { from, peak: k, to: n });
+            self.0.push(Region {
+                from,
+                peak: k,
+                to: n,
+            });
             lowest = k;
         }
     }
@@ -199,7 +203,9 @@ impl Onsets {
 
 /// Bin frequencies as log2(Hz), for tilts and warps.
 pub(crate) fn log_bins(bins: usize, bin_hz: f32) -> Vec<f32> {
-    (0..bins).map(|k| (k.max(1) as f32 * bin_hz).log2()).collect()
+    (0..bins)
+        .map(|k| (k.max(1) as f32 * bin_hz).log2())
+        .collect()
 }
 
 #[cfg(test)]
@@ -210,7 +216,12 @@ mod tests {
     fn rough_log_is_close() {
         for i in 1..4000 {
             let x = i as f32 * 0.013;
-            assert!((log2_rough(x) - x.log2()).abs() < 2e-3, "{x}: {} {}", log2_rough(x), x.log2());
+            assert!(
+                (log2_rough(x) - x.log2()).abs() < 2e-3,
+                "{x}: {} {}",
+                log2_rough(x),
+                x.log2()
+            );
         }
     }
 
@@ -234,14 +245,21 @@ mod tests {
             let t = i as f32 / 48_000.0;
             let mut x = 0.4 * (t * 50.0 * std::f32::consts::TAU).sin();
             if i >= 30_000 {
-                x += 0.5 * (-(i - 30_000) as f32 / 400.0).exp() * if i % 3 == 0 { 1.0 } else { -0.5 };
+                x += 0.5
+                    * (-(i - 30_000) as f32 / 400.0).exp()
+                    * if i % 3 == 0 { 1.0 } else { -0.5 };
             }
             o.push(x);
             if o.age() >= 0 && o.age() < 200 && found.last() != Some(&(i - o.age())) {
                 found.push(i - o.age());
             }
         }
-        assert!(found.iter().all(|f| *f < 100 || (29_990..30_070).contains(f)), "{found:?}");
+        assert!(
+            found
+                .iter()
+                .all(|f| *f < 100 || (29_990..30_070).contains(f)),
+            "{found:?}"
+        );
         assert!(found.iter().any(|f| *f > 29_000), "{found:?}");
     }
 }

@@ -117,18 +117,31 @@ fn pitch_class(word: &str) -> Option<u16> {
     Some(n.rem_euclid(12) as u16)
 }
 
-/// Picks the target note with hysteresis, so wide vibrato or a note sung
-/// between two steps doesn't flap.
+/// Picks the target note so that neither vibrato nor a note sung between two
+/// steps makes it flap: it judges the centre of a held note rather than the
+/// moment, and prefers the note it is on.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Picker {
     held: Option<i32>,
+    /// Running centre of the sung note and how long it has been running.
+    centre: f32,
+    seconds: f32,
 }
 
 impl Picker {
     /// How much closer (semitones) a new note must be than the held one.
     const STICK: f32 = 0.18;
+    /// Further than this from the centre is a new note, not vibrato.
+    const LEAP: f32 = 0.8;
 
-    pub fn pick(&mut self, note: f32, scale: &Scale) -> i32 {
+    /// `dt`: seconds since the last call.
+    pub fn pick(&mut self, note: f32, scale: &Scale, dt: f32) -> i32 {
+        if self.held.is_none() || (note - self.centre).abs() > Self::LEAP {
+            (self.centre, self.seconds) = (note, 0.0);
+        }
+        self.seconds += dt;
+        self.centre += (note - self.centre) * (dt / (0.5 * self.seconds).clamp(dt, 0.1));
+        let note = self.centre;
         let new = scale.nearest(note);
         let keep = self.held.filter(|h| {
             scale.contains(*h) && (*h as f32 - note).abs() < (new as f32 - note).abs() + Self::STICK
@@ -189,9 +202,19 @@ mod tests {
     fn picker_does_not_flap() {
         let s = Scale::from_ports(0.0, 0.0);
         let mut p = Picker::default();
-        assert_eq!(p.pick(60.4, &s), 60);
-        assert_eq!(p.pick(60.57, &s), 60);
-        assert_eq!(p.pick(60.7, &s), 61);
-        assert_eq!(p.pick(60.45, &s), 61);
+        // Vibrato of ±50 cents around a note sung 20 cents sharp.
+        for i in 0..1000 {
+            let t = i as f32 * 0.0027;
+            let sung = 60.2 + 0.5 * (t * 5.0).min(1.0) * (t * 34.0).sin();
+            assert_eq!(p.pick(sung, &s, 0.0027), 60, "at {t}");
+        }
+        // A real change of note is taken at once.
+        assert_eq!(p.pick(61.6, &s, 0.0027), 62);
+        // Hovering between two notes stays put.
+        p.release();
+        assert_eq!(p.pick(60.4, &s, 0.0027), 60);
+        for _ in 0..200 {
+            assert_eq!(p.pick(60.56, &s, 0.0027), 60);
+        }
     }
 }

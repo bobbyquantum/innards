@@ -311,7 +311,9 @@ impl Tracker {
             (f.hz, f.note, f.clarity) = (hz, hz_to_note(hz), clarity);
         } else {
             // Show how periodic the best rejected candidate was.
-            f.clarity = self.now.0[..self.now.1].iter().fold(0.0, |m, c| m.max(c.clarity));
+            f.clarity = self.now.0[..self.now.1]
+                .iter()
+                .fold(0.0, |m, c| m.max(c.clarity));
         }
         self.last = f;
         self.frames[self.count % HISTORY] = f;
@@ -362,7 +364,9 @@ impl Tracker {
             if *n < full {
                 set[*n] = cand;
                 *n += 1;
-            } else if let Some(worst) = set[..full].iter_mut().max_by(|a, b| a.local.total_cmp(&b.local))
+            } else if let Some(worst) = set[..full]
+                .iter_mut()
+                .max_by(|a, b| a.local.total_cmp(&b.local))
                 && worst.local > cand.local
             {
                 *worst = cand;

@@ -2,6 +2,7 @@
 
 mod psola;
 pub mod scale;
+mod offline;
 mod shift;
 #[doc(hidden)]
 pub mod sing;
@@ -10,6 +11,7 @@ mod tune;
 pub(crate) mod util;
 
 use crate::kernel::{KernelDef, port};
+pub use offline::{PitchPoint, stretch, track_pitch};
 pub use scale::SCALES;
 use scale::SCALE_MAX;
 

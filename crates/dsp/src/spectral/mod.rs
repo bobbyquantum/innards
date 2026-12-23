@@ -1,7 +1,7 @@
 //! Vocoder and FFT-domain effects.
 
 mod effects;
-mod fast;
+pub(crate) mod fast;
 mod shifter;
 mod stft;
 mod tools;
@@ -10,7 +10,7 @@ mod vocoder;
 use crate::kernel::{KernelDef, port};
 pub(crate) use shifter::{Formants, Shifter};
 pub(crate) use stft::{Shape, Stft, size_for};
-pub(crate) use tools::Onsets;
+pub(crate) use tools::{Onsets, Peaks};
 
 pub const DEFS: &[KernelDef] = &[
     KernelDef {
@@ -77,7 +77,7 @@ pub const DEFS: &[KernelDef] = &[
             port("left", 0.0, -1.0, 1.0, "signal, left"),
             port("right", 0.0, -1.0, 1.0, "signal, right"),
             port("learn", 0.0, 0.0, 1.0, "above ½: listen to the noise"),
-            port("threshold", 9.0, -20.0, 60.0, "dB above the learnt noise (before learning: above −60 dBFS)"),
+            port("threshold", 10.0, -20.0, 60.0, "dB above the learnt noise (before learning: above −60 dBFS)"),
             port("reduction", 24.0, 0.0, 80.0, "dB taken off closed partials"),
             port("release", 80.0, 5.0, 1000.0, "ms a partial takes to close"),
         ],

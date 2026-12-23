@@ -56,7 +56,12 @@ pub(crate) fn dot(a: &[f32], b: &[f32]) -> f32 {
     let (a, b) = (&a[..n], &b[..n]);
     let mut acc = [0.0f32; 16];
     let (ca, cb) = (a.chunks_exact(16), b.chunks_exact(16));
-    let tail: f32 = ca.remainder().iter().zip(cb.remainder()).map(|(x, y)| x * y).sum();
+    let tail: f32 = ca
+        .remainder()
+        .iter()
+        .zip(cb.remainder())
+        .map(|(x, y)| x * y)
+        .sum();
     for (x, y) in ca.zip(cb) {
         for i in 0..16 {
             acc[i] += x[i] * y[i];
@@ -129,7 +134,11 @@ pub(crate) fn kaiser(x: f64, beta: f64) -> f64 {
         }
         sum
     };
-    if x.abs() >= 1.0 { 0.0 } else { bessel(beta * (1.0 - x * x).sqrt()) / bessel(beta) }
+    if x.abs() >= 1.0 {
+        0.0
+    } else {
+        bessel(beta * (1.0 - x * x).sqrt()) / bessel(beta)
+    }
 }
 
 /// Rising half of a Hann window, `x` 0..1.
@@ -142,7 +151,11 @@ pub(crate) fn rise(x: f32) -> f32 {
 /// Read a control input: NaN and infinities become `fallback`.
 #[inline]
 pub(crate) fn ctl(x: f32, lo: f32, hi: f32, fallback: f32) -> f32 {
-    if x.is_finite() { x.clamp(lo, hi) } else { fallback }
+    if x.is_finite() {
+        x.clamp(lo, hi)
+    } else {
+        fallback
+    }
 }
 
 /// Audio input guard: finite and within a range where sums stay finite.
@@ -168,6 +181,10 @@ mod tests {
             let y = Sinc::read(&h, i as i64, &table.weights(t - i));
             assert!((y - sin2pi(t * 0.3)).abs() < 2e-3, "{t}: {y}");
         }
-        assert!((rise(0.0)).abs() < 1e-6 && (rise(1.0) - 1.0).abs() < 1e-6 && (rise(0.5) - 0.5).abs() < 1e-6);
+        assert!(
+            (rise(0.0)).abs() < 1e-6
+                && (rise(1.0) - 1.0).abs() < 1e-6
+                && (rise(0.5) - 0.5).abs() < 1e-6
+        );
     }
 }
