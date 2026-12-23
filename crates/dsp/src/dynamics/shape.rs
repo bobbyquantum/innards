@@ -127,7 +127,7 @@ impl Duck {
 fn swell(t: f32, curve: f32) -> f32 {
     let t = lim(t, 0.0, 1.0);
     let p = exp2(2.0 * curve);
-    let u = exp2(log2_fast(t.max(1e-9)) * p);
+    let u = exp2(log2_fast(t.max(1e-4)) * p);
     u * u * (3.0 - 2.0 * u)
 }
 
@@ -155,7 +155,7 @@ impl Kernel for Duck {
                 self.shot = 0.0;
             }
             self.armed = !high;
-            let shot = swell(self.shot, curve);
+            let shot = if self.shot < 1.0 { swell(self.shot, curve) } else { 1.0 };
             self.shot = (self.shot + tick / lim(i[9][s], 0.001, 60.0)).min(1.0);
 
             let want = 1.0 - lim(i[5][s], 0.0, 1.0) * (1.0 - synced.min(shot));

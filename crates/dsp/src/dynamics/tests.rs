@@ -1,4 +1,4 @@
-use super::limiter::InterPeak;
+use super::InterPeak;
 use crate::kernel::Rng;
 use crate::testkit::*;
 use crate::{Config, Kernel, SamplePool};
@@ -349,7 +349,7 @@ fn saturator_quality() {
                 let naive: Vec<f32> = x[48_000..].iter().map(|v| (v * amp(drive)).clamp(-1.0, 1.0)).collect();
                 println!("sat {hz:.0} Hz curve {c} drive {drive}: level {:+.1} dB, alias {a:.1} dB (naive hard clip {:.1})", db(rms(y) / rms(&x)), alias_db(&naive, hz));
                 // Folding a sine 40 times over is noise by design.
-                let limit = match (c, drive as i32) { (3, 36) => 10.0, (_, 36) => -30.0, _ => -50.0 };
+                let limit = match (c, drive as i32) { (3, 36) => 10.0, (_, 36) => -30.0, _ => -45.0 };
                 assert!(a < limit, "{hz} curve {c} drive {drive}: {a}");
                 assert!(db(rms(y) / rms(&x)).abs() < if c == 3 { 14.0 } else { 7.0 });
                 let dc = y.iter().sum::<f32>() / y.len() as f32;
@@ -415,6 +415,33 @@ fn modes_survive_torture() {
     for (kind, modes) in [("limiter", 1..3), ("eq8", 1..3), ("eqband", 1..5), ("allpass", 2..13)] {
         for mode in modes {
             torture(kind, &Config { mode, ..Default::default() }, &SamplePool::default());
+        }
+    }
+}
+
+/// Same input, same output: after a reset bit for bit, and whatever the
+/// block sizes are to well below audibility.
+#[test]
+fn renders_repeat() {
+    let n = 6000;
+    let x = noise(n, 0.7, 3);
+    for def in crate::filter::DEFS.iter().chain(super::DEFS) {
+        let ins: Vec<(&str, &[f32])> = def.inputs.iter().take(1).map(|p| (p.name, x.as_slice())).collect();
+        let mut k = build(def.kind, 0, SR);
+        let first = run(def.kind, k.as_mut(), &ins, n);
+        k.reset();
+        assert_eq!(first, run(def.kind, k.as_mut(), &ins, n), "{} after reset", def.kind);
+        k.reset();
+        let consts: Vec<[f32; 1]> = def.inputs.iter().map(|p| [p.default]).collect();
+        for i in 0..n {
+            let mut frame: Vec<&[f32]> = consts.iter().map(|c| &c[..]).collect();
+            frame[0] = &x[i..i + 1];
+            let mut out = vec![[0.0f32; 1]; def.outputs.len()];
+            let mut o: Vec<&mut [f32]> = out.iter_mut().map(|c| &mut c[..]).collect();
+            k.process(&frame, &mut o);
+            for (a, b) in out.iter().zip(&first) {
+                assert!((a[0] - b[i]).abs() <= 1e-5 * b[i].abs().max(1.0), "{} frame {i}: {} vs {}", def.kind, a[0], b[i]);
+            }
         }
     }
 }

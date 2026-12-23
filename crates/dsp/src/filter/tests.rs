@@ -238,9 +238,9 @@ fn comb_is_in_tune_and_decays_right() {
 fn vowels_have_their_formants() {
     let mut rng = Rng::new(3);
     let x: Vec<f32> = (0..96_000).map(|_| rng.bipolar() * 0.5).collect();
-    for (v, f1, f2) in [(0.0, 660.0, 1100.0), (2.0, 290.0, 2050.0), (3.0, 420.0, 820.0)] {
+    for (v, f1, f2) in [(0.0, 660.0f32, 1100.0f32), (2.0, 290.0, 2050.0), (3.0, 420.0, 820.0)] {
         let g = |hz| gain_db("formant", &mode(0), &[("vowel", v)], 0, hz);
-        let dip = g((f1 * f2 as f32).sqrt());
+        let dip = g((f1 * f2).sqrt());
         println!("vowel {v}: F1 {:.1} F2 {:.1} dip {dip:.1} dB", g(f1), g(f2));
         assert!(g(f1) > dip + 6.0 && g(f2) > dip + 2.0, "vowel {v}");
     }

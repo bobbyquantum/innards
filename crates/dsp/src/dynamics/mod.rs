@@ -14,6 +14,8 @@ mod shape;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use limiter::InterPeak;
+
 use crate::kernel::{KernelDef, port};
 
 const METERS: &str = "gain reduction dB (positive = quieter), input peak dBFS, output peak dBFS";
