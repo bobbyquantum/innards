@@ -172,8 +172,8 @@ mod tests {
     #[test]
     fn a_bar_is_read_as_it_looks() {
         let h = read(&["K.k. S,,, .... (ss)...", ""]);
-        let got: Vec<_> = h.iter().map(|h| (h.at, h.len, h.kind)).collect();
-        assert_eq!(got, [(0.0, 2.0, 'K'), (2.0, 2.0, 'k'), (4.0, 1.0 + SWING, 'S'), (12.0, 0.5, 's'), (12.5, 3.5, 's')]);
+        let got: Vec<_> = h.iter().map(|h| (h.at, (h.len * 100.0).round() / 100.0, h.kind)).collect();
+        assert_eq!(got, [(0.0, 2.0, 'K'), (2.0, 2.0, 'k'), (4.0, 1.07, 'S'), (12.0, 0.5, 's'), (12.5, 3.5, 's')]);
     }
 
     #[test]

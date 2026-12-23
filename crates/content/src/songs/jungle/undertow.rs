@@ -97,8 +97,8 @@ fn current() -> Arc<Patch> {
     let cents = b.scale(cents, 0.6);
     let cents = b.offset(cents, 1.0);
     // Octaves on top of the cutoff.
-    let by_hand = b.scale(talk, 3.4);
-    let by_wave = b.scale(up, 2.0);
+    let by_hand = b.scale(talk, 4.0);
+    let by_wave = b.scale(up, 2.8);
     let by_deep = b.mul(deep.first(), swell);
     let by_deep = b.scale(by_deep, 0.5);
     let open = b.sum(&[by_hand, by_wave, by_deep]);
@@ -149,7 +149,7 @@ fn saws() -> Arc<Patch> {
 fn filter() -> Arc<Patch> {
     let mut b = P::new("filter");
     let (x, note, moved) = (b.input("in"), b.input("note"), b.input("octaves"));
-    let cutoff = b.knob(hz("cutoff", 220.0, 60.0, 8000.0, "Where the filter rests before the current moves it."));
+    let cutoff = b.knob(hz("cutoff", 300.0, 60.0, 8000.0, "Where the filter rests before the current moves it."));
     let res = b.knob(pct("resonance", 0.3, "Emphasis at the edge."));
     let growl = b.knob(pct("growl", 0.5, "Pushes the ladder until it snarls."));
     let key = b.offset(note, -33.0);
@@ -165,19 +165,25 @@ fn filter() -> Arc<Patch> {
     b.build()
 }
 
-/// A vowel laid over the sound: "oo", "oh" and on towards "ee".
+/// Two resonances, like a throat and a tongue: together they walk from "oo"
+/// through "oh" to a wide open "ah".
 fn mouth() -> Arc<Patch> {
     let mut b = P::new("mouth");
     let (x, lips) = (b.input("in"), b.input("lips"));
-    let amount = b.knob(pct("mouth", 0.4, "How much of the sound goes through the vowels."));
+    let amount = b.knob(pct("mouth", 0.55, "How much of the sound goes through the vowels."));
     let (zero, one) = (b.konst(0.0), b.konst(1.0));
     let lips = b.clamp(lips, zero, one);
-    // The filter knows a, e, i, o, u as 0 … 4: walk back from the end.
-    let vowel = b.scale(lips, -1.6);
-    let vowel = b.offset(vowel, 4.0);
-    let (size, focus) = (b.konst(1.25), b.konst(0.55));
-    let sung = b.kernel("vowel", "formant", Config::default(), &[("in", x), ("vowel", vowel), ("size", size), ("focus", focus)]);
-    let sung = b.scale(sung.first(), 1.5);
+    let narrow = b.konst(0.8);
+    let formant = |b: &mut P, key: &str, from: f32, octaves: f32| {
+        let up = b.scale(lips, octaves);
+        let up = b.exp2(up);
+        let hz = b.scale(up, from);
+        b.kernel(key, "svf", Config::default(), &[("in", x), ("cutoff", hz), ("resonance", narrow)]).out("band")
+    };
+    let throat = formant(&mut b, "throat", 280.0, 1.5);
+    let tongue = formant(&mut b, "tongue", 720.0, 1.4);
+    let tongue = b.scale(tongue, 1.6);
+    let sung = b.add(throat, tongue);
     let y = b.mix(x, sung, amount);
     b.output("out", y);
     b.build()
@@ -197,8 +203,8 @@ fn follow() -> Arc<Patch> {
 fn grit() -> Arc<Patch> {
     let mut b = P::new("grit");
     let (x, tear) = (b.input("in"), b.input("tear"));
-    let amount = b.knob(pct("grit", 0.4, "Distortion after the filter; the current adds more."));
-    let kind = b.knob(ParamSpec::new("bite", 0.9, 0.0, 4.0).doc("Kind of distortion: 0 soft, 1 tube, 2 hard, 3 folded, 4 octave up."));
+    let amount = b.knob(pct("grit", 0.6, "Distortion after the filter; the current adds more."));
+    let kind = b.knob(ParamSpec::new("bite", 1.3, 0.0, 4.0).doc("Kind of distortion: 0 soft, 1 tube, 2 hard, 3 folded, 4 octave up."));
     let db = b.scale(amount, 26.0);
     let more = b.scale(tear, 10.0);
     let db = b.add(db, more);
@@ -230,7 +236,7 @@ fn notches() -> Arc<Patch> {
 fn banks() -> Arc<Patch> {
     let mut b = P::new("banks");
     let x = [b.input("left"), b.input("right")];
-    let floor = b.knob(hz("floor", 95.0, 20.0, 400.0, "Everything below is left to another instrument."));
+    let floor = b.knob(hz("floor", 78.0, 20.0, 400.0, "Everything below is left to another instrument."));
     let width = b.knob(pct("width", 0.5, "Spreads the overtones; below 220 Hz it stays in the middle."));
     let cut = |b: &mut P, key: &str, x: Sig| b.kernel(key, "eqband", parts::mode(3), &[("in", x), ("freq", floor)]).first();
     let (l, r) = (cut(&mut b, "cut left", x[0]), cut(&mut b, "cut right", x[1]));

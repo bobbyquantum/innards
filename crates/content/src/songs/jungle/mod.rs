@@ -62,7 +62,7 @@ const DARK: [(&str, f64); 4] = [("F#m9", 16.0), ("Dmaj9", 8.0), ("E9sus4", 4.0),
 const FLOODED: [(&str, f64); 5] = [("Am9", 12.0), ("Bbmaj7#11", 4.0), ("Fmaj9", 8.0), ("G69", 4.0), ("E7#9", 4.0)];
 
 /// The clearing: a bass that walks down eight steps, and the long tune.
-const OPEN: [&str; 8] = ["Dmaj9", "A/C#", "Bm11", "Amaj9", "Gmaj9", "D/F#", "Fmaj7#11", "E7sus4"];
+const OPEN: [&str; 8] = ["Dmaj9", "A/C#", "Bm11", "Amaj9", "Gmaj9", "D/F#", "Fmaj7#11", "E7"];
 const LONG_TUNE: &str = "c#5:1.5 e5 a5:3! g#5:1 f#5 | e5:3 c#5:1 e5:4 | b4:1.5 d5 f#5:3! e5:1 d5 | c#5:3 b4:1 g#4:4 |\
      a4:1.5 d5 f#5:3! e5:1 d5 | a5:3! f#5:1 e5:4 | e5:1.5 g5 b5:3! a5:1 g5 | a5:3! g#5:5";
 
@@ -274,8 +274,10 @@ pub fn build() -> Project {
     harmony(&mut c, &bus);
     melody(&mut c, &bus);
     air(&mut c, &bus);
+    let clip = c.fx(MASTER, "clip", "Round shoulders");
+    c.set(clip, &[("drive", 7.0), ("softness", 0.25), ("ceiling", -1.0)]);
     let m = c.fx(MASTER, "master", "");
-    c.set(m, &[("glue", 0.25), ("density", 0.12), ("mono below", 110.0), ("width", 1.05), ("loudness", 6.0), ("ceiling", -1.2)]);
+    c.set(m, &[("glue", 0.25), ("density", 0.12), ("mono below", 110.0), ("width", 1.05), ("loudness", 11.0), ("ceiling", -1.2)]);
     c.finish()
 }
 
@@ -291,7 +293,7 @@ fn buses(c: &mut Composer) -> Buses {
     let glue = c.fx(b.drums, "glue", "Drum room");
     c.set(glue, &[("mix", 0.7)]);
     let clip = c.fx(b.drums, "clip", "Drum shaver");
-    c.set(clip, &[("drive", 4.0)]);
+    c.set(clip, &[("drive", 7.0)]);
     let dub = c.fx(b.dub, "dub", "Return track");
     c.set(dub, &[("note", 4.0), ("feedback", 0.52)]);
     let hall = c.fx(b.hall, "hall", "Pad halo");
@@ -310,9 +312,10 @@ fn drums(c: &mut Composer, bus: &Buses) -> u64 {
     let b = custom(c, "Brickwork cuts", &innards_devices::samplers::slices("brickwork cuts", BRICKWORK.sample), 0.09);
     c.tweak(b, &[("hold", 1.0), ("tune", 4.0), ("press", 0.5), ("drive", 0.35), ("touch", 0.3)]);
     let edits = custom(c, "Mirror edits", &mirror(), 0.12);
+    c.tweak(edits, &[("key follow", 0.0), ("cutoff", 15_000.0)]);
     for t in [a, b, edits] {
         let eq = c.fx(t, "eq", "");
-        c.set(eq, &[("low cut", 120.0), ("freq 1", 330.0), ("gain 1", -3.0), ("freq 4", 7500.0), ("gain 4", 1.5)]);
+        c.set(eq, &[("low cut", 120.0), ("freq 1", 245.0), ("gain 1", -4.0), ("q 1", 1.4), ("freq 3", 2484.0), ("gain 3", -9.0), ("q 3", 6.0), ("high freq", 4500.0), ("high gain", -3.0)]);
         c.route(t, bus.drums);
         c.send(t, bus.plate, -22.0);
         c.send(t, bus.dub, -60.0);
@@ -360,7 +363,7 @@ fn drums(c: &mut Composer, bus: &Buses) -> u64 {
     c.set(eq, &[("low cut", 38.0), ("freq 1", 280.0), ("gain 1", -4.0), ("freq 3", 3500.0), ("gain 3", 2.5)]);
     c.tweak(snare, &[("snare tune", 1.0), ("snare decay", 0.6), ("punch", 0.35), ("room", 0.06), ("drive", 0.25)]);
     let eq = c.fx(snare, "eq", "Snare crack");
-    c.set(eq, &[("low cut", 140.0)]);
+    c.set(eq, &[("low cut", 140.0), ("gain 4", 6.0)]);
     c.route(kick, bus.drums);
     c.route(snare, bus.drums);
     c.send(snare, bus.plate, -13.0);
@@ -407,8 +410,8 @@ fn drums(c: &mut Composer, bus: &Buses) -> u64 {
 
     let hats = c.synth("Hats", "kit.tight", "", 0.14);
     c.tweak(hats, &[("hats decay", 0.6), ("room", 0.05), ("cymbals", -5.0), ("glue", 0.0)]);
-    c.mix(hats, -13.0, 0.0);
-    let soft = metal("o.x-o.x-o.x-o.xo", 42);
+    c.mix(hats, -9.0, 0.0);
+    let soft = metal("x.X-x.X-x.X-x.Xo", 42);
     let busy = metal("oxX-oxX-oxX-oxXx", 42);
     let ride = metal("x.o.X.o.x.o.X.oo", 51);
     let open = metal("..x...x...x...x.", 46);
@@ -427,7 +430,7 @@ fn drums(c: &mut Composer, bus: &Buses) -> u64 {
 
     let hands = c.synth("Hand drums", "kit.perc", "", 0.1);
     c.tweak(hands, &[("room", 0.3), ("room size", 0.6)]);
-    c.mix(hands, -17.0, 0.0);
+    c.mix(hands, -5.5, 0.0);
     let congas = grid("..o...x..o.o..x.|....o.x...oo..x-", 63, 0.25).with(grid("......-..x......|..x......x......", 64, 0.25)).with(grid("....-.......-...", 60, 0.25));
     let congas = congas.swing(0.25, SWING).human(0.008, 0.2, 5);
     c.clip(hands, CANOPY + 8.0, 7.0, "Far hands", 2.0, congas.clone());
@@ -442,21 +445,25 @@ fn drums(c: &mut Composer, bus: &Buses) -> u64 {
     }
     c.send(hands, bus.hall, -12.0);
 
-    c.mix(a, -5.0, 0.0);
-    c.mix(b, -8.0, 0.0);
-    c.mix(edits, -7.0, 0.0);
-    c.mix(kick, -5.0, 0.0);
-    c.mix(snare, -6.0, 0.0);
+    c.mix(a, -5.5, 0.0);
+    c.mix(b, -3.0, 0.0);
+    c.mix(edits, -4.0, 0.0);
+    c.mix(kick, -3.5, 0.0);
+    c.mix(snare, -2.0, 0.0);
+    c.lane(a, Target::Gain, &[(0.0, -17.5), (DROPS, -13.5), (CANOPY - 1.0, -7.5), (CANOPY, -5.5), (LAST + 8.0, -5.5), (STILL, -14.0)]);
+    // The first drop has company but not yet its full weight.
+    c.lane(bus.drums, Target::Gain, &[(0.0, 0.0), (CANOPY, -2.0), (UNDERTOW - 1.0, -2.5), (UNDERTOW - 0.02, -4.0), (UNDERTOW, 0.0),
+        (CLEARING, 0.0), (PEDAL, -2.0), (FLOOD - 0.02, -4.5), (FLOOD, 0.0), (LAST, 0.0), (LAST + 1.0, -1.5)]);
     // Single hits thrown into the echo.
     let throw = |at: &[f64], db: f32| at.iter().flat_map(|b| [(b - 0.01, -60.0), (*b, db), (b + 0.2, db), (b + 0.22, -60.0)]).collect::<Vec<_>>();
-    c.lane(snare, Target::Send(1), &throw(&[CANOPY + 7.75, UNDERTOW + 3.75, UNDERTOW + 11.25, CLEARING - 0.625, FLOOD + 7.125, SLOW + 1.5, SLOW + 2.5, HIGH + 5.25, LAST + 7.25], -8.0));
+    c.lane(snare, Target::Send(1), &throw(&[CANOPY + 7.75, UNDERTOW + 3.75, UNDERTOW + 11.25, CLEARING - 0.625, FLOOD + 7.125, SLOW + 1.5, SLOW + 2.5, HIGH + 5.25, LAST + 7.25], -3.0));
     c.lane(a, Target::Send(1), &throw(&[DROPS + 7.25, LAST + 3.625, LAST + 11.5], -8.0));
     kick
 }
 
 fn bass(c: &mut Composer, bus: &Buses, kick: u64) {
     let sub = c.synth("Sub", "subline", "deep end", 0.96);
-    c.tweak(sub, &[("wave", 0.25), ("cutoff", 190.0), ("release", 0.09)]);
+    c.tweak(sub, &[("wave", 0.6), ("cutoff", 240.0), ("release", 0.09)]);
     c.track(sub).strip.width = 0.0;
     let reese = custom(c, "Undertow", &undertow::undertow(), 0.0);
     for t in [sub, reese] {
@@ -465,17 +472,25 @@ fn bass(c: &mut Composer, bus: &Buses, kick: u64) {
         c.sidechain(d, kick);
         c.route(t, bus.bass);
     }
-    c.mix(sub, -4.0, 0.0);
-    c.mix(reese, -7.0, 0.0);
+    c.lane(bus.bass, Target::Gain, &[(DROPS, -5.0), (CANOPY - 0.05, -5.0), (CANOPY, -2.5), (UNDERTOW - 0.05, -2.5), (UNDERTOW, 0.0),
+        (CLEARING, 0.0), (CLEARING + 4.0, -7.0), (PEDAL, -7.0), (FLOOD - 0.05, -7.0), (FLOOD, 0.0), (LAST, 0.0), (LAST + 1.0, -1.5)]);
+    let body = c.fx(reese, "eq", "");
+    c.set(body, &[("freq 1", 140.0), ("gain 1", 4.0), ("q 1", 0.8), ("freq 4", 2400.0), ("gain 4", 2.0)]);
+    c.mix(sub, -5.5, 0.0);
+    // Harmonics, so that the line survives on small speakers.
+    let warm = c.fx(sub, "sat", "Bass you hear on a phone");
+    c.set(warm, &[("drive", 14.0), ("mix", 0.7)]);
+    c.track(sub).inserts.rotate_right(1);
+    c.mix(reese, -3.5, 0.0);
 
     let home = mel(SUB_HOME).gate(0.96);
-    c.clip(sub, DROPS + 4.0, 3.5, "One long root", 3.5, mel("f#1:8 d2:6").vel(0.8));
+    c.clip(sub, DROPS + 4.0, 3.5, "One long root", 3.5, mel("b1:8 e1:6").vel(0.8));
     c.clip(sub, CANOPY, 16.0, "Roots", 8.0, home.clone());
     let floor = |line: &str| mel(line).gate(0.97);
     c.clip(sub, UNDERTOW, 8.0, "Under the reese", 8.0, floor(REESE_ONE));
     c.clip(sub, UNDERTOW + 8.0, 8.0, "Under the reese", 8.0, floor(REESE_TWO));
     c.clip(sub, UNDERTOW + 16.0, 7.0, "Under the reese", 7.0, floor(REESE_ONE).cut(0.0, 28.0));
-    c.clip(sub, CLEARING + 8.0, 8.0, "Walking down", 8.0, mel("g1:7.5 .:.5 f#1:7.5 .:.5 f1:7.5 .:.5 e1:7.5").vel(0.75));
+    c.clip(sub, CLEARING + 8.0, 8.0, "Walking down", 8.0, mel("g1:7.5 .:.5 f#1:7.5 .:.5 f1:7.5 .:.5 e1:7.5").vel(0.5));
     c.clip(sub, FLOOD, 8.0, "Under the reese", 8.0, floor(REESE_FLOOD));
     c.clip(sub, TUNE, 8.0, "The rhythm of the tune", 8.0, floor(REESE_TUNE));
     c.clip(sub, SLOW, 4.0, "Slow water", 4.0, floor(REESE_SLOW));
@@ -499,7 +514,7 @@ fn bass(c: &mut Composer, bus: &Buses, kick: u64) {
         (u + 8.0, 0.4), (u + 9.0, 0.25), (u + 10.5, 0.6), (u + 11.5, 0.3), (u + 13.0, 0.7), (u + 14.0, 0.3), (u + 15.5, 0.85),
         (u + 16.0, 0.35), (u + 19.0, 0.6), (u + 20.0, 0.4), (u + 23.0, 0.95),
         (FLOOD, 0.5), (FLOOD + 1.5, 0.3), (FLOOD + 3.0, 0.8), (FLOOD + 3.9, 0.3), (FLOOD + 5.0, 0.6), (FLOOD + 6.0, 0.35), (FLOOD + 7.4, 0.95),
-        (TUNE, 0.3), (TUNE + 4.0, 0.45), (TUNE + 8.0, 0.7),
+        (TUNE, 0.2), (TUNE + 1.0, 0.55), (TUNE + 2.0, 0.25), (TUNE + 3.0, 0.7), (TUNE + 4.0, 0.3), (TUNE + 5.5, 0.6), (TUNE + 6.0, 0.3), (TUNE + 7.75, 0.9),
         (SLOW, 0.2), (SLOW + 1.0, 0.6), (SLOW + 2.0, 0.25), (SLOW + 3.5, 0.8), (SLOW + 4.0, 0.3), (SLOW + 7.4, 1.0),
         (HIGH, 0.4), (HIGH + 3.8, 0.65), (HIGH + 4.0, 0.45), (HIGH + 8.0, 0.8),
     ]);
@@ -518,13 +533,13 @@ fn harmony(c: &mut Composer, bus: &Buses) {
     c.clip(pad, CANOPY, 16.0, "Canopy", 16.0, chords(&two, 58, 0.65));
     c.clip(pad, UNDERTOW, 16.0, "Dark water", 8.0, chords(&DARK, 57, 0.6));
     c.clip(pad, UNDERTOW + 16.0, 8.0, "The tune comes back", 8.0, chords(&home, 58, 0.65));
-    let open = [&even(&OPEN, 8.0)[..], &[("E7sus4", 8.0), ("Fmaj7/E", 4.0), ("E7b9", 3.0)]].concat();
+    let open = [&even(&OPEN[..7], 8.0)[..], &[("E7sus4", 3.0), ("E7", 5.0), ("E7sus4", 8.0), ("Fmaj7/E", 4.0), ("E7b9", 3.0)]].concat();
     c.clip(pad, CLEARING, 20.0, "Walking down", 20.0, chords(&open, 60, 0.75));
     c.clip(pad, FLOOD, 8.0, "Flood", 8.0, chords(&FLOODED, 58, 0.6));
     c.clip(pad, TUNE, 8.0, "Flood, singing", 8.0, chords(&away, 60, 0.7));
     c.clip(pad, SLOW, 8.0, "Slow water", 8.0, chords(&[("Am9", 8.0), ("Fmaj9", 8.0), ("Am9", 4.0), ("Dm9", 4.0), ("Fmaj9", 4.0), ("E7#9", 3.0)], 60, 0.65));
     c.clip(pad, HIGH, 8.0, "High water", 8.0, chords(&away, 60, 0.75));
-    c.clip(pad, LAST, 16.0, "Last leaves", 16.0, chords(&[("Am9", 16.0), ("D/F#", 16.0), ("Am9", 16.0), ("Dmaj7#11", 14.0)], 58, 0.65));
+    c.clip(pad, LAST, 16.0, "Last leaves", 16.0, chords(&[("Am9", 8.0), ("D/F#", 8.0), ("Am9", 8.0), ("D/F#", 8.0), ("Am9", 16.0), ("Dmaj7#11", 14.0)], 58, 0.65));
     c.automate(pad, d, "cutoff", &[
         (0.0, 500.0), (DROPS, 1100.0), (CANOPY, 1500.0), (UNDERTOW - 0.1, 2200.0), (UNDERTOW, 700.0), (UNDERTOW + 16.0, 1200.0), (CLEARING, 1300.0),
         (CLEARING + 12.0, 4200.0), (PEDAL, 2600.0), (FLOOD - 0.3, 6000.0), (FLOOD, 800.0), (TUNE, 1600.0), (SLOW, 900.0), (HIGH - 0.1, 3500.0), (HIGH, 2400.0), (LAST, 1600.0), (END, 500.0),
@@ -541,7 +556,7 @@ fn harmony(c: &mut Composer, bus: &Buses) {
     c.tweak(choir, &[("hall", 0.45), ("cutoff", 6000.0)]);
     c.clip(choir, UNDERTOW + 16.0, 8.0, "Oo", 8.0, mel("c#4:8 a3 b3:6 a3:2 b3:7").vel(0.7));
     c.clip(choir, CLEARING + 8.0, 12.0, "Opening", 12.0, mel("(b3 f#4):8 (a3 f#4) (c4 e4) (b3 e4) (b3 d4) (c4 e4):4 (b3 f4):3").vel(0.85).swell(0.7, 1.15));
-    c.clip(choir, HIGH, 8.0, "Ah", 8.0, mel("(c4 e4 g4):8 (c4 e4 a4) (a3 f4 a4) (c4 d4 g4):7.5").vel(1.0));
+    c.clip(choir, HIGH, 8.0, "Ah", 8.0, mel("(c4 e4 g4):8 (c4 e4 a4) (a3 f4 a4) (c4 d4 g4):7.5").vel(0.75));
     c.clip(choir, STILL, 3.0, "Oo", 3.0, mel("(a3 c#4 f#4):11").vel(0.7));
 
     let sung = custom(c, "Sung chords", &voices(), 0.68);
@@ -552,7 +567,7 @@ fn harmony(c: &mut Composer, bus: &Buses) {
 
     let bus_duck = c.fx(bus.music, "duck", "Just a nod");
     c.set(bus_duck, &[("depth", 0.18)]);
-    for (t, db, hall) in [(pad, -11.0, -16.0), (mist, -13.0, -14.0), (choir, -12.0, -14.0), (sung, -11.0, -10.0)] {
+    for (t, db, hall) in [(pad, -7.0, -14.0), (mist, -10.0, -12.0), (choir, -5.0, -12.0), (sung, -2.5, -10.0)] {
         let eq = c.fx(t, "eq", "");
         c.set(eq, &[("low cut", 170.0), ("freq 1", 330.0), ("gain 1", -2.5)]);
         c.route(t, bus.music);
@@ -560,6 +575,13 @@ fn harmony(c: &mut Composer, bus: &Buses) {
         c.mix(t, db, 0.0);
     }
     c.send(sung, bus.dub, -5.0);
+    // The music steps back for the drops, and lower still when it is alone.
+    c.lane(bus.music, Target::Gain, &[
+        (0.0, -8.0), (DROPS, -7.0), (CANOPY, -4.0), (UNDERTOW, -1.5), (CLEARING - 0.1, -1.5), (CLEARING, -8.5), (CLEARING + 8.0, -9.5), (PEDAL - 1.0, -7.0), (PEDAL, -9.0),
+        (FLOOD - 0.05, -9.0), (FLOOD, -1.5), (TUNE, -2.0), (LAST, -2.0), (LAST + 2.0, -4.0), (STILL - 0.05, -4.0), (STILL, -10.5),
+    ]);
+    c.lane(bus.hall, Target::Gain, &[(0.0, -3.0), (CANOPY, -1.0), (UNDERTOW, 0.0), (CLEARING, -2.5), (CLEARING + 8.0, -4.0), (FLOOD - 0.05, -5.0), (FLOOD, 0.0), (STILL, -2.5)]);
+    c.lane(bus.dub, Target::Gain, &[(0.0, 0.0), (PEDAL, 0.0), (PEDAL + 1.5, -5.0), (FLOOD - 0.05, -7.0), (FLOOD, 0.0), (STILL, -4.0)]);
 }
 
 fn melody(c: &mut Composer, bus: &Buses) {
@@ -595,7 +617,7 @@ fn melody(c: &mut Composer, bus: &Buses) {
     // Thirds and sixths below.
     let under = mel("a4:1.5 c5 e5:3 c5:1 a4 | a4:1.5 c5 e5:2 c5:3 | d5:1.5 c5 a4:3 a4:1 c5 | a4:1.5 c5 d5:3 f5:2").vel(0.75).human(0.012, 0.08, 8);
     c.clip(keys, HIGH, 8.0, "The tune, in two voices", 8.0, tune(TUNE_LIFT).up(3).with(under));
-    c.clip(keys, LAST, 12.0, "Falling apart", 12.0, mel("e5:1.5 g5 b5:3 g5:1 e5 | .:8 | .:4 e5:1.5 g5 b5:1 | a5:5? .:3 | f5:1.5 e5 c5:5 | .:8").vel(0.85).with(left(&["Am9", "Am9", "D/F#", "D/F#", "Am9"]).vel(0.9)));
+    c.clip(keys, LAST, 12.0, "Falling apart", 12.0, mel("e5:1.5 g5 b5:3 g5:1 e5 | .:8 | .:4 e5:1.5 g5 b5:1 | a5:5? .:3 | f5:1.5 e5 c5:5 | .:8").vel(0.85).with(left(&["Am9", "D/F#", "Am9", "D/F#", "Am9"]).vel(0.9)));
     c.clip(keys, STILL, 4.0, "The last words", 4.0, mel(".:2 c#5:1.5 e5 g#5:2 f#5:7").vel(0.8).with(left(&["Dmaj7#11"]).gate(3.0)));
 
     c.clip(bell, MIST + 6.0, 6.0, "Drops", 6.0, mel("g#6:1.5? c#6? .:13 | f#6:1.5? e6?").vel(0.9));
@@ -603,16 +625,16 @@ fn melody(c: &mut Composer, bus: &Buses) {
     c.clip(bell, CANOPY + 8.0, 8.0, "Leaves in the light", 8.0, mel(".:3 g#6:3? .:2 | .:3 g#6:2? f#6:1? .:2 | .:3 a5:3? .:2 | .:5 e6:.5 f#6 a6:1 g#6"));
     c.clip(bell, UNDERTOW, 16.0, "Cold drops", 8.0, mel(".:14 g#5:.5 c#6 e6:1? | .:13 b5:.5 f#6 c#6:1? .:1"));
     c.clip(bell, CLEARING + 4.0, 12.0, "Above the tune", 12.0, mel(".:3 f#6:3? .:2 | .:4 g#5:1.5? c#6? e6:1? | .:3 f#6:3? .:2 | a6:3? .:5 | .:3 b6:3? .:2 | .:3 g#6:5?").vel(1.1));
-    c.clip(bell, FLOOD, 8.0, "Cold drops", 8.0, mel(".:14 b5:.5 e6 g6:1? | .:13 a5:.5 c6 g#5:1? .:1"));
+    c.clip(bell, FLOOD, 8.0, "Cold drops", 8.0, mel(".:14 a5:.5 e6 g6:1? | .:13 a5:.5 c6 g#5:1? .:1"));
     c.clip(bell, TUNE + 4.0, 4.0, "Answer", 4.0, mel(".:3 c6:3? .:2 | .:5 g6:.5 a6 c7:2"));
     c.clip(bell, HIGH, 8.0, "Leaves in the light", 8.0, mel("e6:1.5? g6? b6:3? .:2 | e6:1.5? g6? b6:2? a6:3? | f6:1.5? e6? c6:3? .:2 | d6:1.5? e6? g6:3? a6:2?").vel(1.2));
     c.clip(bell, STILL + 2.0, 2.0, "One more drop", 2.0, mel("g#6:1.5? c#7:6?").vel(0.8));
 
     c.clip(flute, CLEARING + 8.0, 8.0, "Second voice", 8.0, mel("b4:6 a4:2 | a4:4 d5 | c5:5 b4:1 a4:2 | b4:3 d5 b4:2").vel(0.9));
-    c.clip(flute, HIGH, 8.0, "Second voice", 8.0, mel(".:4 e4:2 g4 | a4:6 g4:2 | f4:5 a4:3 | d5:3 c5 b4:2").vel(1.0));
+    c.clip(flute, HIGH, 8.0, "Second voice", 8.0, mel(".:4 e4:2 g4 | a4:6 g4:2 | f4:5 a4:3 | d5:3 c5 a4:2").vel(1.0));
     c.clip(flute, LAST + 6.0, 5.0, "Alone", 5.0, mel("a4:3 b4:1 c5:3 b4:1 | a4:5 g4:1 e4:5").vel(0.8));
 
-    for (t, db, pan) in [(keys, -4.0, 0.0), (bell, -14.0, 0.25), (flute, -11.0, -0.25)] {
+    for (t, db, pan) in [(keys, -2.5, 0.0), (bell, -11.0, 0.25), (flute, -8.0, -0.25)] {
         let eq = c.fx(t, "eq", "");
         c.set(eq, &[("low cut", 150.0), ("freq 1", 320.0), ("gain 1", -2.0)]);
         c.route(t, bus.music);
@@ -631,15 +653,15 @@ fn air(c: &mut Composer, bus: &Buses) {
     c.clip(rain, CLEARING - 1.0, 20.0, "Rain", 20.0, mel("c4:78").with(mel("d4:78")));
     c.clip(rain, LAST + 4.0, 11.0, "Rain", 11.0, mel("c4:42").with(mel("d4:42")));
     c.mix(rain, -12.0, 0.0);
-    c.lane(rain, Target::Gain, &[(0.0, -12.0), (DROPS, -14.0), (CANOPY, -19.0), (CLEARING, -14.0), (PEDAL, -16.0), (LAST + 4.0, -16.0), (STILL, -12.0)]);
+    c.lane(rain, Target::Gain, &[(0.0, -5.0), (DROPS, -7.0), (CANOPY, -14.0), (CLEARING, -7.0), (PEDAL, -9.0), (LAST + 4.0, -9.0), (STILL, -5.0)]);
 
     let sweeps = c.audio("Sweeps", 0.44);
-    into(c, sweeps, CANOPY, 3.2, "factory/fx/reverse crash long", -6.0);
-    into(c, sweeps, UNDERTOW, 4.0, "factory/fx/riser air 4s", -9.0);
-    into(c, sweeps, UNDERTOW, 1.9, "factory/fx/reverse crash", -8.0);
+    into(c, sweeps, CANOPY, 3.2, "factory/fx/reverse crash long", -11.0);
+    into(c, sweeps, UNDERTOW, 4.0, "factory/fx/riser air 4s", -15.0);
+    into(c, sweeps, UNDERTOW, 1.9, "factory/fx/reverse crash", -11.0);
     into(c, sweeps, UNDERTOW + 16.0, 1.9, "factory/fx/reverse crash", -9.0);
-    into(c, sweeps, FLOOD, 8.0, "factory/fx/riser air 8s", -8.0);
-    into(c, sweeps, FLOOD, 2.5, "factory/fx/reverse pad", -6.0);
+    into(c, sweeps, FLOOD, 8.0, "factory/fx/riser air 8s", -18.0);
+    into(c, sweeps, FLOOD, 2.5, "factory/fx/reverse pad", -11.0);
     into(c, sweeps, TUNE, 1.9, "factory/fx/reverse crash", -9.0);
     into(c, sweeps, HIGH, 4.0, "factory/fx/riser tone 4s", -14.0);
     into(c, sweeps, HIGH, 3.2, "factory/fx/reverse crash long", -7.0);
