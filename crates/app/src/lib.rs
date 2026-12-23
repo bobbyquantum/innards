@@ -5,7 +5,13 @@
 pub mod audio;
 pub mod cli;
 pub mod desk;
+pub mod fixture;
 pub mod history;
 pub mod library;
+pub mod parts;
+pub mod shell;
+pub mod shot;
+pub mod views;
 
 pub use desk::{Desk, Dock, Place};
+pub use shell::Shell;

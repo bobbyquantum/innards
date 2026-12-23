@@ -1233,6 +1233,7 @@ dependencies = [
  "innards-song",
  "innards-ui",
  "midir",
+ "pollster 1.0.3",
  "rfd",
  "ron",
  "serde",

@@ -1,15 +1,40 @@
-use anyhow::{Result, bail};
-use innards::cli;
+use std::path::Path;
+
+use anyhow::{Context, Result, bail};
+use innards::{Desk, Shell, cli, shot};
+use innards_ui::{WindowOptions, run_window};
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["help" | "--help" | "-h", ..] => print!("{}", cli::HELP),
-        ["demos"] => cli::demos(),
-        ["devices"] => cli::devices(None)?,
-        ["devices", id] => cli::devices(Some(id))?,
-        ["render", ..] => cli::render_command(&args[1..])?,
-        _ => bail!("not yet"),
+        [] => window(Desk::live()),
+        ["help" | "--help" | "-h", ..] => {
+            print!("{}", cli::HELP);
+            Ok(())
+        }
+        ["demos"] => {
+            cli::demos();
+            Ok(())
+        }
+        ["demo", id] => {
+            let song = innards_content::songs::find(id).with_context(|| format!("no demo `{id}`; see `innards demos`"))?;
+            let mut desk = Desk::live();
+            desk.open_demo(song, true);
+            window(desk)
+        }
+        ["devices"] => cli::devices(None),
+        ["devices", id] => cli::devices(Some(id)),
+        ["render", ..] => cli::render_command(&args[1..]),
+        ["shot", ..] => shot::command(&args[1..]),
+        [dir] if Path::new(dir).join("project.ron").exists() => {
+            let mut desk = Desk::live();
+            desk.open_file(Path::new(dir));
+            window(desk)
+        }
+        _ => bail!("unknown command; try `innards help`"),
     }
-    Ok(())
+}
+
+fn window(desk: Desk) -> Result<()> {
+    run_window(&mut Shell::new(desk), WindowOptions::default())
 }
