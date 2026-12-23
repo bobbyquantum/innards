@@ -396,6 +396,12 @@ pub struct Lane {
     pub points: Vec<Point>,
     #[serde(default)]
     pub off: bool,
+    /// Shown as a slim strip in the arrangement.
+    #[serde(default)]
+    pub folded: bool,
+    /// Where movement without a pause is divided into blocks, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cuts: Vec<Tick>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -676,6 +682,8 @@ impl Track {
                 sane(&mut p.bend, -1.0, 1.0, 0.0);
             }
             l.points.sort_by_key(|p| p.tick);
+            l.cuts.retain(|t| (0..FAR).contains(t));
+            l.cuts.sort();
         }
         for d in self.instrument.iter_mut().chain(&mut self.inserts) {
             d.params.retain(|_, v| v.is_finite());
@@ -712,7 +720,7 @@ impl Track {
         let i = match self.automation.iter().position(|l| l.target == target) {
             Some(i) => i,
             None => {
-                self.automation.push(Lane { target, points: Vec::new(), off: false });
+                self.automation.push(Lane::new(target));
                 self.automation.len() - 1
             }
         };
@@ -721,6 +729,9 @@ impl Track {
 }
 
 impl Lane {
+    pub fn new(target: Target) -> Self {
+        Self { target, points: Vec::new(), off: false, folded: false, cuts: Vec::new() }
+    }
     /// Insert keeping order; replaces a point at the same tick.
     pub fn insert(&mut self, p: Point) {
         let i = self.points.partition_point(|q| q.tick < p.tick);

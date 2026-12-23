@@ -408,7 +408,8 @@ fn names_menus_and_values() {
     s.settle();
     let t = s.shell.desk.p.track(s.track).expect("track");
     assert!(t.show_automation && t.automation[0].points.len() == 1);
-    assert_eq!(s.shell.desk.can_undo(), Some("Show automation"));
+    // Showing it is no step.
+    assert_eq!(s.shell.desk.can_undo(), Some("Fold"));
 }
 
 /// Make a device far too loud and play it for a moment.

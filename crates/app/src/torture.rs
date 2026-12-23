@@ -8,6 +8,7 @@ use innards_dsp::Config;
 use innards_engine::{PatchBuilder, VoiceMode};
 
 use super::*;
+use crate::parts::lanes::blocks;
 use crate::views::arrange::ops::{self, Across};
 use crate::views::rack::chain;
 
@@ -230,20 +231,24 @@ fn change_clips(d: &mut Desk, r: &mut Dice) -> &'static str {
         4 | 5 => {
             let (by, copy, kinds) = (at - 8 * PPQ, r.chance(2), if r.chance(9) { 3 } else { 2 });
             let across = [Across::Same, Across::By(r.below(5) as i32 - 2), Across::New][r.below(kinds)];
-            d.edit("Move", |p| ops::shift(p, &ids, by, across, copy));
+            let along = r.chance(2);
+            d.edit("Move", |p| ops::shift(p, &ids, by, across, copy, along));
             "shift"
         }
         6 => {
-            d.edit("Duplicate", |p| ops::duplicate(p, &ids));
+            let along = r.chance(2);
+            d.edit("Duplicate", |p| ops::duplicate(p, &ids, along));
             "duplicate"
         }
         7 => {
             let held = ops::clips(&d.p, &ids);
+            let mut along = blocks::under_clips(&d.p, &held);
             let first = held.iter().map(|c| c.1.start).min().unwrap_or(0);
             let held: Vec<_> = held.into_iter().map(|(t, c)| (t, Clip { start: c.start - first, ..c })).collect();
             let all: Vec<u64> = d.p.tracks.iter().map(|t| t.id).collect();
             let onto = r.pick(&all);
-            d.edit("Paste", |p| ops::paste(p, &held, at, onto));
+            along.iter_mut().for_each(|h| h.from -= first);
+            d.edit("Paste", |p| ops::paste(p, &held, &along, at, onto));
             "paste"
         }
         8 => {

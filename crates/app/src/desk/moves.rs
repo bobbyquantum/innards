@@ -416,7 +416,7 @@ mod tests {
         20.0 * d.level(t).gain.log10()
     }
     fn lane(d: &Desk, t: u64) -> Lane {
-        d.p.track(t).unwrap().lane(&Target::Gain).cloned().unwrap_or(Lane { target: Target::Gain, points: vec![], off: false })
+        d.p.track(t).unwrap().lane(&Target::Gain).cloned().unwrap_or(Lane::new(Target::Gain))
     }
     fn at(d: &Desk, t: u64, tick: Tick) -> f32 {
         let s = innards_song::score::gain_spec();

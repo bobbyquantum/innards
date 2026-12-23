@@ -28,6 +28,7 @@ use innards_ui::Rect;
 use crate::audio::{self, Microphone, Midi, News, Speakers};
 use crate::early;
 use crate::handover;
+use crate::parts::lanes::blocks::Held;
 use crate::history::History;
 use crate::library::Library;
 use crate::recovery::{Leftover, Recovery};
@@ -87,8 +88,11 @@ pub enum Clipboard {
     Empty,
     /// Starts relative to the first; keys as they were.
     Notes(Vec<Note>),
-    /// (track, clip) with starts relative to the first.
-    Clips(Vec<(u64, Clip)>),
+    /// (track, clip) with starts relative to the first, and the automation
+    /// that goes along.
+    Clips(Vec<(u64, Clip)>, Vec<Held>),
+    /// Automation, with starts relative to the first.
+    Blocks(Vec<Held>),
     Device(Box<Device>),
     /// Parts of a device's wiring.
     Nodes(Fragment),
@@ -650,6 +654,13 @@ impl Desk {
         let r = f(&mut self.p);
         self.sync();
         r
+    }
+
+    /// Change how tracks are shown, such as folded lanes. That is no edit:
+    /// there is nothing to save or to undo, and undoing something else leaves
+    /// it as it is.
+    pub fn look(&mut self, tracks: &[u64], f: impl Fn(&mut Track)) {
+        self.history.look(&mut self.p, tracks, &f);
     }
 
     /// Change something more as part of the undo step just made.

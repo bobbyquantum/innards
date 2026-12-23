@@ -253,6 +253,8 @@ impl Roll {
                 chosen: (c.chosen.track == t.id && c.chosen.lane == lane).then_some(&c.chosen.ticks),
                 flag,
                 sweep,
+                bar: p.bar(),
+                marks: &Default::default(),
             };
             lanes::draw(ui, t, l, r, &look);
         });

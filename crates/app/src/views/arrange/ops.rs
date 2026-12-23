@@ -7,6 +7,8 @@ use std::sync::Arc;
 use innards_dsp::Sample;
 use innards_song::*;
 
+use crate::parts::lanes::blocks::{self, Held};
+
 /// Shortest clip.
 pub const LEAST: Tick = PPQ / 8;
 /// A fade that only prevents a click.
@@ -270,8 +272,20 @@ pub enum Across {
     New,
 }
 
-/// Move or copy clips by `by` ticks. Returns the ids of the moved clips.
-pub fn shift(p: &mut Project, ids: &BTreeSet<u64>, by: Tick, across: Across, copy: bool) -> BTreeSet<u64> {
+/// Move or copy clips by `by` ticks. Returns the ids of the moved clips. With
+/// `along` they take the automation under them with them.
+pub fn shift(p: &mut Project, ids: &BTreeSet<u64>, by: Tick, across: Across, copy: bool, along: bool) -> BTreeSet<u64> {
+    let held = if along { blocks::under_clips(p, &clips(p, ids)) } else { vec![] };
+    let first = extent(p, ids).map_or(0, |e| e.0);
+    let by = by.max(-first);
+    let (done, went) = carry(p, ids, by, across, copy);
+    blocks::follow(p, &held, by, copy, |t| went.get(&t).copied().unwrap_or(t));
+    done
+}
+
+/// Clips go by `by`, and nothing else. Also returns which track those of a
+/// track are on now.
+fn carry(p: &mut Project, ids: &BTreeSet<u64>, by: Tick, across: Across, copy: bool) -> (BTreeSet<u64>, HashMap<u64, u64>) {
     let friends = if copy { HashMap::new() } else { friends(p, ids) };
     let mut moved = if copy {
         // The copies begin without the crossfades of what they are copied from.
@@ -282,8 +296,6 @@ pub fn shift(p: &mut Project, ids: &BTreeSet<u64>, by: Tick, across: Across, cop
         uncross(p, ids, |_| true);
         lift(p, ids)
     };
-    let first = moved.iter().map(|c| c.1.start).min().unwrap_or(0);
-    let by = by.max(-first);
     if copy {
         for (_, c) in &mut moved {
             c.id = p.fresh_id();
@@ -297,6 +309,7 @@ pub fn shift(p: &mut Project, ids: &BTreeSet<u64>, by: Tick, across: Across, cop
     }
     let done: BTreeSet<u64> = moved.iter().map(|c| c.1.id).collect();
     let rows: BTreeSet<u64> = moved.iter().map(|c| c.0).collect();
+    let mut went = HashMap::new();
     for (track, mut c) in moved {
         c.start += by;
         let to = match across {
@@ -304,11 +317,12 @@ pub fn shift(p: &mut Project, ids: &BTreeSet<u64>, by: Tick, across: Across, cop
             Across::By(n) => neighbour(p, track, n, &rows),
             Across::New => new.get(&track).copied().unwrap_or(track),
         };
+        went.insert(track, to);
         let keep = friends.get(&c.id).into_iter().flatten().chain(&done).copied().collect();
         lay(p, to, c, &keep);
     }
     tidy(p);
-    done
+    (done, went)
 }
 
 /// The track `n` further among those of the same kind. All of `with` stop as
@@ -339,18 +353,19 @@ fn twin_track(p: &mut Project, track: u64) -> Option<u64> {
 }
 
 /// Copies right after the originals. Returns the ids of the copies.
-pub fn duplicate(p: &mut Project, ids: &BTreeSet<u64>) -> BTreeSet<u64> {
+pub fn duplicate(p: &mut Project, ids: &BTreeSet<u64>, along: bool) -> BTreeSet<u64> {
     match extent(p, ids) {
-        Some((a, b)) => shift(p, ids, b - a, Across::Same, true),
+        Some((a, b)) => shift(p, ids, b - a, Across::Same, true, along),
         None => BTreeSet::new(),
     }
 }
 
 /// Paste clips whose starts are relative to `at`. Clips of a single track go
-/// to `onto` if they can be there. Returns the new ids.
-pub fn paste(p: &mut Project, held: &[(u64, Clip)], at: Tick, onto: Option<u64>) -> BTreeSet<u64> {
+/// to `onto` if they can be there, and `along` is their automation. Returns
+/// the new ids.
+pub fn paste(p: &mut Project, held: &[(u64, Clip)], along: &[Held], at: Tick, onto: Option<u64>) -> BTreeSet<u64> {
     let one = held.windows(2).all(|w| w[0].0 == w[1].0);
-    let mut done = BTreeSet::new();
+    let (mut done, mut went) = (BTreeSet::new(), HashMap::new());
     for (from, c) in held {
         let fit = |t: &u64| p.track(*t).is_some_and(|t| fits(c, t.kind));
         let any = p.tracks.iter().find(|t| fits(c, t.kind)).map(|t| t.id);
@@ -361,8 +376,10 @@ pub fn paste(p: &mut Project, held: &[(u64, Clip)], at: Tick, onto: Option<u64>)
         // Several may end up on one track, if theirs are gone.
         lay(p, to, c.clone(), &BTreeSet::new());
         done.insert(c.id);
+        went.insert(*from, to);
     }
     tidy(p);
+    blocks::follow(p, along, at, true, |t| went.get(&t).copied().unwrap_or(t));
     done
 }
 
@@ -660,8 +677,9 @@ fn move_after(p: &mut Project, at: Tick, by: Tick) {
         for c in t.clips.iter_mut().filter(|c| c.start >= at) {
             Arc::make_mut(c).start += by;
         }
-        for q in t.automation.iter_mut().flat_map(|l| &mut l.points) {
-            q.tick = later(q.tick);
+        for l in &mut t.automation {
+            l.points.iter_mut().for_each(|q| q.tick = later(q.tick));
+            l.cuts.iter_mut().for_each(|c| *c = later(*c));
         }
     }
     for m in &mut p.markers {
@@ -682,6 +700,7 @@ pub fn delete_time(p: &mut Project, from: Tick, to: Tick) {
         let Some(t) = p.track_mut(id) else { continue };
         for l in &mut t.automation {
             l.points.retain(|q| !within(q.tick));
+            l.cuts.retain(|c| !within(*c));
         }
     }
     p.markers.retain(|m| !within(m.tick));
@@ -747,16 +766,16 @@ mod tests {
         let audio = p.add_track("b", TrackKind::Audio, 0.0);
         let ids: BTreeSet<u64> = t[..2].iter().map(|t| p.add_notes(*t, 0, 4 * PPQ, "", vec![])).collect();
         let rows = |p: &Project| p.tracks.iter().map(|t| t.clips.len()).collect::<Vec<_>>();
-        shift(&mut p, &ids, 0, Across::By(5), false);
+        shift(&mut p, &ids, 0, Across::By(5), false, false);
         assert_eq!(rows(&p), [0, 1, 1, 0]);
-        shift(&mut p, &ids, 0, Across::By(-5), false);
+        shift(&mut p, &ids, 0, Across::By(-5), false, false);
         assert_eq!(rows(&p), [1, 1, 0, 0]);
         // Onto new tracks: each kind on one of its own.
         let id = p.fresh_id();
         let content = Content::Audio(AudioClip::default());
         put(&mut p, audio, Clip { id, content, ..Default::default() }, &BTreeSet::new());
         let all = ids.iter().copied().chain([id]).collect();
-        shift(&mut p, &all, 0, Across::New, false);
+        shift(&mut p, &all, 0, Across::New, false, false);
         assert_eq!(rows(&p), [0, 0, 0, 0, 1, 1, 1]);
         assert!(p.tracks.iter().all(|t| t.clips.iter().all(|c| fits(c, t.kind))));
 
@@ -867,17 +886,17 @@ mod tests {
         assert_eq!(crossings(&q.tracks[0], &q.tempo_map()), [(a, b)]);
         // Moving one of them changes the crossfade, or ends it.
         let mut r = q.clone();
-        shift(&mut r, &[b].into(), PPQ, Across::Same, false);
+        shift(&mut r, &[b].into(), PPQ, Across::Same, false, false);
         assert_eq!((beats(&r), audio(&r, a).fade_out, audio(&r, b).fade_in), (vec![(0, 6), (5, 9)], 0.5, 0.5));
-        shift(&mut r, &[b].into(), 3 * PPQ, Across::Same, false);
+        shift(&mut r, &[b].into(), 3 * PPQ, Across::Same, false, false);
         assert_eq!((audio(&r, a).fade_out, audio(&r, b).fade_in, audio(&r, b).round), (usual.fade_out, usual.fade_in, (false, false)));
         // Right over it, it still covers it; in the middle it cuts a hole.
         let mut r = q.clone();
-        shift(&mut r, &[b].into(), -4 * PPQ, Across::Same, false);
+        shift(&mut r, &[b].into(), -4 * PPQ, Across::Same, false, false);
         assert_eq!(beats(&r), [(0, 4), (4, 6)]);
         let mut r = p.clone();
         resize(&mut r, &[b].into(), false, -2 * PPQ);
-        shift(&mut r, &[b].into(), -3 * PPQ, Across::Same, false);
+        shift(&mut r, &[b].into(), -3 * PPQ, Across::Same, false, false);
         assert_eq!(beats(&r), [(0, 1), (1, 3), (3, 4)]);
         // Without the other one, an end is an end.
         let mut r = q.clone();
@@ -889,7 +908,7 @@ mod tests {
         assert_eq!((beats(&r), audio(&r, a).fade_out, audio(&r, b).fade_in), (vec![(0, 7), (4, 9)], 1.5, 1.5));
         // A copy takes only itself.
         let mut r = q.clone();
-        let c = shift(&mut r, &[b].into(), 8 * PPQ, Across::Same, true);
+        let c = shift(&mut r, &[b].into(), 8 * PPQ, Across::Same, true, false);
         let c = *c.first().unwrap();
         assert_eq!((audio(&r, c).fade_in, audio(&r, b).fade_in), (usual.fade_in, 1.0));
         // The halves of one sound add up to what it was.
@@ -905,10 +924,10 @@ mod tests {
         p.clip_mut(a).unwrap().len = 12 * PPQ;
         let before = p.clip(a).unwrap().1.clone();
         // b lies within a, as in some demos.
-        shift(&mut p, &[b].into(), PPQ, Across::Same, false);
+        shift(&mut p, &[b].into(), PPQ, Across::Same, false, false);
         assert_eq!((beats(&p), &before), (vec![(0, 12), (5, 9)], p.clip(a).unwrap().1));
         resize(&mut p, &[b].into(), false, PPQ);
-        shift(&mut p, &[a].into(), PPQ, Across::Same, false);
+        shift(&mut p, &[a].into(), PPQ, Across::Same, false, false);
         assert_eq!(beats(&p), [(1, 13), (5, 10)]);
         settle(&mut p, b);
         assert_eq!(beats(&p), [(1, 13), (5, 10)]);
@@ -917,9 +936,9 @@ mod tests {
         let t = p.add_track("Buoy", TrackKind::Instrument, 0.1);
         let clip = |id, start, len| Arc::new(Clip { id, start: start * PPQ, len: len * PPQ, content: Content::Notes(Arc::new(vec![])), ..Default::default() });
         p.track_mut(t).unwrap().clips = vec![clip(91, 0, 5), clip(92, 4, 5), clip(93, 12, 4)];
-        shift(&mut p, &[92].into(), -PPQ, Across::Same, false);
+        shift(&mut p, &[92].into(), -PPQ, Across::Same, false, false);
         assert_eq!(beats(&p), [(0, 5), (3, 8), (12, 16)]);
-        shift(&mut p, &[92].into(), 8 * PPQ, Across::Same, false);
+        shift(&mut p, &[92].into(), 8 * PPQ, Across::Same, false, false);
         assert_eq!(beats(&p), [(0, 5), (11, 16)], "what it wasn't on before is covered");
     }
 
@@ -966,10 +985,10 @@ mod tests {
     fn clips_only_go_where_they_fit() {
         let mut p = crate::fixture::song();
         let bass = p.tracks[0].clips[0].id;
-        shift(&mut p, &[bass].into(), 0, Across::By(9), false);
+        shift(&mut p, &[bass].into(), 0, Across::By(9), false, false);
         assert!(p.tracks[2].clips.iter().any(|c| c.id == bass));
         let n = p.tracks.len();
-        let copy = shift(&mut p, &[bass].into(), PPQ, Across::New, true);
+        let copy = shift(&mut p, &[bass].into(), PPQ, Across::New, true, false);
         assert_eq!(p.tracks.len(), n + 1);
         assert_eq!(p.tracks[n].clips.len(), 1);
         assert!(copy.contains(&p.tracks[n].clips[0].id) && p.tracks[n].instrument.is_some());

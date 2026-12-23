@@ -89,24 +89,40 @@ impl Arrange {
         let mut line = rect(r.x + 8.0, r.bottom() - 30.0, r.w - 16.0, theme::H_SMALL + 2.0);
         let mut next = |w: f32| {
             let r = line.take_left(w);
-            line.take_left(2.0);
+            line.take_left(1.0);
             r
         };
-        let at = next(26.0);
+        let at = next(24.0);
         let add = Button::icon(Icon::Plus).id("add").tip_key("Add a track", "Instrument, audio or bus", "cmd+t").show(ui, at);
         self.add_menu(ui, desk, &add, at);
         let fit = Button::icon(Icon::Fit).tip_key("Show the whole song", "Again to go back", acts::keys_of(&Act::ZoomAll));
-        if fit.show(ui, next(26.0)).clicked {
+        // Narrow heads leave it to its key.
+        if r.w >= 200.0 && fit.show(ui, next(24.0)).clicked {
             self.run(ui, desk, Act::ZoomAll);
         }
         let on = desk.follow;
-        let at = next(26.0);
+        let at = next(24.0);
         let follow = Button::new("").id("follow").ghost().on(on).hue(theme::NEUTRAL);
         if follow.tip_key("Follow the playhead", "The view moves along while playing", "f").show(ui, at).clicked {
             desk.follow = !on;
         }
         ui.name("follow", at);
         follow_glyph(ui, at, if on { theme::BONE } else { theme::BONE_DIM });
+        let on = Self::shows_automation(&desk.p);
+        let at = next(24.0);
+        let all = Button::icon(Icon::Automation).id("all automation").on(on).hue(theme::NEUTRAL);
+        let text = if on { "Folds the automation of all tracks away." } else { "Opens the automation of all tracks." };
+        if all.tip_key(if on { "Hide all automation" } else { "Show all automation" }, text, acts::keys_of(&Act::AllAutomation)).show(ui, at).clicked {
+            self.run(ui, desk, Act::AllAutomation);
+        }
+        ui.name("all automation", at);
+        let at = line.take_right(24.0);
+        line.take_right(2.0);
+        let along = Button::icon(Icon::Link).id("along").on(self.along).hue(theme::NEUTRAL);
+        if along.tip("Automation moves with clips", "Clips that are moved, copied or pasted take the automation under them along.").show(ui, at).clicked {
+            self.run(ui, desk, Act::Along);
+        }
+        ui.name("along", at);
         self.grid_menu(ui, desk, line);
     }
 

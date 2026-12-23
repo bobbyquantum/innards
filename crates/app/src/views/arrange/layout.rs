@@ -82,28 +82,40 @@ pub fn track_height(p: &Project, id: u64, zoom: f32) -> f32 {
 pub const BUS_SHARE: f32 = 0.65;
 
 fn lane_height(zoom: f32) -> f32 {
-    (60.0 * zoom).round().clamp(38.0, 120.0)
+    (64.0 * zoom).round().clamp(46.0, 120.0)
+}
+/// A folded lane.
+pub const SLIM: f32 = 18.0;
+
+/// Heights of the lanes shown below a track.
+fn lane_heights(p: &Project, id: u64, zoom: f32) -> Vec<f32> {
+    let full = lane_height(zoom);
+    match p.track(id).filter(|t| t.show_automation) {
+        None => vec![],
+        // With none chosen there is one to choose for.
+        Some(t) if t.automation.is_empty() => vec![full],
+        Some(t) => t.automation.iter().map(|l| if l.folded { SLIM } else { full }).collect(),
+    }
 }
 
 impl Layout {
     /// `r` is what is left below the ruler.
     pub fn new(p: &Project, r: Rect, head_w: f32, zoom: f32, scroll: f32) -> Self {
         let mut r = r;
-        let lane_h = lane_height(zoom);
-        let extra = |id: u64| {
-            let t = p.track(id).filter(|t| t.show_automation);
-            // With none chosen there is one to choose for.
-            t.map_or(0, |t| t.automation.len().max(1))
-        };
-        let floor_h = track_height(p, MASTER, zoom) + lane_h * extra(MASTER) as f32;
+        let extra = |id: u64| lane_heights(p, id, zoom).iter().sum::<f32>();
+        let floor_h = track_height(p, MASTER, zoom) + extra(MASTER);
         let floor = r.take_bottom(floor_h.min(r.h * 0.5));
         let mut lanes = r;
         let heads = lanes.take_left(head_w);
         let mut rows = Vec::with_capacity(p.tracks.len() + 1);
         let row = |id: u64, class: Class, y: f32, x: f32, w: f32| {
             let main = rect(x, y, w, track_height(p, id, zoom));
-            let lane = |i: usize| rect(x, main.bottom() + lane_h * i as f32, w, lane_h);
-            Row { track: id, class, main, lanes: (0..extra(id)).map(lane).collect() }
+            let mut below = main.bottom();
+            let lane = |h: f32| {
+                below += h;
+                rect(x, below - h, w, h)
+            };
+            Row { track: id, class, main, lanes: lane_heights(p, id, zoom).into_iter().map(lane).collect() }
         };
         let top = r.y - scroll;
         let mut y = top;
@@ -117,7 +129,7 @@ impl Layout {
         let mut buses = None;
         if p.tracks.iter().any(|t| is_bus(t)) {
             let ids: Vec<u64> = p.tracks.iter().filter(|t| is_bus(t)).map(|t| t.id).collect();
-            let need: f32 = ids.iter().map(|t| track_height(p, *t, zoom) + lane_h * extra(*t) as f32).sum();
+            let need: f32 = ids.iter().map(|t| track_height(p, *t, zoom) + extra(*t)).sum();
             // With room to spare they sit at the bottom, next to the master.
             y = y.max(r.bottom() - need - BUS_TITLE);
             buses = Some(rect(r.x, y, r.w, BUS_TITLE));

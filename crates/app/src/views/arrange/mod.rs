@@ -10,6 +10,7 @@
 //!   in `parts/lanes`, since the note editor shows them as well.
 
 mod acts;
+mod blocks;
 mod clips;
 mod gesture;
 mod heads;
@@ -35,6 +36,7 @@ use clips::{Pictures, Scene};
 use gesture::{Gesture, Press};
 use input::Hit;
 use lanes::Chosen;
+use lanes::blocks::Spot;
 use layout::{Class, Layout, Row, Time};
 pub use ops::{add_sample, put};
 pub(crate) use ruler::add_tempo;
@@ -125,11 +127,17 @@ pub struct Arrange {
     /// The text field has had the focus.
     renamed: bool,
     chosen: Chosen,
+    /// Chosen blocks of automation.
+    blocks: Vec<Spot>,
+    /// Clips take the automation under them along.
+    along: bool,
     /// Chooses what a lane moves.
     picker: lanes::Picker,
     /// When a point was added by a click, so that the second click of a
     /// double-click doesn't remove it.
     added: f64,
+    /// Tracks whose many lanes have been folded once.
+    opened: BTreeSet<u64>,
     /// A lane just opened from elsewhere glows for a moment.
     lit: Option<(u64, Target, f64)>,
     /// When clips were last moved or transposed by key.
@@ -171,8 +179,11 @@ impl Default for Arrange {
             rename: None,
             renamed: false,
             chosen: Chosen::default(),
+            blocks: Vec::new(),
+            along: true,
             picker: lanes::Picker::default(),
             added: -1.0,
+            opened: BTreeSet::new(),
             lit: None,
             nudged: -1.0,
             dyeing: 0,
@@ -205,6 +216,13 @@ impl Arrange {
         let top = below.take_top(ruler::height(&desk.p));
         self.head_w = self.head_w.clamp(150.0, (r.w * 0.5).max(150.0));
         if self.song != Some(desk.songs) {
+            self.opened.clear();
+            self.blocks.clear();
+            // A song of one's own is as one left it.
+            let new = desk.p.all_tracks().filter(|t| desk.path.is_none() && t.show_automation);
+            for t in new.map(|t| t.id).collect::<Vec<_>>() {
+                self.tidy_lanes(desk, t);
+            }
             self.start_afresh(desk, below);
         }
         self.follow(ui, desk);
@@ -589,7 +607,7 @@ impl Arrange {
             }
         }
         for (i, r) in row.lanes.iter().enumerate() {
-            self.draw_lane(ui, desk, s, &t, i, *r, heard);
+            self.draw_lane(ui, desk, s, &t, i, *r, heard, selected);
         }
         ui.p.hline(row.main.x, row.main.right(), row.bottom() - hair, hair, theme::EDGE.alpha(0.8));
     }
@@ -597,24 +615,15 @@ impl Arrange {
     /// Folded lanes shimmer behind the clips: something moves here. The two
     /// that move the most have to do, more would be a thicket.
     fn hint(&self, ui: &mut Ui, s: &Scene, t: &innards_song::Track, r: Rect) {
-        let mut all: Vec<_> = Vec::new();
-        for l in t.automation.iter().filter(|l| !l.off) {
+        for l in lanes::liveliest(t, 2).into_iter().map(|i| &t.automation[i]) {
             let Some(spec) = lanes::spec(t, &l.target) else { continue };
-            let units = l.points.iter().map(|q| spec.to_unit(q.value));
-            let (lo, hi) = units.fold((1.0f32, 0.0f32), |(a, b), u| (a.min(u), b.max(u)));
-            if hi - lo > 0.03 {
-                all.push((hi - lo, l, spec));
-            }
-        }
-        all.sort_by(|a, b| b.0.total_cmp(&a.0));
-        for (_, l, spec) in all.iter().take(2) {
-            let line = lanes::outline(&l.points, spec, &s.time, r.inset_xy(0.0, 4.0));
+            let line = lanes::outline(&l.points, &spec, &s.time, r.inset_xy(0.0, 4.0));
             ui.p.polyline(&line, (1.0, hue_of(t).base.alpha(0.45)));
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_lane(&mut self, ui: &mut Ui, desk: &Desk, s: &Scene, t: &innards_song::Track, i: usize, r: Rect, heard: bool) {
+    fn draw_lane(&mut self, ui: &mut Ui, desk: &Desk, s: &Scene, t: &innards_song::Track, i: usize, r: Rect, heard: bool, selected: &BTreeSet<u64>) {
         let hue = hue_of(t);
         let hair = ui.p.hair();
         ui.p.fill(r, 0.0, theme::FILM.alpha(0.45));
@@ -622,9 +631,12 @@ impl Arrange {
         // The clips as a faint backdrop.
         for c in t.clips.iter().filter(|c| s.time.sees(c.start, c.end())) {
             let c = clips::place(c, &s.time, r.inset_xy(0.0, 3.0));
-            ui.p.fill(c, 2.0, hue.ink.alpha(0.38));
+            ui.p.fill(c, 2.0, hue.ink.alpha(0.16));
         }
         let Some(l) = t.automation.get(i) else { return };
+        if l.folded {
+            return lanes::draw_slim(ui, t, l, r, hue, &s.time);
+        }
         if let Some((track, target, since)) = &self.lit
             && (*track, target) == (t.id, &l.target)
         {
@@ -645,6 +657,8 @@ impl Arrange {
             Hit::Lane { track, lane, grab } if (track, lane) == (t.id, i) => Some(grab),
             _ => None,
         };
+        let carried = matches!(self.gesture, Some(Gesture::Move { along: true, .. }));
+        let carried = t.clips.iter().filter(|c| carried && selected.contains(&c.id)).map(|c| (c.start, c.end())).collect();
         let look = lanes::Look {
             hue,
             time: s.time,
@@ -653,6 +667,8 @@ impl Arrange {
             chosen: mine.then_some(&self.chosen.ticks),
             flag,
             sweep,
+            bar: s.p.bar(),
+            marks: &self.block_marks(t, i, carried),
         };
         lanes::draw(ui, t, l, r, &look);
     }
