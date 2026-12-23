@@ -257,6 +257,9 @@ fn voices(c: &mut Composer, to: &Buses) -> u64 {
     let waits = [RUMOUR + 14.0, DROP + 2.75, DROP + 6.75, DROP + 14.75, AGAIN + 14.75, ALONE + 2.75, SECOND + 14.75, EVERYONE + 2.75, EVERYONE + 14.75, NEWS + 2.75, NEWS + 6.0];
     let throws: Vec<(f64, f32)> = waits.iter().flat_map(|b| [(b - 0.02, -18.0), (*b, -5.0), (b + 0.7, -5.0), (b + 0.75, -18.0)]).collect();
     c.lane(juno, Target::Send(1), &throws);
+    // Over the drums and the wide saws she needs more than over a piano.
+    let louder = [(0.0, -0.5), (DROP - 0.52, -0.5), (DROP - 0.5, 3.0), (SUNRISE - 0.52, 3.0), (SUNRISE - 0.5, -0.5), (SECOND - 0.52, -0.5), (SECOND - 0.5, 3.0), (NEWS - 0.52, 3.0), (NEWS - 0.5, -0.5)];
+    c.lane(juno, Target::Gain, &louder);
     juno
 }
 
@@ -465,7 +468,7 @@ fn band(c: &mut Composer, to: &Buses, kick: u64, snare: u64, lead: u64) {
         (high, -9.0, 0.0, -14.0, Some(-14.0)), (glints, -15.0, 0.15, -12.0, Some(-10.0)),
     ] {
         let eq = c.fx(t, "eq", "");
-        c.set(eq, &[("low cut", if t == piano { 60.0 } else { 180.0 }), ("freq 1", 330.0), ("gain 1", -2.5), ("freq 4", 3000.0), ("gain 4", if t == saws { -3.0 } else { 0.0 })]);
+        c.set(eq, &[("low cut", if t == piano { 60.0 } else { 180.0 }), ("freq 1", 330.0), ("gain 1", -2.5), ("freq 4", 3000.0), ("gain 4", if t == saws { -4.5 } else { 0.0 })]);
         c.route(t, to.band);
         c.send(t, to.hall, hall);
         if let Some(db) = echo {
@@ -475,7 +478,7 @@ fn band(c: &mut Composer, to: &Buses, kick: u64, snare: u64, lead: u64) {
     }
     c.lane(piano, Target::Gain, &[(EVERYONE - 0.02, -5.0), (EVERYONE, -13.0), (NEWS - 0.02, -13.0), (NEWS, -5.0)]);
     // The band makes room: for the kick, for the snare, and a little for whoever sings.
-    for (from, depth, release) in [(kick, 0.45, 0.16), (snare, 0.35, 0.12), (lead, 0.18, 0.25)] {
+    for (from, depth, release) in [(kick, 0.45, 0.16), (snare, 0.35, 0.12), (lead, 0.34, 0.25)] {
         let duck = c.fx(to.band, "duck", "Follow the kick track");
         c.set(duck, &[("depth", depth), ("release", release)]);
         c.sidechain(duck, from);
