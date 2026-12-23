@@ -2,6 +2,10 @@
 
 pub mod catalogue;
 pub mod ear;
+pub mod hand;
+pub mod looks;
+pub mod payload;
+pub mod plate;
 pub mod thumb;
 
 use innards_song::TrackKind;

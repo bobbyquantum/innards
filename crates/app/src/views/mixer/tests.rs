@@ -1,0 +1,139 @@
+use innards_ui::{Headless, Mods, MouseButton, Vec2, vec2};
+
+use super::*;
+use crate::{Shell, fixture};
+
+struct Stage {
+    shell: Shell,
+    h: Headless,
+}
+
+impl Stage {
+    fn new() -> Self {
+        let mut desk = Desk::offline();
+        desk.open(fixture::song(), None);
+        let mut s = Self { shell: Shell::new(desk), h: Headless::new(1440, 900, 1.0).expect("gpu") };
+        s.shell.desk.go([Place::Mixer]);
+        s.settle();
+        s
+    }
+    fn settle(&mut self) {
+        self.h.settle(&mut self.shell, 900);
+    }
+    fn at(&self, name: &str) -> Vec2 {
+        self.h.find(name).unwrap_or_else(|| panic!("no {name}")).center()
+    }
+    fn gain(&self, i: usize) -> f32 {
+        self.shell.desk.p.tracks[i].strip.gain_db
+    }
+}
+
+#[test]
+fn faders_move_alone_and_together() {
+    let mut s = Stage::new();
+    let was: Vec<f32> = (0..4).map(|i| s.gain(i)).collect();
+    let fader = s.h.find("Chords volume").expect("fader");
+    let cap = |db: f32, r: Rect| vec2(r.center().x + 9.0, Fader::travel(r).bottom() - Fader::travel(r).h * ValueRange::FADER.position(db));
+    let from = cap(was[1], fader);
+    s.h.drag(from, from + vec2(0.0, 40.0));
+    s.settle();
+    assert!(s.gain(1) < was[1] - 1.0 && s.gain(0) == was[0]);
+    s.shell.desk.undo();
+    assert_eq!(s.gain(1), was[1]);
+    s.settle();
+    // Three selected with ⇧ move by the same number of dB.
+    let title = s.at("title Bass");
+    s.h.click(title);
+    s.settle();
+    let title = s.at("title Lead");
+    s.h.mods(Mods { shift: true, ..Default::default() }).click(title).mods(Mods::default());
+    s.settle();
+    s.h.drag(from, from + vec2(0.0, 40.0));
+    s.settle();
+    let by = s.gain(1) - was[1];
+    assert!(by < -1.0);
+    assert!((s.gain(0) - was[0] - by).abs() < 0.01 && (s.gain(2) - was[2] - by).abs() < 0.01);
+    assert_eq!(s.gain(3), was[3]);
+    s.shell.desk.undo();
+    assert_eq!((0..4).map(|i| s.gain(i)).collect::<Vec<_>>(), was);
+    // Esc lets go of the selection first, then leaves.
+    s.settle();
+    s.h.key("escape");
+    s.settle();
+    assert_eq!(*s.shell.desk.place(), Place::Mixer);
+    s.h.key("escape");
+    s.settle();
+    assert_eq!(*s.shell.desk.place(), Place::Song);
+}
+
+#[test]
+fn escape_puts_a_held_fader_back() {
+    let mut s = Stage::new();
+    let was = s.gain(0);
+    let r = s.h.find("Bass volume").expect("fader");
+    let from = r.center();
+    s.h.drag_hold(from, from + vec2(0.0, 60.0));
+    s.settle();
+    assert_ne!(s.gain(0), was);
+    s.h.key("escape");
+    s.settle();
+    s.h.release(MouseButton::Primary);
+    s.settle();
+    assert_eq!(s.gain(0), was);
+    assert_eq!(*s.shell.desk.place(), Place::Mixer);
+}
+
+#[test]
+fn solo_mute_sends_and_outputs() {
+    let mut s = Stage::new();
+    s.h.click_on("Solo Bass");
+    s.settle();
+    s.h.click_on("Solo Lead");
+    s.settle();
+    let solo: Vec<bool> = s.shell.desk.p.tracks.iter().map(|t| t.strip.solo).collect();
+    assert_eq!(solo, [false, false, true, false]);
+    s.h.click_on("Mute Hats");
+    s.settle();
+    assert!(s.shell.desk.p.tracks[3].strip.mute);
+    // A send makes a bus, which other channels can then go to.
+    s.h.click_on("add send Bass");
+    s.settle();
+    s.h.click_on("New bus");
+    s.settle();
+    let bus = s.shell.desk.p.tracks.last().expect("bus").clone();
+    assert_eq!(bus.kind, TrackKind::Bus);
+    assert_eq!(s.shell.desk.p.tracks[0].sends[0].to, bus.id);
+    let r = s.h.find(&format!("send Bass {}", bus.name)).expect("send");
+    let was = s.shell.desk.p.tracks[0].sends[0].gain_db;
+    s.h.drag(r.center(), r.center() + vec2(25.0, 0.0));
+    s.settle();
+    assert!(s.shell.desk.p.tracks[0].sends[0].gain_db > was);
+    s.h.click_on("output Lead");
+    s.settle();
+    let menu = s.at(&bus.name);
+    s.h.click(menu);
+    s.settle();
+    assert_eq!(s.shell.desk.p.tracks[2].output, Some(bus.id));
+}
+
+#[test]
+fn slots_carry_devices_between_channels() {
+    let mut s = Stage::new();
+    let id = s.shell.desk.p.tracks[0].inserts[0].id;
+    let synth = s.shell.desk.p.tracks[2].instrument.as_ref().expect("synth").id;
+    let from = s.at(&format!("slot {id}")) + vec2(20.0, 0.0);
+    let to = s.at(&format!("slot {synth}")) + vec2(0.0, 12.0);
+    s.h.drag(from, to);
+    s.settle();
+    assert_eq!(s.shell.desk.p.tracks[2].inserts[0].id, id);
+    s.shell.desk.undo();
+    s.settle();
+    s.h.click_on(&format!("power {id}"));
+    s.settle();
+    assert!(s.shell.desk.p.tracks[0].inserts[0].bypass);
+    s.h.click_on("add effect Hats");
+    s.settle();
+    s.h.type_text("gate").key("enter");
+    s.settle();
+    assert_eq!(s.shell.desk.p.tracks[3].inserts.len(), 1);
+}

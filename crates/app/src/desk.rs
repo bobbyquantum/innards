@@ -21,6 +21,7 @@ use innards_ui::Rect;
 use crate::audio::{Microphone, Midi, Speakers};
 use crate::history::History;
 use crate::library::Library;
+use crate::parts::looks::Looks;
 
 /// A place you can dive to. The way there is [`Desk::depth`].
 #[derive(Clone, Debug, PartialEq)]
@@ -117,6 +118,8 @@ pub struct Desk {
 
     pub library: Library,
     pub studio: Studio,
+    /// What views look at inside devices.
+    pub looks: Looks,
     sound: Sound,
     midi: Option<Midi>,
 
@@ -177,6 +180,7 @@ impl Desk {
             path: None,
             library,
             studio,
+            looks: Looks::default(),
             sound,
             midi: None,
             sel: Selection::default(),
@@ -223,6 +227,7 @@ impl Desk {
     /// Call once per frame with the seconds since the last one.
     pub fn tick(&mut self, dt: f32) {
         self.studio.collect();
+        self.looks.apply(&mut self.studio);
         for t in self.p.all_tracks() {
             self.levels.insert(t.id, self.studio.meter(t.id));
         }
@@ -243,6 +248,19 @@ impl Desk {
     /// Level of a track's channel since the last frame.
     pub fn level(&self, track: u64) -> Meter {
         self.levels.get(&track).copied().unwrap_or_default()
+    }
+
+    /// Recent samples of a signal inside a device (node key, output port),
+    /// oldest first. Ask every frame while it is shown: recording starts
+    /// with the first call, and `false` means there is nothing to see (yet).
+    pub fn probe(&mut self, device: u64, signal: (u64, usize), out: &mut [f32]) -> bool {
+        self.looks.probe(&self.studio, device, signal, out)
+    }
+
+    /// Latest telemetry of a chip inside a device, by node key; returns how
+    /// many values there are. Ask every frame, as with [`Self::probe`].
+    pub fn watch(&mut self, device: u64, chip: u64, out: &mut [f32]) -> usize {
+        self.looks.watch(&self.studio, device, chip, out)
     }
 
     /// The playhead, in ticks.
