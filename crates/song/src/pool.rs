@@ -175,8 +175,9 @@ fn raise_priority() {}
 
 /// Ask for the scheduling that the sound card's own thread has. Without it a
 /// busy machine lets the callback wait for a helper that waits for a core.
+/// Returns whether the system agreed.
 #[cfg(target_os = "macos")]
-fn meet_deadlines() {
+fn meet_deadlines() -> bool {
     #[repr(C)]
     struct Timebase {
         numer: u32,
@@ -206,11 +207,13 @@ fn meet_deadlines() {
         let ticks = |ms: f64| (ms * 1e6 * base.denom as f64 / base.numer.max(1) as f64) as u32;
         // Buffers of 10 ms are usual, and nothing may need more than half.
         let wish = Constraint { period: ticks(10.0), computation: ticks(5.0), constraint: ticks(10.0), preemptible: 1 };
-        thread_policy_set(pthread_mach_thread_np(pthread_self()), TIME_CONSTRAINT, &wish, 4);
+        thread_policy_set(pthread_mach_thread_np(pthread_self()), TIME_CONSTRAINT, &wish, 4) == 0
     }
 }
 #[cfg(not(target_os = "macos"))]
-fn meet_deadlines() {}
+fn meet_deadlines() -> bool {
+    false
+}
 
 /// While this lives, the thread treats numbers too small to matter as zero.
 /// Decaying filters and tails end up there, and processors may take a
@@ -292,6 +295,12 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
+    fn the_system_grants_deadlines() {
+        assert!(std::thread::spawn(meet_deadlines).join().expect("no panic"));
+    }
+
+    #[test]
     fn denormals_are_flushed_only_meanwhile() {
         let tiny = std::hint::black_box(1e-40f32);
         let half = std::hint::black_box(0.5f32);
@@ -306,7 +315,10 @@ mod tests {
     #[test]
     fn respects_dependencies_every_round() {
         let pool = Pool::new(3);
-        for _ in 0..5000 {
+        for round in 0..5000 {
+            if round == 2500 {
+                pool.go_live();
+            }
             let deps = (0..12).map(|i| if i < 8 { vec![] } else { vec![i - 8, i - 7, i - 1] }).collect();
             let t = Tree { deps, at: (0..12).map(|_| AtomicUsize::new(0)).collect(), clock: AtomicUsize::new(0) };
             pool.run(&t);

@@ -81,6 +81,9 @@ fn schedule(jobs: &[(Vec<usize>, u64)], order: &[usize], threads: usize) -> u64 
     done.iter().copied().max().unwrap_or(0)
 }
 
+/// Percent of a core and what for.
+type Costs = Vec<(f64, String)>;
+
 /// Costs of one run through the song.
 struct Take {
     /// Per buffer: total and with three helpers.
@@ -213,7 +216,7 @@ enum View<'a> {
 /// Profile the steps of every device.
 fn inside(p: &Project, from: i64, frames: usize, view: View) {
     let extra = overhead(cycles);
-    let mut found: Vec<(f64, String, Vec<(f64, String)>)> = Vec::new();
+    let mut found: Vec<(f64, String, Costs)> = Vec::new();
     let names: HashMap<u64, (String, String)> =
         p.all_tracks().flat_map(|t| t.devices().map(|d| (d.id, (t.name.clone(), d.name.clone())))).collect();
     play(p, from, frames, |audio| {

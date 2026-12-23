@@ -349,7 +349,8 @@ impl Kernel for EqBand {
         for (x, s) in x.iter_mut().zip(i[0]) {
             x[0] = audio(*s);
         }
-        if !self.band.is_flat() && !(self.band.still() && x[..n].iter().all(|x| x[0] == 0.0)) {
+        let resting = self.band.still() && x[..n].iter().all(|x| x[0] == 0.0);
+        if !(self.band.is_flat() || resting) {
             cascade([&mut self.band], &mut x[..n]);
         }
         for (o, x) in o[0].iter_mut().zip(&x) {

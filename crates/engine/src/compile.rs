@@ -9,7 +9,6 @@
 //! 6. allocate registers, emit steps, build kernels
 
 use std::collections::{HashMap, HashSet};
-use std::ops::Range;
 
 use innards_dsp::{BLOCK, KernelSpec, MAX_INPUTS, MAX_OUTPUTS, MakeCtx, SamplePool};
 
@@ -838,23 +837,21 @@ impl<'a> Emitter<'a> {
 /// kind which can run side by side meet in one step.
 fn regroup(steps: Vec<Step>, labels: Vec<String>, nregs: usize, voices: usize) -> (Vec<Step>, Vec<String>) {
     let width = |o: &Operand| if o.stride == 0 { 1 } else { voices };
+    // First register and how many.
+    let span = |dst: u32, poly: bool| (dst as usize, if poly { voices } else { 1 });
     let (mut writer, mut needs) = (vec![usize::MAX; nregs], Vec::new());
     for (i, s) in steps.iter().enumerate() {
-        let (ins, outs): (Vec<Operand>, Vec<Range<usize>>) = match s {
-            Step::Op { poly, dst, a, b, c, .. } => {
-                (vec![*a, *b, *c], vec![*dst as usize..*dst as usize + if *poly { voices } else { 1 }])
-            }
-            Step::Sum { dst, src } => (vec![*src], vec![*dst as usize..*dst as usize + 1]),
-            Step::Delay { poly, dst, src, .. } => {
-                (vec![*src], vec![*dst as usize..*dst as usize + if *poly { voices } else { 1 }])
-            }
+        let (ins, outs): (Vec<Operand>, Vec<(usize, usize)>) = match s {
+            Step::Op { poly, dst, a, b, c, .. } => (vec![*a, *b, *c], vec![span(*dst, *poly)]),
+            Step::Sum { dst, src } => (vec![*src], vec![span(*dst, false)]),
+            Step::Delay { poly, dst, src, .. } => (vec![*src], vec![span(*dst, *poly)]),
             Step::Kernels(calls) => (
                 calls.iter().flat_map(|k| k.ins.iter().copied()).collect(),
-                calls.iter().map(|k| k.outs as usize..(k.outs + k.nouts * k.lanes) as usize).collect(),
+                calls.iter().map(|k| (k.outs as usize, (k.nouts * k.lanes) as usize)).collect(),
             ),
             Step::Loop(l) => (
                 l.loads.iter().map(|x| x.1).collect(),
-                l.stores.iter().map(|(_, o)| o.base as usize..o.base as usize + width(o)).collect(),
+                l.stores.iter().map(|(_, o)| (o.base as usize, width(o))).collect(),
             ),
         };
         // Steps arrive in running order, so all writers are known by now.
@@ -862,7 +859,7 @@ fn regroup(steps: Vec<Step>, labels: Vec<String>, nregs: usize, voices: usize) -
         from.sort_unstable();
         from.dedup();
         needs.push(from);
-        outs.into_iter().for_each(|r| writer[r].fill(i));
+        outs.into_iter().for_each(|(from, n)| writer[from..from + n].fill(i));
     }
 
     let kind = |l: &str| l.rsplit(" [").next().unwrap_or(l).to_string();
