@@ -190,7 +190,10 @@ impl Lab {
         let patient = desk.is_offline();
         // A picture must be right at once, so work ordered now is awaited.
         self.receive(false, s);
-        self.gather(desk, s, &taps, dt);
+        // Pots give a steady level even in silence.
+        let pots = feeds.iter().zip(&ports).filter(|(_, p)| p.min >= 0.0);
+        let pots: Vec<usize> = pots.filter_map(|(f, _)| if let Feed::Probe(i) = f { Some(*i) } else { None }).collect();
+        self.gather(desk, s, &taps, &pots, dt);
         self.order(ui, desk, s, &feeds, &ports);
         if patient {
             self.receive(true, s);
@@ -217,7 +220,7 @@ impl Lab {
     }
 
     /// Collect what the song sends into the circuit.
-    fn gather(&mut self, desk: &mut Desk, s: &Setup, taps: &Taps, dt: f32) {
+    fn gather(&mut self, desk: &mut Desk, s: &Setup, taps: &Taps, pots: &[usize], dt: f32) {
         let Some(host) = desk.studio.device(s.site.device) else { return };
         let (head, rate) = (host.probe_head(), host.sample_rate());
         // Recording starts a moment after it is asked for.
@@ -234,11 +237,12 @@ impl Lab {
         }
         let mut heard: Vec<Vec<f32>> = taps.iter().map(|_| vec![0.0; new]).collect();
         let mut loud = false;
-        for (t, x) in taps.iter().zip(&mut heard) {
-            loud |= desk.probe(s.site.device, *t, x) && x.iter().any(|v| v.abs() > 1e-5);
+        for (i, (t, x)) in taps.iter().zip(&mut heard).enumerate() {
+            let known = desk.probe(s.site.device, *t, x);
+            loud |= known && !pots.contains(&i) && x.iter().any(|v| v.abs() > 1e-5);
         }
         // Circuits without a signal input make sound by themselves.
-        let alive = if taps.is_empty() { desk.playing() && new > 0 } else { loud };
+        let alive = if taps.len() == pots.len() { desk.playing() && new > 0 } else { loud };
         self.silence = if alive { 0.0 } else { self.silence + dt };
         let capture = self.capture.get_or_insert_with(|| {
             let nets = s.board.source.1;

@@ -6,6 +6,7 @@ use std::pin::Pin;
 use std::sync::mpsc::{Receiver, channel};
 
 use innards_song::Project;
+use innards_song::file::EXTENSION;
 use innards_ui::theme;
 use innards_ui::widgets::{Button, Segmented, Switch, progress};
 use innards_ui::{Align, Key, Rect, Ui, Waker, rect, vec2};
@@ -99,7 +100,7 @@ impl Dialogs {
     pub fn save_as(&mut self, desk: &Desk, waker: Waker) {
         self.ask(desk, waker, Purpose::SaveAs, || {
             let d = rfd::AsyncFileDialog::new().set_title("Save song").set_directory(desk.library.songs_dir());
-            Box::pin(d.set_file_name(&desk.p.name).save_file())
+            Box::pin(d.set_file_name(format!("{}.{EXTENSION}", desk.p.name)).save_file())
         });
     }
 
@@ -135,9 +136,9 @@ impl Dialogs {
         match panel.purpose {
             Purpose::Open => desk.open_file(&path),
             Purpose::SaveAs => {
-                if let Some(name) = path.file_stem() {
-                    desk.rename(&name.to_string_lossy());
-                }
+                let path = song_folder(path);
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                desk.rename(name.strip_suffix(&format!(".{EXTENSION}")).unwrap_or(&name));
                 desk.save(&path);
             }
             Purpose::Import => {
@@ -147,6 +148,18 @@ impl Dialogs {
             Purpose::Export { stems, range } => desk.export(path, range, stems),
         }
     }
+}
+
+/// Songs are folders called `Name.innards`. The ending is only added if that
+/// can't hit another song, which nobody was asked about.
+fn song_folder(chosen: PathBuf) -> PathBuf {
+    if chosen.extension().is_some_and(|e| e == EXTENSION) {
+        return chosen;
+    }
+    let mut full = chosen.clone().into_os_string();
+    full.push(format!(".{EXTENSION}"));
+    let full = PathBuf::from(full);
+    if full.exists() { chosen } else { full }
 }
 
 impl Shell {
@@ -356,5 +369,21 @@ fn film(ui: &mut Ui, p: &Project, r: Rect, part: Option<(i64, i64)>) {
         for x in [lit.x, lit.right()] {
             ui.p.with_glow(0.6, |q| q.vline(x, r.y, r.bottom(), 1.0, theme::BONE));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn songs_get_their_ending_unless_it_is_taken() {
+        let dir = std::env::temp_dir().join(format!("innards-ending-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(song_folder(dir.join("Night v1.2")), dir.join("Night v1.2.innards"));
+        assert_eq!(song_folder(dir.join("Night.innards")), dir.join("Night.innards"));
+        std::fs::create_dir_all(dir.join("Day.innards")).expect("folder");
+        assert_eq!(song_folder(dir.join("Day")), dir.join("Day"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
