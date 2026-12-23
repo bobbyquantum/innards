@@ -4,6 +4,7 @@
 mod drive;
 mod draw;
 mod drums;
+mod dynamics;
 mod filter;
 mod modulation;
 mod passive;
@@ -17,19 +18,21 @@ pub struct StockCircuit {
     /// Stable, saved in files.
     pub key: &'static str,
     pub title: &'static str,
-    /// `"Passive" | "Drive" | "Filter" | "Valve" | "Modulation" | "Drum"`.
+    /// `"Passive" | "Drive" | "Filter" | "Valve" | "Modulation" |
+    /// "Dynamics" | "Drum"`.
     pub category: &'static str,
     pub circuit: Circuit,
 }
 
 type Entry = (&'static str, &'static str, fn() -> Circuit);
 
-const LIBRARY: [(&str, &[Entry]); 6] = [
+const LIBRARY: [(&str, &[Entry]); 7] = [
     ("Passive", passive::LIST),
     ("Drive", drive::LIST),
     ("Filter", filter::LIST),
     ("Valve", valve::LIST),
     ("Modulation", modulation::LIST),
+    ("Dynamics", dynamics::LIST),
     ("Drum", drums::LIST),
 ];
 

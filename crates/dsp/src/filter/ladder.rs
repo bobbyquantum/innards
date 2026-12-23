@@ -37,6 +37,16 @@ fn retune(g: f32, r: f32, onset: f32, full: f32, fit: (f32, f32)) -> f32 {
     g * (1.0 + w * (fit.0 - fit.1 * g / (1.0 + g)))
 }
 
+/// Nothing coming in, nothing left ringing, and not about to sing by itself:
+/// the output is exactly zero, so the block can be skipped. Makes filters
+/// that a patch has switched off (by muting their input) free.
+#[inline]
+fn silent(state: &[f32; 4], input: &[f32], loop_gain: f32, resonance: &[f32], onset: f32) -> bool {
+    *state == [0.0; 4]
+        && input.iter().all(|x| *x == 0.0)
+        && resonance.iter().all(|r| loop_gain * r <= onset)
+}
+
 // ---------------------------------------------------------------------------
 
 /// Loop gain at resonance 1. Linear theory puts self-oscillation at 4.
@@ -99,6 +109,11 @@ impl Ladder {
 
 impl Kernel for Ladder {
     fn process(&mut self, i: &[&[f32]], o: &mut [&mut [f32]]) {
+        if silent(&self.s, i[0], LADDER_LOOP, i[2], 4.0) {
+            o.iter_mut().for_each(|o| o.fill(0.0));
+            self.reset();
+            return;
+        }
         let g = prewarp(i[1], self.inv_sr, 5.0);
         for s in 0..o[0].len() {
             let r = LADDER_LOOP * lim(i[2][s], 0.0, 1.1);
@@ -186,6 +201,11 @@ impl Acid {
 
 impl Kernel for Acid {
     fn process(&mut self, i: &[&[f32]], o: &mut [&mut [f32]]) {
+        if silent(&self.s, i[0], ACID_LOOP, i[2], 17.0) {
+            o[0].fill(0.0);
+            self.reset();
+            return;
+        }
         let g = prewarp(i[1], self.inv_sr, 5.0);
         for (s, y) in o[0].iter_mut().enumerate() {
             let k = ACID_LOOP * lim(i[2][s], 0.0, 1.05);

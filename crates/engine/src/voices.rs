@@ -11,9 +11,11 @@ use crate::program::{Lanes, Program};
 /// Silence below this level lets a released voice go to sleep.
 const SILENCE: f32 = 1.5e-5;
 /// … after this long.
-const SILENT_SECONDS: f32 = 0.15;
+const SILENT_SECONDS: f32 = 0.3;
 /// Fade when a voice is choked.
 const CHOKE_SECONDS: f32 = 0.004;
+/// Fade out, and then in, when a sounding voice is taken for a new note.
+const STEAL_FRAMES: f32 = BLOCK as f32;
 /// Slide time when a slide note arrives and glide is off.
 const SLIDE_SECONDS: f32 = 0.06;
 const HELD: usize = 16;
@@ -85,6 +87,8 @@ struct Voice {
 
 pub struct VoiceAllocator {
     voices: [Voice; MAX_VOICES],
+    /// Notes waiting for the voice they took over to fade out.
+    waiting: [Option<Voice>; MAX_VOICES],
     mode: VoiceMode,
     sr: f32,
     clock: u64,
@@ -103,6 +107,7 @@ impl VoiceAllocator {
     pub fn new(mode: VoiceMode, sr: f32) -> Self {
         Self {
             voices: [Voice::default(); MAX_VOICES],
+            waiting: [None; MAX_VOICES],
             mode,
             sr,
             clock: 0,
@@ -123,6 +128,7 @@ impl VoiceAllocator {
             for v in &mut self.voices[mode.lanes()..] {
                 *v = Voice::default();
             }
+            self.waiting[mode.lanes()..].fill(None);
         }
         self.mode = mode;
     }
@@ -133,7 +139,8 @@ impl VoiceAllocator {
     }
 
     pub fn active(&self) -> usize {
-        self.voices.iter().filter(|v| v.gate).count()
+        let waiting = self.waiting.iter().flatten().count();
+        self.voices.iter().filter(|v| v.gate).count() + waiting
     }
     pub fn sounding(&self) -> usize {
         self.voices.iter().filter(|v| v.active).count()
@@ -152,7 +159,7 @@ impl VoiceAllocator {
             Event::AllNotesOff => {
                 self.held_len = 0;
                 self.clock += 1;
-                for v in &mut self.voices {
+                for v in self.voices.iter_mut().chain(self.waiting.iter_mut().flatten()) {
                     v.gate = false;
                     v.stamp = self.clock;
                 }
@@ -173,6 +180,11 @@ impl VoiceAllocator {
                     if v.key != key && groups[v.key as usize] == g {
                         v.gate = false;
                         v.fading = true;
+                    }
+                }
+                for w in &mut self.waiting {
+                    if w.is_some_and(|w| w.key != key && groups[w.key as usize] == g) {
+                        *w = None;
                     }
                 }
             }
@@ -207,8 +219,7 @@ impl VoiceAllocator {
             let i = if mono { u } else { self.pick(lanes) };
             let spread = if unison > 1 { u as f32 / (unison - 1) as f32 * 2.0 - 1.0 } else { 0.0 };
             let was = self.voices[i];
-            let v = &mut self.voices[i];
-            *v = Voice {
+            let mut v = Voice {
                 key,
                 gate: true,
                 velocity: vel,
@@ -229,7 +240,14 @@ impl VoiceAllocator {
             if mono && was.active && glide > 0.0 {
                 v.pitch = was.pitch;
             }
-            glide_to(v, key as f32, glide, self.sr);
+            glide_to(&mut v, key as f32, glide, self.sr);
+            if was.active && !was.trigger && !mono {
+                // Cutting a wave short clicks: let it fade first.
+                self.voices[i].fading = true;
+                self.waiting[i] = Some(v);
+            } else {
+                self.voices[i] = v;
+            }
             if u == 0 {
                 self.focus = i;
             }
@@ -246,7 +264,7 @@ impl VoiceAllocator {
         let now = self.clock;
         (0..lanes)
             .min_by_key(|&i| {
-                let v = &self.voices[i];
+                let v = self.waiting[i].as_ref().unwrap_or(&self.voices[i]);
                 let class = match (v.active, v.gate) {
                     (false, _) => 0u8,
                     (true, false) => 1,
@@ -290,7 +308,7 @@ impl VoiceAllocator {
             }
             return;
         }
-        for v in &mut self.voices {
+        for v in self.voices.iter_mut().chain(self.waiting.iter_mut().flatten()) {
             if v.gate && v.key == key {
                 v.gate = false;
                 v.stamp = self.clock;
@@ -377,7 +395,10 @@ impl VoiceAllocator {
             }
             let g0 = v.fade;
             if v.fading {
+                let step = if self.waiting[i].is_some() { n as f32 / STEAL_FRAMES } else { step };
                 v.fade = (v.fade - step).max(0.0);
+            } else if v.fade < 1.0 {
+                v.fade = (v.fade + n as f32 / STEAL_FRAMES).min(1.0);
             }
             lanes.fade[i] = (g0, v.fade);
             lanes.list[lanes.count] = i as u8;
@@ -391,7 +412,10 @@ impl VoiceAllocator {
         for &l in &lanes.list[..lanes.count] {
             let v = &mut self.voices[l as usize];
             if v.fading && v.fade <= 0.0 {
-                v.active = false;
+                match self.waiting[l as usize].take() {
+                    Some(next) => *v = Voice { fade: 0.0, ..next },
+                    None => v.active = false,
+                }
                 continue;
             }
             if v.gate || lanes.peak[l as usize] > SILENCE {

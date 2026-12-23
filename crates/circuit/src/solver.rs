@@ -7,7 +7,7 @@
 //! rank-one correction of the matrix per track segment, cheap enough to do
 //! on every sample.
 
-use crate::mna::{Key, Reduced, Shaft, System, Term};
+use crate::mna::{Key, Shaft, System, Term};
 use crate::model::Circuit;
 use crate::net::{self, Netlist};
 use crate::oversample::Halfband;
@@ -43,9 +43,10 @@ pub struct NewtonStats {
     pub iterations: u64,
     /// Most iterations spent on one step.
     pub worst: u32,
-    /// Steps that needed source stepping.
+    /// Steps that plain Newton iteration didn't solve: a sharp edge, or a
+    /// trigger or oscillator flipping over.
     pub fallbacks: u64,
-    /// Steps accepted without full convergence.
+    /// Steps given up on and bridged with a linear guess.
     pub unconverged: u64,
     /// Times the state went bad and was restored.
     pub recoveries: u64,
@@ -114,6 +115,8 @@ pub struct CircuitSim {
     /// All injections, pot corrections included.
     push: Vec<f64>,
     seg_amps: Vec<f64>,
+    node_volts: Vec<f64>,
+    terminal_sums: Vec<f64>,
     volts: Vec<f32>,
     peaks: Vec<f32>,
     terminal_amps: Vec<f32>,
@@ -192,8 +195,8 @@ impl CircuitSim {
                 seg_ref[seg] = 4.0 / p.shaft.ohms;
             }
         }
-        let Reduced { z, x } = sys.reduce(h, BETA, &seg_ref)?;
-        core.load(&sys, &z, h, BETA, &seg_ref);
+        let reduced = sys.reduce(h, BETA, &seg_ref)?;
+        core.load(&sys, &reduced, h, BETA, &seg_ref);
         core.settle_tilts();
         core.stats = NewtonStats::default();
 
@@ -237,11 +240,13 @@ impl CircuitSim {
             last_good: dc.clone(),
             dc,
             recent_recoveries: 0,
-            x,
+            x: reduced.x,
             nodes: sys.nodes,
             probe_wait: 0,
             push: vec![0.0; sys.cols()],
             seg_amps: vec![0.0; sys.seg_count()],
+            node_volts: vec![0.0; sys.nodes],
+            terminal_sums: vec![0.0; sys.terminals],
             volts: vec![0.0; netlist.count],
             peaks: vec![0.0; netlist.count],
             terminal_amps: vec![0.0; sys.terminals],
@@ -488,38 +493,50 @@ impl CircuitSim {
         let n = self.nodes;
         let pushed = core.w.len();
         self.push[..pushed].copy_from_slice(&core.w);
-        for j in 0..core.np {
-            self.push[j] = core.port_amps(j);
+        for k in 0..core.ns {
+            self.push[core.np + k] = core.history(k);
         }
         // Pots away from their reference act as extra injections.
         for q in 0..core.nq {
             let r = core.np + core.ns + core.no + q;
-            let v: f64 = core.w.iter().zip(core.z.chunks_exact(core.rows)).map(|(w, z)| w * z[r]).sum();
+            let v = core.reading(r, &self.push[..pushed]);
             self.push[pushed + q] = (core.seg_ref[q] - core.seg_now[q]) * v;
             self.seg_amps[q] = core.seg_now[q] * v;
         }
+        for j in 0..core.np {
+            self.push[j] = core.port_amps(j);
+        }
         let push = &self.push;
-        let node = |i: usize| -> f64 {
-            push.iter().zip(self.x[i..].iter().step_by(n)).map(|(w, x)| w * x).sum()
-        };
-        for (i, v) in self.volts.iter_mut().enumerate() {
-            *v = node(i) as f32;
+        self.node_volts.fill(0.0);
+        if n > 0 {
+            for (w, col) in push.iter().zip(self.x.chunks_exact(n)) {
+                for (v, x) in self.node_volts.iter_mut().zip(col) {
+                    *v += w * x;
+                };
+            }
+        }
+        let node = |i: usize| self.node_volts[i];
+        for (v, x) in self.volts.iter_mut().zip(&self.node_volts) {
+            *v = *x as f32;
         }
         for (p, v) in self.peaks.iter_mut().zip(&self.volts) {
             *p = (*p * 0.985).max(v.abs());
         }
-        self.terminal_amps.fill(0.0);
+        self.terminal_sums.fill(0.0);
         for (t, term) in &self.terms {
-            self.terminal_amps[*t] += match *term {
+            self.terminal_sums[*t] += match *term {
                 Term::Cond { a, b, g } => g * (node(a) - node(b)),
                 Term::Port { port, k } => k * push[port],
-                Term::Half { port, k } => k * (k * push[port]).max(0.0),
+                Term::Half { port, way, k } => k * (way * push[port]).max(0.0),
                 Term::State { state, k } => k * core.is[state],
                 Term::Seg { seg, k } => k * self.seg_amps[seg],
                 Term::Branch { node: b, k } => k * node(b),
                 Term::Input { input, k } => k * push[core.np + core.ns + input],
                 Term::Const(i) => i,
-            } as f32;
+            };
+        }
+        for (amps, sum) in self.terminal_amps.iter_mut().zip(&self.terminal_sums) {
+            *amps = *sum as f32;
         }
         for (amps, main) in self.part_amps.iter_mut().zip(&self.part_terminal) {
             *amps = main.map_or(0.0, |(t, sign)| sign * self.terminal_amps[t]);
@@ -581,17 +598,22 @@ fn unit(v: f32, was: f64) -> f64 {
 /// backward-Euler steps from the unpowered state. Unlike plain Newton this
 /// follows the path a real circuit takes when switched on.
 fn settle(core: &mut Core, sys: &System, segs: &[f64]) -> Result<(), String> {
+    let mut good = Snapshot::of(core);
     let mut h = 1e-7;
     while h < 1e6 {
         let reduced = sys.reduce(h, 0.0, segs)?;
-        core.load(sys, &reduced.z, h, 0.0, segs);
+        core.load(sys, &reduced, h, 0.0, segs);
         for _ in 0..3 {
             core.step();
             core.v1.copy_from_slice(&core.v);
         }
         if !core.healthy() {
-            return Err("no operating point found".into());
+            // Half-drawn circuits may have no resting point to find. Start
+            // from the last sound moment; better a thump than no sound.
+            core.restore(&good);
+            break;
         }
+        core.save(&mut good);
         h *= 4.0;
     }
     Ok(())
