@@ -96,7 +96,7 @@ pub const PROBES: usize = 64;
 pub const PROBE_LEN: usize = 2048;
 /// Chips whose telemetry can be watched at the same time.
 pub const WATCHES: usize = 12;
-pub const WATCH_LEN: usize = 256;
+pub const WATCH_LEN: usize = 1024;
 
 struct Probe {
     /// generation << 32 | register << 1 | poly; `u64::MAX` = off
@@ -376,6 +376,12 @@ impl Host {
             *o = f32::from_bits(ring[at].load(Ordering::Relaxed));
         }
         tap.reg.is_some()
+    }
+
+    /// Where the probes write next, modulo [`PROBE_LEN`]: tells how many
+    /// samples are new since the last look.
+    pub fn probe_head(&self) -> usize {
+        self.shared.probe_head.load(Ordering::Acquire) as usize
     }
 
     /// Telemetry of watched chip `i`; returns how many values are valid.

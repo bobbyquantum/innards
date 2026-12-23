@@ -12,6 +12,7 @@ pub mod notes;
 pub mod parts;
 pub mod shell;
 pub mod shot;
+pub mod versions;
 pub mod views;
 
 pub use desk::{Desk, Dock, Place};
