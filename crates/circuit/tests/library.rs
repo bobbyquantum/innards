@@ -112,7 +112,9 @@ fn levels_are_sensible() {
             a.iter().zip(b).map(|(a, b)| a + b).collect()
         };
         let mut bench = Bench::stock(s.key, 2);
-        let loud = peak(&bench.run(&[&x, &x], n)[0]);
+        // Every signal input gets it, however many there are.
+        let signals = s.circuit.inputs().iter().filter(|p| p.min < 0.0).count();
+        let loud = peak(&bench.run(&vec![x.as_slice(); signals], n)[0]);
         assert!((0.25..2.5).contains(&loud), "{}: full scale gives {loud}", s.key);
         let mut bench = Bench::stock(s.key, 2);
         let quiet = peak(&bench.run(&[], n)[0]);

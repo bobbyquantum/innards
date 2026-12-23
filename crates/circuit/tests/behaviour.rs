@@ -377,3 +377,24 @@ fn cowbell_is_two_square_waves() {
         assert!((1.0..1.08).contains(&(best / f)));
     }
 }
+
+/// The clocked cowbell sounds what it is fed, as loud as the one with its
+/// own oscillators, and only when struck.
+#[test]
+fn clocked_cowbell_chops_what_it_is_fed() {
+    let n = 24_000;
+    let square = |hz: f32| (0..n).map(|i| if (i as f32 * hz / SR).fract() < 0.5 { 1.0 } else { -1.0 }).collect::<Vec<f32>>();
+    let (low, high) = (square(545.0), square(815.0));
+    let play = |trigger: &[f32]| Bench::stock("cowbell-gate", 2).run(&[trigger, &low, &high], n).swap_remove(0);
+    let y = play(&hits(SR, n, &[0.0], 0.002));
+    let own = peak(&strike("cowbell", &[]));
+    let still = peak(&play(&vec![0.0; n]));
+    println!("clocked cowbell: peak {:.2}, with oscillators {own:.2}, untouched {still:.4}", peak(&y));
+    assert!((0.7..1.4).contains(&(peak(&y) / own)));
+    assert!(still < 0.01 * peak(&y));
+    for f in [545.0, 815.0] {
+        assert!(level_at(&y[..9600], f, SR) > 4.0 * level_at(&y[..9600], f * 1.12, SR));
+    }
+    let (early, late) = (rms(&y[..2400]), rms(&y[n - 2400..]));
+    assert!(late < 0.05 * early, "still ringing after half a second");
+}

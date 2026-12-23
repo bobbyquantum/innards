@@ -9,6 +9,7 @@ pub const LIST: &[Entry] = &[
     ("tom", "Bridged-T Tom", tom),
     ("snare", "Snare", snare),
     ("cowbell", "Cowbell", cowbell),
+    ("cowbell-gate", "Cowbell, Clocked", cowbell_gate),
 ];
 
 const OPAMP: PartKind = PartKind::OpAmp { rail: 9.0 };
@@ -266,17 +267,6 @@ fn cowbell() -> Circuit {
          transistor. Only when a trigger charges the capacitor above them is there anything \
          to switch.",
     );
-    let npn = PartKind::Npn(BjtKind::Silicon);
-    d.input("Trigger", 9.0, 50.0, [4, 0]);
-    d.wire(&[[4, 0], [8, 0]]);
-    d.diode("D1", DiodeKind::Silicon, [8, 0], [14, 0]);
-    d.wire(&[[14, 0], [82, 0]]);
-    d.c("C1", 4.7e-6, [16, 0], [16, 16]);
-    d.ground([16, 16]);
-    d.r("R1", 4.7e3, [24, 0], [24, 7]);
-    let decay = PartKind::Rheostat { ohms: 470e3, taper: Taper::Log, set: 0.4 };
-    d.between("Decay", decay, [24, 7], [24, 16]);
-    d.ground([24, 16]);
     for (k, (y, ohms)) in [(20, 39e3), (52, 27e3)].into_iter().enumerate() {
         // Astable: the capacitor chases the output between two thresholds.
         let n = 2 + 5 * k;
@@ -294,6 +284,43 @@ fn cowbell() -> Circuit {
         d.wire(&[[54, y + 14], [54, y + 7]]);
         d.r(&format!("R{}", n + 2), 100e3, [42, y + 14], [42, y + 21]);
         d.ground([42, y + 21]);
+    }
+    cowbell_switches(&mut d);
+    d.done()
+}
+
+/// The same without its oscillators, which take a lot of computing for what
+/// any clock can supply.
+fn cowbell_gate() -> Circuit {
+    let mut d = Draw::new(
+        "The switching half of a cowbell. Feed it two square waves a rough fifth apart, 545 and \
+         815 hertz for instance; each switches a transistor. Only when a trigger charges the \
+         capacitor above them is there anything to switch.",
+    );
+    cowbell_switches(&mut d);
+    for (name, y) in [("Low", 20), ("High", 52)] {
+        d.input(name, 6.0, 1e3, [50, y + 7]);
+        d.wire(&[[50, y + 7], [58, y + 7]]);
+    }
+    d.done()
+}
+
+/// Trigger, two transistors that chop what its capacitor holds, and the
+/// filter behind them. The square waves arrive at [58, 27] and [58, 59].
+fn cowbell_switches(d: &mut Draw) {
+    let npn = PartKind::Npn(BjtKind::Silicon);
+    d.input("Trigger", 9.0, 50.0, [4, 0]);
+    d.wire(&[[4, 0], [8, 0]]);
+    d.diode("D1", DiodeKind::Silicon, [8, 0], [14, 0]);
+    d.wire(&[[14, 0], [82, 0]]);
+    d.c("C1", 4.7e-6, [16, 0], [16, 16]);
+    d.ground([16, 16]);
+    d.r("R1", 4.7e3, [24, 0], [24, 7]);
+    let decay = PartKind::Rheostat { ohms: 470e3, taper: Taper::Log, set: 0.4 };
+    d.between("Decay", decay, [24, 7], [24, 16]);
+    d.ground([24, 16]);
+    for (k, y) in [20, 52].into_iter().enumerate() {
+        let n = 2 + 5 * k;
         d.r(&format!("R{}", n + 3), 47e3, [58, y + 7], [66, y + 7]);
         d.wire(&[[66, y + 7], [72, y + 7]]);
         d.part(&format!("Q{}", k + 1), npn.clone(), [74, y + 7]);
@@ -328,5 +355,4 @@ fn cowbell() -> Circuit {
     d.ground([148, 47]);
     d.wire(&[[150, 43], [154, 43]]);
     d.output("Out", 0.7, [154, 43]);
-    d.done()
 }
