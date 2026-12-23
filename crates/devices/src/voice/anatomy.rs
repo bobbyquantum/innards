@@ -63,7 +63,7 @@ fn build() -> Arc<Patch> {
     b.section("Chewing", View::Scope, &["chew", "sync", "rate", "cycle", "chew shape", "overtones"], Some("tongue, jaw and lips/chewing"));
     b.section("Singing", View::Knobs, &["phrasing", "breaths", "vibrato", "slide", "looseness", "diction", "touch"], None);
     b.section("Tone", View::Eq, &["brightness", "body", "presence", "air", "de-ess"], Some("body and presence/eq"));
-    b.section("Space", View::Space, &["double", "room", "room size"], None);
+    b.section("Space", View::Knobs, &["double", "room", "room size"], None);
     b.section("Output", View::Reduction, &["compress", "level"], Some("evenness/ride phrases"));
     finish(b)
 }

@@ -130,6 +130,9 @@ fingers if its main pointer is coarse. What the page does itself:
 `crates/web/online/cloudflare.config.ts` says where the page lives:
 innards.quantum.observer, as plain files without any code on the server.
 
+`dist/licences.txt` holds the notices of all libraries in the page, collected anew
+at every build. It has to go along.
+
     cargo web
     cd crates/web/online && cf deploy ../../../dist
 

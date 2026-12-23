@@ -2,6 +2,7 @@
 //! at a local address. See docs/WEB.md.
 
 mod demos;
+mod licences;
 mod serve;
 
 use std::path::{Path, PathBuf};
@@ -64,6 +65,7 @@ fn build(root: &Path, dist: &Path) -> Result<()> {
         fs::copy(&f, dist.join(f.file_name().context("a file has a name")?))?;
     }
     fs::write(dist.join("demos.txt"), demos::describe())?;
+    fs::write(dist.join("licences.txt"), licences::collect(root, TARGET)?)?;
     let files = files(dist)?;
     says_nothing_of_home(&files)?;
     tell_size(dist)?;
