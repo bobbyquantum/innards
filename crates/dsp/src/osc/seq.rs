@@ -799,6 +799,17 @@ mod tests {
     }
 
     #[test]
+    fn quantizer_wakes_from_rest() {
+        // Standing inputs take a short cut; any of them moving must end it.
+        let when = |from: usize, a: f32, b: f32| -> Vec<f32> { (0..400).map(|i| if i < from { a } else { b }).collect() };
+        let (note, root, steps) = (when(100, 60.0, 64.2), when(200, 0.0, 2.0), when(300, 0.0, 1.0));
+        let o = go("quantize", &text("major"), &[("note", &note), ("root", &root), ("steps", &steps)], 400);
+        assert_eq!([o[0][99], o[0][100], o[0][199], o[0][299], o[0][300]], [60.0, 64.0, 64.0, 64.0, 66.0]);
+        assert_eq!((o[1][50], o[1][100], o[1][150]), (0.0, 1.0, 0.0));
+        assert!((o[2][199] - note_to_hz(64.0)).abs() < 1e-3 && (o[2][399] - note_to_hz(66.0)).abs() < 1e-3);
+    }
+
+    #[test]
     fn hold_and_slew() {
         let ramp: Vec<f32> = (0..1000).map(|i| i as f32 / 1000.0).collect();
         let t: Vec<f32> = (0..1000).map(|i| (i % 100 < 10) as u8 as f32).collect();

@@ -164,7 +164,7 @@ fn build() -> Project {
     s.clip(deep, 4.0, DROWNED - 4.0, "breath in D", 7.0, mel("d1:10 .:2 d1:9 a1:3 .:4"));
     s.clip(deep, DROWNED, 9.0, "under the street", 9.0, mel("a#1:10 .:2 a#1:7 a1:5 a#1:10 .:2"));
     s.clip(deep, UNDERTOW, 7.0, "pull", 7.0, mel("a1:11 .:1 a1:7 g1:4 a1:4.8 .:.2"));
-    s.clip(deep, LAMPS, EBB - LAMPS, "under the lamps", 10.0, mel("f#1:7 .:1 d1:3.8 .:.2 c#2:3.8 .:.2 b1:3.8 .:.2 a1:3.8 .:.2 g1:3.8 .:.2 f#1:3.8 .:.2 b1:3.8 .:.2"));
+    s.clip(deep, LAMPS, 9.0, "under the lamps", 9.0, mel("f#1:7 .:1 d1:3.8 .:.2 c#2:3.8 .:.2 b1:3.8 .:.2 a1:3.8 .:.2 g1:3.8 .:.2 f#1:3.8 .:.2 b1:3.8 .:.2"));
     s.clip(deep, EBB - 1.0, 8.0, "last breath", 8.0, mel("d1:14 .:3 d1:12"));
 
     let hull = s.synth("Hull", "tangle", "harbour", 0.03);
@@ -207,7 +207,6 @@ fn build() -> Project {
         "c#4:3 f#4:1 | g#4:3.5 .:.5 | a4:2 g#4:1 f#4:1 | e4:3 c#4:.8 .:.2 | c#4:3 f#4:1 | a4:1 d5:3~ | c#5:3 b4:1 | g#4:4 | a4:6? .:2",
     ));
 
-    // Everything leans into the last bars.
     s.p.artist = "innards".into();
     let m = s.fx(MASTER, "master", "Quiet and open");
     s.set(m, &[("ceiling", -1.5), ("air", 2.0)]);
@@ -224,7 +223,7 @@ fn build() -> Project {
     s.mix(shore, -12.0, 0.0);
     s.mix(wreck, -8.0, 0.0);
     s.mix(church, 1.0, -0.2);
-    s.mix(far, -10.0, 0.35);
+    s.mix(far, -11.5, 0.35);
     s.mix(lamps, -7.0, 0.0);
     s.mix(cello, -2.0, -0.1);
     for (t, to_hall, to_halo, to_weather) in [
@@ -247,7 +246,7 @@ fn build() -> Project {
         s.send(t, ice, 0.0);
     }
     jumps(&mut s, ice, fr, "freeze", &[(0.0, 0.0), (SLACK - 0.2, 1.0), (LAMPS + 2.0, 0.0)]);
-    s.lane(ice, Target::Gain, &[(SLACK - 0.2, -60.0), (SLACK, -10.0), (SLACK + 1.0, -14.0), (SLACK + 2.5, -22.0), (LAMPS + 1.5, -60.0)]);
+    s.lane(ice, Target::Gain, &[(SLACK - 0.2, -60.0), (SLACK, -10.0), (SLACK + 1.0, -15.0), (SLACK + 2.2, -30.0), (LAMPS + 1.5, -60.0)]);
 
     // The undertow swells, tears off, and the lamps glow and go out again.
     let swell = |s: &mut Composer, t: u64, from: f32, to: f32, after: f32| {
@@ -271,7 +270,9 @@ fn build() -> Project {
     for t in [hall, halo, weather] {
         s.lane(t, Target::Gain, &[(SLACK - 0.02, 0.0), (SLACK + 0.2, -15.0), (LAMPS - 0.5, -12.0), (LAMPS + 0.5, 0.0)]);
     }
-    s.lane(lamps, Target::Gain, &[(LAMPS, -12.0), (40.0, -8.0), (44.0, -4.5), (46.0, -7.0), (EBB, -9.0), (50.0, -16.0)]);
+    // The cello comes in under its breath and only sings out at the top of the tune.
+    s.lane(cello, Target::Gain, &[(LAMPS + 2.0, -8.0), (41.0, -4.0), (44.0, -1.0), (45.0, -1.5), (EBB, -5.0), (EBB + 2.0, -9.0)]);
+    s.lane(lamps, Target::Gain, &[(LAMPS, -12.0), (40.0, -9.5), (44.0, -4.5), (46.0, -7.0), (EBB, -9.0), (50.0, -16.0)]);
     s.finish()
 }
 
@@ -282,7 +283,7 @@ fn harbour(s: &mut Composer, hall: u64) {
     let waves = [
         (0.0, 3.2, 0.0, 0.42), (2.4, 3.0, -4.0, 0.5), (4.6, 3.6, -1.0, 0.38), (7.4, 3.0, -7.0, 0.45), (10.5, 3.4, -9.0, 0.4),
         (14.0, 3.0, -8.0, 0.5), (17.0, 3.6, -3.0, 0.36), (20.5, 3.2, -9.0, 0.44), (24.5, 3.4, -7.0, 0.4), (28.0, 3.0, -5.0, 0.5),
-        (30.4, 3.55, 4.0, 0.36), (34.6, 3.2, -9.0, 0.4), (39.0, 3.0, -13.0, 0.45), (43.5, 3.2, -11.0, 0.4), (46.5, 3.6, -4.0, 0.38),
+        (30.4, 3.55, 4.0, 0.36), (36.0, 3.2, -11.0, 0.4), (39.0, 3.0, -13.0, 0.45), (43.5, 3.2, -11.0, 0.4), (46.5, 3.6, -4.0, 0.38),
         (49.5, 3.2, -5.0, 0.44), (52.0, 3.4, -2.0, 0.38), (54.3, 2.7, -1.0, 0.42),
     ];
     for (k, (bar, bars, db, rate)) in waves.into_iter().enumerate() {
@@ -297,6 +298,9 @@ fn harbour(s: &mut Composer, hall: u64) {
             a.fade_out = 6.0 + (k % 3) as f32;
         }
     }
+    // Rain slowed to a third is a patter of single drops; smeared, it is water.
+    let e = s.fx(surf, "blur", "Fog bank");
+    s.set(e, &[("time", 0.35), ("mix", 0.75)]);
     let q = s.fx(surf, "eq", "");
     s.set(q, &[("low cut", 160.0), ("high freq", 3000.0), ("high gain", 3.0), ("high cut", 14_000.0)]);
     s.mix(surf, -5.0, 0.0);
@@ -331,7 +335,7 @@ fn harbour(s: &mut Composer, hall: u64) {
     let rock = |hits: &[(f64, &str, f32)]| -> Notes { hits.iter().map(|(at, k, v)| Note::new(*at, 2.0, key(k), *v)).collect() };
     let one = rock(&[(0.0, "a4", 0.5), (1.35, "e5", 0.32), (2.1, "a4", 0.2), (6.4, "e5", 0.4), (7.3, "a4", 0.25)]);
     let two = rock(&[(0.0, "e5", 0.45), (0.8, "a4", 0.3), (4.9, "a4", 0.42), (6.55, "e5", 0.22), (7.0, "a4", 0.15)]);
-    for (bar, which) in [(1.0, &one), (6.0, &two), (12.5, &one), (20.0, &two), (25.5, &one), (30.0, &two), (31.5, &one), (35.3, &two), (44.0, &one), (50.0, &two), (54.0, &one)] {
+    for (bar, which) in [(1.0, &one), (6.0, &two), (12.5, &one), (20.0, &two), (25.5, &one), (30.0, &two), (31.5, &one), (34.9, &one), (44.0, &one), (50.0, &two), (54.0, &one)] {
         s.clip(buoy, bar, 2.2, "swell", 2.2, which.clone());
     }
     s.mix(buoy, -3.0, -0.65);
@@ -339,9 +343,11 @@ fn harbour(s: &mut Composer, hall: u64) {
 
     let horn = s.synth("Foghorn", "horns", "sunday bandstand", 0.05);
     s.tweak(horn, &[("attack", 0.35), ("release", 0.6), ("punch", 0.0), ("brass", 0.45), ("room", 0.6), ("room size", 1.0), ("scoop", 0.6)]);
-    for bar in [5.0, 13.0, 23.0, 29.0, 35.0, 48.0, 54.4] {
-        s.clip(horn, bar, 2.0, "far out", 2.0, mel("d2:3 a1:2.5~"));
+    for bar in [5.0, 13.0, 23.0, 29.0, 34.6, 48.0, 54.4] {
+        s.clip(horn, bar, 2.0, "horn", 2.0, mel("d2:3 a1:2.5~"));
     }
     s.mix(horn, -14.0, 0.55);
+    // In the slack it comes from the other side of the bay.
+    s.lane(horn, Target::Gain, &[(34.0, -14.0), (34.3, -19.0), (36.5, -19.0), (40.0, -14.0)]);
     s.send(horn, hall, -3.0);
 }
