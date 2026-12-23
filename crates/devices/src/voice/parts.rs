@@ -41,9 +41,6 @@ fn table(name: &str, values: &[f32]) -> Arc<Patch> {
 pub struct Traits(Vec<Sig>);
 
 impl Traits {
-    pub fn of(outs: Vec<Sig>) -> Self {
-        Self(outs)
-    }
     pub fn inputs(b: &mut PatchBuilder) -> Self {
         Self(TRAITS.iter().map(|n| b.input(n)).collect())
     }
