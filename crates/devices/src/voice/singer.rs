@@ -33,7 +33,12 @@ fn build(timing: Timing) -> Arc<Patch> {
     let person = b.instance("who is singing", &parts::cast("who is singing", &people), &[who]);
 
     let take = take(timing);
-    let lead = b.instance1("singer", &take, &person);
+    // Levels and presets were settled with a lead this loose. (These two were
+    // left open at first, and read 1 by accident; 0 would be a steadier lead.)
+    let (cents, looser) = (b.konst(1.0), b.konst(1.0));
+    let (cents, looser) = (b.label(cents, "cents off"), b.label(looser, "looser"));
+    let ins: Vec<_> = person.iter().copied().chain([cents, looser]).collect();
+    let lead = b.instance1("singer", &take, &ins);
     let lead = b.voice_sum(lead);
     let lead = b.label(lead, "lead");
     let sides = b.instance("double", &parts::double(&take), &person);

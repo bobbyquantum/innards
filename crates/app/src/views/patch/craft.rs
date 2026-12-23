@@ -209,6 +209,13 @@ fn parts_are_found_by_everyday_words() {
     h.view.move_to(q).key("a").wait(200).type_text("random");
     h.wait(200);
     h.shot("find-random");
+    if std::env::var("SHOTS").is_ok() {
+        h.view.key("escape").wait(200).key("a").wait(200).type_text("additive");
+        h.wait(200);
+        h.shot("find-additive");
+        h.view.key("escape").wait(200).key("a").wait(200).type_text("random");
+        h.wait(200);
+    }
     let all = h.shell.views.patch.finder.names();
     for want in ["Random", "Chaos", "Sample & hold", "Noise", "LFO"] {
         assert!(all.iter().take(12).any(|n| *n == want), "{want} is not among {all:?}");
@@ -459,4 +466,127 @@ fn another_track_comes_into_the_wiring() {
     j.h.shot("side-2-choice");
     j.click(&other.1);
     assert_eq!(j.h.shell.desk.p.device(device).unwrap().1.sidechain, Some(other.0));
+}
+
+/// The hard way: a wah inside the voice, opened by the key, part by part.
+/// The count shows what “Move into the voice” is worth.
+#[test]
+fn a_wah_goes_into_the_voice_by_hand() {
+    // Its wiring was opened from the rack.
+    let mut j = Job { h: Hands::new(false), hands: 1 };
+    let dive = |j: &mut Job, label: &str| {
+        let (id, q) = (j.h.id(label), j.h.head(label));
+        j.h.view.double_click(q);
+        j.hands += 1;
+        j.h.wait(1200);
+        j.h.path.push(id);
+        j.whole();
+    };
+    let rise = |j: &mut Job| {
+        j.key("escape").key("cmd+up");
+        j.h.path.pop();
+        j.h.wait(900);
+        j.whole();
+    };
+    let door = |j: &mut Job| {
+        let q = j.h.free_spot();
+        j.h.view.right_click(q);
+        j.hands += 1;
+        j.h.wait(300);
+        j.click("Add an input").key("f2").words("opened by").whole();
+    };
+    j.whole();
+    let voice = j.h.source("voice.sum#18", "in").unwrap();
+    j.put(&format!("{voice}.out"), "voice.sum#18.in", "wah").whole();
+    j.h.shot("hand-1");
+    // Its pedal is two floors down.
+    dive(&mut j, "wah");
+    dive(&mut j, "foot");
+    door(&mut j);
+    // How far the envelope moves the pedal, on the pedal's own cable.
+    let on = {
+        let (l, pedal) = (j.h.state(), j.h.id("pedal"));
+        let w = l.scene.wires.iter().find(|w| w.edge.from.node == pedal).unwrap();
+        l.canvas.transform(j.h.stage()).apply(l.cable(w).point(0.5))
+    };
+    j.h.view.double_click(on);
+    j.hands += 1;
+    j.h.wait(300);
+    j.words("depth").tidy();
+    j.wire("in:opened by.opened by", "depth.by").knob("depth.depth").tidy();
+    j.h.shot("hand-2");
+    rise(&mut j);
+    door(&mut j);
+    j.wire("in:opened by.opened by", "foot.opened by");
+    rise(&mut j);
+    j.tidy();
+    j.wire("filter envelope.out", "wah.opened by");
+    j.h.shot("hand-3");
+    assert_eq!(j.error(), None);
+    assert_eq!(j.h.source("wah", "opened by").as_deref(), Some("filter envelope"));
+    assert!(level(&j.sound()[0]) > -40.0);
+    println!("by hand: {} actions", j.hands);
+}
+
+/// The short way: two clicks in the rack or in the wiring, and two back.
+#[test]
+fn a_wah_goes_into_the_voice_and_comes_out() {
+    let mut h = Hands::new(false);
+    let t = h.shell.desk.p.tracks[0].id;
+    h.shell.desk.edit("Add a wah", |p| p.add_insert(t, &innards_devices::patch("wah").unwrap()));
+    // In the wiring of the synth.
+    h.wait(400);
+    let mut j = Job { h, hands: 0 };
+    j.whole();
+    let seen = j.h.state().scene.places();
+    j.hands = 0;
+    let before = j.h.raw();
+    let q = j.h.free_spot();
+    j.h.view.right_click(q);
+    j.hands += 1;
+    j.h.wait(300);
+    j.h.shot("in-1-menu");
+    j.click("Move Wah into the voice");
+    assert_eq!(j.hands, 2);
+    j.h.wait(900);
+    j.h.shot("in-2-wiring");
+    assert_eq!(j.error(), None);
+    let wah = j.h.id("Wah");
+    assert_eq!(j.h.source("Wah", "opened by").as_deref(), Some("filter envelope"));
+    // Everything else stays where it was seen; nothing lies on anything.
+    let now = j.h.state().scene.places();
+    let moved = seen.iter().filter(|(id, at)| now.get(id).is_some_and(|n| (n[0] - at[0]).abs() + (n[1] - at[1]).abs() > 1.0)).count();
+    assert!(moved <= 4, "{moved} parts moved, not just those behind it");
+    let ids: Vec<NodeId> = j.h.patch().nodes.iter().map(|n| n.id).filter(|id| !seen.contains_key(id) && j.h.state().scene.get(*id).is_some()).collect();
+    assert!(ids.iter().all(|id| j.h.covers_nothing(*id)));
+    let inside = j.sound();
+    assert!(level(&inside[0]) > -40.0);
+    // Out of the voice again: one for all keys.
+    let q = j.h.head("Wah");
+    j.h.view.right_click(q);
+    j.h.wait(300);
+    j.h.shot("out-1-menu");
+    j.click("Take out of the voice");
+    j.h.wait(700);
+    j.h.shot("out-2-wiring");
+    assert_eq!(j.error(), None);
+    let sum = j.h.source("Wah", "left").unwrap();
+    assert!(sum.starts_with("voice.sum"), "{sum}");
+    assert!(j.h.covers_nothing(wah));
+    let outside = j.sound();
+    assert!((level(&outside[0]) - level(&inside[0])).abs() < 6.0);
+    assert_ne!(outside[0], inside[0]);
+    // And in once more.
+    let q = j.h.head("Wah");
+    j.h.view.right_click(q);
+    j.h.wait(300);
+    j.click("Move into the voice");
+    j.h.wait(300);
+    assert_eq!(j.error(), None);
+    assert!(j.h.source("Wah", "left").is_some_and(|s| !s.starts_with("voice.sum")));
+    for _ in 0..3 {
+        j.key("cmd+z");
+    }
+    assert!(same_wiring(&before, &j.h.raw()));
+    assert_eq!(j.h.shell.desk.p.track(t).unwrap().inserts.len(), 2);
 }

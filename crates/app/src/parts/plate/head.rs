@@ -168,7 +168,7 @@ fn wear(desk: &mut Desk, id: u64, preset: &Preset) {
     });
 }
 
-pub fn device_menu(m: &mut Menu, desk: &Desk) -> Option<Act> {
+pub fn device_menu(m: &mut Menu, desk: &Desk, id: u64) -> Option<Act> {
     let mut act = None;
     let mut item = |m: &mut Menu, icon, text, key, a| {
         if m.item_with(icon, text, key) {
@@ -176,6 +176,9 @@ pub fn device_menu(m: &mut Menu, desk: &Desk) -> Option<Act> {
         }
     };
     item(m, Icon::DiveIn, "Open the wiring", "cmd+down", Act::Open);
+    if desk.p.device(id).is_some_and(|(t, _)| t.instrument.as_ref().is_some_and(|i| i.id != id)) {
+        item(m, Icon::Layers, "Move into the voice", "", Act::Inside);
+    }
     m.separator();
     item(m, Icon::Copy, "Copy", "cmd+c", Act::Copy);
     if matches!(desk.clipboard, Clipboard::Device(_)) {
@@ -222,7 +225,7 @@ impl Plate {
             wish.rename = m.item_with(Icon::Pencil, "Rename", "");
             wish.save = m.item_with(Icon::Save, "Save as my own device…", "");
             m.separator();
-            act = device_menu(m, desk).or(act);
+            act = device_menu(m, desk, id).or(act);
         });
         if d.has_sidechain() {
             let side = x.take_right(24.0);

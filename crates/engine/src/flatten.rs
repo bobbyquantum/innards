@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use crate::CompileError;
-use crate::graph::{NodeId, NodeKind, Patch, hash_str, path_key};
+use crate::graph::{NodeId, NodeKind, Patch, Port, hash_str, path_key};
 use crate::prim::Prim;
 
 const MAX_DEPTH: usize = 64;
@@ -154,7 +154,7 @@ fn expand(
                 })
                 .collect();
             let outs: Vec<SymRef> = (0..node.kind.num_outputs())
-                .map(|p| node.kind.through(p).map_or(SymRef::Unconnected, |i| SymRef::Alias(in_aliases[i])))
+                .map(|p| node.kind.through(p).map_or_else(|| silence(ctx), |i| SymRef::Alias(in_aliases[i])))
                 .collect();
             for (p, s) in outs.iter().enumerate() {
                 ctx.sources.push(((node_key, p), *s));
@@ -245,5 +245,26 @@ fn expand(
             _ => unreachable!(),
         }
     }
+    // An open input of a sub-patch is silent. Without this it would read
+    // whatever the part behind it takes for granted, such as the 1 of an
+    // open multiplier.
+    for (n, slot) in patch.nodes.iter().zip(&slots) {
+        let Slot::Sub { in_aliases, .. } = slot else { continue };
+        for (i, &a) in in_aliases.iter().enumerate() {
+            if !seen_inputs.contains(&Port { node: n.id, port: i }) {
+                ctx.aliases[a] = silence(ctx);
+            }
+        }
+    }
     Ok(outputs)
+}
+
+/// Nothing at all, as a signal.
+fn silence(ctx: &mut Ctx) -> SymRef {
+    let key = hash_str("silence");
+    let i = ctx.nodes.iter().position(|n| n.0.key == key).unwrap_or_else(|| {
+        ctx.nodes.push((FlatNode { key, path: "/silence".into(), prim: Prim::Const(0.0), inputs: Vec::new() }, Vec::new()));
+        ctx.nodes.len() - 1
+    });
+    SymRef::Flat(FlatRef { node: i, port: 0 })
 }

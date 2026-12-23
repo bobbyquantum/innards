@@ -10,6 +10,7 @@ use innards_ui::{Command, Cursor, Icon, Rect, Sense, Tip, Ui, rect, vec2};
 
 use super::rack::add::{Adder, Purpose};
 use super::rack::chain::{self, Spot};
+use super::patch::problems;
 use super::rack::drop_stock;
 use crate::desk::{Desk, Place};
 use crate::parts::hand::Hand;
@@ -215,6 +216,8 @@ impl Mixer {
         }
         let mut x = r;
         let icon = x.take_left(16.0);
+        let loud = t.devices().find_map(|d| Some((d, problems::held_down(ui, desk, d.id)?)));
+        let sign = loud.map(|_| x.take_right(18.0));
         ui.p.icon(track_icon(t), vec2(icon.x + 6.0, icon.center().y), 12.0, hue_of(t).base);
         tight_name(ui, x, &t.name, &theme::strong().size(12.5));
         let resp = ui.interact(ui.id("title"), r, Sense::CLICK);
@@ -226,6 +229,9 @@ impl Mixer {
             self.rename = Some((t.id, t.name.clone()));
             self.fresh = true;
             ui.request_redraw();
+        }
+        if let (Some((d, peak)), Some(at)) = (loud, sign) {
+            too_loud(ui, desk, t, d, peak, at);
         }
         ui.tooltip(&resp, || Tip::new(t.name.clone()).text("Click to select, with ⇧ or ⌘ for several. Double-click the name to change it."));
     }
@@ -412,6 +418,36 @@ impl Mixer {
         if ui.command(c("Reset loudness").icon(Icon::Undo)) {
             self.analyser.reset();
         }
+    }
+}
+
+/// A device of this channel is held down for being far too loud: a sign
+/// beside the name, with what helps behind it.
+fn too_loud(ui: &mut Ui, desk: &mut Desk, t: &Track, d: &Device, peak: f32, at: Rect) {
+    let (text, fix) = problems::loudness(&d.patch, peak);
+    let resp = ui.interact(ui.id("too loud"), at, Sense::CLICK);
+    ui.name(&format!("too loud {}", t.name), at);
+    let glow = 0.6 + 0.8 * resp.hovered as u8 as f32;
+    ui.p.with_glow(glow, |p| p.icon(Icon::Warning, at.center(), 14.0, theme::WARN));
+    ui.tooltip(&resp, || Tip::new(title(&d.name)).text(format!("{text} Click to see what helps.")));
+    if resp.hovered {
+        ui.set_cursor(Cursor::Pointer);
+    }
+    let menu = ui.id("too loud menu");
+    if resp.clicked {
+        ui.toggle_popup(menu, at);
+    }
+    let (mut mend, mut open) = (false, false);
+    ui.menu(menu, |m| {
+        m.heading(&title(&d.name));
+        mend = fix.is_some_and(|f| m.item_with(Icon::Check, f, ""));
+        open = m.item_with(Icon::DiveIn, "Open the wiring", "");
+    });
+    if mend {
+        problems::calm(ui, desk, d.id, peak);
+    }
+    if open {
+        dive(ui, desk, Place::Patch { device: d.id, path: vec![] }, at);
     }
 }
 

@@ -9,7 +9,7 @@ use innards_ui::{Align, Cable, CableKind, Cursor, Key, Rect, Response, Sense, Ti
 
 use super::actions::Do;
 use super::hints::Hint;
-use super::{Gesture, Here, Level, Loose, PatchView, edits, overview};
+use super::{Gesture, Here, Level, Loose, PatchView, edits, inside, overview};
 use crate::desk::{Desk, id_of};
 use crate::parts::nodeface::{self, Live, Role, Shape, Style, Turned, brief, socket};
 
@@ -41,7 +41,7 @@ impl PatchView {
             // A cable under the pointer has a menu of its own.
             let mut empty = *bg;
             empty.secondary_clicked &= self.near_cable(l, l.pointer, zoom).is_none();
-            self.background_menu(ui, desk, here.path.is_empty(), here.root.inputs.len() == 2, &empty, todo);
+            self.background_menu(ui, desk, here, &empty, todo);
         }
         let busy = ui.pointer_down() || ui.any_popup_open();
         self.scope_tip(ui, desk, r, here, l, tip.filter(|_| !busy));
@@ -108,8 +108,10 @@ impl PatchView {
         }
     }
 
-    fn background_menu(&mut self, ui: &mut Ui, desk: &Desk, root: bool, side: bool, bg: &Response, todo: &mut Vec<Do>) {
+    fn background_menu(&mut self, ui: &mut Ui, desk: &Desk, here: &Here, bg: &Response, todo: &mut Vec<Do>) {
+        let (root, side) = (here.path.is_empty(), here.root.inputs.len() == 2);
         let paste = matches!(desk.clipboard, crate::desk::Clipboard::Nodes(_));
+        let behind = if root { inside::behind(&desk.p, here.device) } else { Vec::new() };
         ui.context_menu(bg, |m| {
             if m.item_with(innards_ui::Icon::Plus, "Add part…", "a") {
                 todo.push(Do::Add);
@@ -129,6 +131,14 @@ impl PatchView {
                 m.separator();
                 if m.item_with(innards_ui::Icon::Headphones, "Listen to another track", "") {
                     todo.push(Do::SideChain);
+                }
+            }
+            if !behind.is_empty() {
+                m.separator();
+            }
+            for (id, name) in &behind {
+                if m.item_with(innards_ui::Icon::Layers, &format!("Move {name} into the voice"), "") {
+                    todo.push(Do::Fetch(*id));
                 }
             }
             m.separator();
@@ -618,6 +628,11 @@ impl PatchView {
             }
             if !many && matches!(n.kind, NodeKind::Sub(_)) && m.item_with(Icon::XRay, "Dissolve", "cmd+shift+g") {
                 todo.push(Do::Dissolve);
+            }
+            match if many { None } else { inside::inside(&here.root, here.path, n.id) } {
+                Some(true) if m.item_with(Icon::Surface, "Take out of the voice", "") => todo.push(Do::IntoVoice(n.id, false)),
+                Some(false) if m.item_with(Icon::Layers, "Move into the voice", "") => todo.push(Do::IntoVoice(n.id, true)),
+                _ => {}
             }
             if !many && matches!(n.kind, NodeKind::Sub(_)) && m.item_with(Icon::Star, "Keep as my own part", "") {
                 todo.push(Do::Keep(n.id));

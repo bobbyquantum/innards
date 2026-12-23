@@ -7,12 +7,15 @@ mod connect;
 mod edits;
 mod finder;
 mod hints;
+pub mod inside;
 mod inspector;
 mod probes;
-mod problems;
+pub mod problems;
 mod words;
 #[cfg(test)]
 mod craft;
+#[cfg(test)]
+mod crossing;
 #[cfg(test)]
 mod tests;
 
@@ -407,6 +410,14 @@ impl PatchView {
         on(ui, c("Swap for another").shortcut("s").icon(Icon::Link).enabled(some && one.is_some()), Do::Swap);
         on(ui, c("Look inside").shortcut("cmd+down").icon(Icon::DiveIn).enabled(inner), Do::DiveSelected);
         on(ui, c("Group into a patch").shortcut("cmd+g").icon(Icon::Layers).enabled(some), Do::Group);
+        if here.root.inputs.is_empty() {
+            let one = one.filter(|_| some);
+            for (name, enter) in [("Move into the voice", true), ("Take out of the voice", false)] {
+                on(ui, c(name).icon(if enter { Icon::Layers } else { Icon::Surface }).enabled(one.is_some()), Do::IntoVoice(one.unwrap_or(NodeId(0)), enter));
+            }
+        } else if desk.p.device(here.device).is_some_and(|(t, _)| t.instrument.is_some()) {
+            on(ui, c("Move this effect into the voice").icon(Icon::Layers), Do::Fetch(here.device));
+        }
         on(ui, c("Dissolve patch").shortcut("cmd+shift+g").enabled(sub), Do::Dissolve);
         if ui.is_typing() {
             return;

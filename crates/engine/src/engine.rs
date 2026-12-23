@@ -794,7 +794,7 @@ impl Engine {
             self.voices.fill(&mut self.program, from, n);
 
             self.program.run(n);
-            self.voices.end(&self.program.lanes, n);
+            self.voices.end(&self.program.lanes, self.program.pause, n);
 
             self.seam.join(&self.program, n, self.sr);
             let nout = self.program.num_outputs();

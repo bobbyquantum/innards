@@ -8,7 +8,7 @@ use innards_song::Target;
 use innards_ui::{Rect, Ui, Vec2, rect, vec2};
 
 use super::finder::{Pick, Purpose};
-use super::{Here, Level, PatchView, connect, edits, overview};
+use super::{Here, Level, PatchView, connect, edits, inside, overview};
 use crate::desk::{Clipboard, Desk, Listen};
 use crate::parts::nodeface::{Role, input_facts};
 
@@ -68,6 +68,10 @@ pub(super) enum Do {
     ResetInput(Port),
     FreeNumber(Port),
     KnobToNumber(NodeId),
+    /// An effect behind this synth becomes part of its voice.
+    Fetch(u64),
+    /// A part goes from behind the voices into them, or (`false`) back.
+    IntoVoice(NodeId, bool),
 }
 
 impl PatchView {
@@ -132,7 +136,7 @@ impl PatchView {
                         return connect::Plugged::default();
                     }
                     let done = connect::plug(p, here.site(), from, to);
-                    done.new.iter().for_each(|id| step_aside(p, l, *id));
+                    done.new.iter().for_each(|id| step_aside(p, Some(l), *id));
                     done
                 });
                 if let Some(text) = done.and_then(|d| d.told) {
@@ -256,7 +260,7 @@ impl PatchView {
                     if let Some(NodeKind::Sub(s)) = p.node_mut(id).map(|n| &mut n.kind) {
                         outputs_aside(Arc::make_mut(s));
                     }
-                    step_aside(p, l, id);
+                    step_aside(p, Some(l), id);
                     Some(id)
                 });
                 let id = id.flatten();
@@ -376,7 +380,7 @@ impl PatchView {
             Do::Start => {
                 let new = here.edit(desk, l, "Start with a simple voice", |p| {
                     let new = connect::simple_voice(p);
-                    new.iter().flatten().for_each(|id| step_aside(p, l, *id));
+                    new.iter().flatten().for_each(|id| step_aside(p, Some(l), *id));
                     new
                 });
                 l.expect = Some(HashSet::new());
@@ -404,7 +408,7 @@ impl PatchView {
                 let below = at.reduce(|a, b| a.union(b)).map_or([l.pointer.x, l.pointer.y], |b| [b.x, b.bottom() + 40.0]);
                 let ids = here.edit(desk, l, "Add side chain", |p| {
                     let ids = [("side l", 0.0), ("side r", 50.0)].map(|(n, y)| p.add_input(n, [below[0], below[1] + y]));
-                    ids.iter().for_each(|id| step_aside(p, l, *id));
+                    ids.iter().for_each(|id| step_aside(p, Some(l), *id));
                     ids
                 });
                 l.expect = ids.map(|i| i.into());
@@ -427,6 +431,53 @@ impl PatchView {
                 });
                 l.expect = ids.map(|v| v.into_iter().collect());
                 self.trouble = None;
+            }
+            Do::Fetch(id) => {
+                // Where things are seen is where they stay.
+                let places = l.scene.places();
+                let mine = id != here.device && here.path.is_empty();
+                if let Some(synth) = inside::move_in(desk, id, mine.then_some(&places)) {
+                    l.fit = true;
+                    if id == here.device {
+                        // It was open: go on where it is now.
+                        desk.go([crate::desk::Place::Patch { device: synth, path: vec![] }]);
+                    }
+                }
+            }
+            Do::IntoVoice(id, enter) => {
+                let places = l.scene.places();
+                let (device, path) = (here.device, here.path);
+                let mut root = here.root.clone();
+                let name = p.node(id).map_or(String::new(), crate::parts::nodeface::name_of);
+                match inside::inside(&root, path, id) {
+                    Some(now) if now == enter => {
+                        let why = if enter { "is in the voice already" } else { "is shared by all keys already" };
+                        return desk.notice(format!("“{name}” {why}"));
+                    }
+                    Some(_) => {}
+                    None => return desk.complain(format!("“{name}” is not in the way of the sound from the voices to the output.")),
+                }
+                if let Some(p) = innards_engine::patch_at_mut(&mut root, path) {
+                    edits::settle(p, &places);
+                }
+                match if enter { inside::enter(&mut root, id) } else { inside::leave(&mut root, id) } {
+                    Ok(text) => {
+                        let was = desk.studio.error(device).is_some();
+                        desk.edit(if enter { "Move into the voice" } else { "Take out of the voice" }, |p| {
+                            if let Some(d) = p.device_mut(device) {
+                                d.patch = root;
+                            }
+                        });
+                        if desk.studio.error(device).is_some() && !was {
+                            desk.undo();
+                            return desk.complain("The wiring wouldn't work like that, so it stays as it was.");
+                        }
+                        l.expect = Some([id].into());
+                        l.fit = true;
+                        desk.notice(text);
+                    }
+                    Err(why) => desk.complain(why),
+                }
             }
             Do::ResetInput(to) => {
                 here.edit(desk, l, "Reset value", |p| p.disconnect(to));
@@ -552,7 +603,7 @@ impl PatchView {
             let p = innards_engine::patch_at_mut(&mut d.patch, path)?;
             edits::settle(p, &places);
             let id = edits::add_knob(p, to, spec, [(at.x - 240.0).round(), (at.y - 17.0).round()]);
-            step_aside(p, l, id);
+            step_aside(p, Some(l), id);
             edits::show_on_front(Arc::make_mut(&mut d.patch), &name, &section);
             Some(id)
         });
@@ -611,7 +662,7 @@ impl PatchView {
                 let label = p.fresh_label(&label);
                 let id = p.add_node(label, kind, at);
                 connect::set_rest(p, id);
-                step_aside(p, l, id);
+                step_aside(p, Some(l), id);
                 supply(p, l, here, id, None);
                 id
             }),
@@ -628,8 +679,8 @@ impl PatchView {
                 let new = Port { node: id, port };
                 let done = if out { connect::plug(p, here.site(), fixed, new) } else { connect::plug(p, here.site(), new, fixed) };
                 told = done.told;
-                step_aside(p, l, id);
-                done.new.iter().for_each(|n| step_aside(p, l, *n));
+                step_aside(p, Some(l), id);
+                done.new.iter().for_each(|n| step_aside(p, Some(l), *n));
                 supply(p, l, here, id, out.then_some(port));
                 id
             }),
@@ -719,7 +770,7 @@ fn welcome(root: &Patch, f: innards_engine::Fragment) -> (innards_engine::Fragme
 /// Give a new part what the keys and the song have for it.
 fn supply(p: &mut Patch, l: &Level, here: &Here, id: NodeId, taken: Option<usize>) {
     for n in connect::feed(p, here.site(), id, taken) {
-        step_aside(p, l, n);
+        step_aside(p, Some(l), n);
     }
 }
 
@@ -829,7 +880,7 @@ fn make_room(p: &mut Patch, l: &Level, id: NodeId, e: Edge) {
     let at = [a.x + gap, (y[0] + y[1]) * 0.5];
     let missing = width + 2.0 * gap - (b.x - a.x);
     if b.x < a.x {
-        step_aside(p, l, id);
+        step_aside(p, Some(l), id);
         return;
     }
     if missing > 0.0 {
@@ -845,7 +896,7 @@ fn make_room(p: &mut Patch, l: &Level, id: NodeId, e: Edge) {
     if let Some(n) = p.node_mut(id) {
         n.pos = Some([x.round(), at[1].round()]);
     }
-    step_aside(p, l, id);
+    step_aside(p, Some(l), id);
 }
 
 /// The outputs of a new group stand right of its widest part.
@@ -875,14 +926,14 @@ fn spread_out(p: &mut Patch, id: NodeId, was: Vec2) {
 }
 
 /// Move a new part to the nearest place where it covers nothing.
-fn step_aside(p: &mut Patch, l: &Level, id: NodeId) {
+pub(super) fn step_aside(p: &mut Patch, l: Option<&Level>, id: NodeId) {
     const AIR: f32 = 14.0;
     let (Some(want), Some(face)) = (p.node(id).and_then(|n| n.pos), face_of(p, id)) else { return };
     let boxes: Vec<Rect> = p
         .nodes
         .iter()
         .filter(|n| n.id != id)
-        .filter_map(|n| Some((n.pos?, l.scene.get(n.id).map(|i| i.face.size).or_else(|| Some(face_of(p, n.id)?.size))?)))
+        .filter_map(|n| Some((n.pos?, l.and_then(|l| l.scene.get(n.id)).map(|i| i.face.size).or_else(|| Some(face_of(p, n.id)?.size))?)))
         .map(|(q, size)| rect(q[0], q[1], size.x, size.y).inset(-AIR))
         .collect();
     let want = vec2(want[0], want[1]);
@@ -936,7 +987,7 @@ fn best_port(p: &Patch, id: NodeId, fixed: Port, out: bool) -> usize {
 
 /// Remove an input or output of the patch itself: tells which it was
 /// (`true` for an input). The ones after it move up.
-fn remove_port(p: &mut Patch, id: NodeId) -> Option<(bool, usize)> {
+pub(super) fn remove_port(p: &mut Patch, id: NodeId) -> Option<(bool, usize)> {
     let kind = p.node(id)?.kind.clone();
     p.remove_node(id);
     for n in &mut p.nodes {

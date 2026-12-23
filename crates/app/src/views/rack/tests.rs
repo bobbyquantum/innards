@@ -365,6 +365,71 @@ fn names_menus_and_values() {
     assert_eq!(*s.shell.desk.place(), Place::Song);
 }
 
+/// Make a device far too loud and play it for a moment.
+pub fn overload(desk: &mut Desk, device: u64) {
+    use innards_engine::{NodeKind, Port, Prim};
+    desk.edit("Too much", |p| {
+        let root = Arc::make_mut(&mut p.device_mut(device).unwrap().patch);
+        let ends: Vec<_> = root.edges.iter().copied().filter(|e| matches!(root.node(e.to.node).unwrap().kind, NodeKind::Output(_))).collect();
+        for e in ends {
+            let id = root.add_node(root.fresh_label("much"), NodeKind::Prim(Prim::Mul), [0.0; 2]);
+            let k = root.add_node(root.fresh_label("k"), NodeKind::Prim(Prim::Const(3000.0)), [0.0; 2]);
+            root.splice(id, e).unwrap();
+            root.connect(Port { node: k, port: 0 }, Port { node: id, port: 1 }).unwrap();
+        }
+    });
+    desk.toggle_play();
+}
+
+#[test]
+fn what_is_held_down_says_so_and_is_mended_in_the_rack() {
+    let mut s = Stage::new(true);
+    overload(&mut s.shell.desk, s.clipper);
+    let play = |s: &mut Stage, seconds: f32| {
+        for _ in 0..(seconds * 60.0) as usize {
+            s.shell.desk.run(1.0 / 60.0);
+            s.h.frame(&mut s.shell);
+        }
+    };
+    play(&mut s, 4.0);
+    assert!(s.shell.desk.studio.device(s.clipper).expect("device").trouble().hot > 0.0);
+    s.picture("held-down");
+    let was = s.shell.desk.p.clone();
+    s.h.click_on("Turn it down");
+    play(&mut s, 3.0);
+    s.picture("mended");
+    assert_eq!(s.shell.desk.studio.device(s.clipper).expect("device").trouble(), Default::default());
+    assert!(s.h.find("trouble").is_none());
+    assert!(s.shell.desk.level(s.track).peak[0] > 0.001, "it still plays");
+    s.undone(&was);
+}
+
+/// Two clicks: the menu of an effect, and “Move into the voice”.
+#[test]
+fn an_effect_moves_into_the_voice_of_its_synth() {
+    let mut s = Stage::new(true);
+    let was = s.shell.desk.p.clone();
+    let at = s.plate(s.clipper);
+    s.h.right_click(at);
+    s.settle();
+    s.picture("into-the-voice");
+    s.h.click_on("Move into the voice");
+    s.settle();
+    s.picture("in-the-voice");
+    assert!(s.chain().is_empty());
+    let d = s.shell.desk.p.device(s.synth).expect("synth").1.clone();
+    assert!(d.param_specs().iter().any(|k| k.name == "drive"));
+    assert_eq!(s.shell.desk.sel.device, Some(s.synth));
+    assert!(s.h.find("drive").is_some(), "its knobs are on the synth's front now");
+    s.undone(&was);
+    s.settle();
+    // The synth itself has nowhere to go.
+    let at = s.plate(s.synth);
+    s.h.right_click(at);
+    s.settle();
+    assert!(s.h.find("Move into the voice").is_none());
+}
+
 #[test]
 fn double_click_dives_and_vanishing_devices_are_survived() {
     let mut s = Stage::new(true);

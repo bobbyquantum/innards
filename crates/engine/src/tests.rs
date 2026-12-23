@@ -848,3 +848,48 @@ fn edits_while_switched_off_are_not_joined_to_what_was_heard_before() {
         assert!(run(e, 960, &[]).iter().all(|x| *x == 0.0), "an echo of what was heard before");
     }
 }
+
+#[test]
+fn an_open_input_of_a_sub_patch_is_silent() {
+    let mut inner = PatchBuilder::new("inner");
+    let (x, y) = (inner.input("x"), inner.input("y"));
+    let z = inner.mul(x, y);
+    let two = inner.konst(2.0);
+    let z = inner.add(z, two);
+    inner.output("out", z);
+    let inner = inner.build();
+    let mut b = PatchBuilder::new("t");
+    let five = b.konst(5.0);
+    let s = b.instance1("inner", &inner, &[five]);
+    b.output("left", s);
+    assert_eq!(sound(&b.build())[0], 2.0, "not 5 × the 1 of an open multiplier");
+    // A sound that is switched off doesn't open the amplifier behind it.
+    let mut b = PatchBuilder::new("t");
+    let o = b.kernel("osc", "osc", innards_dsp::Config::default(), &[]).first();
+    let half = b.konst(0.5);
+    let y = b.mul(o, half);
+    b.output("left", y);
+    let mut p = (*b.build()).clone();
+    p.node_mut(o.node).unwrap().off = true;
+    assert!(sound(&p).iter().all(|x| *x == 0.0));
+}
+
+/// A voice with an echo inside waits for the repeats before it goes to sleep.
+#[test]
+fn a_voice_waits_for_its_echo() {
+    let mut b = PatchBuilder::new("t");
+    let trig = b.voice_trigger();
+    let late = b.konst(0.9);
+    let echo = b.kernel("echo", "delay", innards_dsp::Config::default(), &[("in", trig), ("time", late)]).first();
+    let y = b.add(trig, echo);
+    let y = b.voice_sum(y);
+    b.output("left", y);
+    let (h, mut e) = host(&b.build(), 4);
+    h.send(Event::on(60, 1.0));
+    run(&mut e, 480, &[]);
+    h.send(Event::off(60));
+    let x = run(&mut e, 48_000, &[]);
+    assert!(x.iter().any(|x| x.abs() > 0.1), "the echo was cut off");
+    run(&mut e, 72_000, &[]);
+    assert_eq!(h.sounding_voices(), 0);
+}
