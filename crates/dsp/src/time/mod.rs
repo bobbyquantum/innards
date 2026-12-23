@@ -4,6 +4,7 @@ mod chorus;
 mod echo;
 mod ensemble;
 mod flanger;
+mod instep;
 mod lofi;
 mod looper;
 mod multitap;
@@ -31,6 +32,7 @@ pub const DEFS: &[KernelDef] = &[
     vinyl::DEF,
     lofi::DEF,
     stutter::DEF,
+    instep::DEF,
     tapestop::DEF,
     looper::DEF,
 ];
