@@ -310,8 +310,9 @@ impl Shell {
     /// How much of its time the sound engine needs. Quiet as long as all is
     /// well.
     fn load(&mut self, ui: &mut Ui, r: Rect) {
-        // The engine's number jumps with every buffer.
-        let load = ui.animate_with(ui.id("load"), 0.0, self.desk.studio.load(), 3.0);
+        // The engine's number is a peak that falls slowly; only its steps
+        // need smoothing, or short overloads would go unseen.
+        let load = ui.animate_with(ui.id("load"), 0.0, self.desk.studio.load(), 12.0);
         let color = match load {
             l if l > 0.95 => theme::HOT,
             l if l > 0.7 => theme::WARN,

@@ -15,7 +15,7 @@ use innards_dsp::math::{db_to_gain, hermite};
 use innards_engine::{Clock, Engine, Event, Timed};
 
 use crate::model::PPQ;
-use crate::pool::{Jobs, Pool};
+use crate::pool::{Flush, Jobs, Pool};
 use crate::score::{Dest, Region, Score, TrackScore};
 
 /// Largest buffer processed at once; bigger callbacks are split.
@@ -204,8 +204,10 @@ pub(crate) struct TrackRt {
     now: [f32; 3],
     send_now: Vec<f32>,
     rms: [f32; 2],
-    /// Of the last buffer, while profiling.
+    /// What the last buffer took, in units of [`Round::clock`], and what one
+    /// usually takes.
     cost: u64,
+    usual: f32,
 }
 
 impl TrackRt {
@@ -235,6 +237,7 @@ impl TrackRt {
             sends,
             rms: [0.0; 2],
             cost: 0,
+            usual: 0.0,
         }
     }
 }
@@ -243,6 +246,11 @@ pub(crate) struct Rig {
     /// Dependencies come before dependants; the master is last.
     tracks: Vec<UnsafeCell<TrackRt>>,
     deps: Vec<Vec<usize>>,
+    /// The order to take the tracks in.
+    order: Vec<usize>,
+    /// What stands between the start of a track and the end of the buffer:
+    /// its own cost and that of the longest chain that waits for it.
+    ahead: Vec<f32>,
 }
 
 // SAFETY: a `TrackRt` is only mutated by the one job that owns it, and only
@@ -251,7 +259,29 @@ unsafe impl Sync for Rig {}
 
 impl Rig {
     pub fn new(tracks: Vec<TrackRt>, deps: Vec<Vec<usize>>) -> Self {
-        Self { tracks: tracks.into_iter().map(UnsafeCell::new).collect(), deps }
+        let n = tracks.len();
+        Self {
+            tracks: tracks.into_iter().map(UnsafeCell::new).collect(),
+            deps,
+            order: (0..n).collect(),
+            ahead: vec![0.0; n],
+        }
+    }
+
+    /// Longest way to the end first: that keeps the helpers busy and the last
+    /// of them from finishing late.
+    fn schedule(&mut self) {
+        let Self { tracks, deps, order, ahead } = self;
+        ahead.fill(0.0);
+        for j in (0..tracks.len()).rev() {
+            ahead[j] += tracks[j].get_mut().usual;
+            for &d in &deps[j] {
+                ahead[d] = ahead[d].max(ahead[j]);
+            }
+        }
+        // A track is never further from the end than what it waits for, and
+        // comes later in the list: with ties in list order it follows.
+        order.sort_unstable_by(|a, b| ahead[*b].total_cmp(&ahead[*a]).then(a.cmp(b)));
     }
 
     fn iter_mut(&mut self) -> impl Iterator<Item = &mut TrackRt> {
@@ -264,6 +294,7 @@ impl Rig {
             if let Some(o) = old.iter_mut().find(|o| o.id == t.id) {
                 t.now = o.now;
                 t.rms = o.rms;
+                t.usual = o.usual;
                 for (n, v) in t.send_now.iter_mut().zip(&o.send_now) {
                     *n = *v;
                 }
@@ -285,6 +316,12 @@ impl Rig {
             }
         }
     }
+}
+
+/// The clock that costs are measured with by default.
+fn nanos() -> u64 {
+    static START: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
+    START.elapsed().as_nanos() as u64
 }
 
 /// A stretch of the buffer with uniform transport state.
@@ -318,6 +355,9 @@ impl Jobs for Round<'_> {
     fn count(&self) -> usize {
         self.rig.tracks.len()
     }
+    fn turn(&self, turn: usize) -> usize {
+        self.rig.order[turn]
+    }
     fn deps(&self, job: usize) -> &[usize] {
         &self.rig.deps[job]
     }
@@ -330,6 +370,7 @@ impl Jobs for Round<'_> {
         render_track(t, &other, self);
         if let (Some(c), Some(b)) = (self.clock, before) {
             t.cost = c() - b;
+            t.usual += (t.cost as f32 - t.usual) * 0.1;
         }
     }
 }
@@ -648,7 +689,7 @@ impl AudioSide {
             live: Vec::with_capacity(1024),
             tick_sound: None,
             audition: None,
-            clock: None,
+            clock: if helpers > 0 { Some(nanos) } else { None },
         }
     }
 
@@ -805,14 +846,18 @@ impl AudioSide {
     /// Render into two equally long channels.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         let started = std::time::Instant::now();
+        let _flush = Flush::on();
         for (l, r) in left.chunks_mut(MAX_FRAMES).zip(right.chunks_mut(MAX_FRAMES)) {
             self.chunk(l, r);
         }
         let budget = left.len() as f32 / self.sr;
         if budget > 0.0 {
             let used = started.elapsed().as_secs_f32() / budget;
+            // A peak that rises within a few buffers and takes its time to
+            // fall, at the same pace however long the buffers are.
             let was = load(&self.link.load);
-            store(&self.link.load, was + (used - was) * if used > was { 0.3 } else { 0.05 });
+            let seconds = if used > was { 0.03 } else { 0.4 };
+            store(&self.link.load, was + (used - was) * (1.0 - (-budget / seconds).exp()));
         }
     }
 
@@ -820,6 +865,7 @@ impl AudioSide {
         self.poll();
         let frames = left.len();
         self.plan(frames);
+        self.rig.schedule();
         let round = Round {
             rig: &self.rig,
             score: &self.score,
@@ -893,6 +939,19 @@ impl AudioSide {
         self.playing
     }
 
+    /// The sound goes to a sound card, so helpers have deadlines to meet.
+    pub fn go_live(&mut self) {
+        // Starts the clock here rather than in the first buffer.
+        nanos();
+        self.pool.go_live();
+    }
+
+    /// For profiling tools: the order in which tracks are handed out, as
+    /// positions in the list of [`Self::jobs`].
+    pub fn order(&self) -> &[usize] {
+        &self.rig.order
+    }
+
     /// For profiling tools: every device's engine with (track id, device id).
     pub fn engines(&mut self) -> impl Iterator<Item = (u64, u64, &mut Engine)> {
         self.poll();
@@ -910,7 +969,7 @@ impl AudioSide {
     /// Track, the tracks it waits for (as positions in this list) and what
     /// it cost in the last buffer.
     pub fn jobs(&mut self) -> impl Iterator<Item = (u64, &[usize], u64)> {
-        let Rig { tracks, deps } = &mut *self.rig;
+        let Rig { tracks, deps, .. } = &mut *self.rig;
         tracks.iter_mut().zip(deps).map(|(t, d)| {
             let t = t.get_mut();
             (t.id, &d[..], t.cost)
