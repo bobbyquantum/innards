@@ -388,6 +388,46 @@ fn broken_circuits_explain_themselves() {
     assert!(t.open().lab.take.is_some());
 }
 
+/// Every stock circuit works on the bench: it is solved, it sounds, its
+/// labels are there, and each of its parts can be explained.
+#[test]
+fn every_stock_circuit_lives_on_the_bench() {
+    let mut t = Table::new(1440, 900, 1.0);
+    for s in stock::all() {
+        t.load(s.key);
+        t.run(12);
+        let o = t.open();
+        assert!(o.lab.broken.is_none(), "{}: {:?}", s.key, o.lab.broken);
+        assert!(o.lab.take.is_some(), "{} was not measured", s.key);
+        assert!(o.board.nets.warnings.is_empty(), "{}: {:?}", s.key, o.board.nets.warnings);
+        assert!(!o.probes.is_empty(), "{} has nothing to look at", s.key);
+        assert!(o.lab.now.volts.iter().all(|v| v.is_finite()), "{}", s.key);
+    }
+}
+
+/// `cargo test -p innards bench_cost -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn bench_cost() {
+    let mut t = Table::new(1440, 900, 2.0);
+    t.shell.desk.toggle_play();
+    let stock = stock::all();
+    let largest = stock.iter().max_by_key(|s| s.circuit.parts.len()).expect("stock").key;
+    for key in ["diode-clipper", largest] {
+        t.load(key);
+        t.run(60);
+        let mut spent = Vec::new();
+        for _ in 0..200 {
+            t.shell.desk.run(1.0 / 60.0);
+            let start = std::time::Instant::now();
+            t.h.frame(&mut t.shell);
+            spent.push(start.elapsed().as_secs_f64() * 1e3);
+        }
+        spent.sort_by(f64::total_cmp);
+        println!("{key}: median {:.2} ms, 95 % {:.2} ms", spent[100], spent[190]);
+    }
+}
+
 /// `SHEETS=dir ONLY=fuzz cargo test -p innards bench_pictures -- --ignored`
 #[test]
 #[ignore]

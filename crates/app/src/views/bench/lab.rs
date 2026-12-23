@@ -48,6 +48,16 @@ struct Capture {
     signals: Vec<Vec<f32>>,
 }
 
+impl Capture {
+    /// Next to nothing goes on in it.
+    fn is_quiet(&self) -> bool {
+        self.signals.iter().all(|x| {
+            let (lo, hi) = x.iter().fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(*v), h.max(*v)));
+            hi - lo < 3e-3
+        })
+    }
+}
+
 pub struct Lab {
     twin: Option<Twin>,
     pub speed: usize,
@@ -72,6 +82,8 @@ pub struct Lab {
     asked: u64,
     capture: Option<Capture>,
     recorded: Option<Capture>,
+    /// The next take comes after silence: show it at once.
+    hurry: bool,
     head: Option<usize>,
     /// Seconds without any signal from the song.
     silence: f32,
@@ -106,6 +118,7 @@ impl Default for Lab {
             asked: 0,
             capture: None,
             recorded: None,
+            hurry: false,
             head: None,
             silence: 1.0,
             raw: vec![0.0; 1024],
@@ -275,11 +288,18 @@ impl Lab {
             let full = self.capture.as_ref().is_some_and(|c| c.signals.first().is_some_and(|x| x.len() >= need));
             if full {
                 let done = self.capture.take();
+                // A pause in the music is not worth looking at for seconds.
+                let quiet = done.as_ref().is_some_and(Capture::is_quiet);
+                let was_quiet = self.recorded.as_ref().is_none_or(Capture::is_quiet);
+                if quiet && !was_quiet && !changed {
+                    return;
+                }
+                self.hurry = was_quiet && !quiet;
                 // While a take still plays, only its successor is worth making.
                 let left = (self.start + self.shown) as f32 - self.at;
                 let step = self.take.as_ref().map_or(0.0, |t| t.step);
                 let soon = left * step / SPEEDS[self.speed].1.max(1e-9) < watched * 2.0 + 0.2;
-                if changed || self.recorded.is_none() || soon {
+                if changed || self.recorded.is_none() || soon || self.hurry {
                     self.recorded = done;
                 } else if !changed {
                     return;
@@ -345,7 +365,7 @@ impl Lab {
                 Reply::Take(t) => {
                     self.broken = None;
                     let same = self.take.as_ref().is_some_and(|old| (old.print, old.song) == (t.print, t.song));
-                    let wait = self.hears_song() && same && !self.is_live() && t.print == s.print;
+                    let wait = self.hears_song() && same && !self.is_live() && t.print == s.print && !std::mem::take(&mut self.hurry);
                     if wait && self.speed != STOP { self.next = Some(t) } else { self.show(t, s) }
                 }
                 Reply::Response { nyquist, db } => self.response = Some((nyquist, db)),

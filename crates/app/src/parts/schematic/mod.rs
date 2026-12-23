@@ -189,6 +189,17 @@ impl Default for Style<'_> {
     }
 }
 
+/// A board so small that only its outline can be told: hairlines for the
+/// wires, dots for the parts. `px` is the size of a pixel.
+fn speck(p: &mut Painter, b: &Board, px: f32, ink: Color) {
+    for br in &b.branches {
+        p.polyline(&br.points, (0.5 * px, ink));
+    }
+    for part in b.circuit.parts.iter().filter(|p| !matches!(p.kind, PartKind::Ground)) {
+        p.circle(world(part.at), 0.75 * px, theme::BONE.alpha(0.8));
+    }
+}
+
 /// Draw a board in its own units; the caller sets the transform.
 pub fn paint(p: &mut Painter, b: &Board, now: Option<(&Moment, &Motion)>, s: &Style) {
     let now = now.filter(|(m, _)| m.fits(b));
@@ -204,6 +215,9 @@ pub fn paint(p: &mut Painter, b: &Board, now: Option<(&Moment, &Motion)>, s: &St
         }
         None => (still, 0.0),
     };
+    if s.detail == Detail::Sketch && zoom < 0.3 {
+        return speck(p, b, 1.0 / zoom, still);
+    }
     if let Some(n) = s.net {
         for br in b.branches.iter().filter(|b| b.net == n) {
             p.polyline(&br.points, (width + 7.0 / zoom.max(1.0), theme::BONE.alpha(0.13)));
@@ -254,7 +268,7 @@ pub fn paint(p: &mut Painter, b: &Board, now: Option<(&Moment, &Motion)>, s: &St
             }
         }
     }
-    if s.detail == Detail::Full && zoom > 0.55 {
+    if s.detail == Detail::Full && zoom > 0.42 {
         for (i, l) in b.labels.iter().enumerate() {
             if let Some(l) = l.as_ref().filter(|_| s.hide_label != Some(i)) {
                 p.with_opacity((s.part_alpha)(i), |p| lettering(p, l, b.text));

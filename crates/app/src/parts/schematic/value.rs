@@ -117,7 +117,7 @@ pub fn step(v: f64, n: i32, fine: bool) -> f64 {
         v = if n > 0 {
             i.clone().find(|x| *x > v * 1.0005).unwrap_or(v)
         } else {
-            i.clone().filter(|x| *x < v * 0.9995).last().unwrap_or(v)
+            i.clone().rfind(|x| *x < v * 0.9995).unwrap_or(v)
         };
     }
     // Away with rounding dust like 4.7000000000000004e-9.

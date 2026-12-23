@@ -108,10 +108,13 @@ impl Scope {
             Tip::new("Time").shortcut("x").text("Watch the circuit in slow motion, up to a thousand times slower. Live shows averages, as the eye would see them.")
         });
         flow.skip(4.0);
-        let mut tone = lab.tone as usize;
+        // While nothing plays the tone it is, whatever was chosen.
+        let mut tone = !lab.hears_song() as usize;
         let slot = flow.next(136.0);
         let resp = Segmented::new("signal").show(ui, slot, &mut tone, &["Song", "Test tone"]);
-        lab.tone = tone == 1;
+        if resp.changed() {
+            lab.tone = tone == 1;
+        }
         ui.tooltip(&resp, || {
             Tip::new("What goes in").text("The signal of the song, or a silent test tone that only the bench can see. While nothing plays it is always the tone.")
         });

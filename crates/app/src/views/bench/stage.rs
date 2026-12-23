@@ -58,8 +58,8 @@ impl Bench {
             (o.refit, o.fitted) = (false, true);
         }
         // Lettering of at least ten pixels, in a few sizes.
-        let sizes = [1.0, 1.2, 1.45, 1.75, 2.1];
-        let size = sizes.into_iter().find(|s| 8.5 * s * o.canvas.zoom >= 9.9).unwrap_or(2.1);
+        let sizes = [1.0, 1.2, 1.45, 1.75, 2.1, 2.5];
+        let size = sizes.into_iter().find(|s| 8.5 * s * o.canvas.zoom >= 9.9).unwrap_or(2.5);
         o.board.letter(size, &mut ui.p);
         let mut canvas = o.canvas;
         o.under = None;

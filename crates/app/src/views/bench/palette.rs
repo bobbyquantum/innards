@@ -57,6 +57,8 @@ pub fn show(ui: &mut Ui, r: Rect, placing: Option<&PartKind>) -> Option<Taken> {
     let mut taken = None;
     widgets::ScrollArea::new("parts").show(ui, r, |ui, mut a| {
         let top = a.y;
+        // As tall as it takes; the area scrolls.
+        a.h = f32::MAX;
         a.skip_top(8.0);
         for (title, parts) in drawer() {
             let head = a.take_top(20.0).inset_xy(10.0, 0.0);

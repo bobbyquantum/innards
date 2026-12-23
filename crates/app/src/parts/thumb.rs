@@ -1,11 +1,12 @@
 //! Tiny pictures of things: a song, a clip, a patch.
 
-use innards_engine::{NodeKind, Patch, patch_at};
+use innards_engine::{NodeKind, Patch, Prim, patch_at};
 use innards_song::{Clip, Content, Project};
 use innards_ui::theme::{self, Hue};
 use innards_ui::{Rect, Ui, rect, vec2};
 
 use crate::desk::{Desk, Place};
+use crate::parts::schematic::{self, Detail};
 
 /// Picture for the depth rail; false if there is none.
 pub fn place(ui: &mut Ui, desk: &Desk, place: &Place, r: Rect) -> bool {
@@ -26,6 +27,13 @@ pub fn place(ui: &mut Ui, desk: &Desk, place: &Place, r: Rect) -> bool {
             let Some(p) = patch_at(&d.patch, path) else { return false };
             patch(ui, p, r, theme::hue(t.hue));
             true
+        }
+        Place::Circuit { device, path, node } => {
+            let patch = desk.p.device(*device).and_then(|(_, d)| patch_at(&d.patch, path));
+            let kind = patch.and_then(|p| p.node(*node)).map(|n| &n.kind);
+            let Some(NodeKind::Prim(Prim::Circuit { circuit, .. })) = kind else { return false };
+            ui.scope("circuit", |ui| schematic::draw(ui, circuit, r.inset(2.0), None, Detail::Sketch));
+            !circuit.parts.is_empty()
         }
         _ => false,
     }

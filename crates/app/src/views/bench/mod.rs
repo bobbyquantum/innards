@@ -20,7 +20,7 @@ use innards_circuit::{Circuit, PartKind};
 use innards_engine::NodeId;
 use innards_ui::theme::{self, Hue};
 use innards_ui::widgets::{Button, Canvas, Segmented, splitter};
-use innards_ui::{Align, Command, Icon, Rect, Sense, Tip, Ui, rect, vec2};
+use innards_ui::{Align, Command, Icon, Rect, Sense, Tip, Ui, rect};
 
 use crate::desk::Desk;
 use crate::parts::schematic::{self, Board, tidy::tidy};
@@ -450,7 +450,7 @@ impl Bench {
         let id = o.board.circuit.parts[part].id;
         let now = (o.lab.now.fits(&o.board) && o.lab.broken.is_none()).then_some(&o.lab.now);
         let card = Card { board: &o.board, now, part, source: o.source(id), hue: o.hue(desk), fixed: single == Some(part) };
-        let (_, ask) = card.show(ui, vec2(r.right() - 12.0, r.y + 12.0));
+        let ask = card.show(ui, r, o.canvas.transform(r));
         match ask {
             Some(Ask::Kind(k)) => self.set_kind(desk, o, id, k, false),
             Some(Ask::Rename(name)) => {

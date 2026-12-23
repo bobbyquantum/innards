@@ -4,12 +4,12 @@
 use innards_circuit::PartKind;
 use innards_ui::theme::{self, Hue};
 use innards_ui::widgets::{Button, Dropdown, Knob, TextField, TextStatus, ValueRange};
-use innards_ui::{Align, Icon, Rect, Sense, Ui, rect};
+use innards_ui::{Align, Icon, Rect, Sense, Transform, Ui, rect};
 
 use super::explain;
 use super::node::Source;
 use crate::parts::schematic::value::{self, reading};
-use crate::parts::schematic::{Board, Moment, symbols, warmth};
+use crate::parts::schematic::{Board, Moment, board, symbols, warmth};
 
 pub const WIDTH: f32 = 252.0;
 
@@ -41,9 +41,9 @@ struct Draft {
 }
 
 impl Card<'_> {
-    /// Draws the card with its top right corner at `corner`; returns its
-    /// area and what was asked for.
-    pub fn show(&self, ui: &mut Ui, corner: innards_ui::Vec2) -> (Rect, Option<Ask>) {
+    /// Draws the card in the corner of `stage` where it hides the least;
+    /// `view` leads from the board to the screen. Returns what was asked for.
+    pub fn show(&self, ui: &mut Ui, stage: Rect, view: Transform) -> Option<Ask> {
         let id = ui.id("card");
         let part = &self.board.circuit.parts[self.part];
         let k = &part.kind;
@@ -61,7 +61,7 @@ impl Card<'_> {
         };
         let readings = if self.now.is_some() && !matches!(k, PartKind::Ground) { 40.0 } else { 0.0 };
         let h = 12.0 + 34.0 + 6.0 + controls + readings + words + 14.0;
-        let r = rect(corner.x - WIDTH, corner.y, WIDTH, h);
+        let r = self.corner(stage.inset(12.0), h, view);
         ui.interact(id, r, Sense::BLOCK | Sense::SCROLL);
         ui.name("card", r);
         ui.p.frosted(r, theme::R_PLATE, theme::PLATE.alpha(0.86), theme::EDGE);
@@ -75,7 +75,7 @@ impl Card<'_> {
         let (top, bottom) = head.split_y(0.55, 0.0);
         let named = !part.label.is_empty();
         if self.fixed && named {
-            ask = self.name(ui, top.inset_xy(-4.0, -2.0)).or(ask);
+            ask = self.name(ui, top.inset_xy(0.0, -2.0)).or(ask);
         } else {
             let title = if named { part.label.as_str() } else { explain::name(k) };
             ui.p.text_in(top, Align::Left, title, &theme::strong());
@@ -108,7 +108,24 @@ impl Card<'_> {
             self.readings(ui, inner.take_top(readings));
         }
         ui.p.paragraph(inner, Align::Left, &sentence, &style);
-        (r, ask)
+        ask
+    }
+
+    /// Top right, unless the circuit is less in the way elsewhere.
+    fn corner(&self, stage: Rect, h: f32, view: Transform) -> Rect {
+        let right = stage.right() - WIDTH;
+        // Above the colour scale and the warnings.
+        let low = stage.bottom() - 34.0 - h;
+        let parts = &self.board.circuit.parts;
+        let hidden = |r: &Rect| {
+            let bodies = parts.iter().enumerate().filter(|(_, p)| r.intersects(view.apply_rect(board::body(p))));
+            let bodies: usize = bodies.map(|(i, _)| if i == self.part { 20 } else { 3 }).sum();
+            let corners = self.board.branches.iter().flat_map(|b| &b.points).filter(|p| r.contains(view.apply(**p)));
+            bodies + corners.count()
+        };
+        let corners = [(right, stage.y), (stage.x, stage.y), (right, low), (stage.x, low)];
+        let corners = corners.into_iter().filter(|c| c.1 >= stage.y).map(|(x, y)| rect(x, y, WIDTH, h));
+        corners.min_by_key(hidden).unwrap_or(rect(right, stage.y, WIDTH, h))
     }
 
     fn live(&self) -> Vec<(f32, f32)> {

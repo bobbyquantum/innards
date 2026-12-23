@@ -447,7 +447,7 @@ fn candidates(part: &Part, b: &Rect, name: &str, value: &str, size: f32, p: &mut
     let mut v = Vec::new();
     let upright = part.terminal_points().iter().map(|t| t[1]).max() > part.terminal_points().iter().map(|t| t[1]).min();
     let wide = matches!(part.kind, PartKind::OpAmp { .. } | PartKind::Ota { .. });
-    if wide || !upright || matches!(part.kind, PartKind::Pot { .. } if part.rot % 2 == 0) {
+    if wide || !upright || matches!(part.kind, PartKind::Pot { .. } if part.rot.is_multiple_of(2)) {
         v.extend([t, u, r, l]);
         if !single {
             v.push(two_lines(c.x - widest / 2.0, above - height, Align::Center));
