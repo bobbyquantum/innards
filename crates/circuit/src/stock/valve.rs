@@ -8,6 +8,7 @@ pub const LIST: &[Entry] = &[
     ("triode-preamp", "Triode Stage", triode_preamp),
     ("valve-preamp", "Two-Stage Valve Preamp", valve_preamp),
     ("power-stage", "Push-Pull Power Stage", power_stage),
+    ("power-pair", "Push-Pull Pair, Transformer Fed", power_pair),
 ];
 
 /// A common-cathode stage around a triode at `at`, with plate resistor to
@@ -120,6 +121,46 @@ fn power_stage() -> Circuit {
     d.c("C2", 100e-9, [27, 1], [39, 1]);
     d.wire(&[[27, 12], [32, 12], [32, 19]]);
     d.c("C3", 100e-9, [32, 19], [40, 19]);
+    output_pair(&mut d);
+    d.done()
+}
+
+/// The same output valves with a transformer in place of the splitter: two
+/// junctions fewer to solve, for a very similar sound.
+fn power_pair() -> Circuit {
+    let mut d = Draw::new(
+        "A transformer turns the signal into two mirror images for a pair of valves, which take \
+         turns pushing the next one. Pushed hard, their grids draw current and choke.",
+    );
+    d.input("In", 28.0, 1e3, [2, 6]);
+    d.wire(&[[2, 6], [7, 6]]);
+    d.pot("Drive", 47e3, Taper::Log, 0.7, [7, 6], [7, 14], RIGHT);
+    d.ground([7, 14]);
+    // Two windings: the lower one is grounded at the other end.
+    d.wire(&[[9, 10], [13, 10]]);
+    d.wire(&[[13, 10], [13, 2], [16, 2]]);
+    d.wire(&[[13, 10], [13, 14], [16, 14]]);
+    d.part("T3", PartKind::Transformer { ratio: 1.0 }, [18, 4]);
+    d.part("T4", PartKind::Transformer { ratio: 1.0 }, [18, 16]);
+    d.ground([16, 6]);
+    d.ground([16, 18]);
+    d.ground([20, 6]);
+    d.wire(&[[20, 14], [24, 14]]);
+    d.ground([24, 14]);
+    // Without these the grids would load the capacitors in no time and the
+    // valves would choke on every loud note.
+    d.wire(&[[20, 2], [20, 1], [22, 1]]);
+    d.r("R1", 47e3, [22, 1], [30, 1]);
+    d.c("C2", 100e-9, [30, 1], [39, 1]);
+    d.wire(&[[20, 18], [20, 19], [23, 19]]);
+    d.r("R2", 47e3, [23, 19], [31, 19]);
+    d.c("C3", 100e-9, [31, 19], [40, 19]);
+    output_pair(&mut d);
+    d.done()
+}
+
+/// Two power valves from their coupling capacitors to the loudspeaker.
+fn output_pair(d: &mut Draw) {
     d.wire(&[[39, 1], [44, 1]]);
     d.wire(&[[40, 19], [44, 19]]);
     d.r("R5", 220e3, [41, 1], [41, 8]);
@@ -153,5 +194,4 @@ fn power_stage() -> Circuit {
     d.ground([80, 20]);
     d.wire(&[[80, 0], [88, 0]]);
     d.output("Out", 0.5, [88, 0]);
-    d.done()
 }

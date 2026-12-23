@@ -5,8 +5,9 @@ use crate::device::{Law, fma};
 use crate::mna::{Memory, Reduced, System};
 
 /// Newton stops when a step is this fraction of a junction's own scale; the
-/// remaining error is the square of it.
-const TOLERANCE: f64 = 2e-3;
+/// remaining error is the square of it. In a chain of overdriven valves
+/// that comes to 120 dB below the signal.
+const TOLERANCE: f64 = 1e-2;
 /// Accepted error in solving for a Newton step with an old factorisation,
 /// as a fraction of a junction's scale.
 const REFINED: f64 = 1e-5;
