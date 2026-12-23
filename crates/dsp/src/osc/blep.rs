@@ -111,6 +111,11 @@ impl Blep {
     pub fn naive(&mut self, i: usize, v: f32) {
         self.buf[i + HALF] += v;
     }
+    /// The place for the uncorrected waveform of all `n` frames.
+    #[inline(always)]
+    pub fn naive_block(&mut self, n: usize) -> &mut [f32] {
+        &mut self.buf[HALF..HALF + n]
+    }
     #[inline(always)]
     fn add(&mut self, rows: &Rows, i: usize, ago: f32, gain: f32) {
         let x = fin(ago, 0.0, 0.999_99) * PHASES as f32;
@@ -126,6 +131,21 @@ impl Blep {
     #[inline]
     pub fn step(&mut self, i: usize, ago: f32, height: f32) {
         self.add(&self.t.step, i, ago, height);
+    }
+    /// [`Self::step`] at the same moment in two channels.
+    #[inline]
+    pub fn step_pair(pair: [&mut Self; 2], i: usize, ago: f32, height: [f32; 2]) {
+        let [l, r] = pair;
+        let x = fin(ago, 0.0, 0.999_99) * PHASES as f32;
+        let p = x as usize;
+        let f = x - p as f32;
+        let (a, b) = (&l.t.step[p], &l.t.step[p + 1]);
+        let row: [f32; TAPS] = std::array::from_fn(|k| a[k] + (b[k] - a[k]) * f);
+        for (o, height) in [(l, height[0]), (r, height[1])] {
+            for (y, x) in o.buf[i..i + TAPS].iter_mut().zip(&row) {
+                *y += x * height;
+            }
+        }
     }
     /// The slope changed by `slope` per sample.
     #[inline]

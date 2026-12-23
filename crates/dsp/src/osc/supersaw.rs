@@ -4,8 +4,12 @@ use super::LEVEL;
 use super::blep::Blep;
 use super::util::{fin, hash, lane_seed};
 use crate::kernel::{Config, Kernel, KernelDef, MakeCtx, port};
+use crate::simd::F4;
 
 const MAX: usize = 9;
+/// Groups of four that hold them.
+const QUADS: usize = MAX.div_ceil(4);
+const SEATS: usize = 4 * QUADS;
 
 pub const DEF: KernelDef = KernelDef {
     kind: "supersaw",
@@ -38,8 +42,8 @@ pub const DEF: KernelDef = KernelDef {
 
 /// Detune positions: middle first, then outward pairs. Uneven on purpose, so
 /// the beating never lines up.
-const OFFSET: [f32; MAX] = [
-    0.0, 0.183, -0.179, 0.571, -0.587, 1.0, -0.973, 0.367, -0.391,
+const OFFSET: [f32; SEATS] = [
+    0.0, 0.183, -0.179, 0.571, -0.587, 1.0, -0.973, 0.367, -0.391, 0.0, 0.0, 0.0,
 ];
 /// Pan positions, neighbours in pitch on opposite sides.
 const PAN: [f32; MAX] = [0.0, -0.45, 0.45, 0.75, -0.75, -1.0, 1.0, 0.95, -0.95];
@@ -47,10 +51,10 @@ const PAN: [f32; MAX] = [0.0, -0.45, 0.45, 0.75, -0.75, -1.0, 1.0, 0.95, -0.95];
 struct SuperSaw {
     sr: f32,
     count: usize,
-    p: [f32; MAX],
-    p0: [f32; MAX],
-    gl: [f32; MAX],
-    gr: [f32; MAX],
+    p: [f32; SEATS],
+    p0: [f32; SEATS],
+    gl: [f32; SEATS],
+    gr: [f32; SEATS],
     /// Mix and spread the gains were made for.
     key: (f32, f32),
     l: Blep,
@@ -60,7 +64,7 @@ struct SuperSaw {
 impl SuperSaw {
     fn new(c: &MakeCtx, cfg: &Config) -> Self {
         let seed = lane_seed(c);
-        let p0 = std::array::from_fn(|k| (hash(seed, k as i64) * 0.5 + 0.5).min(0.999));
+        let p0 = std::array::from_fn(|k| if k < MAX { (hash(seed, k as i64) * 0.5 + 0.5).min(0.999) } else { 0.0 });
         Self {
             sr: c.sample_rate,
             count: if cfg.mode == 0 {
@@ -70,8 +74,8 @@ impl SuperSaw {
             },
             p: p0,
             p0,
-            gl: [0.0; MAX],
-            gr: [0.0; MAX],
+            gl: [0.0; SEATS],
+            gr: [0.0; SEATS],
             key: (f32::NAN, f32::NAN),
             l: Blep::new(),
             r: Blep::new(),
@@ -103,41 +107,62 @@ impl SuperSaw {
     }
 }
 
-impl Kernel for SuperSaw {
-    fn process(&mut self, inp: &[&[f32]], out: &mut [&mut [f32]]) {
-        let n = out[0].len();
+impl SuperSaw {
+    /// `Q` quads hold all saws that sound.
+    fn run<const Q: usize>(&mut self, inp: &[&[f32]], n: usize) {
         let k_sr = 1.0 / self.sr;
+        let load = |x: &[f32; SEATS]| -> [F4; Q] { std::array::from_fn(|q| F4::load(&x[4 * q..])) };
+        let offset = load(&OFFSET);
+        let one = F4::splat(1.0);
+        let mut p = load(&self.p);
         for i in 0..n {
             let hz = fin(inp[0][i], 0.0, 20_000.0) * fin(1.0 + inp[4][i], 0.0, 64.0);
             let f = (hz * k_sr).min(0.4);
             let d = fin(inp[1][i], 0.0, 1.0);
             let depth = d * (0.012 + d * 0.048);
             self.gains(fin(inp[2][i], 0.0, 1.0), fin(inp[3][i], 0.0, 1.0));
-            let mut inc = [0.0f32; MAX];
-            let mut wrapped = [0.0f32; MAX];
-            let (mut l, mut r, mut any) = (0.0f32, 0.0f32, 0.0f32);
-            for k in 0..MAX {
-                inc[k] = f * (1.0 + OFFSET[k] * depth);
-                let p = self.p[k] + inc[k];
-                let w = (p >= 1.0) as u8 as f32;
-                wrapped[k] = w;
-                any += w;
-                let p = p - w;
-                self.p[k] = p;
-                l += (2.0 * p - 1.0) * self.gl[k];
-                r += (2.0 * p - 1.0) * self.gr[k];
+            let (gl, gr) = (load(&self.gl), load(&self.gr));
+            let (mut l, mut r, mut any) = (F4::ZERO, F4::ZERO, F4::ZERO);
+            let mut inc = [F4::ZERO; Q];
+            for q in 0..Q {
+                inc[q] = F4::splat(f) * (one + offset[q] * F4::splat(depth));
+                let next = p[q] + inc[q];
+                let wrapped = next.ge(one).keep(one);
+                any += wrapped;
+                p[q] = next - wrapped;
+                let v = p[q] + p[q] - one;
+                l += v * gl[q];
+                r += v * gr[q];
             }
-            self.l.naive(i, l);
-            self.r.naive(i, r);
-            if any > 0.0 {
-                for k in 0..self.count {
-                    if wrapped[k] > 0.0 {
-                        let ago = self.p[k] / inc[k];
-                        self.l.step(i, ago, -2.0 * self.gl[k]);
-                        self.r.step(i, ago, -2.0 * self.gr[k]);
+            self.l.naive(i, l.sum());
+            self.r.naive(i, r.sum());
+            if any.sum() > 0.0 {
+                for q in 0..Q {
+                    let (p, inc) = (p[q].array(), inc[q].array());
+                    for k in 0..4 {
+                        // Just wrapped, if less than a step from zero.
+                        let seat = 4 * q + k;
+                        if p[k] < inc[k] && seat < self.count {
+                            let height = [-2.0 * self.gl[seat], -2.0 * self.gr[seat]];
+                            Blep::step_pair([&mut self.l, &mut self.r], i, p[k] / inc[k], height);
+                        }
                     }
                 }
             }
+        }
+        for (x, p) in self.p.chunks_exact_mut(4).zip(p) {
+            p.store(x);
+        }
+    }
+}
+
+impl Kernel for SuperSaw {
+    fn process(&mut self, inp: &[&[f32]], out: &mut [&mut [f32]]) {
+        let n = out[0].len();
+        match self.count {
+            0..=4 => self.run::<1>(inp, n),
+            5..=8 => self.run::<2>(inp, n),
+            _ => self.run::<QUADS>(inp, n),
         }
         self.l.finish(out[0]);
         self.r.finish(out[1]);

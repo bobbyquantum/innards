@@ -470,6 +470,34 @@ struct Slew {
 }
 
 impl Kernel for Slew {
+    fn process_steady(&mut self, steady: u32, inp: &[&[f32]], out: &mut [&mut [f32]]) {
+        if steady & 0b1110 != 0b1110 {
+            return self.process(inp, out);
+        }
+        // The first frame works out the coefficients of its direction.
+        let curve = fin(inp[3][0], 0.0, 1.0);
+        let times = [1, 2].map(|p| fin(inp[p][0], 0.0, 1000.0));
+        let line = times.map(|t| 1.0 / (t * self.sr).max(1e-3) * (1.0 - curve));
+        for i in 0..out[0].len() {
+            let x = bi(inp[0][i], 1e9);
+            let d = x - self.y;
+            let side = (d < 0.0) as usize;
+            if self.fresh || self.k[side].0 != times[side] {
+                let one = [0, 1, 2, 3].map(|p| &inp[p][i..i + 1]);
+                self.process(&one, &mut [&mut out[0][i..i + 1]]);
+                continue;
+            }
+            let before = self.y;
+            let step = line[side] + d.abs() * self.k[side].1 * curve;
+            self.y += step.min(d.abs()).copysign(d);
+            out[0][i] = self.y;
+            if self.y == before && steady & 1 == 1 {
+                // Arrived, or as near as rounding lets it come.
+                out[0][i..].fill(self.y);
+                break;
+            }
+        }
+    }
     fn process(&mut self, inp: &[&[f32]], out: &mut [&mut [f32]]) {
         for i in 0..out[0].len() {
             let x = bi(inp[0][i], 1e9);

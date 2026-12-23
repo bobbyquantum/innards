@@ -27,7 +27,7 @@ pub trait Kernel: Send {
     /// of every output must be written.
     fn process(&mut self, inputs: &[&[f32]], outputs: &mut [&mut [f32]]);
 
-    /// The same as [`Self::process`], bit for bit. Bit `i` of `steady` says
+    /// The same as [`Self::process`] but for rounding. Bit `i` of `steady` says
     /// that input `i` holds one value for the whole call, so that anything
     /// worked out from it alone needs working out only once.
     fn process_steady(&mut self, _steady: u32, inputs: &[&[f32]], outputs: &mut [&mut [f32]]) {

@@ -128,50 +128,20 @@ impl F4 {
         let [a, b, c, d] = self.array();
         (a + b) + (c + d)
     }
-    /// 2ⁿ for whole n in −126..=127.
+    /// `osc::util::sine`.
     #[inline(always)]
-    fn power(self) -> Self {
-        #[cfg(target_arch = "aarch64")]
-        return F4(unsafe {
-            vreinterpretq_f32_s32(vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(self.0), vdupq_n_s32(127))))
-        });
-        #[cfg(not(target_arch = "aarch64"))]
-        return F4(self.0.map(|i| f32::from_bits((((i as i32) + 127) << 23) as u32)));
-    }
-    /// [`crate::math::exp2`].
-    #[inline(always)]
-    pub fn exp2(self) -> Self {
-        let s = Self::splat;
-        // `clamp` keeps NaN; so do the arithmetic versions of max and min.
-        let x = self.clamp(-126.0, 126.0);
-        let i = (x + s(0.5)).floor();
-        let f = x - i;
-        let p = s(1.0)
-            + f * (s(0.693_147_2)
-                + f * (s(0.240_226_48)
-                    + f * (s(0.055_503_324)
-                        + f * (s(0.009_618_437) + f * (s(0.001_339_887_4) + f * s(0.000_153_533_62))))));
-        i.power() * p
-    }
-    /// `f32::clamp`.
-    #[inline(always)]
-    pub fn clamp(self, lo: f32, hi: f32) -> Self {
-        let (lo, hi) = (Self::splat(lo), Self::splat(hi));
-        let x = self.lt(lo).pick(lo, self);
-        x.gt(hi).pick(hi, x)
-    }
-    /// [`crate::math::sin2pi`].
-    #[inline(always)]
-    pub fn sin2pi(self) -> Self {
+    pub fn sine(self) -> Self {
         let s = Self::splat;
         let x = self - (self + s(0.5)).floor();
         let a = x.abs();
         let folded = a.gt(s(0.25)).pick(s(0.5) - a, a);
         let y = x.lt(Self::ZERO).pick(-folded, folded);
         let z = y * y;
-        y * (s(6.283_185_3)
-            + z * (s(-41.341_702)
-                + z * (s(81.605_23) + z * (s(-76.704_4) + z * (s(42.011_79) + z * s(-14.406_17))))))
+        let z2 = z * z;
+        let lo = s(6.283_185_3) - s(41.341_702) * z;
+        let mid = s(81.605_23) - s(76.704_4) * z;
+        let hi = s(42.011_79) - s(14.406_17) * z;
+        y * (lo + z2 * (mid + z2 * hi))
     }
 }
 
@@ -195,6 +165,13 @@ impl Mask {
         return unsafe { vmaxvq_u32(self.0) } != 0;
         #[cfg(not(target_arch = "aarch64"))]
         return self.0.iter().any(|x| *x);
+    }
+    #[inline(always)]
+    pub fn all(self) -> bool {
+        #[cfg(target_arch = "aarch64")]
+        return unsafe { vminvq_u32(self.0) } != 0;
+        #[cfg(not(target_arch = "aarch64"))]
+        return self.0.iter().all(|x| *x);
     }
 }
 
@@ -277,16 +254,13 @@ mod tests {
             let v = F4::load(x);
             for (i, x) in x.iter().enumerate() {
                 let same = |a: f32, b: f32| assert!(a.to_bits() == b.to_bits() || a.is_nan() && b.is_nan(), "{x}: {a} {b}");
-                same(v.exp2().array()[i], math::exp2(*x));
                 same(v.clean().array()[i], math::clean(*x));
-                same(v.clamp(-1.0, 2.0).array()[i], x.clamp(-1.0, 2.0));
-                same(v.sin2pi().array()[i], math::sin2pi(*x));
+                same(v.sine().array()[i], crate::osc::util::sine(*x));
             }
         }
         let bad = F4::splat(f32::NAN);
         assert_eq!(bad.clean().array(), [0.0; 4]);
         assert_eq!(bad.lim(1.0, 2.0).array(), [1.0; 4]);
-        assert!(bad.clamp(1.0, 2.0).array()[0].is_nan());
     }
 
     #[test]

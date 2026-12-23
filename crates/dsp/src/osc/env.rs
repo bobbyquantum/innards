@@ -216,6 +216,23 @@ impl Adsr {
 }
 
 impl Kernel for Adsr {
+    fn process_steady(&mut self, steady: u32, inp: &[&[f32]], out: &mut [&mut [f32]]) {
+        let n = out[0].len();
+        if steady & 0b111_1111 != 0b111_1111 || n < 2 {
+            return self.process(inp, out);
+        }
+        // Gate and trigger can only do something in the first frame; an
+        // envelope at rest after that stays there.
+        let (first, rest) = out[0].split_at_mut(1);
+        let part = |r: std::ops::Range<usize>| -> [&[f32]; 7] { std::array::from_fn(|p| &inp[p][r.clone()]) };
+        self.process(&part(0..1), &mut [first]);
+        let sustain = fin(inp[4][0], 0.0, 1.0) as f64;
+        if self.stage == 0 || self.stage == 2 && self.v == sustain {
+            rest.fill(self.v as f32);
+        } else {
+            self.process(&part(1..n), &mut [rest]);
+        }
+    }
     fn process(&mut self, inp: &[&[f32]], out: &mut [&mut [f32]]) {
         for i in 0..out[0].len() {
             let held = inp[0][i] > 0.5;
@@ -301,6 +318,15 @@ impl Ahd {
 }
 
 impl Kernel for Ahd {
+    fn process_steady(&mut self, _: u32, inp: &[&[f32]], out: &mut [&mut [f32]]) {
+        // Idle, and no trigger in sight.
+        if self.stage == 0 && inp[0].iter().all(|t| *t <= 0.5) {
+            self.trig.rise(0.0);
+            out[0].fill(self.v as f32);
+        } else {
+            self.process(inp, out);
+        }
+    }
     fn process(&mut self, inp: &[&[f32]], out: &mut [&mut [f32]]) {
         for i in 0..out[0].len() {
             if self.trig.rise(inp[0][i]) {
