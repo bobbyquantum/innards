@@ -33,10 +33,6 @@ impl Fast {
         }
     }
 
-    pub fn size(&self) -> usize {
-        self.n
-    }
-
     /// Forward transform, unnormalised.
     pub fn forward(&mut self, re: &mut [f32], im: &mut [f32]) {
         let n = self.n;

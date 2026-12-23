@@ -2,11 +2,12 @@
 
 mod psola;
 pub mod scale;
+mod shift;
 #[doc(hidden)]
 pub mod sing;
 mod tracker;
 mod tune;
-mod util;
+pub(crate) mod util;
 
 use crate::kernel::{KernelDef, port};
 pub use scale::SCALES;
@@ -75,6 +76,53 @@ pub const DEFS: &[KernelDef] = &[
         outputs: &["note", "hz", "voiced", "confidence", "level"],
         telemetry: "note, confidence 0..1, voiced 0/1",
         make: |c, cfg| Box::new(tune::Track::new(c, cfg)),
+    },
+    KernelDef {
+        kind: "pitch.shift",
+        title: "Pitch shifter",
+        group: "pitch",
+        doc: "Transposes anything, chords included, by up to two octaves. Attacks stay sharp and the stereo image stays put. Config mode: 0 balanced (43 ms delay), 1 tight, for drums and playing live (21 ms), 2 smooth, for pads and bass (85 ms).",
+        inputs: &[
+            port("left", 0.0, -1.0, 1.0, "signal, left"),
+            port("right", 0.0, -1.0, 1.0, "signal, right"),
+            port("shift", 12.0, -24.0, 24.0, "semitones"),
+            port("keep formants", 0.0, 0.0, 1.0, "0 = everything moves (chipmunk), 1 = the body of the sound stays"),
+            port("formant", 0.0, -12.0, 12.0, "moves the body of the sound by itself, semitones"),
+            port("mix", 1.0, 0.0, 1.0, "0 = dry (same delay), 1 = shifted"),
+        ],
+        outputs: &["left", "right"],
+        telemetry: "",
+        make: |c, cfg| Box::new(shift::PitchShift::new(c, cfg)),
+    },
+    KernelDef {
+        kind: "octaver",
+        title: "Octaver",
+        group: "pitch",
+        doc: "Adds octaves below and above, for chords as well as single notes, with no delay. Each octave also has its own output.",
+        inputs: &[
+            port("in", 0.0, -1.0, 1.0, "signal"),
+            port("dry", 1.0, 0.0, 1.0, "level of the input"),
+            port("sub 1", 0.7, 0.0, 1.0, "one octave down"),
+            port("sub 2", 0.0, 0.0, 1.0, "two octaves down"),
+            port("up", 0.0, 0.0, 1.0, "one octave up"),
+            port("tone", 2000.0, 200.0, 8000.0, "low-pass on the sub octaves, Hz"),
+        ],
+        outputs: &["mix", "sub 1", "sub 2", "up"],
+        telemetry: "",
+        make: |c, _| Box::new(shift::Octaver::new(c)),
+    },
+    KernelDef {
+        kind: "freqshift",
+        title: "Frequency shifter",
+        group: "pitch",
+        doc: "Adds a number of hertz to every partial (single-sideband), which turns harmony into metal; a few hertz give endless phasing. Feed the output back through a delay for barber-pole spirals.",
+        inputs: &[
+            port("in", 0.0, -1.0, 1.0, "signal"),
+            port("shift", 100.0, -2000.0, 2000.0, "Hz, negative = down"),
+        ],
+        outputs: &["up", "down"],
+        telemetry: "",
+        make: |c, _| Box::new(shift::FreqShift::new(c)),
     },
 ];
 

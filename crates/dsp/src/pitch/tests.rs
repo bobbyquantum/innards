@@ -87,3 +87,39 @@ fn autotune_first_look() {
         println!();
     }
 }
+
+#[test]
+fn shifters_first_look() {
+    let n = 48_000;
+    let x: Vec<f32> = (0..n).map(|i| [220.0f32, 277.2, 329.6].iter().map(|f| 0.2 * crate::math::sin2pi((*f as f64 * i as f64 / 48e3).fract() as f32)).sum()).collect();
+    for st in [-24.0f32, -12.0, -5.0, -0.5, 0.0, 0.3, 3.0, 7.0, 12.0, 24.0] {
+        let mut k = build("pitch.shift");
+        let y = run("pitch.shift", k.as_mut(), &[("left", &x), ("right", &x), ("shift", &[st])], n);
+        let r = (st / 12.0).exp2();
+        let y = &y[0][12_000..12_000 + 32_768];
+        let t: Vec<f32> = [220.0f32, 277.2, 329.6].iter().map(|f| tone(y, f * r, SR)).collect();
+        let all = rms(y).powi(2);
+        let good: f32 = t.iter().map(|a| a * a / 2.0).sum();
+        println!("{st}: {t:.3?} junk {:.1} dB", 10.0 * ((all - good).max(1e-12) / good).log10());
+    }
+    let mut k = build("octaver");
+    let y = run("octaver", k.as_mut(), &[("in", &x)], n);
+    let mut k = build("octaver");
+    let s1 = run("octaver", k.as_mut(), &[("in", &sine(300.0, 0.5, SR, n))], n);
+    println!("single {:.3} {:.3} {:.3}", tone(&s1[1][12000..], 150.0, SR), tone(&s1[2][12000..], 75.0, SR), tone(&s1[3][12000..], 600.0, SR));
+    for (o, r) in [(1, 0.5), (2, 0.25), (3, 2.0)] {
+        let y = &y[o][12_000..12_000 + 32_768];
+        let t: Vec<f32> = [220.0f32, 277.2, 329.6].iter().map(|f| tone(y, f * r, SR)).collect();
+        let good: f32 = t.iter().map(|a| a * a / 2.0).sum();
+        println!("oct {r}: {t:.3?} junk {:.1}", 10.0 * ((rms(y).powi(2) - good).max(1e-12) / good).log10());
+    }
+    for f in [40.0, 100.0, 1000.0, 10_000.0, 18_000.0] {
+        let x = sine(f, 0.5, SR, n);
+        let mut k = build("freqshift");
+        let y = run("freqshift", k.as_mut(), &[("in", &x), ("shift", &[23.0])], n);
+        for o in 0..2 {
+            let y = &y[o][12_000..];
+            println!("fs {f} out{o}: up {:.4} down {:.6} carrier {:.6}", tone(y, f + 23.0, SR), tone(y, f - 23.0, SR), tone(y, f, SR));
+        }
+    }
+}
