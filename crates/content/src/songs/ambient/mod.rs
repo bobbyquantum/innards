@@ -183,6 +183,15 @@ fn build() -> Project {
     let wreck = custom(&mut s, "Wreckage", &samplers::grains("Wreckage", "factory/textures/bow travel"), 0.96);
     s.clip(wreck, UNDERTOW + 1.0, 6.0, "wood and wire", 6.0, mel("a3:12 (a3 a#3):11.6"));
 
+    // Under the water a church still keeps the hour.
+    let church = s.synth("Drowned Church", "bells", "village tower", 0.60);
+    let e = s.fx(church, "convolve", "Under the river");
+    s.set(e, &[("mix", 0.55)]);
+    let e = s.fx(church, "eq", "");
+    s.set(e, &[("low cut", 150.0), ("high cut", 2600.0)]);
+    s.clip(church, DROWNED + 1.0, 8.0, "seven, or eight", 8.0, mel("f3:4.2! f3:4? f3:4.1 f3:3.9? f3:4 a3:4.1? f3:4 .:3.7"));
+    s.clip(church, 53.0, 3.0, "one", 3.0, mel("d3:8"));
+
     // ---- a tune, twice ------------------------------------------------------------
     let far = s.synth("Far Window", "mallets", "bowed metal", 0.14);
     s.clip(far, CLOCK + 2.0, 8.0, "the tune, from far away", 8.0, mel("a4:3 d5:1 | e5:3.5 .:.5 | f5:2 e5:1 d5:1 | b4:3.6 .:.4 | a4:3 d5:1 | e5:2 a5:2 | f5:3 e5:1 | e5:3.8"));
@@ -208,10 +217,13 @@ fn build() -> Project {
     s.mix(long, -6.0, 0.0);
     s.mix(harp, -17.0, 0.0);
     s.mix(deep, -11.0, 0.0);
+    // B♭ is where small rooms boom.
+    s.lane(deep, Target::Gain, &[(DROWNED - 0.2, -11.0), (DROWNED, -14.5), (UNDERTOW, -14.0), (UNDERTOW + 1.0, -11.0), (LAMPS, -12.0)]);
     s.mix(hull, -12.0, 0.0);
     s.mix(choir, -9.0, 0.0);
     s.mix(shore, -12.0, 0.0);
     s.mix(wreck, -8.0, 0.0);
+    s.mix(church, 1.0, -0.2);
     s.mix(far, -10.0, 0.35);
     s.mix(lamps, -7.0, 0.0);
     s.mix(cello, -2.0, -0.1);
@@ -220,6 +232,7 @@ fn build() -> Project {
         (long, -12.0, -60.0, -18.0),
         (harp, -10.0, -16.0, -60.0),
         (choir, -14.0, -60.0, -60.0),
+        (church, -8.0, -60.0, -14.0),
         (far, -4.0, -10.0, -60.0),
         (lamps, -12.0, -20.0, -60.0),
         (cello, -10.0, -22.0, -60.0),
@@ -234,7 +247,7 @@ fn build() -> Project {
         s.send(t, ice, 0.0);
     }
     jumps(&mut s, ice, fr, "freeze", &[(0.0, 0.0), (SLACK - 0.2, 1.0), (LAMPS + 2.0, 0.0)]);
-    s.lane(ice, Target::Gain, &[(SLACK - 0.2, -60.0), (SLACK, -10.0), (SLACK + 1.0, -14.0), (LAMPS + 1.5, -60.0)]);
+    s.lane(ice, Target::Gain, &[(SLACK - 0.2, -60.0), (SLACK, -10.0), (SLACK + 1.0, -14.0), (SLACK + 2.5, -22.0), (LAMPS + 1.5, -60.0)]);
 
     // The undertow swells, tears off, and the lamps glow and go out again.
     let swell = |s: &mut Composer, t: u64, from: f32, to: f32, after: f32| {
@@ -250,11 +263,15 @@ fn build() -> Project {
         let leave = if t == harp { 6.0 } else { 9.0 };
         jumps(&mut s, t, d, "leave", &[(0.0, leave), (SLACK - 0.5, 0.35), (LAMPS, leave)]);
     }
+    // The ebb takes everything with it, the clocks last.
+    s.lane(short, Target::Gain, &[(EBB, -7.0), (52.0, -9.0), (END - 2.0, -14.0)]);
+    s.lane(long, Target::Gain, &[(EBB, -9.0), (EBB + 6.0, -14.0)]);
+    s.lane(harp, Target::Gain, &[(EBB, -17.0), (END - 3.0, -24.0)]);
     s.automate(hall, h, "decay", &[(0.0, 9.0), (END - 3.0, 9.0), (END - 0.5, 4.0)]);
     for t in [hall, halo, weather] {
         s.lane(t, Target::Gain, &[(SLACK - 0.02, 0.0), (SLACK + 0.2, -15.0), (LAMPS - 0.5, -12.0), (LAMPS + 0.5, 0.0)]);
     }
-    s.lane(lamps, Target::Gain, &[(LAMPS, -12.0), (40.0, -8.0), (44.0, -4.5), (46.0, -7.0), (50.0, -12.0)]);
+    s.lane(lamps, Target::Gain, &[(LAMPS, -12.0), (40.0, -8.0), (44.0, -4.5), (46.0, -7.0), (EBB, -9.0), (50.0, -16.0)]);
     s.finish()
 }
 
@@ -281,7 +298,7 @@ fn harbour(s: &mut Composer, hall: u64) {
         }
     }
     let q = s.fx(surf, "eq", "");
-    s.set(q, &[("low cut", 160.0), ("high freq", 3000.0), ("high gain", -2.0), ("high cut", 14_000.0)]);
+    s.set(q, &[("low cut", 160.0), ("high freq", 3000.0), ("high gain", 3.0), ("high cut", 14_000.0)]);
     s.mix(surf, -5.0, 0.0);
     s.lane(surf, Target::Pan, &[(0.0, -0.4), (6.0, 0.3), (14.0, -0.3), (24.0, 0.4), (34.0, -0.2), (46.0, 0.3), (57.0, -0.4)]);
 
