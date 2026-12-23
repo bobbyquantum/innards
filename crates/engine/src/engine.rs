@@ -423,6 +423,10 @@ const SLEEP_SECONDS: f32 = 5.0;
 const QUIET: f32 = 1e-6;
 
 impl Engine {
+    #[cfg(test)]
+    pub(crate) fn program_mut(&mut self) -> &mut Program {
+        &mut self.program
+    }
     pub fn program(&self) -> &Program {
         &self.program
     }

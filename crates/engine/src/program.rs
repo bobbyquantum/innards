@@ -264,6 +264,8 @@ pub struct Program {
     pub(crate) regs: Vec<f32>,
     /// Per register: do all [`BLOCK`] samples hold the same value?
     pub(crate) flat: Vec<bool>,
+    #[cfg(test)]
+    pub(crate) plain: bool,
     pub(crate) state: Vec<f32>,
     pub(crate) scratch: Vec<f32>,
     pub(crate) steps: Vec<Step>,
@@ -522,6 +524,10 @@ impl Program {
         debug_assert!((1..=BLOCK).contains(&n));
         self.lanes.peak = [0.0; MAX_VOICES];
         let count = self.steps.len();
+        #[cfg(test)]
+        if self.plain {
+            return self.run_plain(n);
+        }
         let Some(mut costs) = self.costs.take() else {
             return self.run_steps(0..count, n);
         };
@@ -534,6 +540,28 @@ impl Program {
             costs.steps[i] += (costs.clock)() - before;
         }
         self.costs = Some(costs);
+    }
+
+    /// Without any shortcut: nothing counts as flat, every kernel runs alone.
+    #[cfg(test)]
+    fn run_plain(&mut self, n: usize) {
+        for i in 0..self.steps.len() {
+            let group = match &self.steps[i] {
+                Step::Kernels(calls) => calls.iter().map(|c| Step::Kernels(vec![c.clone()])).collect(),
+                _ => vec![],
+            };
+            self.flat.fill(false);
+            if group.is_empty() {
+                self.run_steps(i..i + 1, n);
+                continue;
+            }
+            for one in group {
+                self.flat.fill(false);
+                let all = std::mem::replace(&mut self.steps[i], one);
+                self.run_steps(i..i + 1, n);
+                self.steps[i] = all;
+            }
+        }
     }
 
     fn run_steps(&mut self, which: Range<usize>, n: usize) {

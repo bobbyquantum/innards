@@ -1,9 +1,11 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use innards_dsp::Config;
 use innards_dsp::testkit::{pitch, rms};
 
 use crate::library::{Library, Variant, demo_instrument};
+use crate::program::Step;
 use crate::*;
 
 const SR: f32 = 48_000.0;
@@ -383,6 +385,55 @@ fn block_size_does_not_change_the_sound() {
         parts.extend(run(&mut e, 64, &[]));
     }
     assert_eq!(whole, parts);
+}
+
+/// Kernels that can run side by side, knobs at rest and in motion, and a
+/// voice that comes and goes.
+fn busy_patch() -> Arc<Patch> {
+    let mut b = PatchBuilder::new("busy");
+    let (note, gate, trig) = (b.voice_note(), b.voice_gate(), b.voice_trigger());
+    let octaves = b.scale(note, 1.0 / 12.0);
+    let hz = b.exp2(octaves);
+    let hz = b.scale(hz, 8.1758);
+    let env = b.kernel("env", "adsr", Config::default(), &[("gate", gate), ("trig", trig)]);
+    let level = env.first();
+    let mut all = Vec::new();
+    for k in 0..5 {
+        let osc = b.kernel(&format!("osc {k}"), "osc", Config::default(), &[("hz", hz)]);
+        let open = b.scale(level, 1500.0 * k as f32);
+        let cutoff = b.offset(open, 500.0);
+        let f = b.kernel(&format!("svf {k}"), "svf", Config::default(), &[("in", osc.out("saw")), ("cutoff", cutoff)]);
+        all.push(f.out("low"));
+    }
+    let sum = b.sum(&all);
+    let gain = b.param("gain", 0.2, 0.0, 1.0);
+    let y = b.mul(sum, level);
+    let y = b.mul(y, gain);
+    let y = b.voice_sum(y);
+    b.output("out", y);
+    b.build()
+}
+
+#[test]
+fn shortcuts_do_not_change_the_sound() {
+    let lib = Library::new();
+    let events = [Timed { frame: 0, event: Event::on(60, 1.0) }, Timed { frame: 1000, event: Event::on(67, 0.6) }, Timed { frame: 7000, event: Event::off(60) }];
+    for patch in [busy_patch(), demo_instrument(&lib, Variant::Feedback)] {
+        let long = |plain: bool| {
+            let (h, mut e) = host(&patch, 4);
+            e.program_mut().plain = plain;
+            let grouped = e.program().steps.iter().any(|s| matches!(s, Step::Kernels(c) if c.len() > 1));
+            let mut y = run(&mut e, 12_800, &events);
+            h.set_param(&h.param_names()[0], 0.7);
+            y.extend(run(&mut e, 6400, &[]));
+            (y, grouped)
+        };
+        let ((plain, grouped), (quick, _)) = (long(true), long(false));
+        assert!(grouped || patch.name != "busy", "nothing ran side by side");
+        assert!(rms(&plain) > 1e-3);
+        let worst = plain.iter().zip(&quick).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(worst < 1e-5, "{}: {worst}", patch.name);
+    }
 }
 
 #[test]

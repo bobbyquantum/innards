@@ -574,6 +574,8 @@ impl<'a> Emitter<'a> {
             generation: 0,
             voices: v,
             flat: vec![true; self.nregs as usize],
+            #[cfg(test)]
+            plain: false,
             regs,
             state: vec![0.0; self.state_len as usize],
             scratch: vec![0.0; self.max_slots as usize * MAX_VOICES],
