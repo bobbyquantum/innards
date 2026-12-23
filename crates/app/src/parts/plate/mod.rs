@@ -265,7 +265,8 @@ impl Plate {
         let st = theme::small().color(theme::BONE);
         let w = r.w - 60.0;
         let h = ui.p.paragraph_height(w, &text, &st) + 16.0;
-        let bar = rect(r.x + 8.0, r.bottom() - h - 8.0, r.w - 16.0, h);
+        // Over the first picture; the knobs still work.
+        let bar = rect(r.x + 8.0, r.y + HEAD + 8.0, r.w - 16.0, h);
         let hair = ui.p.hair();
         ui.p.plate(bar, theme::R_CONTROL, theme::FILM.alpha(0.96), hair.max(1.0), theme::WARN.alpha(0.7));
         ui.p.icon(Icon::Warning, vec2(bar.x + 17.0, bar.center().y), 15.0, theme::WARN);

@@ -8,6 +8,7 @@ use super::*;
 
 use crate::parts::plate::anatomy::Anatomy;
 use crate::parts::plate::{Plates, Seat};
+use crate::desk::Dock;
 use crate::{Shell, fixture};
 
 /// A desk with every stock device on a playing track of its own.
@@ -585,4 +586,55 @@ fn empty_and_small_places() {
     h.settle(&mut s, 600);
     s.desk.go([]);
     h.settle(&mut s, 600);
+}
+
+/// Pictures of a full song at several window sizes: SHEETS=folder.
+#[test]
+fn scenes() {
+    let Ok(folder) = std::env::var("SHEETS") else { return };
+    let ids = ["prism", "kit", "subline", "grand", "bowed", "silk", "sampler.choir", "glass", "squelch", "horns", "eq", "vocoder", "taps", "wind"];
+    let (mut desk, _) = everything(&ids);
+    let first = desk.p.tracks[4].id;
+    desk.edit("Mix", |p| {
+        let buses = [("Room", 0.62, "hall"), ("Echo", 0.12, "dub")].map(|(name, hue, fx)| {
+            let b = p.add_track(name, TrackKind::Bus, hue);
+            p.add_insert(b, &innards_devices::patch(fx).expect("effect"));
+            b
+        });
+        for fx in ["glue", "eq", "limiter"] {
+            p.add_insert(innards_song::MASTER, &innards_devices::patch(fx).expect("effect"));
+        }
+        for fx in ["eq", "comp", "plate"] {
+            p.add_insert(first, &innards_devices::patch(fx).expect("effect"));
+        }
+        let ids: Vec<u64> = p.tracks.iter().filter(|t| t.kind != TrackKind::Bus).map(|t| t.id).collect();
+        for (i, id) in ids.into_iter().enumerate() {
+            let t = p.track_mut(id).expect("track");
+            t.strip.gain_db = -4.0 - (i * 7 % 12) as f32;
+            t.strip.pan = ((i * 5 % 9) as f32 - 4.0) / 6.0;
+            for (k, b) in buses.iter().enumerate().filter(|(k, _)| i % (k + 2) == 0) {
+                t.sends.push(innards_song::Send { to: *b, gain_db: -9.0 - 3.0 * k as f32, pre: false });
+            }
+        }
+    });
+    let mut shell = Shell::new(desk);
+    shell.desk.toggle_play();
+    for (w, tall) in [(1440, 900), (1100, 700), (1920, 1080)] {
+        let mut h = Headless::new(w, tall, if w > 1500 { 1.0 } else { 1.5 }).expect("gpu");
+        for (name, place, dock) in [
+            ("rack-dock", None, Dock::Devices),
+            ("mixer-dock", None, Dock::Mixer),
+            ("rack", Some(Place::Track(first)), Dock::Devices),
+            ("mixer", Some(Place::Mixer), Dock::Devices),
+        ] {
+            shell.desk.go(place);
+            shell.desk.select_track(first);
+            shell.desk.dock = dock;
+            for _ in 0..200 {
+                shell.desk.run(1.0 / 60.0);
+                h.frame(&mut shell);
+            }
+            h.screenshot(&PathBuf::from(&folder).join(format!("{name}-{w}.png"))).expect("picture");
+        }
+    }
 }

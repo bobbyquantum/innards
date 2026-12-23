@@ -28,7 +28,7 @@ impl Biquad {
     }
     /// The head's shelf of 4 dB above about 1.7 kHz.
     fn shelf(sr: f32) -> Self {
-        let (k, q) = ((std::f32::consts::PI * 1681.974_5 / sr).tan(), 0.707_175_2);
+        let (k, q) = ((std::f32::consts::PI * 1_681.974_5 / sr).tan(), 0.707_175_2);
         let vh = 10f32.powf(3.999_843_9 / 20.0);
         let vb = vh.powf(0.499_666_77);
         let a0 = 1.0 + k / q + k * k;
@@ -172,12 +172,15 @@ impl Analyser {
             let image = x.take_bottom((x.h * 0.45).min(x.w));
             x.take_bottom(8.0);
             (x, image, numbers)
-        } else {
+        } else if r.w > 340.0 {
             let mut side = x.take_right(118.0);
             x.take_right(8.0);
             let numbers = side.take_bottom(78.0);
             side.take_bottom(6.0);
             (x, side, numbers)
+        } else {
+            // Little room: the spectrum alone.
+            return self.spectrum(ui, desk, x, hue);
         };
         self.spectrum(ui, desk, spectrum_r, hue);
         self.image(ui, image, &l, &rt, hue);
@@ -198,7 +201,7 @@ impl Analyser {
             ll += a * a;
             rr += b * b;
         }
-        let c = if ll + rr < 1e-5 { 0.0 } else { lr / (ll * rr as f32).sqrt() };
+        let c = if ll + rr < 1e-5 { 0.0 } else { lr / (ll * rr).sqrt() };
         self.correlation += (c - self.correlation) * (1.0 - (-6.0 * ui.dt()).exp());
         // The tap holds the newest samples: as many as the clock has moved
         // are new. Nothing is measured while the song stands still.

@@ -23,6 +23,17 @@ const SLOT: f32 = 20.0;
 /// Enough height for one column with everything below each other.
 const TALL: f32 = 420.0;
 
+/// How much a channel strip shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    /// Everything below each other: the full stage.
+    Tall,
+    /// Two columns: the dock while all channels fit.
+    Low,
+    /// Level, pan, and devices as lights: the dock with many channels.
+    Slim,
+}
+
 #[derive(Default)]
 pub struct Mixer {
     hand: Hand,
@@ -63,23 +74,30 @@ impl Mixer {
         }
         let tall = r.h >= TALL;
         let mut r = r.inset_xy(12.0, if tall { 12.0 } else { 8.0 });
+        // Channels come first: with many of them everything gets narrower.
+        let strips = |w: f32| (p.tracks.len() + 1) as f32 * (w + GAP);
         let wide = if tall { 300.0 } else { 420.0 };
-        if r.w > wide * 2.2 {
-            let side = r.take_right(wide);
+        let (look, w, side) = match tall {
+            true if strips(112.0) + wide < r.w => (Look::Tall, 112.0, wide),
+            true => (Look::Tall, 98.0, if r.w < 1200.0 { 240.0 } else { wide }),
+            false if strips(172.0) + wide < r.w => (Look::Low, 172.0, wide),
+            false => (Look::Slim, 84.0, if r.w < 1200.0 { 250.0 } else { wide }),
+        };
+        if r.w > side * 2.2 {
+            let side = r.take_right(side);
             r.take_right(12.0);
             self.analyser.show(ui, desk, side, tall);
         }
-        let w = if tall { 112.0 } else { 172.0 };
         let master = p.master.clone();
         let fixed = r.take_right(w);
         r.take_right(GAP * 2.0);
-        self.channel(ui, desk, &master, fixed, tall);
-        self.strips(ui, desk, &p.tracks, r, w, tall);
+        self.channel(ui, desk, &master, fixed, look);
+        self.strips(ui, desk, &p.tracks, r, w, look);
         self.adder.show(ui, desk);
         self.commands(ui, desk);
     }
 
-    fn strips(&mut self, ui: &mut Ui, desk: &mut Desk, tracks: &[std::sync::Arc<Track>], r: Rect, w: f32, tall: bool) {
+    fn strips(&mut self, ui: &mut Ui, desk: &mut Desk, tracks: &[std::sync::Arc<Track>], r: Rect, w: f32, look: Look) {
         if tracks.is_empty() {
             return super::hint(ui, r, "Add a track in the song and its channel appears here.");
         }
@@ -104,14 +122,14 @@ impl Mixer {
             for (t, x) in &places {
                 let c = rect(content.x + x, content.y, w, content.h);
                 if !c.intersect(r).is_empty() {
-                    self.channel(ui, desk, t, c, tall);
+                    self.channel(ui, desk, t, c, look);
                 }
             }
             vec2(x - GAP, r.h)
         });
     }
 
-    fn channel(&mut self, ui: &mut Ui, desk: &mut Desk, t: &Track, r: Rect, tall: bool) {
+    fn channel(&mut self, ui: &mut Ui, desk: &mut Desk, t: &Track, r: Rect, look: Look) {
         ui.scope(("channel", t.id), |ui| {
             let hue = theme::hue(t.hue);
             let resp = ui.interact(ui.id("ground"), r, Sense::CLICK);
@@ -136,10 +154,10 @@ impl Mixer {
             }
             x.take_top(4.0);
             let group = self.chosen.clone();
-            if tall {
-                self.tall(ui, desk, t, &group, x);
-            } else {
-                self.low(ui, desk, t, &group, x);
+            match look {
+                Look::Tall => self.tall(ui, desk, t, &group, x),
+                Look::Low => self.low(ui, desk, t, &group, x),
+                Look::Slim => self.slim(ui, desk, t, &group, x),
             }
         });
     }
@@ -254,6 +272,32 @@ impl Mixer {
         self.inserts(ui, desk, t, x);
     }
 
+    fn slim(&mut self, ui: &mut Ui, desk: &mut Desk, t: &Track, group: &[u64], r: Rect) {
+        let mut x = r;
+        let lights = x.take_top(14.0);
+        for (i, d) in t.devices().take((lights.w / 12.0) as usize).enumerate() {
+            power(ui, desk, t, d, rect(lights.x + 12.0 * i as f32 - 2.0, lights.y, 12.0, lights.h));
+        }
+        x.take_top(4.0);
+        strip::mute_solo(ui, desk, t, group, x.take_bottom(22.0));
+        x.take_bottom(6.0);
+        strip::pan(ui, desk, &mut self.hand, t, x.take_bottom(28.0));
+        x.take_bottom(4.0);
+        strip::level(ui, desk, &mut self.hand, t, group, x);
+        // Dropped devices go to the end of the chain.
+        let moved = ui.drop_target::<DeviceMove>("moved", r);
+        let stock = ui.drop_target::<DevicePayload>("stock", r);
+        if moved.over.is_some() || stock.over.is_some() {
+            ui.p.with_glow(0.8, |p| p.stroke(r.inset(-3.0), theme::R_PLATE, 1.5, theme::DYE));
+        }
+        if let Some(d) = moved.dropped {
+            chain::carry(desk, d.0, t.id, t.inserts.len(), ui.mods().alt);
+        }
+        if let Some(d) = stock.dropped {
+            drop_stock(desk, t.id, t.inserts.len(), &d);
+        }
+    }
+
     /// The devices as small rows: light, name; drag them about.
     fn inserts(&mut self, ui: &mut Ui, desk: &mut Desk, t: &Track, r: Rect) {
         let rows = (r.h / SLOT) as usize;
@@ -305,27 +349,11 @@ impl Mixer {
         let edge = theme::EDGE.mix(theme::BONE_DIM, if on { 1.0 } else { 0.4 * hover });
         ui.p.plate(r, theme::R_CONTROL, theme::PLATE_HI.alpha(0.5 + 0.4 * hover), hair, edge);
         let lamp = rect(r.x, r.y, 18.0, r.h);
-        let power = ui.interact(ui.id(("power", d.id)), lamp, Sense::CLICK);
-        ui.name(&format!("power {}", d.id), lamp);
-        let c = lamp.center();
-        if d.bypass {
-            let color = ui.hover_mix(&power, theme::BONE_FAINT, theme::BONE);
-            ui.p.ring(c, 2.75, 1.0, color);
-        } else {
-            ui.p.with_glow(0.8 + power.hovered as u8 as f32, |p| p.circle(c, 2.75, hue.base));
-        }
+        power(ui, desk, t, d, lamp);
         let text = rect(r.x + 18.0, r.y, r.w - 22.0, r.h);
         let color = if d.bypass { theme::BONE_FAINT } else { theme::BONE.alpha(0.8 + 0.2 * hover) };
         ui.p.text_in(text, Align::Left, &d.name, &theme::small().color(color));
-        ui.tooltip(&power, || Tip::new(if d.bypass { "Switch on" } else { "Bypass" }));
         ui.tooltip(&resp, || Tip::new(d.name.clone()).value(d.preset.clone().unwrap_or_default()).text("Double-click for its wiring. Drag to move it, with ⌥ to copy."));
-        if power.clicked {
-            desk.edit(if d.bypass { "Switch on" } else { "Bypass" }, |p| {
-                if let Some(d) = p.device_mut(d.id) {
-                    d.bypass = !d.bypass;
-                }
-            });
-        }
         if resp.pressed {
             self.chosen = vec![t.id];
             chain::select(desk, t.id, Some(d.id));
@@ -384,6 +412,28 @@ impl Mixer {
         if ui.command(c("Reset loudness").icon(Icon::Undo)) {
             self.analyser.reset();
         }
+    }
+}
+
+/// The light of a device, which is also its switch.
+fn power(ui: &mut Ui, desk: &mut Desk, t: &Track, d: &Device, r: Rect) {
+    let resp = ui.interact(ui.id(("power", d.id)), r, Sense::CLICK);
+    ui.name(&format!("power {}", d.id), r);
+    if d.bypass {
+        let color = ui.hover_mix(&resp, theme::BONE_FAINT, theme::BONE);
+        ui.p.ring(r.center(), 2.75, 1.0, color);
+    } else {
+        let glow = 0.8 + resp.hovered as u8 as f32;
+        ui.p.with_glow(glow, |p| p.circle(r.center(), 2.75, theme::hue(t.hue).base));
+    }
+    let does = if d.bypass { "Switch on" } else { "Bypass" };
+    ui.tooltip(&resp, || Tip::new(d.name.clone()).text(if d.bypass { "Click to switch it on." } else { "Click to bypass it." }));
+    if resp.clicked {
+        desk.edit(does, |p| {
+            if let Some(d) = p.device_mut(d.id) {
+                d.bypass = !d.bypass;
+            }
+        });
     }
 }
 

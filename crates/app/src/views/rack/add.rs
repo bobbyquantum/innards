@@ -85,7 +85,7 @@ impl Adder {
         let mut found: Vec<(i32, Line)> = Vec::new();
         let mut look = |text: &str, bonus: i32, line: Line| {
             if let Some((score, _)) = fuzzy(&self.query, text) {
-                found.push((score as i32 + bonus, line));
+                found.push((score + bonus, line));
             }
         };
         for (i, s) in self.saved.iter().enumerate() {

@@ -498,7 +498,7 @@ fn voices(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, d: &Device, r: Rect) {
     }
     let mut v = mode;
     let mut edit = Edit::NONE;
-    ui.popover(id, vec2(248.0, 176.0), Placement::Below, |ui, r| {
+    ui.popover(id, vec2(248.0, 156.0), Placement::Below, |ui, r| {
         let mut r = r;
         let mut kind = if mode.voices > 1 { 0 } else { 1 + mode.legato as usize };
         let seg = Segmented::new("kind").hue(cx.hue).show(ui, r.take_top(26.0), &mut kind, &["Poly", "Mono", "Legato"]);

@@ -16,7 +16,12 @@ pub struct Hand {
     /// The button was up in the last frame. Widgets still report the end of
     /// a drag in the frame in which it comes up.
     idle: bool,
+    /// Seconds without a change while the button is up.
+    quiet: f32,
 }
+
+/// Scrolling over a knob is one gesture as long as it goes on.
+const PAUSE: f32 = 0.8;
 
 impl Hand {
     pub fn frame(&mut self, ui: &Ui, desk: &mut Desk) {
@@ -29,6 +34,12 @@ impl Hand {
             self.dropped = false;
         }
         self.idle = up;
+        // The widget may have vanished before it could report the end.
+        self.quiet = if up { self.quiet + ui.dt() } else { 0.0 };
+        if self.live && self.quiet > PAUSE {
+            desk.seal();
+            self.live = false;
+        }
     }
 
     /// Esc belongs to the gesture.
@@ -41,6 +52,7 @@ impl Hand {
         if edit.changed && !self.dropped {
             desk.drag(name, key, f);
             self.live = true;
+            self.quiet = 0.0;
         }
         if edit.ended && self.live {
             desk.seal();

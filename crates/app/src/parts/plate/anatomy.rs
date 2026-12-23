@@ -160,12 +160,17 @@ fn source(root: &Patch, path: &str) -> Option<Source> {
 }
 
 fn source_at(root: &Patch, path: Vec<NodeId>, node: NodeId) -> Option<Source> {
-    let kind = &patch_at(root, &path)?.node(node)?.kind;
+    let level = patch_at(root, &path)?;
+    let kind = &level.node(node)?.kind;
+    // Outputs in use first: nobody hears the others.
+    let used = |port: usize| level.edges.iter().any(|e| e.from == Port { node, port });
+    let mut outs: Vec<usize> = (0..kind.num_outputs()).collect();
+    outs.sort_by_key(|p| !used(*p));
     let key = node_key(level_key(&path), node);
     let (mut chips, mut board) = (Vec::new(), None);
     collect(kind, &path, node, &mut chips, &mut board);
     Some(Source {
-        outs: (0..kind.num_outputs()).map(|p| (key, p)).collect(),
+        outs: outs.into_iter().map(|p| (key, p)).collect(),
         kinds: chips.iter().map(|c: &Chip| c.kind.clone()).collect(),
         chip: chips.into_iter().next(),
         board: board.map(Arc::new),
