@@ -611,6 +611,19 @@ fn stutter_repeats_the_slice_before_the_downbeat() {
     assert!(same(&y.0[after..], &x.0[after..]), "comes back late");
 }
 
+/// A tape that stands still has dragged everything down through the sub range.
+#[test]
+fn a_tape_stop_stays_out_of_the_cellar() {
+    let x = both(sine(220.0, 0.3, SR, frames(2.5)));
+    let y = play("stutter", &[("every", 0.0), ("stop", 1.0), ("stop time", 12.0)], &x);
+    // What is left under 40 Hz, at its loudest.
+    let mut low = [0.0f32; 4];
+    let cellar: Vec<f32> = y.0.iter().map(|x| low.iter_mut().fold(*x, |x, l| { *l += (x - *l) * TAU * 40.0 / SR; *l })).collect();
+    let deepest = cellar.chunks(2400).map(rms).fold(0.0, f32::max);
+    println!("under 40 Hz {:.1} dB, whole {:.1} dB", db(deepest), db(rms(&y.0[..frames(0.2)])));
+    assert!(db(deepest) < db(rms(&x.0)) - 14.0, "{:.1} dB", db(deepest));
+}
+
 #[test]
 fn master_respects_the_ceiling_and_gets_louder() {
     let x = music(4.0);
