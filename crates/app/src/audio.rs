@@ -206,7 +206,7 @@ fn fold(f: &[f32]) -> [f32; 2] {
 
 /// Connections to every MIDI input present when opened.
 pub struct Midi {
-    _ports: Vec<midir::MidiInputConnection<()>>,
+    _ports: Vec<midir::MidiInputConnection<Pedal>>,
     pub names: Vec<String>,
 }
 
@@ -221,12 +221,12 @@ impl Midi {
             let conn = input.connect(
                 &port,
                 "innards-in",
-                move |_, msg, _| {
-                    if let Some(ev) = parse(msg) {
+                move |_, msg, pedal: &mut Pedal| {
+                    pedal.follow(msg, |ev| {
                         live.send(ev);
-                    }
+                    });
                 },
-                (),
+                Pedal::default(),
             );
             if let Ok(c) = conn {
                 out._ports.push(c);
@@ -234,6 +234,40 @@ impl Midi {
             }
         }
         out
+    }
+}
+
+/// The sustain pedal: while it is down, keys that are let go sound on.
+#[derive(Default)]
+struct Pedal {
+    down: bool,
+    /// Keys let go meanwhile, one bit each.
+    waiting: u128,
+}
+
+impl Pedal {
+    fn follow(&mut self, msg: &[u8], mut send: impl FnMut(Event)) {
+        if let [s, 64, v] = *msg
+            && s & 0xf0 == 0xb0
+        {
+            self.down = v >= 64;
+            if !self.down {
+                let keys = std::mem::take(&mut self.waiting);
+                (0..128).filter(|k| keys >> k & 1 == 1).for_each(|k| send(Event::off(k)));
+            }
+            return;
+        }
+        let Some(ev) = parse(msg) else { return };
+        match ev {
+            Event::NoteOff { key } if self.down => {
+                self.waiting |= 1 << (key & 127);
+                return;
+            }
+            Event::NoteOn { key, .. } => self.waiting &= !(1 << (key & 127)),
+            Event::AllNotesOff => self.waiting = 0,
+            _ => {}
+        }
+        send(ev);
     }
 }
 
@@ -286,5 +320,23 @@ mod tests {
         assert_eq!(parse(&[0x90, 60, 0]), Some(Event::off(60)));
         assert_eq!(parse(&[0xe0, 0, 64]), Some(Event::Bend(0.0)));
         assert_eq!(parse(&[0xf8]), None);
+    }
+
+    #[test]
+    fn the_pedal_holds_notes() {
+        let (mut p, mut out) = (Pedal::default(), Vec::new());
+        let mut send = |m: &[u8]| {
+            p.follow(m, |e| out.push(e));
+            std::mem::take(&mut out)
+        };
+        send(&[0x90, 60, 100]);
+        assert_eq!(send(&[0xb0, 64, 127]), []);
+        send(&[0x90, 64, 100]);
+        assert_eq!(send(&[0x80, 60, 0]), []);
+        assert_eq!(send(&[0x90, 64, 0]), []);
+        // Struck again and held: this one isn't let go by the pedal.
+        assert_eq!(send(&[0x90, 64, 127]), [Event::on(64, 1.0)]);
+        assert_eq!(send(&[0xb0, 64, 0]), [Event::off(60)]);
+        assert_eq!(send(&[0x80, 64, 0]), [Event::off(64)]);
     }
 }

@@ -120,6 +120,20 @@ pub fn whole_bars(mut notes: Vec<Note>, from: Tick, bar: Tick) -> (Tick, Tick, V
     (start, ((last + bar - 1).div_euclid(bar) * bar).max(bar), notes)
 }
 
+/// What a track plays between two positions, relative to the first: a take
+/// adds to that. Notes of muted clips come along muted.
+pub fn notes_between(t: &Track, from: Tick, to: Tick) -> Vec<Note> {
+    let mut out = Vec::new();
+    for c in t.clips.iter().filter(|c| c.start < to && c.end() > from) {
+        let Some(notes) = c.notes() else { continue };
+        for (start, end, i) in c.sounding().into_iter().filter(|s| (from..to).contains(&s.0)) {
+            let key = (notes[i].key as i32 + c.transpose as i32).clamp(0, 127) as u8;
+            out.push(Note { start: start - from, len: end - start, key, muted: c.muted, ..notes[i].clone() });
+        }
+    }
+    out
+}
+
 /// A sample for the pool under a name of its own.
 pub fn named(mut s: Sample, name: &str) -> Arc<Sample> {
     s.name = name.into();

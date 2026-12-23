@@ -47,7 +47,7 @@ impl Shell {
             self.dialogs.export_open = true;
         }
         if ui.command(file("Import audio…").shortcut("cmd+shift+i").icon(Icon::Waveform)) {
-            self.dialogs.import(ui.waker());
+            self.dialogs.import(&self.desk, ui.waker());
         }
     }
 

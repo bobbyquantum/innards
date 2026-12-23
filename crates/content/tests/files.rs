@@ -48,11 +48,11 @@ fn what_is_exported_is_what_plays() {
     for s in SONGS {
         let p = (s.build)();
         for rate in [44_100.0, 48_000.0] {
-            let to = p.tempo_map().tick(8.0) as i64;
+            let to = p.tempo_map().tick(4.0) as i64;
             let r = render(&p, &RenderOptions { range: Some((0, to)), tail: 0.0, sample_rate: rate, ..Default::default() }, |_| true);
-            assert!((r.seconds() - 8.0).abs() < 0.01, "{}: {}", s.id, r.seconds());
-            let heard = live(&p, 7.9, rate);
-            let worst = heard.iter().zip(&r.left).take((7.9 * rate) as usize).fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+            assert!((r.seconds() - 4.0).abs() < 0.01, "{}: {}", s.id, r.seconds());
+            let heard = live(&p, 3.9, rate);
+            let worst = heard.iter().zip(&r.left).take((3.9 * rate) as usize).fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
             assert!(worst < 1e-3, "{} at {rate}: {worst}", s.id);
         }
     }

@@ -303,6 +303,8 @@ impl Desk {
 
     /// Time stands still between calls of [`Self::run`]: background work
     /// may be waited for, so that pictures and tests don't depend on luck.
+    /// Nothing outside of the program is touched either: no file panels, no
+    /// microphone, no other programs.
     pub fn is_offline(&self) -> bool {
         matches!(self.sound, Sound::Offline(_))
     }
@@ -451,6 +453,9 @@ impl Desk {
 
     /// Reconnect to the (new) default output and look for MIDI devices.
     pub fn reopen_audio(&mut self) {
+        if self.is_offline() {
+            return;
+        }
         // The output has to go before it is opened anew.
         let was_mute = matches!(self.sound, Sound::Mute(_));
         let (mute, a) = Studio::new(48_000.0, 0);
@@ -767,6 +772,7 @@ impl Desk {
         let mic = match t.kind {
             TrackKind::Instrument => None,
             TrackKind::Bus => return self.complain("Buses can't record; select an instrument or audio track"),
+            TrackKind::Audio if self.is_offline() => return self.complain("Can't record: no microphone"),
             TrackKind::Audio => match Microphone::open() {
                 Ok(m) => Some(m),
                 Err(e) => return self.complain(format!("Can't record: {e}")),
@@ -820,7 +826,14 @@ impl Desk {
         let hue = self.next_hue();
         let (track, id) = self.edit("Record notes", |p| {
             let track = track_for(p, track, TrackKind::Instrument, hue);
-            (track, p.add_notes(track, start, len, "Take", notes))
+            let old = p.track(track).map_or(Vec::new(), |t| take::notes_between(t, start, start + len));
+            let id = p.fresh_id();
+            let mut all = [old, notes].concat();
+            all.sort_by_key(|n| (n.start, n.key));
+            let all = Content::Notes(Arc::new(all));
+            let clip = Clip { id, start, len, name: "Take".into(), content: all, ..Default::default() };
+            crate::views::arrange::put(p, track, clip, &BTreeSet::new());
+            (track, id)
         });
         self.select_track(track);
         self.sel.clips = [id].into();
@@ -1171,7 +1184,7 @@ impl Desk {
             self.complain(format!("Can't keep a copy of unsaved work: {e}"));
         }
         let (at, rev) = self.autosaved;
-        if at.elapsed().as_secs() >= AUTOSAVE && rev != self.history.revision && self.is_dirty() && self.is_live() {
+        if at.elapsed().as_secs() >= AUTOSAVE && rev != self.history.revision && self.is_dirty() && !self.is_offline() {
             self.autosave_now();
         }
     }
@@ -1290,7 +1303,7 @@ pub fn id_of(x: &impl std::hash::Hash) -> u64 {
 
 #[cfg(test)]
 #[path = "torture.rs"]
-mod torture;
+pub(crate) mod torture;
 
 #[cfg(test)]
 mod tests {
@@ -1432,6 +1445,30 @@ mod tests {
         assert!(c.start > 0 && c.start % d.p.bar() == 0, "{}", c.start);
         let n = c.notes().unwrap()[0].clone();
         assert!((c.start + n.start - at).abs() < PPQ / 8, "{} for {at}", c.start + n.start);
+    }
+
+    #[test]
+    fn a_take_over_a_clip_keeps_its_notes() {
+        let mut d = Desk::offline();
+        d.open(crate::fixture::song(), None);
+        let t = d.p.tracks[0].id;
+        d.edit("Loop", |p| p.loop_on = false);
+        let bars = 0..d.p.bar();
+        let count = |d: &Desk| {
+            let c = &d.p.track(t).unwrap().clips;
+            c.iter().flat_map(|c| c.sounding()).filter(|n| bars.contains(&n.0)).count()
+        };
+        let before = count(&d);
+        d.select_track(t);
+        d.record();
+        d.run(0.3);
+        d.studio.live_sender().send(Event::on(90, 0.8));
+        d.run(0.3);
+        d.stop_recording();
+        assert_eq!(count(&d), before + 1);
+        let mut c: Vec<_> = d.p.track(t).unwrap().clips.iter().map(|c| (c.start, c.end())).collect();
+        c.sort();
+        assert!(c.windows(2).all(|w| w[0].1 <= w[1].0), "{c:?}");
     }
 
     #[test]

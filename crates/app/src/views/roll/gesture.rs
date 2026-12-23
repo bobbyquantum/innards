@@ -12,6 +12,7 @@ use innards_ui::{Cursor, Id, Response, Sense, Ui, Vec2, vec2};
 
 use super::scene::{Geo, Hit, Part, Rows, Scene};
 use super::{Face, Roll};
+use crate::views::arrange::ops;
 use crate::desk::Desk;
 use crate::notes::{Phrase, Pick, SHORTEST, harmony};
 
@@ -117,6 +118,10 @@ impl Roll {
             }
             let same = desk.p.clip(self.clip).and_then(|c| c.1.notes()).is_some_and(|n| **n == h.before.notes);
             let on_clip = matches!(h.act, Act::ClipEnd | Act::ClipStart | Act::LoopEnd);
+            if on_clip {
+                let id = self.clip;
+                desk.extend(|p| ops::settle(p, id));
+            }
             desk.seal();
             if same && !on_clip {
                 // Went out and came back: nothing to undo.

@@ -10,6 +10,7 @@ use innards_ui::{Command, Icon, Ui};
 use super::ops::{Op, longest_blend};
 use super::subject::{Subject, fit_window};
 use super::{Found, SampleView, facts};
+use crate::views::arrange::ops;
 use crate::desk::Desk;
 
 impl SampleView {
@@ -189,6 +190,7 @@ impl SampleView {
                 a.rate = s.song_bpm / bpm;
             }
             fit_window(p, id, from, to);
+            ops::settle(p, id);
         });
     }
 

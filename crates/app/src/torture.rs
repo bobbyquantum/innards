@@ -12,7 +12,7 @@ use crate::views::arrange::ops::{self, Across};
 use crate::views::rack::chain;
 
 /// Xorshift: the same every time.
-struct Dice(u64);
+pub(crate) struct Dice(pub u64);
 
 impl Dice {
     fn next(&mut self) -> u64 {
@@ -21,10 +21,10 @@ impl Dice {
         self.0 ^= self.0 << 17;
         self.0 >> 8
     }
-    fn below(&mut self, n: usize) -> usize {
+    pub fn below(&mut self, n: usize) -> usize {
         (self.next() % n.max(1) as u64) as usize
     }
-    fn chance(&mut self, one_in: usize) -> bool {
+    pub fn chance(&mut self, one_in: usize) -> bool {
         self.below(one_in) == 0
     }
     fn unit(&mut self) -> f32 {
@@ -33,7 +33,7 @@ impl Dice {
     fn tick(&mut self, beats: usize) -> Tick {
         self.below(beats * 8) as Tick * PPQ / 8
     }
-    fn pick<T: Clone>(&mut self, from: &[T]) -> Option<T> {
+    pub fn pick<T: Clone>(&mut self, from: &[T]) -> Option<T> {
         (!from.is_empty()).then(|| from[self.below(from.len())].clone())
     }
 }
@@ -82,7 +82,7 @@ fn text(p: &Project) -> String {
 }
 
 /// What must be true of every project.
-fn check(p: &Project, what: &str) {
+pub(crate) fn check(p: &Project, what: &str) {
     let mut fixed = p.clone();
     fixed.repair();
     assert_eq!(text(p), text(&fixed), "{what}: needs repair");

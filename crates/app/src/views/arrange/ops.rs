@@ -83,6 +83,14 @@ pub fn put(p: &mut Project, track: u64, clip: Clip, keep: &BTreeSet<u64>) {
     }
 }
 
+/// After a clip has grown in place: it covers what it reaches over. Two
+/// clips at the same time would both sound, with only one to be seen.
+pub fn settle(p: &mut Project, id: u64) {
+    if let Some((track, from, to)) = p.clip(id).map(|(t, c)| (t.id, c.start, c.end())) {
+        carve(p, track, from, to, &[id].into());
+    }
+}
+
 fn lift(p: &mut Project, ids: &BTreeSet<u64>) -> Vec<(u64, Clip)> {
     let from: Vec<(u64, Clip)> = clips(p, ids);
     remove(p, ids);
@@ -551,6 +559,16 @@ mod tests {
         }
         v.sort();
         v
+    }
+
+    #[test]
+    fn a_clip_that_grew_covers_its_neighbours() {
+        let (mut p, t, c) = song();
+        let d = p.add_notes(t, 20 * PPQ, 4 * PPQ, "", vec![Note::new(0.0, 1.0, 1, 1.0), Note::new(2.0, 1.0, 2, 1.0)]);
+        p.clip_mut(c).unwrap().len = 22 * PPQ;
+        settle(&mut p, c);
+        let d = p.clip(d).unwrap().1;
+        assert_eq!((d.start, d.end(), d.sounding().len()), (22 * PPQ, 24 * PPQ, 1));
     }
 
     #[test]

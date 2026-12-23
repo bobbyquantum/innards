@@ -290,3 +290,69 @@ fn cost_of_frames() {
     h.key("escape").frame(&mut shell).key("escape").frame(&mut shell).key("cmd+k");
     time(&mut shell, &mut h, "song and palette");
 }
+
+const KEYS: [&str; 58] = [
+    "space", "enter", "escape", "tab", "backspace", "delete", "left", "right", "up", "down", "shift+left", "shift+right",
+    "alt+left", "alt+right", "alt+up", "shift+up", "shift+down", "cmd+left", "cmd+right", "home", "end", "cmd+z", "cmd+z", "shift+cmd+z", "cmd+a",
+    "cmd+c", "cmd+x", "cmd+v", "cmd+v", "cmd+d", "cmd+e", "cmd+k", "cmd+j", "cmd+l", "cmd+t", "cmd+g", "cmd+u", "cmd+i",
+    "cmd+b", "cmd+up", "cmd+down", "r", "l", "m", "s", "q", "a", "b", "c", "d", "e", "x", "1", "2", "3", "shift+t", "?", "/",
+];
+
+/// Somebody's cat on the trackpad and the keyboard.
+fn monkey(seed: u64, steps: usize) {
+    use crate::desk::torture::{Dice, check};
+    let mut r = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let mut desk = Desk::offline_at(library(&format!("monkey-{seed}"), 3));
+    desk.open(fixture::groove(), None);
+    let mut shell = Shell::new(desk);
+    shell.show_demos(fixture::demos(5));
+    let mut h = Headless::new(1280, 800, 1.0).expect("headless");
+    h.wait(300).frame(&mut shell);
+    let mut log: Vec<String> = Vec::new();
+    for i in 0..steps {
+        let mut at = || innards_ui::vec2(r.below(1280) as f32, r.below(800) as f32);
+        let (a, b) = (at(), at());
+        let near = a + (b - a) * 0.1;
+        let key = r.pick(&KEYS).unwrap_or("space");
+        let what = r.below(20);
+        log.push(format!("{what} {a:?} {b:?} {key}"));
+        println!("{i}: {}", log[i]);
+        match what {
+            0..=5 => h.click(a),
+            6 | 7 => h.double_click(a),
+            8 => h.right_click(a),
+            9 => h.drag(a, b),
+            10 | 11 => h.drag(a, near),
+            12 => h.drag_hold(a, b).key("escape").release(innards_ui::MouseButton::Primary),
+            13 => h.move_to(a).scroll(b.x - 640.0, b.y - 400.0),
+            14 => h.move_to(a).pinch(0.5 + b.x / 1280.0),
+            15 => h.type_text(["12", "-9999999", "1e30", "名", ""][r.below(5)]).key("enter"),
+            _ => h.key(key),
+        };
+        h.frame(&mut shell);
+        if r.chance(4) {
+            h.wait(200).frame(&mut shell);
+        }
+        shell.desk.run(0.01);
+        shell.desk.finish_jobs();
+        check(&shell.desk.p, &format!("seed {seed}, step {i}: {:?}", &log[i.saturating_sub(5)..]));
+        if h.quit_requested() {
+            break;
+        }
+    }
+}
+
+#[test]
+fn a_cat_on_the_keyboard_breaks_nothing() {
+    for seed in 1..=3 {
+        monkey(seed, 700);
+    }
+}
+
+#[test]
+#[ignore = "takes minutes; look for new trouble with this"]
+fn many_cats() {
+    for seed in 100..=130 {
+        monkey(seed, 1500);
+    }
+}

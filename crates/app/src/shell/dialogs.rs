@@ -103,6 +103,9 @@ impl Dialogs {
     }
 
     pub fn save_as(&mut self, desk: &Desk, waker: Waker) {
+        if desk.is_offline() {
+            return;
+        }
         let d = rfd::AsyncFileDialog::new()
             .set_title("Save song")
             .set_directory(desk.library.songs_dir())
@@ -111,16 +114,25 @@ impl Dialogs {
     }
 
     fn open(&mut self, desk: &Desk, waker: Waker) {
+        if desk.is_offline() {
+            return;
+        }
         let d = rfd::AsyncFileDialog::new().set_title("Open song").set_directory(desk.library.songs_dir());
         self.panel = Some(Panel { purpose: Purpose::Open, answer: wait_for(d.pick_folder(), waker) });
     }
 
-    pub fn import(&mut self, waker: Waker) {
+    pub fn import(&mut self, desk: &Desk, waker: Waker) {
+        if desk.is_offline() {
+            return;
+        }
         let d = rfd::AsyncFileDialog::new().set_title("Import audio").add_filter("WAV audio", &["wav"]);
         self.panel = Some(Panel { purpose: Purpose::Import, answer: wait_for(d.pick_file(), waker) });
     }
 
     fn export(&mut self, desk: &Desk, waker: Waker) {
+        if desk.is_offline() {
+            return;
+        }
         let d = rfd::AsyncFileDialog::new()
             .set_title("Export audio")
             .set_file_name(format!("{}.wav", desk.p.name))
@@ -322,7 +334,9 @@ impl Shell {
             let songs = desk.library.songs_dir();
             if Button::new("Show").tip("Show in Finder", "").show(ui, row.take_right(96.0)).clicked {
                 // If that fails there is nothing useful to say.
-                let _ = std::process::Command::new("open").arg(&songs).spawn();
+                if !desk.is_offline() {
+                    let _ = std::process::Command::new("open").arg(&songs).spawn();
+                }
             }
             line(ui, &mut row, "Songs folder", &short_path(&songs));
             let mut row = r.take_bottom(28.0);
