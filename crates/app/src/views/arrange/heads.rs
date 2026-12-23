@@ -225,6 +225,9 @@ impl Arrange {
     fn head_input(&mut self, ui: &mut Ui, desk: &mut Desk, t: &Track, row: &Row, resp: &Response) {
         if resp.pressed {
             desk.select_track(t.id);
+            // Clips elsewhere are not what the next key is meant for.
+            let here = |c: &u64| t.clips.iter().any(|k| k.id == *c);
+            desk.sel.clips.retain(here);
         }
         if resp.clicked && desk.dock == Dock::Clip {
             desk.dock = Dock::Devices;

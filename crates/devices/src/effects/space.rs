@@ -361,7 +361,7 @@ pub fn room() -> Arc<Patch> {
     let mut b = device("Room", "reverb", "A real place with walls: puts dry sounds in the same air.", 0.61);
     let x = b.stereo_in();
     let y = b.effect("room", "room", x, direct([
-        plain("size", 6.0, 1.5, 20.0, "Longest wall in metres.").log(),
+        plain("size", 6.0, 1.5, 20.0, "Longest wall in metres.").log().unit(Unit::Metres),
         decay(0.55, 0.1, 4.0),
         percent("distance", 0.45, "Close to the player, or far down the room."),
         damping(0.45),

@@ -77,6 +77,7 @@ impl Tool {
 }
 
 const GROUPS: [(&str, &[Entry]); 4] = [
+    ("Chords", &[Entry::Tool(Tool::Chords), Entry::Tool(Tool::Strum), Entry::Tool(Tool::Arpeggio)]),
     (
         "Time",
         &[
@@ -99,7 +100,6 @@ const GROUPS: [(&str, &[Entry]); 4] = [
             Entry::Tool(Tool::Ramp),
         ],
     ),
-    ("Chords", &[Entry::Tool(Tool::Chords), Entry::Tool(Tool::Strum), Entry::Tool(Tool::Arpeggio)]),
     ("Generate", &[Entry::Tool(Tool::Rhythm), Entry::Tool(Tool::Melody)]),
 ];
 

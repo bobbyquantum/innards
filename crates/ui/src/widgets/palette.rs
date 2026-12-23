@@ -279,7 +279,7 @@ fn search(query: &str, commands: &[CommandInfo], extra: &[PaletteItem]) -> Vec<H
 
 /// All of the query, at the start of one of the other words: nearly as good
 /// as the name, the further back the less.
-fn by_another_name(query: &str, also: &str) -> Option<i32> {
+pub fn by_another_name(query: &str, also: &str) -> Option<i32> {
     let q = query.trim().to_lowercase();
     if q.chars().count() < 2 {
         return None;

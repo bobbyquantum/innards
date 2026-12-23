@@ -277,8 +277,8 @@ pub fn vocoder() -> Arc<Patch> {
     let k = b.place("vocoder", "vocoder", Config::default(), wires! {
         "voice": voice, "carrier l": c[0], "carrier r": c[1],
         "formant": semitones("throat", 0.0, -12.0, 12.0, "Down is a giant, up a child."),
-        "attack": plain("attack", 2.0, 0.5, 100.0, "Milliseconds until a band opens: crisp to soft.").log(),
-        "release": plain("release", 30.0, 5.0, 1000.0, "Milliseconds until it closes; long smears words into the chord.").log(),
+        "attack": plain("attack", 2.0, 0.5, 100.0, "Milliseconds until a band opens: crisp to soft.").log().unit(Unit::Millis),
+        "release": plain("release", 30.0, 5.0, 1000.0, "Milliseconds until it closes; long smears words into the chord.").log().unit(Unit::Millis),
         "tilt": plain("tilt", 1.5, -6.0, 6.0, "Dark to bright.").unit(Unit::Db),
         "flatten": percent("even out", 0.5, "Lets every band of the carrier speak equally loud."),
         "noise": percent("consonants", 0.6, "Noise for s, t and f."),

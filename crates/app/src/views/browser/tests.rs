@@ -198,3 +198,20 @@ fn a_track_that_plays_something_keeps_its_sound() {
     desk.swap_stock("prism", None);
     assert_eq!(desk.p.track(first).expect("track").name, "Lead");
 }
+
+#[test]
+fn a_click_into_an_old_search_begins_a_new_one() {
+    let (mut d, mut h) = drawer(&folder("again"));
+    d.browser.find = true;
+    h.frame(&mut d).type_text("bass").frame(&mut d).frame(&mut d);
+    // Closed while typing, and opened again.
+    let mut nothing = Nothing;
+    h.frame(&mut nothing).frame(&mut nothing).frame(&mut d);
+    h.wait(700).click_on("browser search").frame(&mut d).frame(&mut d).type_text("hall").frame(&mut d).frame(&mut d);
+    assert!(h.find("Hall").is_some() && h.find("Subline").is_none());
+}
+
+struct Nothing;
+impl innards_ui::App for Nothing {
+    fn frame(&mut self, _: &mut innards_ui::Ui) {}
+}

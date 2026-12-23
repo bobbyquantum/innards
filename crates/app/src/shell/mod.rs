@@ -31,7 +31,8 @@ pub struct Shell {
     keys: keys::Keys,
     dialogs: dialogs::Dialogs,
     pub dock_open: bool,
-    dock_h: f32,
+    /// Once the user chose one; until then it goes by the window.
+    dock_h: Option<f32>,
     pub browser_open: bool,
     pub browser_w: f32,
     travel: Travel,
@@ -121,7 +122,7 @@ impl Shell {
             keys: keys::Keys::default(),
             dialogs: dialogs::Dialogs::default(),
             dock_open: true,
-            dock_h: 312.0,
+            dock_h: None,
             browser_open: false,
             browser_w: 300.0,
             travel: Travel::default(),
@@ -205,10 +206,15 @@ impl Shell {
     fn song(&mut self, ui: &mut Ui, mut r: Rect) {
         if self.dock_open {
             let most = (r.h - 160.0).max(120.0);
-            self.dock_h = self.dock_h.clamp(120.0, most);
-            let dock = r.take_bottom(self.dock_h);
+            // Low windows keep room for tracks.
+            let mut h = self.dock_h.unwrap_or((r.h * 0.38).clamp(250.0, 312.0)).clamp(120.0, most);
+            let before = h;
+            let dock = r.take_bottom(h);
             let gap = r.take_bottom(5.0);
-            splitter(ui, "dock", gap, &mut self.dock_h, 120.0..=most, true);
+            splitter(ui, "dock", gap, &mut h, 120.0..=most, true);
+            if h != before {
+                self.dock_h = Some(h);
+            }
             self.dock(ui, dock);
         }
         ui.clip(r, 0.0, |ui| ui.scope("arrange", |ui| self.views.arrange.show(ui, &mut self.desk, r)));

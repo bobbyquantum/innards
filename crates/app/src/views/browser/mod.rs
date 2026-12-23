@@ -214,9 +214,44 @@ impl Browser {
         }
     }
 
-    /// One icon per section; the chosen one says its name.
+    /// The names of the sections; icons where they don't fit, except for the
+    /// chosen one.
     fn sections(&mut self, ui: &mut Ui, r: Rect) {
         ui.p.plate(r, theme::R_CONTROL, theme::FILM.alpha(0.6), ui.p.hair(), theme::EDGE);
+        let st = theme::strong().size(11.5);
+        let names = Section::ALL.map(|s| ui.p.text_width(s.name(), &st));
+        let spare = (r.w - 4.0 - names.iter().sum::<f32>()) / names.len() as f32;
+        if spare < 7.0 {
+            return self.section_icons(ui, r);
+        }
+        let mut x = r.x + 2.0;
+        for (s, w) in Section::ALL.into_iter().zip(names) {
+            let cell = rect(x, r.y + 2.0, w + spare, r.h - 4.0);
+            x += cell.w;
+            let on = self.filter.section == s;
+            let id = ui.id(("section", s));
+            let resp = ui.interact(id, cell, Sense::CLICK | Sense::TAB);
+            ui.name(s.name(), cell);
+            let (open, hover) = (ui.animate_bool(id.with("open"), on), ui.animate_bool(id.with("hover"), resp.hovered));
+            ui.p.fill(cell, theme::R_CONTROL - 1.0, theme::BONE.alpha(0.10 * open + 0.05 * hover * (1.0 - open)));
+            ui.p.text_in(cell, Align::Center, s.name(), &st.color(theme::BONE_DIM.mix(theme::BONE, open.max(hover))));
+            self.section_pressed(ui, s, &resp, cell);
+        }
+    }
+
+    fn section_pressed(&mut self, ui: &mut Ui, s: Section, resp: &innards_ui::Response, cell: Rect) {
+        ui.focus_ring(resp, cell, theme::R_CONTROL);
+        let key = resp.focused && (ui.key_pressed(Key::Enter) || ui.key_pressed(Key::Space));
+        if resp.clicked {
+            // The arrows go on in the list.
+            ui.set_focus(self.list_id());
+        }
+        if resp.clicked || key {
+            self.go_to(s);
+        }
+    }
+
+    fn section_icons(&mut self, ui: &mut Ui, r: Rect) {
         let text = |ui: &mut Ui, s: Section| ui.p.text_width(s.name(), &theme::strong().size(12.0)) + 40.0;
         let small = 34.0;
         let wide = text(ui, self.filter.section);
@@ -248,15 +283,7 @@ impl Browser {
             if !on {
                 ui.tooltip(&resp, || Tip::new(s.name()));
             }
-            ui.focus_ring(&resp, cell, theme::R_CONTROL);
-            let key = resp.focused && (ui.key_pressed(Key::Enter) || ui.key_pressed(Key::Space));
-            if resp.clicked {
-                // The arrows go on in the list.
-                ui.set_focus(self.list_id());
-            }
-            if resp.clicked || key {
-                self.go_to(s);
-            }
+            self.section_pressed(ui, s, &resp, cell);
         }
     }
 

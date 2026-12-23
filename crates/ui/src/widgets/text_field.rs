@@ -65,6 +65,9 @@ pub struct TextField<'a> {
 struct State {
     editor: Editor,
     focused: bool,
+    /// The focus came to a field that is typed anew each time, and nothing
+    /// has happened in it yet.
+    fresh: bool,
     original: String,
     changed: bool,
     offset: f32,
@@ -153,7 +156,10 @@ impl<'a> TextField<'a> {
         }
         let mut s = std::mem::take(ui.state::<State>(id));
         s.editor.clamp(text);
-        let gained = resp.focused && !s.focused;
+        // A field that vanished while it was typed in never saw itself lose
+        // the focus.
+        let gained = resp.focused && (!s.focused || !ui.is_typing());
+        s.fresh |= gained && self.clearable;
         if gained {
             s.original.clone_from(text);
             s.changed = false;
@@ -198,6 +204,7 @@ impl<'a> TextField<'a> {
             }
         }
         let status = self.edit(ui, id, &resp, inner, text, &mut s, &mut edit);
+        s.fresh &= s.editor.selection() == (0..text.chars().count());
         self.draw(ui, resp.focused, inner, text, &mut s);
         s.focused = resp.focused && status == TextStatus::Editing;
         *ui.state::<State>(id) = s;
@@ -229,6 +236,7 @@ impl<'a> TextField<'a> {
         edit: &mut Edit,
     ) -> TextStatus {
         if !resp.focused {
+            s.fresh = false;
             if s.focused {
                 edit.ended = s.changed;
                 return TextStatus::Left;
@@ -246,15 +254,19 @@ impl<'a> TextField<'a> {
                 .map_or(0, |(i, _)| i);
             match ui.click_count() {
                 _ if !resp.pressed => {
-                    if resp.dragging && ui.click_count() == 1 {
+                    let moved = (resp.pointer.x - resp.drag_origin().x).abs() > 3.0;
+                    if resp.dragging && moved && ui.click_count() == 1 {
                         s.editor.move_to(at, true);
                     }
                 }
+                // The first click into an old search is for a new one.
+                1 if s.fresh => {}
                 1 => s.editor.move_to(at, ui.mods().shift),
                 2 => s.editor.word_at(text, at),
                 _ => s.editor.select_all(text),
             }
         }
+        s.fresh &= !resp.released;
         let caret = rect(inner.x, inner.y, 1.0, inner.h);
         let (input, preedit) = ui.take_text(id, caret);
         let mut status = TextStatus::Editing;

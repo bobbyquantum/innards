@@ -638,3 +638,21 @@ fn scenes() {
         }
     }
 }
+
+#[test]
+fn a_chain_is_built_and_reordered_in_the_head() {
+    let mut s = Stage::new(false);
+    s.h.click_on("add to chain");
+    s.settle();
+    s.h.type_text("drive").key("enter");
+    s.settle();
+    assert_eq!(s.chain()[0], s.clipper);
+    let new = s.chain()[1];
+    assert_eq!(s.shell.desk.p.device(new).expect("new").1.patch.name, "Overdrive");
+    let from = s.h.find("go to Overdrive").expect("a dot").center();
+    s.h.drag_hold(from, from - vec2(28.0, 0.0));
+    s.settle();
+    s.h.release(innards_ui::MouseButton::Primary);
+    s.settle();
+    assert_eq!(s.chain(), [new, s.clipper]);
+}
