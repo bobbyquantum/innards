@@ -21,11 +21,11 @@ fn pages() {
 #[ignore = "scratch"]
 fn scratch() {
     use innards_dsp::testkit::{peak, rms};
-    for d in &DEVICES[1..] {
-        for v in [0.0, 0.05, 0.12, 0.3, 0.6, 1.0] {
-            let p = Player::new(d).dry().set(&[("drive", v), ("speaker", 0.3)]);
-            let x = p.mono(&chord(&[48, 55, 60, 64], 0.8, 0.0, 2.0), 2.0);
-            println!("{} drive {v} rms {:.1} peak {:.1} loud {:.1}", d.id, dbs(rms(&x)), dbs(peak(&x)), loudness(&x));
+    for d in &DEVICES[4..] {
+        for keys in [&[60u8][..], &[48, 55, 60, 64], &[36], &[84]] {
+            let p = Player::new(d).dry();
+            let x = p.mono(&chord(keys, 0.8, 0.0, 2.0), 2.0);
+            println!("{} {keys:?} rms {:.1} peak {:.1} loud {:.1} centroid {:.0}", d.id, dbs(rms(&x)), dbs(peak(&x)), loudness(&x), centroid(&x));
         }
     }
 }

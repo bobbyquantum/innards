@@ -52,7 +52,7 @@ fn key() -> Arc<Patch> {
     let cents = b.scale(dice, 0.015);
     let note = b.sum(&[note, bend, cents]);
     let hz = b.instance1("pitch", &parts::pitch(), &[note]);
-    let foam = b.ratio(mute, 1.0, 0.05);
+    let foam = b.ratio(mute, 1.0, 0.07);
     let decay = b.mul(decay, foam);
     // High strings are shorter and ring shorter.
     let from_middle = b.offset(note, -60.0);
@@ -161,7 +161,7 @@ fn presets() -> Vec<Preset> {
         p("talking pedal", &["funk", "wah"], &[("wah", 0.85), ("wah touch", 0.8), ("wah position", 0.12), ("strike", 0.85), ("drive", 0.25), ("dynamics", 1.2)]),
         p("thin wire", &["bright", "nasal"], &[("pickups", 3.0), ("treble", 5.0), ("bass", -4.0), ("speaker", 0.1), ("drive", 0.05)]),
         p("round neck", &["warm", "soft"], &[("pickups", 0.0), ("strike", 0.35), ("treble", -4.0), ("bass", 2.0), ("key click", 0.15), ("room", 0.2)]),
-        p("foam rubber", &["muted", "percussive"], &[("mute", 0.75), ("strike", 0.9), ("key click", 0.7), ("treble", 3.0), ("drive", 0.25)]),
+        p("foam rubber", &["muted", "percussive"], &[("mute", 0.75), ("strike", 0.9), ("key click", 0.7), ("treble", 3.0), ("drive", 0.25), ("level", 7.0)]),
         p("spinning strings", &["phaser", "seventies"], &[("phaser", 0.95), ("pickups", 1.0), ("drive", 0.3), ("bass", 2.0), ("room", 0.2)]),
         p("overcooked", &["distorted", "lead"], &[("drive", 0.9), ("speaker", 1.0), ("pickups", 1.0), ("treble", 1.0), ("wah", 0.35), ("wah touch", 0.4), ("wah position", 0.5)]),
         p("parlour clavichord", &["soft", "old", "intimate"], &[("pickups", 1.0), ("speaker", 0.0), ("drive", 0.0), ("strike", 0.45), ("bass", -3.0), ("treble", 2.0), ("room", 0.4), ("room size", 0.45), ("key click", 0.6)]),

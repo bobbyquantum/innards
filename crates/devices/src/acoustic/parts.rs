@@ -213,8 +213,8 @@ pub fn seat(low_left: bool) -> Arc<Patch> {
     b.build()
 }
 
-/// Microphones further apart: 0 sums to mono, 0.5 leaves the picture alone,
-/// 1 doubles the difference between the sides. The sum never changes.
+/// Microphones closer together or further apart: 0 is mono, about 40 % leaves
+/// the picture alone, more widens it. What a mono speaker plays never changes.
 pub fn spread() -> Arc<Patch> {
     let mut b = B::new("spread");
     let (l, r) = (b.input("left"), b.input("right"));
@@ -222,9 +222,23 @@ pub fn spread() -> Arc<Patch> {
     let mid = b.add(l, r);
     let mid = b.scale(mid, 0.5);
     let side = b.sub(l, r);
-    let side = b.mul(side, width);
+    let far = b.scale(width, 1.6 * 1.6);
+    let side = b.mul(side, far);
+    let side = b.scale(side, 0.5);
     let (l, r) = (b.add(mid, side), b.sub(mid, side));
     b.stereo_out(l, r);
+    b.build()
+}
+
+/// Wood, felt and bridges carry high tones faster than low ones, so a pluck
+/// leaves the instrument as a tiny chirp instead of a needle. Level and tone
+/// stay the same, the peaks come down.
+pub fn grain(hz: f32) -> Arc<Patch> {
+    let mut b = B::new("grain of the wood");
+    let (l, r) = (b.input("left"), b.input("right"));
+    let l = b.part("left", "allpass", 11, &[("in", l)], &[("freq", hz)]);
+    let r = b.part("right", "allpass", 11, &[("in", r)], &[("freq", hz)]);
+    b.stereo_out(l.first(), r.first());
     b.build()
 }
 

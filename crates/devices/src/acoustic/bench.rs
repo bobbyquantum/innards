@@ -134,9 +134,12 @@ pub fn cents_off(x: &[f32], hz: f32) -> f32 {
     (1200.0 * (f / hz as f64).log2()) as f32
 }
 
-/// Loudness-ish centre of the spectrum in Hz (power weighted by frequency).
+/// Centre of the amplitude spectrum in Hz. The sound is mirrored in time
+/// first, so that the window looks at the attack and not past it.
 pub fn centroid(x: &[f32]) -> f32 {
-    let (bin, a) = spectrum(x, SR);
+    let half = &x[..((x.len() + 1).next_power_of_two() / 2).min(x.len())];
+    let both: Vec<f32> = half.iter().rev().chain(half).copied().collect();
+    let (bin, a) = spectrum(&both, SR);
     let (mut num, mut den) = (0.0f64, 1e-20f64);
     for (i, v) in a.iter().enumerate().skip(1) {
         num += *v as f64 * i as f64;
@@ -145,21 +148,21 @@ pub fn centroid(x: &[f32]) -> f32 {
     (num / den) as f32 * bin
 }
 
-/// Level with the ear's ear for bass and top taken into account (roughly A
-/// weighting at moderate level, softened), dB.
+/// Level in dB with the bass turned down the way ears do at moderate volume
+/// (two poles at 90 Hz).
 pub fn loudness(x: &[f32]) -> f32 {
-    let (bin, a) = spectrum(x, SR);
-    let p: f64 = a
+    let k = 1.0 - (-std::f32::consts::TAU * 90.0 / SR).exp();
+    let (mut a, mut b) = (0.0, 0.0);
+    let heard: Vec<f32> = x
         .iter()
-        .enumerate()
-        .map(|(i, v)| {
-            let f = (i as f32 * bin) as f64;
-            let w = (f * f / (f * f + 120.0 * 120.0)) / (1.0 + (f / 11_000.0).powi(4)).sqrt();
-            (*v as f64 * w).powi(2)
+        .map(|v| {
+            a += (v - a) * k;
+            let y = v - a;
+            b += (y - b) * k;
+            y - b
         })
-        .sum();
-    // Hann power to rms of the signal.
-    10.0 * (p / 3.0).max(1e-18).log10() as f32
+        .collect();
+    dbs(rms(&heard))
 }
 
 /// Seconds to fall by 60 dB, from the slope of the level between two times.
@@ -180,7 +183,7 @@ pub fn page(p: &Player, keys: &[u8]) {
             .iter()
             .map(|v| {
                 let x = p.mono(&note(key, *v, 0.0, 1.0), 0.7);
-                (centroid(at(&x, 0.0, 0.7)), loudness(at(&x, 0.0, 0.7)))
+                (centroid(at(&x, 0.0, 0.35)), loudness(at(&x, 0.0, 0.7)))
             })
             .collect();
         println!(

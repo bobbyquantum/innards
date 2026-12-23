@@ -18,12 +18,12 @@ fn build() -> Arc<Patch> {
     let key = b.instance1("key", &key(), &[]);
     let all = b.voice_sum(key);
     let all = b.label(all, "all notes");
-    let amp = b.instance1("preamp", &amp::preamp(0.32, -1.0, 1.5), &[all]);
+    let amp = b.instance1("preamp", &amp::preamp(0.4, -1.5, 2.5), &[all]);
     let amp = b.instance1("speaker", &amp::speaker(0.7), &[amp]);
     let trem = b.instance("tremolo", &amp::tremolo(0.3, 5.6, 0.0), &[amp]);
     let wide = b.instance("chorus", &amp::chorus(0.0), &trem);
     let room = b.instance("space", &parts::space(0.2, 0.35, 0.5), &wide);
-    let out = b.instance("output", &parts::output(2.0), &room);
+    let out = b.instance("output", &parts::output(-2.5), &room);
     b.stereo_out(out[0], out[1]);
 
     b.section("Reeds", View::Scope, &["growl", "clank", "hammer", "dynamics"], Some("key/reed"));
@@ -39,7 +39,7 @@ fn key() -> Arc<Patch> {
     let mut b = B::new("key");
     let (note, trig, gate, dice) = (b.voice_note(), b.voice_trigger(), b.voice_gate(), b.voice_random());
     let vel = b.instance1("touch", &parts::touch(1.0), &[]);
-    let growl = b.knob(pct("growl", 0.7, "How close the plate sits to the reed: the harder you play, the more it snarls."));
+    let growl = b.knob(pct("growl", 0.82, "How close the plate sits to the reed: the harder you play, the more it snarls."));
     let clank = b.knob(pct("clank", 0.3, "Metallic overtones in the attack."));
     let hammer = b.knob(pct("hammer", 0.5, "Soft felt to compressed, hard felt."));
     let decay = b.knob(secs("decay", 7.0, 0.5, 16.0, "How long a held note rings."));

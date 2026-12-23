@@ -17,7 +17,8 @@ fn build() -> Arc<Patch> {
 
     let key = b.instance("key", &key(), &[]);
     let all = b.collect(&key);
-    let case = b.instance("case", &case(), &all);
+    let wood = b.instance("grain", &parts::grain(500.0), &all);
+    let case = b.instance("case", &case(), &wood);
     let room = b.instance("space", &parts::space(0.3, 0.5, 0.35), &case);
     let out = b.instance("output", &parts::output(-7.0), &room);
     b.stereo_out(out[0], out[1]);
@@ -58,9 +59,9 @@ fn key() -> Arc<Patch> {
 
     // Label, octave, cents against each other, plucking point, level.
     const CHOIRS: [(&str, &str, f32, f32, f32, f32, &str); 3] = [
-        ("front", "front 8'", 0.0, 0.0, 0.085, 0.85, "The front choir, plucked close to the nut: nasal and clear."),
-        ("back", "back 8'", 0.0, 1.0, 0.19, 0.6, "The back choir, plucked further in: rounder. Together with the front one it shimmers."),
-        ("octave", "4'", 12.0, -0.8, 0.14, 0.25, "A choir of short strings an octave up, for glitter."),
+        ("front", "front 8'", 0.0, -0.5, 0.085, 0.85, "The front choir, plucked close to the nut: nasal and clear."),
+        ("back", "back 8'", 0.0, 0.5, 0.19, 0.6, "The back choir, plucked further in: rounder. Together with the front one it shimmers."),
+        ("octave", "4'", 12.0, 0.2, 0.14, 0.25, "A choir of short strings an octave up, for glitter."),
     ];
     let mut sum = Vec::new();
     for (label, name, up, drift, point, start, doc) in CHOIRS {

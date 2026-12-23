@@ -16,7 +16,8 @@ fn build() -> Arc<Patch> {
 
     let key = b.instance("key", &key(), &[]);
     let all = b.collect(&key);
-    let board = b.instance("soundboard", &soundboard(), &all);
+    let grain = b.instance("grain", &parts::grain(400.0), &all);
+    let board = b.instance("soundboard", &soundboard(), &grain);
     let ring = b.instance1("open strings", &open_strings(), &[]);
     let halo = b.instance(
         "sympathetic strings",
