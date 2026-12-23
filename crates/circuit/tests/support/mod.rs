@@ -1,6 +1,8 @@
 //! Measuring circuits: run them, then look at levels, spectra and pitch.
 #![allow(dead_code)]
 
+pub mod theory;
+
 use innards_circuit::{Circuit, CircuitSim, stock};
 
 pub const SR: f32 = 48_000.0;
@@ -43,6 +45,10 @@ impl Bench {
     pub fn set_all(&mut self, value: f32) -> &mut Bench {
         self.values[self.audio..].fill(value);
         self
+    }
+    /// Position of a pot.
+    pub fn at(&self, pot: &str) -> f32 {
+        self.names.iter().position(|n| n == pot).map_or(0.0, |i| self.values[i])
     }
     /// Run with one signal per audio input; missing ones are silent.
     pub fn run(&mut self, audio: &[&[f32]], frames: usize) -> Vec<Vec<f32>> {
@@ -172,4 +178,23 @@ pub fn pitch(x: &[f32], sr: f32) -> f32 {
 /// Logarithmically spaced frequencies.
 pub fn log_freqs(lo: f32, hi: f32, n: usize) -> Vec<f32> {
     (0..n).map(|i| lo * (hi / lo).powf(i as f32 / (n - 1) as f32)).collect()
+}
+
+/// Trigger pulses `len` seconds long at the given times.
+pub fn hits(sr: f32, n: usize, at: &[f32], len: f32) -> Vec<f32> {
+    let on = |t: f32| at.iter().any(|a| t >= *a && t < *a + len);
+    (0..n).map(|i| if on(i as f32 / sr) { 1.0 } else { 0.0 }).collect()
+}
+
+/// White noise within ±1.
+pub fn noise(n: usize) -> Vec<f32> {
+    let mut s = 1u32;
+    (0..n)
+        .map(|_| {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            s as f32 / 2_147_483_648.0 - 1.0
+        })
+        .collect()
 }

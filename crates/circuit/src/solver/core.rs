@@ -2,7 +2,7 @@
 
 use super::NewtonStats;
 use crate::device::{Law, fma};
-use crate::mna::{Memory, System};
+use crate::mna::{Memory, Reduced, System};
 
 /// Newton stops when a step is this fraction of a junction's own scale; the
 /// remaining error is the square of it.
@@ -13,10 +13,22 @@ const REFINED: f64 = 1e-5;
 /// Solves with the same factors before working out their inverse.
 const INVERT_AFTER: u32 = 8;
 const REFINEMENTS: usize = 5;
-/// Newton iterations before falling back to stepping the sources.
+/// Newton iterations before falling back to more patient methods.
 const PLAIN_ITERATIONS: usize = 12;
 /// Hard limit on Newton iterations per step, fallback included.
-const MAX_ITERATIONS: usize = 60;
+const MAX_ITERATIONS: usize = 160;
+/// Iterations given to source stepping.
+const STEPPING: usize = 48;
+/// Iterations given to a circuit that is falling over (see
+/// [`Core::topple`]), and how hard they are braked: a deviation grows
+/// 1 / (1 − 1 / BRAKE) times per iteration.
+const TOPPLING: usize = 60;
+const BRAKE: f64 = 1.1;
+/// It has come to rest when no junction moves more than this in units of
+/// its sharpness.
+const AT_REST: f64 = 0.05;
+/// Steps to put up with an unstable solution when there seems to be no other.
+const TRUCE: u32 = 256;
 /// Relative change of slopes that old factors are used for.
 const DRIFT: f64 = 0.05;
 /// A port may sleep while its current stays below this many amperes (a
@@ -46,6 +58,9 @@ fn padded(n: usize) -> usize {
 /// be shorter than a column.
 #[inline(always)]
 fn multiply_add(z: &[f64], rows: usize, x: &[f64], y: &mut [f64]) {
+    if rows == 0 {
+        return;
+    }
     let (y, _) = y.as_chunks_mut::<LANES>();
     let mut cols = z.chunks_exact(rows).map(|c| c.as_chunks::<LANES>().0);
     let (quads, rest) = x.as_chunks::<4>();
@@ -99,6 +114,8 @@ struct Factors {
     /// multiplying is several times faster than substituting.
     inverse: Vec<f64>,
     uses: u32,
+    /// The determinant's sign.
+    negative: bool,
 }
 
 impl Factors {
@@ -111,6 +128,7 @@ impl Factors {
             swaps: Vec::with_capacity(max),
             inverse: vec![0.0; max * padded(max)],
             uses: 0,
+            negative: false,
         }
     }
 
@@ -120,6 +138,7 @@ impl Factors {
         self.n = n;
         self.swaps.clear();
         self.uses = 0;
+        self.negative = false;
         let stride = padded(n);
         let upper = &mut self.upper[..n * stride];
         let lower = &mut self.lower[..n * stride];
@@ -132,6 +151,7 @@ impl Factors {
             let (done, rest) = upper.split_at_mut((k + 1) * stride);
             let column = &mut done[k * stride..];
             let d = column[k];
+            self.negative ^= d < 0.0;
             // A singular pivot must not be fatal.
             let inv = 1.0 / if d.abs() < 1e-14 { 1e-14f64.copysign(d) } else { d };
             self.inv[k] = inv;
@@ -148,6 +168,7 @@ impl Factors {
                 add_scaled(-f, l, c[from..].as_chunks_mut().0);
             }
         }
+        self.negative ^= !self.swaps.len().is_multiple_of(2);
     }
 
     /// Solve for the right-hand side `b`.
@@ -267,6 +288,15 @@ pub struct Core {
     pub seg_now: Vec<f64>,
     corrections: u32,
     row: Vec<f64>,
+    /// Would the network run away without its junctions (see
+    /// [`Reduced::runaway`])? For `z_ref` and `z`.
+    ///
+    /// [`Reduced::runaway`]: crate::mna::Reduced::runaway
+    runaway_ref: bool,
+    runaway: bool,
+    truce: u32,
+    /// Which ports hold an op-amp within its rails.
+    clamps: Vec<bool>,
     /// The part of each port's law that has been moved into the network: a
     /// conductance `tilt` such that the port's current is `w + tilt · v`.
     /// Nodes held only by transistors (a cascode, a ladder rung) float when
@@ -317,11 +347,17 @@ pub struct Core {
     i: Vec<f64>,
     slope: Vec<f64>,
     cross: Vec<f64>,
+    /// See `iterate`.
+    brake: Vec<f64>,
+    slow_amps: bool,
     f: Vec<f64>,
     r: Vec<f64>,
     x: Vec<f64>,
     du: Vec<f64>,
     good: Vec<f64>,
+    home: Vec<f64>,
+    /// The last step was given up on.
+    lost: bool,
     p0: Vec<f64>,
     p1: Vec<f64>,
     pub stats: NewtonStats,
@@ -349,6 +385,10 @@ impl Core {
             seg_now: vec![0.0; nq],
             corrections: 0,
             row: vec![0.0; sys.cols()],
+            runaway_ref: false,
+            runaway: false,
+            truce: 0,
+            clamps: sys.ports.iter().map(|p| p.clamp).collect(),
             tilt: vec![0.0; np],
             mean: vec![0.0; np],
             sharpness: laws.iter().map(|l| 1.0 / l.scale()).collect(),
@@ -376,11 +416,15 @@ impl Core {
             i: live(),
             slope: live(),
             cross: live(),
+            brake: live(),
+            slow_amps: false,
             f: live(),
             r: live(),
             x: live(),
             du: live(),
             good: live(),
+            home: live(),
+            lost: false,
             p0: live(),
             p1: live(),
             stats: NewtonStats::default(),
@@ -390,9 +434,16 @@ impl Core {
     /// Switch to a network solution for step `h` made with pot segments
     /// `segs`, keeping the physical state (capacitor voltages, inductor
     /// currents). Host thread.
-    pub fn load(&mut self, sys: &System, z: &[f64], h: f64, beta: f64, segs: &[f64]) {
-        for (to, from) in self.z_ref.chunks_exact_mut(self.rows).zip(z.chunks_exact(sys.rows())) {
-            to[..from.len()].copy_from_slice(from);
+    pub fn load(&mut self, sys: &System, net: &Reduced, h: f64, beta: f64, segs: &[f64]) {
+        self.runaway_ref = net.runaway;
+        self.runaway = net.runaway;
+        self.truce = 0;
+        let z = &net.z;
+        if self.rows > 0 {
+            let from = z.chunks_exact(sys.rows());
+            for (to, from) in self.z_ref.chunks_exact_mut(self.rows).zip(from) {
+                to[..from.len()].copy_from_slice(from);
+            }
         }
         self.z.copy_from_slice(&self.z_ref);
         self.seg_ref.copy_from_slice(segs);
@@ -455,10 +506,13 @@ impl Core {
         for (v, col) in self.row.iter_mut().zip(self.z.chunks_exact(rows)) {
             *v = col[r];
         }
-        let k = dg / (1.0 + dg * self.row[c]);
+        // The factor by which the network's determinant changes.
+        let ratio = 1.0 + dg * self.row[c];
+        let k = dg / ratio;
         if !k.is_finite() || k.abs() > 1e12 {
             return false;
         }
+        self.runaway ^= ratio < 0.0;
         let (before, rest) = self.z.split_at_mut(c * rows);
         let (column, after) = rest.split_at_mut(rows);
         let others = before.chunks_exact_mut(rows).zip(&self.row);
@@ -478,6 +532,7 @@ impl Core {
     #[cold]
     fn refresh(&mut self) {
         self.z.copy_from_slice(&self.z_ref);
+        self.runaway = self.runaway_ref;
         for q in 0..self.nq {
             let g = self.seg_now[q];
             self.seg_now[q] = self.seg_ref[q];
@@ -515,6 +570,19 @@ impl Core {
         self.is[k] = amps;
     }
 
+    /// The history current that state `k` was solved with in the last step
+    /// (`w` already holds the next one).
+    pub fn history(&self, k: usize) -> f64 {
+        let gv = self.g[k] * self.y[self.np + k];
+        if self.cap[k] { gv - self.is[k] } else { self.is[k] - gv }
+    }
+
+    /// What row `r` reads for the given injections; `push` has the layout of
+    /// `w`, without pot corrections: those are part of `z` already.
+    pub fn reading(&self, r: usize, push: &[f64]) -> f64 {
+        push.iter().zip(self.z[r..].iter().step_by(self.rows)).map(|(w, z)| w * z).sum()
+    }
+
     /// The physical current of port `j`.
     pub fn port_amps(&self, j: usize) -> f64 {
         self.w[j] + self.tilt[j] * self.y[j]
@@ -541,6 +609,8 @@ impl Core {
         self.v.copy_from_slice(&from.v);
         self.v1.copy_from_slice(&from.v1);
         self.is.copy_from_slice(&from.is);
+        self.truce = 0;
+        self.lu_slope.clear();
         self.wake_all();
     }
 
@@ -579,6 +649,7 @@ impl Core {
             }
         }
         self.stats.steps += 1;
+        self.truce = self.truce.saturating_sub(1);
     }
 
     /// Find the port currents that agree with the port voltages they cause,
@@ -600,8 +671,9 @@ impl Core {
             for (n, &j) in self.live.iter().enumerate() {
                 self.p[n] = self.base[j];
             }
-            if !self.newton(PLAIN_ITERATIONS, &mut spent) {
-                self.step_sources(&mut spent);
+            let found = self.newton(PLAIN_ITERATIONS, &mut spent);
+            if !found || self.falling() {
+                self.rescue(found, &mut spent);
             }
             self.y.copy_from_slice(&self.base);
             for (n, &j) in self.live.iter().enumerate() {
@@ -614,6 +686,12 @@ impl Core {
         }
         std::mem::swap(&mut self.v, &mut self.v1);
         self.v.copy_from_slice(&self.y[..np]);
+        if std::mem::take(&mut self.lost) {
+            for (n, &j) in self.live.iter().enumerate() {
+                self.v[j] = self.u[n];
+                self.v1[j] = self.u[n];
+            }
+        }
         if self.stats.steps.is_multiple_of(HOUSEKEEPING) {
             self.housekeeping();
         }
@@ -666,6 +744,10 @@ impl Core {
             let slope = self.slope[n] + self.tilt[j];
             self.mean[j] += 0.2 * (slope - self.mean[j]);
         }
+        if self.asleep.iter().any(|&j| self.regenerative(j)) {
+            self.wake_all();
+            return;
+        }
         self.retilt();
         self.nap();
     }
@@ -693,7 +775,9 @@ impl Core {
     fn nap(&mut self) {
         let mut tired = false;
         for &j in &self.live {
-            let off = self.tilt[j] == 0.0 && self.is_quiet(j, self.v[j]);
+            let off = self.tilt[j] == 0.0
+                && self.is_quiet(j, self.v[j])
+                && !self.regenerative(j);
             self.naps[j] = if off { self.naps[j].saturating_add(1) } else { 0 };
             tired |= self.naps[j] >= NAP_PATIENCE;
         }
@@ -731,7 +815,7 @@ impl Core {
     fn newton(&mut self, budget: usize, spent: &mut usize) -> bool {
         for _ in 0..budget {
             *spent += 1;
-            if self.iterate() {
+            if self.iterate::<false>() {
                 return true;
             }
         }
@@ -741,9 +825,17 @@ impl Core {
     /// One Newton iteration. Updates `u` and the port currents; true when
     /// done, in which case the currents are linearised about the last point,
     /// so that the linear network is satisfied exactly.
+    ///
+    /// With `BRAKED`, iterations follow the circuit's own movement in fast
+    /// motion: op-amps get a capacitor that slows them down. In circuits
+    /// without any, junctions are held back instead, but only in what they
+    /// are expected to do, not in the currents that result.
     #[inline(always)]
-    fn iterate(&mut self) -> bool {
+    fn iterate<const BRAKED: bool>(&mut self) -> bool {
         let m = self.live.len();
+        if m == 0 {
+            return true;
+        }
         let stride = padded(m);
         let mut prev = 0.0;
         for (n, &j) in self.live.iter().enumerate() {
@@ -763,9 +855,15 @@ impl Core {
         // Solve (1 − K·D) du = f, if possible with the factors at hand,
         // refining; the step it takes ends in `f`, linearised currents in `i`.
         let mut fresh = false;
-        if !self.factors_fit() {
+        if BRAKED {
+            self.apply_brakes(1.0);
+        }
+        if BRAKED || !self.factors_fit() {
             self.factorise();
             fresh = true;
+        }
+        if BRAKED && !self.slow_amps {
+            self.apply_brakes(-1.0);
         }
         self.r[..stride].copy_from_slice(&self.f[..stride]);
         self.du[..stride].fill(0.0);
@@ -796,19 +894,30 @@ impl Core {
                 break;
             }
         }
+        if BRAKED && self.slow_amps {
+            self.apply_brakes(-1.0);
+        }
         if !exact {
             self.lu_slope.clear();
         }
 
+        // A braked iteration is done when it has all but come to rest.
+        let tolerance = if BRAKED { AT_REST } else { TOLERANCE };
         let mut done = exact;
         for (n, &j) in self.live.iter().enumerate() {
             let old = self.u[n];
             let want = old + self.f[n];
             let new = self.laws[j].limit(want, old, &self.corners[j]);
-            done &= (want - old).abs() * self.sharpness[j] < TOLERANCE && new == want;
+            done &= (want - old).abs() * self.sharpness[j] < tolerance && new == want;
             self.u[n] = new;
         }
         done
+    }
+
+    fn apply_brakes(&mut self, sign: f64) {
+        for (g, brake) in self.slope.iter_mut().zip(&self.brake[..self.live.len()]) {
+            *g += sign * brake;
+        }
     }
 
     /// Are the slopes close enough to those the factors were made with for
@@ -852,12 +961,107 @@ impl Core {
         self.lu_slope.extend_from_slice(&self.cross[..m]);
     }
 
-    /// Newton got lost: walk from the last solution to the new target in
-    /// steps small enough to follow.
+    /// Does op-amp clamp `j` sit in a loop of positive feedback that is
+    /// faster than the step size?
+    fn regenerative(&self, j: usize) -> bool {
+        self.clamps[j] && self.z[j * self.rows + j] > 0.0
+    }
+
+    /// Is the solution one that the real circuit would fall away from
+    /// within a step, like a trigger half way between its rails? Integrating
+    /// with steps this long would balance it there for ever.
+    #[inline(always)]
+    fn falling(&mut self) -> bool {
+        if self.live.is_empty() || self.truce > 0 {
+            return false;
+        }
+        self.runaway != self.lu.negative || self.between_rails()
+    }
+
+    /// Is there an op-amp with fast positive feedback that neither its rails
+    /// nor anything else holds?
+    #[inline(always)]
+    fn between_rails(&mut self) -> bool {
+        let stride = padded(self.live.len());
+        for n in 0..self.live.len() {
+            let k = self.k[n * stride + n];
+            let loose = self.clamps[self.live[n]] && k > 0.0 && self.slope[n] * k < 1.0;
+            if loose && self.pushes_back(n) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Would live port `n` answer a current with the wrong sign, all other
+    /// junctions considered?
     #[cold]
     #[inline(never)]
-    fn step_sources(&mut self, spent: &mut usize) {
+    fn pushes_back(&mut self, n: usize) -> bool {
+        let stride = padded(self.live.len());
+        self.lu.solve(&self.k[n * stride..][..stride], &mut self.x);
+        self.x[n] > 0.0
+    }
+
+    /// Newton's method found nothing near the last solution, or something
+    /// unstable (`falling`).
+    #[cold]
+    #[inline(never)]
+    fn rescue(&mut self, falling: bool, spent: &mut usize) {
         self.stats.fallbacks += 1;
+        self.home.copy_from_slice(&self.good);
+        self.p1.copy_from_slice(&self.p);
+        if !falling && self.step_sources(spent) && !self.falling() {
+            return;
+        }
+        self.p.copy_from_slice(&self.p1);
+        if self.topple(spent) {
+            if self.falling() {
+                self.truce = TRUCE;
+            }
+            return;
+        }
+        // Give up on this step: go where the tangents at the last solution
+        // lead, but remember believable junction voltages.
+        self.stats.unconverged += 1;
+        self.u.copy_from_slice(&self.home);
+        self.lu_slope.clear();
+        self.iterate::<false>();
+        self.lost = true;
+    }
+
+    /// Follow the way the circuit falls until it comes to rest.
+    fn topple(&mut self, spent: &mut usize) -> bool {
+        self.u.copy_from_slice(&self.home);
+        let stride = padded(self.live.len());
+        // Op-amps are the slowest part of any loop they are in.
+        self.slow_amps = self.live.iter().any(|&j| self.clamps[j]);
+        for (n, &j) in self.live.iter().enumerate() {
+            let slow = self.clamps[j] == self.slow_amps;
+            let impedance = self.k[n * stride + n].abs().max(1e-3);
+            self.brake[n] = if slow { BRAKE / impedance } else { 0.0 };
+            if self.clamps[j] {
+                // A nudge, in case it is balanced perfectly.
+                self.u[n] += 1e-3f64.copysign(self.home[n] - self.p[n]);
+            }
+        }
+        for _ in 0..TOPPLING {
+            *spent += 1;
+            if self.iterate::<true>() {
+                // Beware: it starts slowly, too.
+                self.factorise();
+                if !self.falling() {
+                    break;
+                }
+            }
+        }
+        self.lu_slope.clear();
+        self.newton(PLAIN_ITERATIONS, spent)
+    }
+
+    /// Walk from the last solution to the new target in steps small enough
+    /// to follow.
+    fn step_sources(&mut self, spent: &mut usize) -> bool {
         let m = self.live.len();
         let stride = padded(m);
         // The last voltages solve the circuit exactly for this target.
@@ -868,8 +1072,8 @@ impl Core {
             prev = self.good[n];
             axpy(-i, &self.k[n * stride..], &mut self.p0[..stride]);
         }
-        self.p1.copy_from_slice(&self.p);
         let (mut t, mut dt) = (0.0, 0.25);
+        let end = *spent + STEPPING;
         while t < 1.0 {
             let next = f64::min(t + dt, 1.0);
             for n in 0..m {
@@ -880,12 +1084,12 @@ impl Core {
                 t = next;
                 dt *= 2.0;
                 self.good.copy_from_slice(&self.u);
-            } else if *spent < MAX_ITERATIONS {
+            } else if *spent < end {
                 dt *= 0.25;
             } else {
-                self.stats.unconverged += 1;
-                break;
+                return false;
             }
         }
+        true
     }
 }
