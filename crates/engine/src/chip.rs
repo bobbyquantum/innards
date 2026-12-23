@@ -60,16 +60,16 @@ impl Kernel for CircuitKernel {
 }
 
 /// Latency of one instance. Builds a throwaway one, so results are cached
-/// per kind, configuration and sample rate.
+/// per kind, mode, text and sample rate.
 pub(crate) fn latency(p: &Prim, opts: &CompileOptions) -> usize {
     use std::collections::HashMap;
     use std::sync::Mutex;
-    /// (kind, mode, sample rate) → samples
-    type Cache = HashMap<(String, u32, u32), usize>;
+    /// (kind, text, mode, sample rate) → samples
+    type Cache = HashMap<(String, Option<String>, u32, u32), usize>;
     static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
     let key = match p {
-        Prim::Kernel(s) => (s.kind.clone(), s.config.mode, opts.sample_rate as u32),
-        Prim::Circuit { oversample, .. } => ("circuit".into(), *oversample, opts.sample_rate as u32),
+        Prim::Kernel(s) => (s.kind.clone(), s.config.text.clone(), s.config.mode, opts.sample_rate as u32),
+        Prim::Circuit { oversample, .. } => ("circuit".into(), None, *oversample, opts.sample_rate as u32),
         _ => return 0,
     };
     let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());

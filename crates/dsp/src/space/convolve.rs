@@ -417,7 +417,38 @@ struct Convolve {
     natural: f32,
     fade: f32,
     fresh: bool,
+    /// Frames of response, and frames since the last sound went in.
+    len: usize,
+    quiet: usize,
+    /// Frames into the control period.
+    phase: usize,
     picture: [f32; 32],
+}
+
+impl Convolve {
+    /// Nothing went in for so long that nothing can come out: skip the work.
+    /// Devices can then keep several places ready and feed only one.
+    fn asleep(&self) -> bool {
+        self.quiet > self.len + 4 * BLOCKS[BLOCKS.len() - 1]
+    }
+
+    /// Start over from silence, in step with the control period.
+    fn wake(&mut self) {
+        if self.asleep() {
+            self.clear();
+            for l in &mut self.levels {
+                l.pos = self.phase;
+                l.fade = [self.fade; 2];
+            }
+        }
+        self.quiet = 0;
+    }
+
+    fn clear(&mut self) {
+        self.head.past = [[0.0; 2 * HEAD]; 2];
+        self.head.w = 0;
+        self.levels.iter_mut().for_each(Level::clear);
+    }
 }
 
 impl Fx<N> for Convolve {
@@ -454,6 +485,9 @@ impl Fx<N> for Convolve {
             natural: ir::decay_time(&ir[0], sr),
             fade: 0.0,
             fresh: true,
+            len,
+            quiet: usize::MAX / 2,
+            phase: 0,
             picture: ir::picture(&ir[0]),
         }
     }
@@ -468,8 +502,9 @@ impl Fx<N> for Convolve {
         let k = if self.fresh || (fade - self.fade).abs() < 1e-4 { 1.0 } else { period_coef(0.05, self.sr) };
         self.fade += (fade - self.fade) * k;
         self.fresh = false;
-        for l in &mut self.levels {
-            l.work(self.fade);
+        self.phase = 0;
+        if !self.asleep() {
+            self.levels.iter_mut().for_each(|l| l.work(self.fade));
         }
         self.cuts.set(c.v[LOW_CUT], c.v[HIGH_CUT], self.sr);
     }
@@ -483,20 +518,28 @@ impl Fx<N> for Convolve {
         self.door.run(&self.before, &mut into[..x.len()]);
         for ((x, y), into) in x.iter().zip(y).zip(into) {
             c.tick();
-            let mut wet = self.head.tick(into);
-            for l in &mut self.levels {
-                let v = l.tick(into);
-                wet = [wet[0] + v[0], wet[1] + v[1]];
+            let mut wet = [0.0; 2];
+            if into != [0.0; 2] {
+                self.wake();
             }
+            if !self.asleep() {
+                wet = self.head.tick(into);
+                for l in &mut self.levels {
+                    let v = l.tick(into);
+                    wet = [wet[0] + v[0], wet[1] + v[1]];
+                }
+            }
+            self.quiet = self.quiet.saturating_add(1);
+            self.phase += 1;
             let wet = widen(self.cuts.tick(wet), c.v[WIDTH]);
             *y = blend(*x, wet, c.v[MIX]);
         }
     }
 
     fn reset(&mut self) {
-        self.head.past = [[0.0; 2 * HEAD]; 2];
-        self.head.w = 0;
-        self.levels.iter_mut().for_each(Level::clear);
+        self.clear();
+        self.quiet = usize::MAX / 2;
+        self.phase = 0;
         self.before.iter_mut().for_each(Ring::clear);
         self.door.reset();
         self.predelay = f32::NAN;
@@ -513,6 +556,27 @@ impl Fx<N> for Convolve {
 #[cfg(test)]
 mod tests {
     use crate::testkit::*;
+
+    /// A second burst after a long pause sounds like the first one, although
+    /// the kernel slept in between and wakes at an odd moment.
+    #[test]
+    fn sleeps_without_a_trace() {
+        let cfg = Config { text: Some("tin can".into()), ..Default::default() };
+        let mut k = make("convolve", &cfg, 48_000.0, &SamplePool::default());
+        let burst: Vec<f32> = {
+            let mut rng = Rng::new(8);
+            (0..500).map(|_| rng.bipolar()).collect()
+        };
+        let (gap, len) = (480_037, 60_000);
+        let mut x = vec![0.0; gap + len];
+        x[..500].copy_from_slice(&burst);
+        x[gap..gap + 500].copy_from_slice(&burst);
+        let y = run("convolve", k.as_mut(), &[("left", &x), ("right", &x), ("mix", &[1.0])], x.len());
+        assert!(rms(&y[0][..len]) > 1e-3);
+        // The cuts are updated on a different grid, hence not bit for bit.
+        let err: Vec<f32> = (0..len).map(|i| y[0][i] - y[0][gap + i]).collect();
+        assert!(rms(&err) < 1e-3 * rms(&y[0][..len]), "{}", rms(&err) / rms(&y[0][..len]));
+    }
     use crate::{Config, Rng, Sample, SamplePool};
     use std::sync::Arc;
 
