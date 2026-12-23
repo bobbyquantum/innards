@@ -207,7 +207,12 @@ impl PatchView {
                 }
                 let names: Vec<&str> = p.nodes.iter().filter(|n| l.sel.contains(&n.id)).map(|n| n.label.as_str()).collect();
                 let name = if names.len() == 1 { format!("{} group", names[0]) } else { "group".to_string() };
-                let id = here.edit(desk, l, "Group", |p| p.group(&chosen, &name)).flatten();
+                let id = here.edit(desk, l, "Group", |p| {
+                    let id = p.group(&chosen, &name)?;
+                    step_aside(p, l, id);
+                    Some(id)
+                });
+                let id = id.flatten();
                 if let Some(id) = id {
                     l.expect = Some([id].into());
                     l.rename = None;

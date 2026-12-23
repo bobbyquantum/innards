@@ -125,6 +125,11 @@ impl Hands {
     fn stage(&self) -> Rect {
         self.shell.views.patch.stage
     }
+    /// No other part lies under or over this one.
+    fn covers_nothing(&self, id: NodeId) -> bool {
+        let r = self.state().scene.get(id).unwrap().rect();
+        self.state().scene.items.iter().all(|i| i.id == id || !i.rect().intersects(r))
+    }
     /// A place on the canvas with nothing near.
     fn free_spot(&self) -> Vec2 {
         let (l, stage) = (self.state(), self.stage());
@@ -690,8 +695,7 @@ fn a_newcomer_builds_something() {
     let NodeKind::Prim(p) = &h.patch().node(osc).unwrap().kind else { panic!("not a part") };
     assert!(p.name().contains("osc"), "found {}", p.name());
     h.shot("new-1-added");
-    let new = h.state().scene.get(osc).unwrap().rect();
-    assert!(h.state().scene.items.iter().all(|i| i.id == osc || !i.rect().intersects(new)), "it covers nothing");
+    assert!(h.covers_nothing(osc));
     let mine = h.patch().node(osc).unwrap().label.clone();
     // Wire it into the filter, beside what is there.
     let sources = |h: &Hands, name: &str| h.source(name, "in");
@@ -737,6 +741,7 @@ fn a_newcomer_builds_something() {
     assert!(matches!(h.patch().node(group).unwrap().kind, NodeKind::Sub(_)));
     assert!(h.shell.desk.studio.error(h.device).is_none());
     h.shot("new-7-grouped");
+    assert!(h.covers_nothing(group));
     for _ in 0..5 {
         h.view.key("cmd+z");
         h.wait(50);

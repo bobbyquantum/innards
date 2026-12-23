@@ -218,7 +218,7 @@ impl PatchView {
         let now = ui.time();
         self.struck.clear();
         let voices = desk.studio.device(here.device).map_or(0, |d| d.sounding_voices());
-        let strands = if voices == 0 { 3 } else { voices.clamp(2, 6) as usize };
+        let strands = if voices == 0 { 3 } else { voices.clamp(2, 5) as usize };
         let heard = l.scene.wires.iter().filter_map(|w| self.probes.get(here.tap(w.edge.from)));
         let heard = heard.filter(|t| t.sound > 0.5).map(|t| t.loud).fold(0.0, f32::max);
         l.awake = ui.animate(ui.id("awake"), if heard > 0.05 { 1.0 } else { 0.0 });
@@ -273,9 +273,17 @@ impl PatchView {
                     (true, _) => (1.15, 2.5),
                     (false, _) => (1.7 + 0.9 * loud, if crowd > 80 { 5.0 } else { 7.5 }),
                 };
-                // A far away cable must not thin out to nothing.
-                let width = width * (0.8 / zoom).clamp(1.0, 2.6);
-                let rest = if kind == CableKind::Unused { 1.0 } else if from_knob { 0.42 } else if slow { 0.55 + 0.3 * loud } else { 0.5 + 0.7 * loud };
+                // A far away cable must not thin out to nothing, but between
+                // the strands of a rope there has to stay some dark.
+                let most = if kind == CableKind::Poly { 1.7 } else { 2.6 };
+                let width = width * (0.8 / zoom).clamp(1.0, most);
+                let strands = if slow { strands.min(3) } else { strands };
+                let rest = match kind {
+                    CableKind::Unused => 1.0,
+                    _ if from_knob => 0.42,
+                    _ if slow => 0.55 + 0.3 * loud,
+                    _ => 0.5 + 0.7 * loud,
+                };
                 let dim = if lit.is_some() && !on_path && !chosen { 0.3 } else if strong { 1.0 } else { 1.0 + (rest.min(1.0) - 1.0) * awake.max(if from_knob { 0.6 } else { 0.0 }) };
                 // A struck note runs along the cable as a bead of light.
                 let tells = event || matches!(from.shape, Shape::Tag);

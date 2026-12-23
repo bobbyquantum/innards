@@ -44,7 +44,7 @@ Signal kinds are told apart by form, not hue:
 | control | thin and calm, its level is its brightness |
 | gate, trigger | dashes; they join into one bright line while the gate is open |
 | constant | thin, dotted |
-| polyphonic | a rope with a strand for each sounding voice, five at most |
+| polyphonic | a rope with a strand for each sounding voice: five at most for sound, three for control |
 | leads nowhere | a dim plain line |
 
 Sound is the brightest thing on the wiring screen. Parts that do nothing recede,
