@@ -31,7 +31,7 @@ fn main() {
             let at = |name: &str| def.inputs.iter().position(|p| p.name == name);
             let blocks = SECONDS * SR as usize / BLOCK;
             let mut best = f64::MAX;
-            for _ in 0..3 {
+            for _ in 0..6 {
                 let t = Instant::now();
                 for b in 0..blocks {
                     // A note every half second, held for most of it.

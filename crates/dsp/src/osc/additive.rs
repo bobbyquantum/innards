@@ -3,11 +3,13 @@
 use super::LEVEL;
 use super::util::{fin, hash, lane_seed, sine};
 use crate::kernel::{Kernel, KernelDef, MakeCtx, port};
-use crate::math::{exp2, sin2pi};
+use crate::math::exp2;
 
 const N: usize = 64;
+/// Partials in groups the compiler can vectorise.
+type Bank = [[f32; 8]; N / 8];
 /// Frames between updates of the partial levels, which are ramped.
-const HOP: usize = 16;
+const HOP: usize = 32;
 
 pub const DEF: KernelDef = KernelDef {
     kind: "additive",
@@ -34,28 +36,36 @@ pub const DEF: KernelDef = KernelDef {
 struct Additive {
     sr: f32,
     seed: u64,
-    p: [f32; N],
-    p0: [f32; N],
-    ratio: [f32; N],
-    al: [f32; N],
-    ar: [f32; N],
-    dl: [f32; N],
-    dr: [f32; N],
+    p: Bank,
+    p0: Bank,
+    ratio: Bank,
+    al: Bank,
+    ar: Bank,
+    dl: Bank,
+    dr: Bank,
+    pan_l: Bank,
+    pan_r: Bank,
+    /// Stretch and spread that `ratio` and the pans were made for.
+    shape: (f32, f32),
     /// Shimmer phases (cycles) and speeds.
-    slow: [f32; N],
-    pace: [f32; N],
-    log: [f32; N],
+    slow: Bank,
+    pace: Bank,
+    log: Bank,
     count: usize,
-    /// Partials that are sounding or fading, in eights.
+    /// Groups with partials that are sounding or fading.
     active: usize,
     fresh: bool,
+}
+
+fn bank(f: impl Fn(usize) -> f32) -> Bank {
+    std::array::from_fn(|c| std::array::from_fn(|j| f(c * 8 + j)))
 }
 
 impl Additive {
     fn new(c: &MakeCtx) -> Self {
         let seed = lane_seed(c);
         // Spread phases quadratically: same spectrum, far lower peaks.
-        let p0 = std::array::from_fn(|k| {
+        let p0 = bank(|k| {
             let k = k as f32;
             (k * k * 0.5 / N as f32 * 1.3 + 0.1 * hash(seed, k as i64) * (k / 64.0) + 1.0).fract()
         });
@@ -64,16 +74,19 @@ impl Additive {
             seed,
             p: p0,
             p0,
-            ratio: std::array::from_fn(|k| (k + 1) as f32),
-            al: [0.0; N],
-            ar: [0.0; N],
-            dl: [0.0; N],
-            dr: [0.0; N],
-            slow: std::array::from_fn(|k| hash(seed ^ 77, k as i64) * 0.5 + 0.5),
-            pace: std::array::from_fn(|k| 0.25 + 0.9 * (hash(seed ^ 78, k as i64) * 0.5 + 0.5)),
-            log: std::array::from_fn(|k| ((k + 1) as f32).log2()),
+            ratio: bank(|k| (k + 1) as f32),
+            al: [[0.0; 8]; N / 8],
+            ar: [[0.0; 8]; N / 8],
+            dl: [[0.0; 8]; N / 8],
+            dr: [[0.0; 8]; N / 8],
+            pan_l: [[1.0; 8]; N / 8],
+            pan_r: [[1.0; 8]; N / 8],
+            shape: (0.0, 0.0),
+            slow: bank(|k| hash(seed ^ 77, k as i64) * 0.5 + 0.5),
+            pace: bank(|k| 0.25 + 0.9 * (hash(seed ^ 78, k as i64) * 0.5 + 0.5)),
+            log: bank(|k| ((k + 1) as f32).log2()),
             count: 0,
-            active: N,
+            active: 0,
             fresh: true,
         }
     }
@@ -94,44 +107,62 @@ impl Additive {
         let slide = slide - slide.floor();
         let (shimmer, spread) = (v(8, 0.0, 1.0), v(9, 0.0, 1.0));
         let step = HOP as f32 / self.sr;
-        let mut amp = [0.0f32; N];
-        let mut power = 0.0f32;
-        for k in 0..N {
-            let h = (k + 1) as f32;
-            self.ratio[k] = h * (1.0 + b * (h * h - 1.0)).max(0.05).sqrt();
-            let s = self.slow[k] + self.pace[k] * step;
-            self.slow[k] = s - s.floor();
-            let x = 0.5 + 0.5 * sin2pi(h * width + slide + 0.25);
-            let notch = 1.0 - depth * x * x;
-            let breathe = 1.0 + shimmer * 0.9 * sin2pi(self.slow[k]);
-            // Silent before Nyquist, faded over the last few kHz.
-            let room = ((0.47 - f0 * self.ratio[k]) * 12.0).clamp(0.0, 1.0);
-            let a = exp2(self.log[k] * tilt)
-                * (count - k as f32).clamp(0.0, 1.0)
-                * if k % 2 == 0 { odd } else { even }
-                * notch
-                * breathe
-                * room;
-            amp[k] = a;
-            power += a * a;
+        if self.shape != (b, spread) {
+            self.shape = (b, spread);
+            self.ratio = bank(|k| {
+                let h = (k + 1) as f32;
+                h * (1.0 + b * (h * h - 1.0)).max(0.05).sqrt()
+            });
+            // Alternating sides; the lowest partials stay near the middle.
+            let side = |k: usize| spread * (k.min(6) as f32 / 6.0) * [1.0, -1.0][k % 2];
+            self.pan_l = bank(|k| (1.0 - side(k)).sqrt());
+            self.pan_r = bank(|k| (1.0 + side(k)).sqrt());
         }
-        let g = LEVEL * 1.414_2 / power.max(1e-9).sqrt() * (power * 1e4).min(1.0);
-        let ramp = if self.fresh { 0.0 } else { 1.0 / HOP as f32 };
-        for k in 0..N {
-            // The fundamental stays in the middle.
-            let side = if k % 2 == 0 { spread } else { -spread } * (k.min(6) as f32 / 6.0);
-            let l = amp[k] * g * (1.0 - side).sqrt();
-            let r = amp[k] * g * (1.0 + side).sqrt();
-            if self.fresh {
-                self.al[k] = l;
-                self.ar[k] = r;
+        let live = (count.ceil() as usize).div_ceil(8);
+        let mut amp = [[0.0f32; 8]; N / 8];
+        let mut power = [0.0f32; 8];
+        for c in 0..live {
+            for j in 0..8 {
+                let h = (c * 8 + j + 1) as f32;
+                let s = self.slow[c][j] + self.pace[c][j] * step;
+                self.slow[c][j] = s - s.floor();
+                let x = 0.5 + 0.5 * sine(h * width + slide + 0.25);
+                let notch = 1.0 - depth * x * x;
+                let breathe = 1.0 + shimmer * 0.9 * sine(self.slow[c][j]);
+                // Silent before Nyquist, faded over the last few kHz.
+                let room = ((0.47 - f0 * self.ratio[c][j]) * 12.0).max(0.0).min(1.0);
+                let whole = (count + 1.0 - h).max(0.0).min(1.0);
+                let a = exp2(self.log[c][j] * tilt) * whole * [odd, even][j % 2] * notch * breathe * room;
+                amp[c][j] = a;
+                power[j] += a * a;
             }
-            self.dl[k] = (l - self.al[k]) * ramp;
-            self.dr[k] = (r - self.ar[k]) * ramp;
         }
-        self.fresh = false;
-        let last = (0..N).rev().find(|k| amp[*k] > 0.0 || self.al[*k] + self.ar[*k] > 1e-7);
-        self.active = (last.map_or(0, |k| k + 1)).next_multiple_of(8);
+        let power: f32 = power.iter().sum();
+        let g = LEVEL * 1.414_2 / power.max(1e-9).sqrt() * (power * 1e4).min(1.0);
+        if self.fresh {
+            for c in 0..N / 8 {
+                for j in 0..8 {
+                    self.al[c][j] = amp[c][j] * g * self.pan_l[c][j];
+                    self.ar[c][j] = amp[c][j] * g * self.pan_r[c][j];
+                }
+            }
+            self.fresh = false;
+        }
+        // Groups that were sounding fade out even if they are no longer wanted.
+        let ramp = 1.0 / HOP as f32;
+        let busy = live.max(self.active);
+        for c in 0..busy {
+            for j in 0..8 {
+                self.dl[c][j] = (amp[c][j] * g * self.pan_l[c][j] - self.al[c][j]) * ramp;
+                self.dr[c][j] = (amp[c][j] * g * self.pan_r[c][j] - self.ar[c][j]) * ramp;
+            }
+        }
+        self.active = busy;
+        if live < busy && self.al[busy - 1].iter().chain(&self.ar[busy - 1]).all(|a| a.abs() < 1e-6) {
+            self.al[busy - 1] = [0.0; 8];
+            self.ar[busy - 1] = [0.0; 8];
+            self.active -= 1;
+        }
     }
 }
 
@@ -147,16 +178,18 @@ impl Kernel for Additive {
             let f = fin(inp[0][i], 0.0, 20_000.0) * k_sr;
             // Eight running sums let the compiler use vector lanes.
             let (mut l, mut r) = ([0.0f32; 8], [0.0f32; 8]);
-            for c in (0..self.active).step_by(8) {
+            for c in 0..self.active {
+                let p = &mut self.p[c];
+                let (al, ar) = (&mut self.al[c], &mut self.ar[c]);
+                let (dl, dr, ratio) = (&self.dl[c], &self.dr[c], &self.ratio[c]);
                 for j in 0..8 {
-                    let k = c + j;
-                    let s = sine(self.p[k]);
-                    let p = self.p[k] + (f * self.ratio[k]).min(0.5);
-                    self.p[k] = p - (p >= 1.0) as u8 as f32;
-                    self.al[k] += self.dl[k];
-                    self.ar[k] += self.dr[k];
-                    l[j] += s * self.al[k];
-                    r[j] += s * self.ar[k];
+                    let s = sine(p[j]);
+                    let q = p[j] + (f * ratio[j]).min(0.5);
+                    p[j] = q - if q >= 1.0 { 1.0 } else { 0.0 };
+                    al[j] += dl[j];
+                    ar[j] += dr[j];
+                    l[j] += s * al[j];
+                    r[j] += s * ar[j];
                 }
             }
             out[0][i] = l.iter().sum();
@@ -166,7 +199,7 @@ impl Kernel for Additive {
 
     fn reset(&mut self) {
         self.p = self.p0;
-        self.slow = std::array::from_fn(|k| hash(self.seed ^ 77, k as i64) * 0.5 + 0.5);
+        self.slow = bank(|k| hash(self.seed ^ 77, k as i64) * 0.5 + 0.5);
         self.count = 0;
         self.fresh = true;
     }
@@ -174,7 +207,7 @@ impl Kernel for Additive {
     fn telemetry(&self, out: &mut [f32]) -> usize {
         let n = out.len().min(N);
         for k in 0..n {
-            out[k] = self.al[k].max(self.ar[k]);
+            out[k] = self.al[k / 8][k % 8].max(self.ar[k / 8][k % 8]);
         }
         n
     }
