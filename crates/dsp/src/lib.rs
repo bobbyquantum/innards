@@ -6,6 +6,8 @@
 //!
 //! Each module owns a `DEFS` table; add it to [`TABLES`] to register it.
 
+#![allow(clippy::approx_constant, clippy::excessive_precision, clippy::needless_range_loop)]
+
 pub mod core;
 pub mod dynamics;
 pub mod fft;
