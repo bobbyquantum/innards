@@ -1,100 +1,124 @@
 # innards
 
-A modular synthesis engine where every device is an open patch, all the way
-down to sample-level primitives — and an editor that lets you open any device
-and rewire its insides while it plays.
+A music studio you can open all the way down.
+
+![The start screen](docs/pictures/home.jpg)
+
+A song is made of tracks, a track of devices, a device of wired parts, and a
+part of more wired parts, until you reach a single multiplication or a single
+transistor. Every level is a place you can go, look at while it plays, and
+change. Double-click anything to go in, `esc` to come back out.
 
 ```bash
-cargo run --release                    # the editor (opens/creates patch.ron here)
-cargo run --release -- my-synth.ron    # …or a specific patch
-cargo run --release -- snapshot out.png --open voice/carrier   # render the UI headlessly
-cargo run --release -- play            # no UI; first MIDI input, else a demo arpeggio
-cargo run --release -- play --rewire   # hot-swap between two voice wirings every 4.8 s
-cargo run --release -- render out.wav --seconds 20 [--rewire]
-cargo run --release -- dump            # device hierarchy + compiled program
-cargo test
+cargo run --release
 ```
 
-## Editor
+The first build takes a few minutes. Written in Rust for macOS on Apple
+silicon; other systems have never been tried.
 
-![The voice device opened in the editor](docs/editor.png)
+## Start here
 
-* **Double-click a device** to open it; **esc** or the breadcrumbs go back up.
-  Every stock device opens, down to `add` / `mul` / `z⁻¹`.
-* **Edits affect only the instance you opened.** Devices share one definition
-  until you change one, then that instance gets its own copy (copy-on-write
-  on `Arc<Patch>`), so tweaking the carrier's oscillator leaves the LFO alone.
-* Every edit recompiles (well under a millisecond) and hot-swaps into the
-  running audio, keeping oscillator phases and envelope levels. A broken patch
-  (e.g. a feedback loop without `z⁻¹`) shows the error and keeps playing the
-  last good version.
-* Cable colours show what the compiler worked out: **blue** mono, **orange**
-  poly, **grey** folded to a constant, **dark** not reaching the output.
-* Drag from an output to patch; grab a cable's input end to move or unplug
-  it. Right-click or tab adds nodes; ⌫ deletes; ⌘Z / ⇧⌘Z undo/redo; ⌘S saves;
-  ⌥-scroll on a number changes it; 0 fits the view.
-* Play with keys A–K (Z/X octave), the on-screen keys, a MIDI keyboard, or
-  space for the demo arpeggio. Knobs on the right are every `param` in the
-  patch.
+1. Open a demo from the start screen and press `space`.
+2. Double-click a track's device, then **the wiring** of that device, then a box
+   in the wiring. Sound runs through the cables as you listen.
+3. Pull a cable off and put it somewhere else. The sound changes at once, only
+   in this one device of this one song, and `⌘Z` brings it back.
 
-The UI is a custom renderer on wgpu (`crates/app/src/gfx`): one instanced
-pipeline drawing SDF rounded rects, anti-aliased line segments and glyphs from
-a fontdue atlas. No widget toolkit.
+| | |
+|---|---|
+| ![The wiring of a bass](docs/pictures/wiring.jpg) | ![A filter as a circuit](docs/pictures/circuit.jpg) |
+| The inside of a drum and bass sound | An acid line's filter, transistor by transistor |
 
-## Patch files
+## The demo songs
 
-RON, one entry per distinct device definition, instances refer to them by
-name (`crates/engine/src/file.rs`). Node positions are stored when you move
-something; unplaced nodes are laid out automatically by signal flow.
+Every one is an ordinary project: open it, take it apart, keep the pieces. All
+sounds come from this program, including the samples and the singers.
 
-## Pipeline
+| Song | Style | Open this |
+|---|---|---|
+| Every Light Turns Green | synthwave | the lead: a hidden bell plays its filter |
+| Shoes in Hand | disco funk | the clavi: every key has its own wah pedal |
+| Someone Left the Light On | electronic pop | the machine's voice: somebody else lives in there |
+| Umbrella on the Radiator | lo-fi hip hop | the chopped record |
+| Nobody Winds the Tide Clock | ambient | the Short Hand: one held key, and it writes a melody |
+| Ceiling Rain | acid techno | Line, then its filter: a hand-modified diode ladder |
+| What the Ice Kept | film score | the score: five notes return in many disguises |
+| The Tide Took the Drummer | dub | the automation: the mixing desk is the instrument |
+| Understorey | jungle | Undertow: a bass with a river in it |
+| Miles of Humming Wire | desert rock | Guitar left, then its preamp: starve the valves |
+| Four Pixels of Moon | chiptune | Pulse two: a counter and three little tables |
 
+## What is in it
+
+![A song in the studio](docs/pictures/song.jpg)
+
+* **Arranging**: note, audio and bus tracks, clips, loops, markers, tempo
+  changes, automation of any knob, recording, 500 steps of undo.
+* **Notes**: piano roll, drum grid, step input, scales and chords, humanise,
+  swing, bends and slides per note, and lyrics written on the notes.
+* **119 devices** (listed by `innards devices`): synths, electric pianos,
+  modelled strings, winds, brass and mallets, samplers, drum kits, singers, and
+  effects from equaliser to spectral freeze. Each one is a patch you can open.
+* **Voices**: singers and a choir that sing the words on their notes, pitch
+  correction from invisible to full robot, harmonies, vocoder, talkbox.
+* **Circuits**: amplifiers, pedals, filters and drums simulated from schematics.
+  Swap a capacitor or a transistor while the song plays and probe any wire.
+* **Samples**: record, trim, slice, stretch, loop, or turn into an instrument.
+* **Mixing**: inserts in any order, sends, buses, side chains, loudness metering,
+  export of the mix or of every track.
+
+| | |
+|---|---|
+| ![Devices of a track](docs/pictures/rack.jpg) | ![The mixer](docs/pictures/mixer.jpg) |
+| The front of a device, with its wiring behind glass | The mixer |
+
+## Keys
+
+| | | | |
+|---|---|---|---|
+| play / stop | `space` | command palette | `⌘K` |
+| record | `r` | browser | `⌘B` |
+| to the start | `enter` | devices, clip, mixer | `⌘1` `⌘2` `⌘3` |
+| loop | `l` | up one level | `esc` |
+| metronome | `k` | play with the letter keys | `⇧⌘K` |
+| undo / redo | `⌘Z` / `⇧⌘Z` | all keys | `?` |
+
+`⌘K` finds every command, device, sound and song by name.
+
+## Where things are kept
+
+Projects are folders in `Music/innards`, one readable text file plus the sounds.
+Your own devices and unsaved work live in `Library/Application Support/innards`.
+Unsaved work is copied every 15 seconds and offered again after a crash.
+
+## Without the window
+
+```bash
+./target/release/innards render synthwave out.wav --report
+./target/release/innards devices prism
+./target/release/innards shot song out.png --demo funk --at 30
 ```
-Patch (hierarchical, editable, saved)        graph.rs, builder.rs
-  → flatten: sub-patches dissolve into wires  flatten.rs
-  → liveness, mono/poly inference, toposort   compile.rs
-  → Program: flat register machine            program.rs
-  → hot-swapped into Engine on audio thread   engine.rs
-```
 
-* **Everything is primitives.** Oscillators, envelopes and filters in
-  `library.rs` are patches of `add`/`mul`/`wrap`/`sin2pi`/`z⁻¹`. Nothing
-  native: if a stock device isn't efficient this way, the primitives aren't
-  good enough yet.
-* **Feedback** only through `z⁻¹` (one-sample delay). A loop with no delay is a
-  compile error naming the nodes involved.
-* **Stable identity.** Every stateful node is keyed by its path
-  (`/voice/carrier/phasor/phase`). On recompile, state for every key that still
-  exists carries over, so editing a patch doesn't reset oscillators or
-  envelopes. New nodes start at zero.
-* **Audio thread is clean.** Programs arrive via a lock-free queue and leave via
-  another, so the audio thread never allocates, frees or locks. Knobs are
-  atomics in a `ParamBank` with slots that stay put across recompiles.
+`innards help` explains the rest.
 
-## Mono / poly rules
+## Making your own devices
 
-1. **The voice sources make a region poly.** `voice.note / gate / velocity /
-   trigger` are per-voice, and anything downstream of one is poly. This is
-   inferred, never declared.
-2. **Mono → poly is implicit.** A mono signal (LFO, knob) wired into a poly
-   region is broadcast to every voice for free (stride-0 operand).
-3. **Poly → mono must be explicit** (`voice.sum`). Outputs must be mono; the
-   compiler refuses otherwise and tells you where.
-4. **Voice allocation is outside the graph**, at the instrument boundary
-   (`voices.rs`). Patches only see per-voice lanes.
-5. **Rack cables between devices are mono.** Poly lives inside instruments;
-   inserts and effects run after the sum. A future "poly cable" type for
-   MPE-style routing is an opt-in extension.
+In the app: open a device's wiring, change it, and save it under a new name from
+its menu. In code: [docs/DEVICES.md](docs/DEVICES.md).
 
-Poly values are `voices` contiguous registers, so each instruction is a loop
-over lanes: the shape a SIMD or JIT backend wants.
+## How it is built
 
-## Next steps
+| Crate | |
+|---|---|
+| `circuit` | solves electrical circuits sample by sample |
+| `dsp` | the primitive parts: oscillators, filters, voices, spectra |
+| `engine` | compiles a wired patch into one flat program and runs it on several cores; edits swap in without a click |
+| `devices` | the stock devices, all written as patches |
+| `song` | projects, tempo, scheduling, mixing, files |
+| `content` | samples and demo songs, all made by code |
+| `ui` | the interface toolkit, drawn on the GPU |
+| `app` | the studio itself |
 
-* Control-rate hoisting (work that only depends on knobs runs per block).
-* Cranelift JIT backend behind the same `Program` interface.
-* Crossfade on structural swaps; per-param smoothing.
-* Editor: rename nodes, edit device inputs/outputs, box-select, copy/paste,
-  "save device as…" to a user library, front-panel layouts per device.
-* Rack view (front/back panels) on top of the same patch model.
-* CLAP/VST3 export via nih-plug.
+Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first, then
+[docs/DESIGN.md](docs/DESIGN.md) for how it should look and feel.
+`cargo test` runs all checks; `docs/WORKING.md` has the house rules.
