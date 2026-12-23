@@ -134,7 +134,7 @@ fn sweep() -> Arc<Patch> {
     let mut b = B::new("sweep table");
     let frame = b.input("frame");
     let step = b.knob(ParamSpec::new("sweep", 0.0, -12.0, 12.0).unit(Unit::Semitones).doc("Size of each step on the way to the note. Large ones make lasers and drums."));
-    let count = b.knob(whole("sweep frames", 4.0, 0.0, 32.0, "How many steps away the note begins."));
+    let count = b.knob(whole("sweep frames", 4.0, 0.0, 64.0, "How many steps away the note begins."));
     let left = b.sub(count, frame);
     let zero = b.konst(0.0);
     let left = b.max(left, zero);

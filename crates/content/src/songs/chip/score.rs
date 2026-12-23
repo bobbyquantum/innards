@@ -67,9 +67,14 @@ pub fn flight() -> Notes {
     mel("f#5:1! d5:.5 a5:1.5! g5:.5 | f#5:.5 e5 d5 e5:1 b4:1")
 }
 
-/// Four flights, each starting `by` semitones from the last.
-pub fn stairs(part: impl Fn() -> Notes, from: i32, by: i32) -> Notes {
-    (0..4).flat_map(|i| part().up(from + by * i).at(7.0 * i as f64)).collect()
+/// The four flights, each a major third from the last, and so back in the
+/// first key after three.
+pub const DOWN: [i32; 4] = [0, -4, -8, -12];
+pub const UP: [i32; 4] = [-4, 0, 4, 8];
+
+/// Four flights of a part, moved by so many semitones each.
+pub fn stairs(part: Notes, floors: [i32; 4]) -> Notes {
+    floors.into_iter().enumerate().flat_map(|(i, up)| part.clone().up(up).at(7.0 * i as f64)).collect()
 }
 
 /// Broad and stubborn; fits under [`tune`] bar for bar.
@@ -127,7 +132,7 @@ pub fn garlands() -> Notes {
 
 /// A long line for the strings against the anthem: it falls where that climbs.
 pub fn against_anthem() -> Notes {
-    mel("f#5:2 e5:1 d5 | d5:2 b4:1 d5 | g5:2 f#5:1 e5 | e5:2 c#5:1 e5 | a5:2 g5:1 f5 | f5:2 d5:1 f5 | g5:2 g5:1 e5 | f#5:4")
+    mel("f#5:2 e5:1 d5 | d5:2 b4:1 d5 | b5:2 g5:1 e5 | e5:2 c#5:1 e5 | a5:2 g5:1 f5 | f5:2 d5:1 f5 | g5:2 g5:1 e5 | f#5:4")
 }
 
 /// The flight a sixth lower, for a second voice.
@@ -222,11 +227,21 @@ pub fn weave(chords: Notes, tune: &Notes) -> Notes {
 }
 
 pub trait Breathe {
+    /// Nobody plays between these two beats, and nothing rings into them.
+    fn hush(self, from: f64, to: f64) -> Notes;
     /// No note runs into the next one, except into a slide.
     fn breathe(self) -> Notes;
 }
 
 impl Breathe for Notes {
+    fn hush(mut self, from: f64, to: f64) -> Notes {
+        let (from, to) = (beats(from), beats(to));
+        self.retain(|n| !(from..to).contains(&n.start));
+        for n in self.iter_mut().filter(|n| n.start < from) {
+            n.len = n.len.min(from - n.start);
+        }
+        self
+    }
     fn breathe(mut self) -> Notes {
         self.sort_by_key(|n| n.start);
         for i in 1..self.len() {
@@ -350,10 +365,21 @@ mod tests {
         }
     }
 
-    /// The point of the finale: tune and anthem agree at every moment.
+    /// The point of the finale: tune, anthem and the lines around them agree
+    /// at every moment.
     #[test]
-    fn tune_and_anthem_fit_each_other() {
-        for (a, b) in [(tune(), anthem()), (tune_long(), anthem_long())] {
+    fn the_lines_of_the_finale_fit_each_other() {
+        let line = || against_anthem();
+        for (a, b) in [
+            (tune(), anthem()),
+            (tune_long(), anthem_long()),
+            (under_tune(), anthem()),
+            (under_tune_long(), anthem_long()),
+            (under_tune(), tune()),
+            (line(), anthem()),
+            (line(), tune()),
+            (line(), under_tune()),
+        ] {
             for x in &a {
                 for y in b.iter().filter(|y| y.start < x.end() && x.start < y.end()) {
                     let together = x.end().min(y.end()) - x.start.max(y.start);

@@ -20,7 +20,7 @@ pub const SONG: Song = Song {
     id: "chip",
     title: "Four Pixels of Moon",
     style: "Chiptune, then everything",
-    blurb: "Five tiny voices in a box, until the walls fall. Open Pulse two: a counter and three tables make its arpeggio, vibrato and sweep.",
+    blurb: "Five tiny voices in a box, until the walls fall. Open Pulse two: a counter and three little tables make its arpeggio, vibrato and sweep.",
     hue: 0.47,
     build,
 };
@@ -113,7 +113,7 @@ fn build() -> Project {
     colours(&mut s, &to);
     transitions(&mut s, &to);
     returns(&mut s, &to);
-    levels(&mut s);
+    levels(&mut s, &to);
     s.p.tracks.sort_by_key(|t| t.kind == TrackKind::Bus);
     s.finish()
 }
@@ -127,6 +127,17 @@ fn switch(s: &mut Composer, track: u64, device: u64, knob: &str, points: &[(f64,
     }
 }
 
+/// In the fourth bar of the solo the band hits once and leaves the chip alone.
+fn stop(section: f64, notes: Notes) -> Notes {
+    if section == SOLO { notes.hush(12.5, 15.5) } else { notes }
+}
+
+/// Bars 7 and 8 of the last tune are the ones nobody expects. The drums
+/// step back to half time to look at them.
+fn wait(section: f64, notes: Notes, half_time: Notes) -> Notes {
+    if section == CLIMB { notes.hush(24.0, 32.0).then(24.0, half_time) } else { notes }
+}
+
 /// Faders that jump at the start of a section: (bar, dB).
 fn ride(s: &mut Composer, track: u64, target: Target, points: &[(f64, f32)]) {
     let steps: Vec<_> = points.windows(2).flat_map(|w| [w[0], (w[1].0 - 0.02, w[0].1)]).chain(points.last().copied()).collect();
@@ -136,25 +147,26 @@ fn ride(s: &mut Composer, track: u64, target: Target, points: &[(f64, f32)]) {
 // ---- the cartridge ----------------------------------------------------------------------
 
 fn pulse_one(s: &mut Composer, to: &Buses) {
-    let t = s.synth("Pulse one", "chip", "player one", 0.42);
-    s.track(t).instrument.as_mut().expect("just made").voice = VoiceMode::mono(0.06, true);
-    s.tweak(t, &[
-        ("second", 0.0), ("detune", 9.0), ("vibrato", 0.42), ("decay", 0.35), ("sustain", 0.75), ("release", 0.04), ("spread", 0.0), ("echo", 0.0),
-        ("velocity", 0.5), ("level", 0.0),
+    let t = s.p.add_track("Pulse one", TrackKind::Instrument, 0.42);
+    let d = s.p.set_instrument(t, &frames::patch());
+    s.track(t).instrument.as_mut().expect("just made").voice = VoiceMode::mono(0.0, true);
+    s.set(d, &[
+        ("vibrato", 0.42), ("vibrato wait", 15.0), ("frames", 50.0), ("decay", 0.35), ("sustain", 0.75), ("release", 0.04), ("spread", 0.0), ("echo", 0.0),
+        ("velocity", 0.5), ("detune", 9.0),
     ]);
     let half = |n: Notes| n.cut(0.0, 6.5);
     s.clip(t, QUESTION, 2.0, "A question", 2.0, half(tune()).breathe());
     s.clip(t, TUNE_1, 8.0, "The tune", 8.0, tune().breathe());
     s.clip(t, TUNE_2, 8.0, "The tune, tipping over", 8.0, tune_out().breathe());
     s.clip(t, ANTHEM_1, 8.0, "The anthem", 8.0, anthem_out().up(IN_B_FLAT).breathe());
-    s.clip(t, DOWNSTAIRS, STAIRS, "Down four flights in 7/8", STAIRS, stairs(flight, 0, -4).breathe());
+    s.clip(t, DOWNSTAIRS, STAIRS, "Down four flights in 7/8", STAIRS, stairs(flight(), DOWN).breathe());
     s.clip(t, DOWNSTAIRS + STAIRS, 1.0, "The step that isn't there", 1.0, mel("d4:1 c#4:1.5~ .:1.5"));
     s.clip(t, LULLABY_1, 8.0, "The tune, asleep", 8.0, tender().breathe());
-    s.clip(t, ZOOM, 2.0, "A♭ … A", 2.0, mel("ab4:5 a4:3~"));
+    s.clip(t, ZOOM, 2.0, "A♭ … A", 2.0, mel("ab4:4.5 a4:3.5").breathe());
     s.clip(t, WIDE, 8.0, "The tune, outdoors", 8.0, tune().breathe());
     s.clip(t, SOLO, 8.0, "Solo", 8.0, solo().breathe());
     s.clip(t, ANTHEM_2, 8.0, "Garlands", 8.0, garlands().up(IN_B_FLAT).breathe());
-    s.clip(t, UPSTAIRS, STAIRS, "Up four flights in 7/8", STAIRS, stairs(flight, -4, 4).breathe());
+    s.clip(t, UPSTAIRS, STAIRS, "Up four flights in 7/8", STAIRS, stairs(flight(), UP).breathe());
     s.clip(t, UPSTAIRS + STAIRS, 1.0, "Landing", 1.0, mel("eb6:.25! db6 c6 bb5 ab5 gb5 f5 eb5 db5:1 .:1").breathe());
     s.clip(t, LULLABY_2 + 4.0, 4.0, "The tune, half asleep", 4.0, tender().cut(16.0, 32.0).breathe());
     s.clip(t, SAME, 2.0, "G♯, which was A♭", 2.0, mel("ab4:7.5"));
@@ -164,7 +176,9 @@ fn pulse_one(s: &mut Composer, to: &Buses) {
     s.clip(t, ALONE, 2.0, "The question again", 2.0, half(tune()).up(IN_E).breathe());
     s.clip(t, ALONE + 2.0, 1.75, "Wrong. Right.", 1.75, mel(".:1.5 d#5:.75 .:1.75 e5:.25!"));
 
-    let d = s.instrument(t);
+    // The A is struck a semitone low and climbs in forty small steps.
+    switch(s, t, d, "sweep", &[(QUESTION, 0.0), (ZOOM + 1.1, -1.0 / 40.0), (WIDE - 0.05, 0.0)]);
+    switch(s, t, d, "sweep frames", &[(QUESTION, 0.0), (ZOOM + 1.1, 40.0), (WIDE - 0.05, 0.0)]);
     // Hollow and quiet for the lullabies, nasal for the solo.
     switch(s, t, d, "wave", &[(QUESTION, 1.0), (ANTHEM_1, 0.0), (DOWNSTAIRS, 1.0), (LULLABY_1, 2.0), (WIDE, 1.0), (SOLO, 3.0), (ANTHEM_2, 1.0), (LULLABY_2, 2.0), (BOTH, 1.0)]);
     // Out in the open the voice gets a twin, and each of them a side.
@@ -191,14 +205,15 @@ fn pulse_two(s: &mut Composer, to: &Buses) {
     s.clip(t, TUNE_1, 8.0, "Chords from a table, and an echo", 8.0, table_chords(TUNE, 60, beat, 0.4).with(echo.clone()).breathe());
     s.clip(t, TUNE_2, 8.0, "Ripples, echo between them", 8.0, weave(broken(TUNE_OUT, 58, 0.25, ripple), &tune_out()));
     let gallop = "X.xxX.xxX.xxX.xx";
-    s.clip(t, ANTHEM_1, 8.0, "Gallop", 8.0, table_chords(ANTHEM_OUT, 63, gallop, 0.2).up(IN_B_FLAT));
-    s.clip(t, DOWNSTAIRS, STAIRS, "Somebody going up", STAIRS, stairs(|| broken(FLIGHT, 60, 0.25, climb), -12, 8).breathe());
+    let holes = [6.0, 14.0, 22.0];
+    s.clip(t, ANTHEM_1, 8.0, "Gallop, and runs in the holes", 8.0, holes.iter().fold(table_chords(ANTHEM_OUT, 63, gallop, 0.2), |n, at| n.hush(*at, at + 2.0)).with(garlands().cut(0.0, 24.0).up(-12)).up(IN_B_FLAT));
+    s.clip(t, DOWNSTAIRS, STAIRS, "Somebody going up", STAIRS, stairs(broken(FLIGHT, 60, 0.25, climb), [-12, -4, 4, 12]).breathe());
     s.clip(t, LULLABY_1, 8.0, "Music box", 8.0, broken(TENDER, 58, 0.5, &[0, 2, 1, 3, 2, 4, 3, 1]).gate(0.9).vel(0.8));
-    s.clip(t, ZOOM, 2.0, "Held breath", 2.0, table_chords(ZOOM_OUT, 58, "x...x...x...x... x.x.x.x.xxxxxxxx", 0.22).swell(0.5, 1.2));
+    s.clip(t, ZOOM, 2.0, "Held breath", 2.0, table_chords(ZOOM_OUT, 58, "x...x...x...x... x.x.x.x.xxxxxx..", 0.22).swell(0.5, 1.2));
     s.clip(t, WIDE, 8.0, "Ripples", 8.0, weave(broken(TUNE, 69, 0.25, ripple), &tune()));
-    s.clip(t, SOLO, 8.0, "Chords from a table", 8.0, table_chords(TUNE_OUT, 62, "x..x..x.x..x..x.", 0.5));
+    s.clip(t, SOLO, 8.0, "Chords from a table", 8.0, stop(SOLO, table_chords(TUNE_OUT, 62, "x..x..x.x..x..x.", 0.5)));
     s.clip(t, ANTHEM_2, 8.0, "Gallop", 8.0, table_chords(TUNE, 70, gallop, 0.2).up(IN_B_FLAT));
-    s.clip(t, UPSTAIRS, STAIRS, "A sixth below", STAIRS, stairs(under_flight, -4, 4).breathe());
+    s.clip(t, UPSTAIRS, STAIRS, "A sixth below", STAIRS, stairs(under_flight(), UP).breathe());
     s.clip(t, LULLABY_2 + 4.0, 4.0, "Music box", 4.0, broken(TENDER, 70, 0.5, &[0, 2, 1, 3, 2, 4, 3, 1]).cut(16.0, 32.0).gate(0.9).vel(0.8));
     s.clip(t, BOTH, 8.0, "A second voice", 8.0, under_tune().up(IN_E).breathe());
     s.clip(t, CLIMB, 10.0, "Ripples to the top", 10.0, weave(broken(TUNE_LONG, 71, 0.25, ripple), &tune_long()).up(IN_E));
@@ -216,6 +231,7 @@ fn pulse_two(s: &mut Composer, to: &Buses) {
     }
     // One note is no chord: for the echoes and wherever the channel sings.
     size.extend(echo.iter().map(|n| (TUNE_1 + n.start as f64 / beats(4.0) as f64 - 0.02, 1.0)));
+    size.extend(holes.iter().flat_map(|at| [(ANTHEM_1 + at / 4.0 - 0.01, 1.0), (ANTHEM_1 + at / 4.0 + 0.49, 3.0)]));
     size.extend([TUNE_2, DOWNSTAIRS, WIDE, UPSTAIRS].map(|bar| (bar, 1.0)));
     switch(s, t, d, "chord notes", &size);
     switch(s, t, d, "frames per note", &[(QUESTION, 2.0), (ANTHEM_1, 1.0), (ZOOM, 3.0), (ZOOM + 1.0, 2.0), (ZOOM + 1.5, 1.0), (SOLO, 2.0), (ANTHEM_2, 1.0)]);
@@ -229,17 +245,14 @@ fn triangle(s: &mut Composer, to: &Buses) {
     s.tweak(t, &[("sustain", 1.0), ("release", 0.015)]);
     let walk = "R.r.O.r.R.5.O.A.";
     let busy = "R.rRO.r.R.5RO.A.";
-    let flight_bass = || bass(FLIGHT, 38.0, "R.r.O.R.r.O.5.", 0.8);
     s.clip(t, TUNE_1, 8.0, "Walking", 8.0, bass(TUNE, 38.0, walk, 0.8));
     s.clip(t, TUNE_2, 8.0, "Walking faster", 8.0, bass(TUNE_OUT, 38.0, busy, 0.8));
     s.clip(t, ANTHEM_1, 8.0, "Gallop", 8.0, bass(ANTHEM_OUT, 42.0, "R.rrO.rrR.rrO.5A", 0.8).up(IN_B_FLAT));
-    for (i, up) in [0, -4, 4, 0].into_iter().enumerate() {
-        s.clip(t, DOWNSTAIRS + 1.75 * i as f64, 1.75, "Seven to the bar", 1.75, flight_bass().up(up));
-    }
+    s.clip(t, DOWNSTAIRS, STAIRS, "Seven to the bar", STAIRS, stairs(bass(FLIGHT, 38.0, "R.r.O.R.r.O.5.", 0.8), [0, -4, 4, 0]));
     s.clip(t, LULLABY_1, 8.0, "Night bass", 8.0, bass(TENDER, 41.0, "R.......5.....O.", 0.95).vel(0.8));
-    s.clip(t, ZOOM, 2.0, "Heartbeat", 2.0, bass(ZOOM_OUT, 41.0, "R.......R....... R...R...R.R.RRRR", 0.7));
+    s.clip(t, ZOOM, 2.0, "Heartbeat", 2.0, bass(ZOOM_OUT, 41.0, "R.......R....... R...R...R.R.RR..", 0.7).hush(7.5, 8.0));
     // Outdoors it is no longer the bass: it sings under Pulse one.
-    s.clip(t, SOLO, 8.0, "Second voice", 8.0, under_tune().cut(0.0, 28.0).then(28.0, mel("f#5:1 .:.5 f#5 | f5:2")).breathe());
+    s.clip(t, SOLO, 8.0, "Second voice", 8.0, under_tune().cut(0.0, 28.0).then(28.0, mel("f#5:1 .:.5 f#5 | f5:2")).breathe().hush(12.5, 15.5));
     s.clip(t, BOTH, 8.0, "The tune, an octave below", 8.0, tune().up(IN_E - 12).breathe());
     s.clip(t, CLIMB, 10.0, "A second voice", 10.0, under_tune_long().up(IN_E).breathe());
     s.route(t, to.cartridge);
@@ -265,8 +278,8 @@ fn noise(s: &mut Composer, to: &Buses) {
     s.clip(t, DOWNSTAIRS, STAIRS, "Limp", STAIRS / 8.0, seven);
     s.clip(t, DOWNSTAIRS + STAIRS, 1.0, "Bump", 1.0, grid("x.......", SN - 24, 0.25).gate(2.0).vel(0.7));
     s.clip(t, LULLABY_1 + 4.0, 4.0, "Crickets", 1.0, grid("....-..-....-...", TICK, 0.25).gate(0.2));
-    s.clip(t, ZOOM + 1.0, 1.0, "Roll", 1.0, grid("x.x.x.x.xxxxxxxx", SN, 0.25).swell(0.3, 1.0));
-    s.clip(t, SOLO, 8.0, "Sixteenths", 8.0, beat(TICK, 8, "xoooxoooxoooxooo", None).gate(0.28).vel(0.6));
+    s.clip(t, ZOOM + 1.0, 1.0, "Roll", 1.0, grid("x.x.x.x.xxxxxx..", SN, 0.25).swell(0.3, 1.0));
+    s.clip(t, SOLO, 8.0, "Sixteenths", 8.0, stop(SOLO, beat(TICK, 8, "xoooxoooxoooxooo", None)).gate(0.28).vel(0.6));
     s.clip(t, CLIMB, 10.0, "Sixteenths", 10.0, beat(TICK, 10, "xoooxoooxoooxooo", None).gate(0.28).vel(0.6));
     s.clip(t, ALONE + 3.0, 0.75, "Bop", 0.75, mel(".:1.25 b4:.1!"));
     s.route(t, to.cartridge);
@@ -280,7 +293,7 @@ fn noise(s: &mut Composer, to: &Buses) {
     s.clip(k, TUNE_2, 8.0, "Kick and toms", 8.0, on(8, "X.....X.X.....x. X.....X...X.....").cut(0.0, 28.0).then(28.0, grid("X.....X.", 38, 0.25)).then(30.0, fill.clone()));
     s.clip(k, ANTHEM_1, 8.0, "Four", 8.0, on(8, "X...X...X...X...").cut(0.0, 30.0).then(30.0, fill));
     s.clip(k, DOWNSTAIRS, STAIRS, "Three, two, two", STAIRS / 8.0, grid("X.........X...", 38, 0.25));
-    s.clip(k, ZOOM, 2.0, "Heartbeat", 2.0, grid("x.......x....... x...x...x.x.xxxx", 38, 0.25).swell(0.5, 1.0));
+    s.clip(k, ZOOM, 2.0, "Heartbeat", 2.0, grid("x.......x....... x...x...x.x.xx..", 38, 0.25).swell(0.5, 1.0));
     s.route(k, to.cartridge);
 }
 
@@ -310,7 +323,7 @@ fn drum_kit(s: &mut Composer, to: &Buses) -> u64 {
         (CLIMB, 10, "Four", "X...X...X...X.x. X...X...X.X.X...", Some("X...X...X.X.X.X.")),
         (TAG_AT, 2, "Curtain", "X.....X.X.....X.", None),
     ] {
-        s.clip(kick, at, bars as f64, name, bars as f64, beat(KICK, bars, pattern, last));
+        s.clip(kick, at, bars as f64, name, bars as f64, stop(at, wait(at, beat(KICK, bars, pattern, last), grid("X.....x...x..... X.....x...x.x.x.", KICK, 0.25))));
     }
     s.clip(kick, UPSTAIRS, STAIRS, "Seven", STAIRS / 8.0, seven_k);
     s.clip(kick, UPSTAIRS + STAIRS, 1.0, "Stop", 1.0, grid("X", KICK, 0.25));
@@ -325,21 +338,23 @@ fn drum_kit(s: &mut Composer, to: &Buses) -> u64 {
         (CLIMB, 10, "Backbeat", "....X..-.-..X..- ....X..-.x..X.--", Some("X...X...XxXxXXXX")),
         (TAG_AT, 2, "Curtain", "....X.......X.-- ....X...X.X.XXXX", None),
     ] {
-        s.clip(snare, at, bars as f64, name, bars as f64, beat(SNARE, bars, pattern, last).at(0.01).human(0.004, 0.06, at as u64));
+        s.clip(snare, at, bars as f64, name, bars as f64, stop(at, wait(at, beat(SNARE, bars, pattern, last), grid("........X....... ........X.-.xxXX", SNARE, 0.25))).at(0.01).human(0.004, 0.06, at as u64));
     }
     s.clip(snare, UPSTAIRS, STAIRS, "Seven", STAIRS, seven_s.times(8, 3.5).cut(0.0, 24.5).then(24.5, grid("x-x-X-xxXxXXXX", SNARE, 0.25)));
     s.clip(snare, SAME + 1.0, 1.0, "Roll", 1.0, grid("--------oooooxxx", SNARE, 0.25).swell(0.5, 1.0));
 
     let hats = |bars: usize, closed: &str, open: &str, seed: u64| beat(HAT, bars, closed, None).with(beat(OPEN, bars, open, None).gate(0.9)).human(0.005, 0.1, seed);
     s.clip(cymbals, WIDE, 8.0, "Hats", 8.0, hats(8, "x-o-x-o-x-o-x-..", "..............x.", 1));
-    s.clip(cymbals, SOLO, 8.0, "Off-beats", 8.0, hats(8, "x-.-x-.-x-.-x-.-", "..x...x...x...x.", 2));
+    s.clip(cymbals, SOLO, 8.0, "Off-beats", 8.0, stop(SOLO, hats(8, "x-.-x-.-x-.-x-.-", "..x...x...x...x.", 2)));
     s.clip(cymbals, ANTHEM_2, 8.0, "Ride", 8.0, beat(RIDE, 8, "X...x...x...x.o.", None).human(0.005, 0.08, 3));
     s.clip(cymbals, UPSTAIRS, STAIRS, "Seven", STAIRS / 4.0, grid("X.o.o.X.o.x.o. X.o.o.X.o.x.oo", HAT, 0.25).human(0.005, 0.08, 4));
     s.clip(cymbals, BOTH, 8.0, "Off-beats", 8.0, hats(8, "x-.-x-.-x-.-x-.-", "..x...x...x...x.", 5));
     s.clip(cymbals, CLIMB, 10.0, "Ride", 10.0, beat(RIDE, 10, "X.o.x.o.x.o.x.o.", None).with(beat(OPEN, 10, "..o...o...o...o.", None)).human(0.005, 0.08, 6));
+    let crashes = s.synth("Crashes", "kit.room", "", 0.1);
+    s.tweak(crashes, &[("room", 0.0)]);
     let crash = |len: f64, vel: f32| vec![innards_song::Note::new(0.0, len, CRASH, vel)];
     for (at, vel) in [(WIDE, 1.0), (WIDE + 4.0, 0.7), (SOLO, 0.9), (ANTHEM_2, 1.0), (ANTHEM_2 + 4.0, 0.8), (UPSTAIRS, 0.9), (UPSTAIRS + STAIRS, 1.0), (BOTH, 1.0), (BOTH + 4.0, 0.8), (CLIMB, 1.0), (CLIMB + 4.0, 0.8), (CLIMB + 6.0, 0.9), (TAG_AT, 1.0), (TAG_AT + 1.0, 1.0), (TAG_AT + 2.0, 1.0)] {
-        s.clip(cymbals, at, 0.95, "Crash", 0.95, crash(3.8, vel));
+        s.clip(crashes, at, 1.0, "Crash", 1.0, crash(3.9, vel));
     }
 
     let tumble = mel("d3:.25! d3? c3! c3? b2! a2? g2! f2!");
@@ -353,12 +368,13 @@ fn drum_kit(s: &mut Composer, to: &Buses) -> u64 {
     s.clip(toms, ANTHEM_2, 7.0, "Drummers on a hill", 1.0, mel("f2:.75! f2:.5? f2:.25 .:1 a2:.5? f2:.5 g2:.5"));
     s.clip(toms, ANTHEM_2 + 7.0, 1.0, "Drummers running", 1.0, long);
 
-    for t in [kick, snare, cymbals, toms] {
+    for t in [kick, snare, cymbals, crashes, toms] {
         s.route(t, to.drums);
     }
+    s.fx(snare, "clip", "Drum shaver");
     s.send(snare, to.hall, -15.0);
     s.send(toms, to.hall, -13.0);
-    s.send(cymbals, to.hall, -20.0);
+    s.send(crashes, to.hall, -20.0);
     kick
 }
 
@@ -370,11 +386,9 @@ fn bass_line(s: &mut Composer, to: &Buses, kick: u64) {
     ]);
     let drive = "R.r.r.R.R.r.r.A. R.r.r.R.r.R.O.A.";
     s.clip(t, WIDE, 8.0, "Drive", 8.0, bass(TUNE, 38.0, drive, 0.85));
-    s.clip(t, SOLO, 8.0, "Restless", 8.0, bass(TUNE_OUT, 38.0, "R.rRO.R.R.rR5.A.", 0.8));
+    s.clip(t, SOLO, 8.0, "Restless", 8.0, stop(SOLO, bass(TUNE_OUT, 38.0, "R.rRO.R.R.rR5.A.", 0.8)));
     s.clip(t, ANTHEM_2, 8.0, "Broad", 8.0, bass(TUNE, 42.0, "R.....r.R...5.A.", 0.95).up(IN_B_FLAT));
-    for (i, up) in [-4, 0, 4, -4].into_iter().enumerate() {
-        s.clip(t, UPSTAIRS + 1.75 * i as f64, 1.75, "Seven", 1.75, bass(FLIGHT, 38.0, "R.r.O.R.r.R.5.", 0.8).up(up));
-    }
+    s.clip(t, UPSTAIRS, STAIRS, "Seven to the bar", STAIRS, stairs(bass(FLIGHT, 38.0, "R.r.O.R.r.R.5.", 0.8), [-4, 0, 4, -4]));
     s.clip(t, UPSTAIRS + STAIRS, 1.0, "Stop", 1.0, mel("ab1:.75! .:3"));
     s.clip(t, LULLABY_2 + 4.0, 4.0, "Night bass", 4.0, bass(TENDER, 38.0, "R.......5.......", 0.95).cut(16.0, 32.0).vel(0.6));
     s.clip(t, SAME, 2.0, "A♭ … B", 2.0, bass(SAME_NOTE, 38.0, "R............... R.......R.r.rrrr", 0.95).swell(0.6, 1.0));
@@ -396,9 +410,9 @@ fn saws(s: &mut Composer, to: &Buses, kick: u64) {
     s.tweak(t, &[("thin", 190.0), ("release", 0.18), ("space", 0.12), ("cutoff", 3200.0), ("width", 1.0)]);
     let push = "X.....x.X.....x. X.....x...x.....";
     s.clip(t, WIDE, 8.0, "Walls of light", 8.0, stabs(TUNE, 62, push, 0.9));
-    s.clip(t, SOLO, 8.0, "Short", 8.0, stabs(TUNE_OUT, 60, "X..x..x.X..x..x.", 0.3));
+    s.clip(t, SOLO, 8.0, "Short", 8.0, stop(SOLO, stabs(TUNE_OUT, 60, "X..x..x.X..x..x.", 0.3)));
     s.clip(t, ANTHEM_2, 8.0, "Held", 8.0, pad(TUNE, 64, 0.6).up(IN_B_FLAT));
-    s.clip(t, UPSTAIRS, STAIRS, "Seven", STAIRS, stairs(|| stabs(FLIGHT, 60, "X.....x...x...", 0.7), -4, 4));
+    s.clip(t, UPSTAIRS, STAIRS, "Seven", STAIRS, stairs(stabs(FLIGHT, 60, "X.....x...x...", 0.7), UP));
     s.clip(t, UPSTAIRS + STAIRS, 1.0, "Stop", 1.0, stabs(&[("Ab7sus4", 4.0)], 62, "X", 0.75));
     s.clip(t, SAME + 1.0, 1.0, "Opening", 1.0, pad(&[("B13", 4.0)], 60, 0.6));
     s.clip(t, BOTH, 8.0, "Walls of light", 8.0, stabs(TUNE, 62, push, 0.9).up(IN_E));
@@ -419,7 +433,8 @@ fn strings(s: &mut Composer, to: &Buses) {
     let long = s.synth("Strings", "ensemble.strings", "velvet curtain", 0.78);
     s.tweak(long, &[("attack", 0.09), ("release", 0.35), ("hall", 0.2), ("players", 0.8), ("width", 0.8)]);
     // They were outside all along: one low chord under the last held note.
-    s.clip(long, ZOOM, 2.0, "Something out there", 2.0, pad(ZOOM_OUT, 58, 0.7).swell(0.25, 1.0));
+    s.clip(long, ZOOM, 2.0, "Something out there", 2.0, pad(ZOOM_OUT, 58, 0.7).swell(0.25, 1.0).hush(7.4, 8.0));
+    s.clip(long, WIDE + 4.0, 4.0, "A line on the horizon", 4.0, against_anthem().cut(16.0, 32.0).with(against_anthem().cut(16.0, 32.0).up(-12).vel(0.8)));
     s.clip(long, ANTHEM_2, 8.0, "Against the anthem", 8.0, against_anthem().up(IN_B_FLAT).with(against_anthem().up(IN_B_FLAT - 12).vel(0.8)));
     s.clip(long, LULLABY_2, 8.0, "Moonlight", 8.0, pad(TENDER, 60, 0.4));
     s.clip(long, SAME, 2.0, "The floor moves", 2.0, pad(SAME_NOTE, 62, 0.6).swell(0.5, 1.0));
@@ -432,7 +447,7 @@ fn strings(s: &mut Composer, to: &Buses) {
     let short = s.synth("Short bows", "ensemble.strings", "sharp corners", 0.82);
     let run: &[usize] = &[0, 1, 2, 3, 2, 1, 2, 3, 4, 3, 2, 1, 2, 3, 2, 1];
     s.clip(short, WIDE, 8.0, "Running along", 8.0, broken(TUNE, 60, 0.25, run));
-    s.clip(short, UPSTAIRS, STAIRS, "Running upstairs", STAIRS, stairs(|| broken(FLIGHT, 60, 0.25, &[0, 1, 2, 3, 4, 3, 2, 1, 2, 3, 4, 5, 4, 3]), -4, 4));
+    s.clip(short, UPSTAIRS, STAIRS, "Running upstairs", STAIRS, stairs(broken(FLIGHT, 60, 0.25, &[0, 1, 2, 3, 4, 3, 2, 1, 2, 3, 4, 5, 4, 3]), UP));
     s.clip(short, BOTH, 8.0, "Running along", 8.0, broken(TUNE, 62, 0.25, run).up(IN_E));
     s.send(short, to.hall, -13.0);
     s.route(short, to.world);
@@ -458,8 +473,8 @@ fn brass(s: &mut Composer, to: &Buses) {
 
     let trumpets = s.synth("Trumpets", "horns", "polished chrome", 0.15);
     let answer = "................ ..........X.x.X.";
-    s.clip(trumpets, SOLO, 8.0, "Shouts", 8.0, stabs(TUNE_OUT, 64, "X..x............ ..........X.x.X.", 0.35));
-    s.clip(trumpets, UPSTAIRS, STAIRS, "Seven", STAIRS, stairs(|| stabs(FLIGHT, 60, "X.....X...x...", 0.4), -4, 4));
+    s.clip(trumpets, SOLO, 8.0, "Shouts", 8.0, stop(SOLO, stabs(TUNE_OUT, 64, "X..x............ ..........X.x.X.", 0.35)));
+    s.clip(trumpets, UPSTAIRS, STAIRS, "Seven", STAIRS, stairs(stabs(FLIGHT, 60, "X.....X...x...", 0.4), UP));
     s.clip(trumpets, UPSTAIRS + STAIRS, 1.0, "Stop", 1.0, stabs(&[("Ab7sus4", 4.0)], 64, "X", 0.75));
     s.clip(trumpets, BOTH, 8.0, "Shouts", 8.0, stabs(TUNE, 62, answer, 0.4).up(IN_E));
     s.clip(trumpets, CLIMB, 10.0, "The anthem, on top", 10.0, anthem_long().up(IN_E).breathe());
@@ -474,6 +489,7 @@ fn brass(s: &mut Composer, to: &Buses) {
 fn colours(s: &mut Composer, to: &Buses) {
     let choir = s.synth("Choir", "sampler.choir", "cathedral", 0.75);
     s.tweak(choir, &[("hall", 0.2)]);
+    s.clip(choir, WIDE + 4.0, 4.0, "Oo", 4.0, pad(TUNE, 64, 0.5).cut(16.0, 32.0));
     s.clip(choir, ANTHEM_2, 8.0, "Ah", 8.0, pad(TUNE, 66, 0.75).up(IN_B_FLAT));
     s.clip(choir, SAME, 2.0, "Oo to ah", 2.0, pad(SAME_NOTE, 65, 0.8).swell(0.3, 1.0));
     s.clip(choir, CLIMB, 10.0, "Ah", 10.0, pad(TUNE_LONG, 66, 0.85).up(IN_E));
@@ -514,8 +530,9 @@ fn transitions(s: &mut Composer, to: &Buses) {
         s.sample(t, bar_at(from), bar_at(from + seconds) - bar_at(from), sample, gain);
     };
     let mut into = |bar: f64, seconds: f64, sample: &str, gain: f32| place(sec(bar) - seconds, seconds, sample, gain);
-    into(WIDE, 2.0, "factory/fx/riser tone 2s", -15.0);
-    into(WIDE, 3.2, "factory/fx/reverse crash long", -6.0);
+    // Both stop short: for half a beat there is only the held note.
+    into(WIDE - 0.125, 2.0, "factory/fx/riser tone 2s", -15.0);
+    into(WIDE - 0.125, 3.2, "factory/fx/reverse crash long", -6.0);
     into(ANTHEM_2, 1.9, "factory/fx/reverse crash", -10.0);
     into(BOTH, 4.0, "factory/fx/riser air 4s", -16.0);
     into(BOTH, 3.2, "factory/fx/reverse crash long", -8.0);
@@ -532,28 +549,29 @@ fn transitions(s: &mut Composer, to: &Buses) {
 // ---- mix --------------------------------------------------------------------------------------
 
 /// The faders, in one place: (track, dB, pan).
-fn levels(s: &mut Composer) {
+fn levels(s: &mut Composer, to: &Buses) {
     let find = |s: &Composer, name: &str| s.p.tracks.iter().find(|t| t.name == name).expect("track exists").id;
     for (name, gain, pan) in [
         ("Pulse one", 0.0, 0.0),
         ("Pulse two", -5.0, 0.0),
         ("Triangle", -1.0, 0.0),
-        ("Noise", -6.0, 0.0),
-        ("Crushed drum", -1.0, 0.0),
+        ("Noise", 0.0, 0.0),
+        ("Crushed drum", 4.5, 0.0),
         ("Kick", 0.0, 0.0),
-        ("Snare", 1.0, 0.0),
-        ("Cymbals", -7.0, 0.0),
-        ("Toms", -4.0, 0.0),
+        ("Snare", 4.0, 0.0),
+        ("Cymbals", -4.0, 0.0),
+        ("Crashes", -5.0, 0.0),
+        ("Toms", -1.5, 0.0),
         ("Bass", -2.0, 0.0),
-        ("Wide saws", -8.0, 0.0),
-        ("Strings", -5.0, 0.0),
-        ("Short bows", -6.0, 0.0),
+        ("Wide saws", -4.5, 0.0),
+        ("Strings", -4.0, 0.0),
+        ("Short bows", -3.0, 0.0),
         ("One violin", -3.0, -0.1),
         ("Horns", -3.0, 0.15),
         ("Trumpets", -6.0, -0.15),
-        ("Choir", -8.0, 0.0),
-        ("Piano", -3.0, 0.0),
-        ("Orchestra hit", -8.0, 0.0),
+        ("Choir", -5.0, 0.0),
+        ("Piano", -4.5, 0.0),
+        ("Orchestra hit", -5.0, 0.0),
         ("Air", 0.0, 0.0),
     ] {
         let id = find(s, name);
@@ -562,7 +580,16 @@ fn levels(s: &mut Composer) {
     let id = find(s, "Pulse one");
     ride(s, id, Target::Gain, &[(QUESTION, -3.0), (TUNE_1, 0.0), (LULLABY_1, -4.0), (WIDE, 1.0), (LULLABY_2, -3.0), (BOTH, 1.0), (ALONE, -4.0)]);
     let id = find(s, "Pulse two");
-    ride(s, id, Target::Gain, &[(QUESTION, -5.0), (LULLABY_1, -9.0), (WIDE, -8.0), (LULLABY_2, -10.0), (BOTH, -6.0), (CLIMB, -8.0)]);
+    ride(s, id, Target::Gain, &[(QUESTION, 0.0), (LULLABY_1, -3.0), (ZOOM, -1.0), (WIDE, -4.5), (LULLABY_2, -6.0), (BOTH, -4.0), (CLIMB, -5.0)]);
+    let id = find(s, "Triangle");
+    ride(s, id, Target::Gain, &[(QUESTION, -3.0), (LULLABY_1, -9.0), (ZOOM, -5.0), (SOLO, -7.0), (BOTH, -7.0)]);
+    let id = find(s, "Horns");
+    ride(s, id, Target::Gain, &[(WIDE, -9.0), (ANTHEM_2, -3.0), (LULLABY_2, -8.0), (BOTH, -3.0)]);
+    let id = find(s, "Bass");
+    ride(s, id, Target::Gain, &[(WIDE, -2.0), (LULLABY_2, -7.0), (SAME, -4.0), (BOTH, -1.0)]);
+    // The box is a small thing in a quiet room.
+    ride(s, to.cartridge, Target::Gain, &[(QUESTION, -7.5), (WIDE, 0.0), (LULLABY_2, -2.0), (BOTH, 0.0), (ALONE, -6.0)]);
+    ride(s, to.world, Target::Gain, &[(QUESTION, 0.0), (LULLABY_2, -4.0), (SAME, -2.5), (BOTH, 0.0)]);
 }
 
 /// What the cartridge plays through, and how it stops being one.
@@ -592,6 +619,7 @@ fn returns(s: &mut Composer, to: &Buses) {
     let glue = s.fx(to.drums, "glue", "Drum room");
     s.set(glue, &[("mix", 0.7)]);
     s.fx(to.drums, "clip", "Round shoulders");
+    s.mix(to.drums, 2.5, 0.0);
     s.route(to.drums, to.world);
     s.route(to.hall, to.world);
 
@@ -600,11 +628,14 @@ fn returns(s: &mut Composer, to: &Buses) {
     s.set(plug, &[("stop time", 5.0)]);
     switch(s, to.world, plug, "stop", &[(QUESTION, 0.0), (PLUG, 1.0)]);
 
+    let shine = s.fx(to.world, "eq", "");
+    s.set(shine, &[("freq 2", 330.0), ("gain 2", -1.5), ("high gain", 2.5)]);
+
     let hall = s.fx(to.hall, "hall", "Front row");
     s.set(hall, &[("mix", 1.0), ("decay", 2.0), ("low cut", 220.0), ("high cut", 8500.0)]);
     let echo = s.fx(to.echo, "echo", "Dotted ping-pong");
     s.set(echo, &[("mix", 1.0), ("feedback", 0.35), ("low cut", 350.0), ("high cut", 4500.0), ("clean jumps", 1.0)]);
 
     let end = s.fx(MASTER, "master", "Gentle finish");
-    s.set(end, &[("glue", 0.3), ("density", 0.12), ("air", 1.0), ("loudness", 4.0)]);
+    s.set(end, &[("glue", 0.3), ("density", 0.12), ("air", 1.0), ("loudness", 6.0)]);
 }
