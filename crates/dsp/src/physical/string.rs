@@ -76,6 +76,9 @@ pub const DEF: KernelDef = KernelDef {
 
 const HOP: u32 = 16;
 const STAGES: usize = 4;
+const LONG_HOP: u32 = 12 * HOP;
+/// A change of loop length, in frames, that has to be hidden.
+const JUMP: f32 = 0.75;
 
 /// (Hz, T60 seconds, gain) of the resonances that make a body.
 type Body = [(f32, f32, f32); 8];
@@ -247,13 +250,19 @@ impl PluckedString {
         let c = -(stiff.sqrt() * 0.85).min(most * 0.9);
         let comp = loss.delay(w) + STAGES as f32 * allpass_delay(c, w);
         let to = [loss.a, gain, c, comp];
+        self.count = HOP;
         if self.fresh {
             [self.loss, self.gain, self.disp, self.comp] = to;
             self.slope = [0.0; 4];
             self.d = period - comp;
             self.fresh = false;
         } else {
-            let k = 1.0 / HOP as f32;
+            // Lifting or lowering a damper changes the length of the loop by
+            // many frames. Getting there in no time would tear the wave.
+            if (comp - self.comp).abs() > JUMP {
+                self.count = LONG_HOP;
+            }
+            let k = 1.0 / self.count as f32;
             let now = [self.loss, self.gain, self.disp, self.comp];
             self.slope = std::array::from_fn(|j| (to[j] - now[j]) * k);
         }
@@ -310,7 +319,6 @@ impl Kernel for PluckedString {
             }
             if self.count == 0 || hit {
                 self.control(inp, i);
-                self.count = HOP;
             }
             if hit {
                 self.pluck(inp, i);
@@ -323,7 +331,7 @@ impl Kernel for PluckedString {
 
             let period = self.sr / fin(inp[0][i], 18.0, 0.2 * self.sr);
             let d = (period - self.comp).max(MIN_DELAY).min(most);
-            if self.fade <= 0.0 && (d - self.d).abs() > 0.04 * self.d {
+            if self.fade <= 0.0 && (d - self.d).abs() > JUMP.min(0.04 * self.d) {
                 self.old = self.d;
                 self.fade = 1.0;
             }
@@ -401,6 +409,24 @@ mod tests {
         let mut v = vec![("trig", t.as_slice())];
         v.extend_from_slice(inputs);
         run("string", k.as_mut(), &v, n).remove(0)
+    }
+
+    #[test]
+    fn plucked_again_without_a_tear() {
+        let n = 24_000;
+        // The sharpest corner of the wave.
+        let snap = |x: &[f32]| x.windows(3).fold(0.0f32, |m, w| m.max((w[2] - 2.0 * w[1] + w[0]).abs()));
+        // Muted before the second pluck or not, on the same pitch or a little off.
+        for (muted, second) in [(false, 98.0), (true, 98.0), (false, 97.0), (true, 97.0), (true, 110.0)] {
+            let mut t = vec![0.0; n];
+            (t[0], t[4320]) = (1.0, 1.0);
+            let gate: Vec<f32> = (0..n).map(|i| !(muted && (2880..4320).contains(&i)) as u8 as f32).collect();
+            let hz: Vec<f32> = (0..n).map(|i| if i < 4320 { 98.0 } else { second }).collect();
+            let mut k = make("string", &Config::default(), SR, &SamplePool::default());
+            let x = run("string", k.as_mut(), &[("trig", &t), ("gate", &gate), ("hz", &hz), ("noise", &[0.0]), ("body", &[0.0])], n).remove(0);
+            let (first, again) = (snap(&x[..2880]), snap(&x[2880..]));
+            assert!(again < first * 1.8, "muted {muted}, then {second} Hz: {again} against {first}");
+        }
     }
 
     #[test]
