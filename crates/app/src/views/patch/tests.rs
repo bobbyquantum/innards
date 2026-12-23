@@ -904,3 +904,88 @@ fn speed_of_opening() {
         println!("longest frame {:5.1} ms  {}", r.0, r.1);
     }
 }
+
+#[test]
+fn a_knob_gets_named_choices_and_a_help_text() {
+    let mut h = Hands::new(false);
+    h.view.right_click(h.at("ladder.drive")).wait(200);
+    h.go();
+    h.view.click_on("Make a knob on the front");
+    h.wait(300);
+    let spec = |h: &Hands| -> innards_engine::ParamSpec {
+        let d = h.shell.desk.p.device(h.device).expect("device").1.param_specs();
+        d.into_iter().find(|s| s.name == "drive").expect("the knob")
+    };
+    if h.view.find("knob help").is_none() {
+        h.view.key("i");
+        h.wait(400);
+    }
+    h.view.click_on("Steps");
+    h.wait(200);
+    let max = spec(&h).max;
+    assert!((1.0..=23.0).contains(&max), "{max}");
+    h.view.click_on("Name the steps");
+    h.wait(200);
+    assert_eq!(spec(&h).choices.len(), max as usize + 1);
+    h.view.click_on("choice 1");
+    h.view.key("cmd+a").type_text("Clean").key("enter");
+    h.wait(200);
+    h.view.click_on("Add a choice");
+    h.wait(200);
+    let s = spec(&h);
+    assert_eq!((s.choices[0].as_str(), s.max, s.choices.len()), ("Clean", max + 1.0, max as usize + 2));
+    h.shot("named-choices");
+    let help = h.view.find("knob help").expect("help").center();
+    h.view.click(help).key("cmd+a").type_text("How dirty").key("cmd+enter");
+    h.wait(200);
+    assert_eq!(spec(&h).doc, "How dirty");
+    h.view.click_on("Only numbers");
+    h.wait(200);
+    assert!(spec(&h).choices.is_empty());
+}
+
+#[test]
+fn the_front_is_ordered_and_named() {
+    let mut h = Hands::new(false);
+    if h.view.find("add a section").is_none() && h.view.find("Add a section").is_none() {
+        h.view.key("i");
+        h.wait(400);
+    }
+    let front = |h: &Hands| h.raw().meta.sections.clone();
+    let before = front(&h);
+    let (a, b) = (before[0].title.clone(), before[1].title.clone());
+    // The first goes below the second.
+    let last = h.at(&format!("section {}", before[2].title));
+    h.view.drag(h.at(&format!("section {a}")), last);
+    h.wait(200);
+    let now = front(&h);
+    assert_eq!((now[0].title.as_str(), now[1].title.as_str()), (b.as_str(), a.as_str()));
+    assert_eq!(now.len(), before.len());
+    // A new one, named, with a knob and a picture.
+    h.view.click_on("Add a section");
+    h.wait(200);
+    h.view.click_on("section title");
+    h.view.key("cmd+a").type_text("Mine").key("enter");
+    h.wait(200);
+    assert_eq!(front(&h).last().unwrap().title, "Mine");
+    h.view.click_on("Add a knob");
+    h.wait(200);
+    h.view.key("down").key("down").key("enter");
+    h.wait(200);
+    let mine = front(&h).last().unwrap().clone();
+    assert_eq!(mine.params.len(), 1, "{mine:?}");
+    assert_eq!(front(&h).iter().filter(|s| s.params.contains(&mine.params[0])).count(), 1);
+    h.view.click_on("Picture");
+    h.wait(200);
+    h.view.click_on("Wave");
+    h.wait(200);
+    let mine = front(&h).last().unwrap().clone();
+    assert_eq!(mine.view, innards_engine::View::Scope);
+    assert!(mine.source.is_some());
+    h.shot("front");
+    h.view.click_on("Remove the section");
+    h.wait(200);
+    assert_eq!(front(&h).len(), before.len());
+    h.shell.desk.undo();
+    assert_eq!(front(&h).last().unwrap().title, "Mine");
+}

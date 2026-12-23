@@ -171,7 +171,7 @@ impl Anatomy {
 /// The chip a section names. Often a knob next to it has the same name, and
 /// that isn't meant; and "glue" also finds the first of "glue left" and
 /// "glue right".
-fn source(root: &Patch, path: &str) -> Option<Source> {
+pub fn source(root: &Patch, path: &str) -> Option<Source> {
     let (above, last) = path.rsplit_once('/').unwrap_or(("", path));
     let mut at = Vec::new();
     if !above.is_empty() {
@@ -226,10 +226,9 @@ fn collect(kind: &NodeKind, path: &[NodeId], node: NodeId, chips: &mut Vec<Chip>
     }
 }
 
-/// Sections don't always name their chip: look for one of the right sort
-/// that the section's first knob reaches.
-fn guess(root: &Patch, specs: &[ParamSpec], s: &Section) -> Option<Source> {
-    let kinds: &[&str] = match s.view {
+/// The chips a picture is made for, by kind.
+pub fn shown_by(view: View) -> &'static [&'static str] {
+    match view {
         View::Envelope => &["adsr", "ahd"],
         View::Filter => &["ladder", "svf", "acid", "comb", "formant"],
         View::Eq => &["eq8"],
@@ -239,8 +238,16 @@ fn guess(root: &Patch, specs: &[ParamSpec], s: &Section) -> Option<Source> {
         View::Grains => &["granular", "cloud"],
         View::Space => &["plate", "hall", "room", "spring", "shimmer", "convolve", "nonlin"],
         View::Reduction => &["comp", "glue", "limiter", "clipper", "gate", "transient"],
+        View::Bands => &["multiband", "spectral.gate", "vocoder"],
+        View::Pitch => &["autotune", "harmony"],
         _ => &[],
-    };
+    }
+}
+
+/// Sections don't always name their chip: look for one of the right sort
+/// that the section's first knob reaches.
+fn guess(root: &Patch, specs: &[ParamSpec], s: &Section) -> Option<Source> {
+    let kinds = shown_by(s.view);
     let first = *s.params.first()?;
     let (mut chips, mut board) = (Vec::new(), None);
     for n in &root.nodes {

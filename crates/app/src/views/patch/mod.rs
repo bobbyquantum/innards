@@ -6,6 +6,7 @@ mod canvas;
 mod connect;
 mod edits;
 mod finder;
+mod front;
 mod hints;
 pub mod inside;
 mod inspector;
@@ -390,7 +391,8 @@ impl PatchView {
         let node = one.and_then(|n| p.node(n));
         let some = l.sel.iter().any(|n| !p.is_boundary(*n));
         let sub = node.is_some_and(|n| matches!(n.kind, NodeKind::Sub(_)));
-        let inner = node.is_some_and(|n| matches!(n.kind, NodeKind::Sub(_) | NodeKind::Prim(Prim::Circuit { .. })));
+        let deep = |k: &NodeKind| matches!(k, NodeKind::Sub(_) | NodeKind::Prim(Prim::Circuit { .. })) || parts::zones::is_sampler(k);
+        let inner = node.is_some_and(|n| deep(&n.kind));
         let can_paste = matches!(desk.clipboard, crate::desk::Clipboard::Nodes(_));
         let c = |name| Command::new(name).category("Patch");
         let mut on = |ui: &mut Ui, c: Command, d: Do| {
@@ -573,6 +575,9 @@ impl PatchView {
             }
             NodeKind::Prim(Prim::Circuit { .. }) => {
                 parts::dive(ui, desk, Place::Circuit { device: here.device, path, node: id }, view.apply_rect(i.rect()));
+            }
+            k if parts::zones::is_sampler(k) => {
+                parts::dive(ui, desk, Place::Zones { device: here.device, path, node: id }, view.apply_rect(i.rect()));
             }
             _ => {}
         }

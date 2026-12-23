@@ -5,8 +5,10 @@ use std::collections::HashMap;
 use innards_dsp::KernelSpec;
 use innards_engine::{Curve, Edge, Node, NodeId, NodeKind, ParamSpec, Port, Prim, Unit as E};
 use innards_ui::theme;
-use innards_ui::widgets::{Button, Dial, Dropdown, NumberField, Segmented, SpectrumView, StepBars, TextField, Unit, ValueRange, scope_grid, section, spectrum};
-use innards_ui::{Align, Edit, Icon, Rect, Sense, Tip, Ui, rect, vec2};
+use innards_ui::widgets::{
+    Button, Dial, Dropdown, NumberField, Segmented, SpectrumView, StepBars, TextArea, TextField, TextResponse, TextStatus, Unit, ValueRange, scope_grid, section, spectrum,
+};
+use innards_ui::{Align, Edit, Icon, Id, Rect, Sense, Tip, Ui, rect, vec2};
 
 use super::actions::{Do, change_knob};
 use super::canvas::{draw_trace, read};
@@ -27,9 +29,42 @@ pub(super) struct Inspector {
     analyzer: Analyzer,
     ear: Option<super::probes::Key>,
     text: Option<(NodeId, String)>,
+    /// Text being typed in one of the fields of a knob.
+    typing: Option<(Id, String)>,
+    /// The section of the front that is open in the list, per device.
+    pub(super) front: Option<(u64, usize)>,
+}
+
+/// Positions of a stepped knob that can still be named by hand.
+const MOST_NAMES: usize = 24;
+
+/// How many positions a stepped knob has.
+fn positions(s: &ParamSpec) -> usize {
+    (s.max - s.min).round().max(0.0) as usize + 1
+}
+
+/// One name for every position; those without one are called by their number.
+fn name_all(s: &mut ParamSpec) {
+    let (n, from) = (positions(s).min(MOST_NAMES), s.min.round() as i32);
+    s.choices.truncate(n);
+    s.choices.extend((s.choices.len()..n).map(|i| (from + i as i32).to_string()));
 }
 
 impl Inspector {
+    /// Text kept in `now` that is edited in a field; returns it once it is
+    /// finished and different.
+    pub(super) fn entry(&mut self, id: Id, now: &str, show: impl FnOnce(&mut String) -> TextResponse) -> Option<String> {
+        let mut text = self.typing.take_if(|t| t.0 == id).map_or(now.to_string(), |t| t.1);
+        let resp = show(&mut text);
+        if resp.finished() {
+            return Some(text.trim().to_string()).filter(|t| t != now && resp.status != TextStatus::Cancelled);
+        }
+        if text != now {
+            self.typing = Some((id, text));
+        }
+        None
+    }
+
     pub fn width(&self, ui: &mut Ui) -> f32 {
         let w = ui.window().w;
         let full = if w < 900.0 { WIDTH - 40.0 } else { WIDTH };
@@ -58,6 +93,13 @@ fn modes(kind: &str) -> Option<(u32, &'static [&'static str])> {
         "harmony" => (0, &["Any voice", "Voice above C3"]),
         "pitch.track" => (0, &["Voice", "High and fast", "Bass"]),
         "pitch.shift" => (0, &["Balanced", "Tight", "Smooth"]),
+        "eqband" => (0, &["Bell", "Low shelf", "High shelf", "Low cut", "High cut"]),
+        "eq8" => (0, &["Gentle cuts, 12 dB an octave", "Steep cuts, 24 dB an octave", "Very steep cuts, 48 dB an octave"]),
+        "limiter" => (0, &["Looks 4 ms ahead", "Looks 1.5 ms ahead, quicker", "Looks 8 ms ahead, cleaner"]),
+        "allpass" => (1, &[
+            "1 stage", "2 stages, one notch", "3 stages", "4 stages, two notches", "5 stages", "6 stages, three notches", "7 stages",
+            "8 stages, four notches", "9 stages", "10 stages, five notches", "11 stages", "12 stages, six notches",
+        ]),
         "supersaw" => (1, &["1 saw", "2 saws", "3 saws", "4 saws", "5 saws", "6 saws", "7 saws", "8 saws", "9 saws"]),
         _ => return None,
     })
@@ -85,26 +127,26 @@ fn takes_sample(kind: &str) -> bool {
 }
 
 /// A running position from top to bottom.
-struct Column {
+pub(super) struct Column {
     x: f32,
     y: f32,
     w: f32,
 }
 impl Column {
-    fn row(&mut self, h: f32) -> Rect {
+    pub(super) fn row(&mut self, h: f32) -> Rect {
         let r = rect(self.x, self.y, self.w, h);
         self.y += h;
         r
     }
-    fn gap(&mut self, h: f32) {
+    pub(super) fn gap(&mut self, h: f32) {
         self.y += h;
     }
-    fn text(&mut self, ui: &mut Ui, s: &str) {
+    pub(super) fn text(&mut self, ui: &mut Ui, s: &str) {
         let st = theme::small().color(theme::BONE_DIM.mix(theme::BONE, 0.25));
         let h = ui.p.paragraph(rect(self.x, self.y, self.w, 1000.0), Align::Left, s, &st);
         self.y += h;
     }
-    fn section(&mut self, ui: &mut Ui, title: &str) {
+    pub(super) fn section(&mut self, ui: &mut Ui, title: &str) {
         self.gap(16.0);
         let r = self.row(16.0);
         section(&mut ui.p, r, title);
@@ -132,12 +174,15 @@ impl PatchView {
         });
     }
 
-    fn whole(&mut self, ui: &mut Ui, desk: &Desk, c: &mut Column, here: &Here, l: &Level) {
+    fn whole(&mut self, ui: &mut Ui, desk: &mut Desk, c: &mut Column, here: &Here, l: &Level) {
         let p = here.patch();
         ui.p.text_in(c.row(24.0), Align::Left, &p.name, &theme::title());
         c.gap(4.0);
         let blurb = if p.meta.blurb.is_empty() { "A patch inside this device." } else { &p.meta.blurb };
         c.text(ui, blurb);
+        if here.path.is_empty() {
+            self.front(ui, desk, c, here);
+        }
         c.section(ui, "Inside");
         let count = |f: &dyn Fn(&NodeKind) -> bool| p.nodes.iter().filter(|n| f(&n.kind)).count();
         let rows = [
@@ -226,7 +271,7 @@ impl PatchView {
         // What can be done.
         let bar = c.row(28.0);
         let listening = desk.listening().is_some_and(|t| t.device == here.device && t.path == here.path && t.port.node == n.id);
-        let inner = matches!(n.kind, NodeKind::Sub(_) | NodeKind::Prim(Prim::Circuit { .. }));
+        let inner = matches!(n.kind, NodeKind::Sub(_) | NodeKind::Prim(Prim::Circuit { .. })) || crate::parts::zones::is_sampler(&n.kind);
         let mut tools: Vec<(Icon, bool, &str, &str, &str, Do)> = Vec::new();
         if n.kind.num_outputs() > 0 {
             tools.push((Icon::Headphones, listening, "Listen here", "Hear this part alone. Nothing is changed in the patch.", "h", Do::ListenSelected));
@@ -455,7 +500,7 @@ impl PatchView {
         }
         if zones > 1 {
             c.gap(4.0);
-            c.text(ui, &format!("The first of {zones} zones across the keyboard."));
+            c.text(ui, &format!("The first of {zones} zones across the keyboard. Look inside for all of them."));
         }
         c.gap(8.0);
     }
@@ -515,6 +560,22 @@ impl PatchView {
     /// Pairs of numbers, for curves whose axes have units.
     fn point_list(&mut self, ui: &mut Ui, desk: &mut Desk, c: &mut Column, here: &Here, n: &Node, k: &KernelSpec) {
         let tap = k.kind == "multitap";
+        if !tap && !k.config.points.is_empty() {
+            let mut names = vec!["Straight through".to_string()];
+            names.extend((1..=k.config.points.len()).map(|i| format!("Holds at point {i}")));
+            let shown: Vec<&str> = names.iter().map(String::as_str).collect();
+            let mut i = (k.config.mode as usize).min(k.config.points.len());
+            let r = c.row(28.0);
+            ui.p.text_in(r, Align::Left, "While held", &theme::small().color(theme::BONE_DIM));
+            if Dropdown::new("While held").hue(here.hue).show(ui, rect(r.x + 92.0, r.y, r.w - 92.0, r.h), &mut i, &shown).edit.changed {
+                desk.rewire("Change hold", here.device, here.path, |p| {
+                    if let Some(NodeKind::Prim(Prim::Kernel(k))) = p.node_mut(n.id).map(|n| &mut n.kind) {
+                        k.config.mode = i as u32;
+                    }
+                });
+            }
+            c.gap(8.0);
+        }
         let mut points = k.config.points.clone();
         let key = id_of(&(here.device, here.level, n.id, "points"));
         let mut edit = Edit::NONE;
@@ -606,8 +667,13 @@ impl PatchView {
             edit = Edit::ONCE;
         }
         c.gap(8.0);
-        let units = [E::None, E::Percent, E::Hz, E::Seconds, E::Db, E::Semitones, E::Cents, E::Beats, E::Ratio, E::Volts];
-        let names = ["No unit", "Percent", "Hertz", "Seconds", "Decibels", "Semitones", "Cents", "Beats", "Ratio", "Volts"];
+        let units = [
+            E::None, E::Percent, E::Hz, E::Seconds, E::Millis, E::Db, E::Semitones, E::Cents, E::Beats, E::Ratio, E::Volts, E::Metres, E::Ips,
+        ];
+        let names = [
+            "No unit", "Percent", "Hertz", "Seconds", "Milliseconds", "Decibels", "Semitones", "Cents", "Beats", "Ratio", "Volts", "Metres",
+            "Tape speed (in/s)",
+        ];
         let r = c.row(28.0);
         label(ui, r, "Shown as");
         let mut i = units.iter().position(|x| *x == s.unit).unwrap_or(0);
@@ -615,6 +681,19 @@ impl PatchView {
             new.unit = units[i];
             edit = Edit::ONCE;
         }
+        if s.curve == Curve::Steps {
+            self.choices(ui, c, s, &mut new, &mut edit);
+        }
+        c.gap(6.0);
+        label(ui, c.row(20.0), "Help text");
+        let (id, r) = (ui.id(("knob help", &s.name)), c.row(62.0));
+        ui.name("knob help", r);
+        let hint = "What it does. Shown when someone points at it.";
+        if let Some(t) = self.inspector.entry(id, &s.doc, |t| TextArea::new(("knob help", &s.name)).placeholder(hint).show(ui, r, t)) {
+            new.doc = t;
+            edit = Edit::ONCE;
+        }
+        c.gap(6.0);
         // Where it is on the front.
         let sections: Vec<String> = here.root.meta.sections.iter().map(|s| s.title.clone()).collect();
         let at = here.root.meta.sections.iter().position(|x| x.params.contains(&s.name));
@@ -645,11 +724,63 @@ impl PatchView {
                 new.min = 0.0;
             }
             new.default = new.default.clamp(new.min, new.max);
+            if new.curve != Curve::Steps {
+                new.choices.clear();
+            } else if !new.choices.is_empty() {
+                name_all(&mut new);
+            }
             let (device, name) = (here.device, s.name.clone());
             desk.drag("Change knob", id_of(&(device, &name, "spec")), |p| change_knob(p, device, &name, &new));
         }
         if edit.ended {
             desk.seal();
+        }
+    }
+
+    /// Names for the positions of a stepped knob.
+    fn choices(&mut self, ui: &mut Ui, c: &mut Column, s: &ParamSpec, new: &mut ParamSpec, edit: &mut Edit) {
+        c.gap(4.0);
+        let n = positions(s);
+        if s.choices.is_empty() {
+            let b = Button::new("Name the steps").with_icon(Icon::Pencil).framed().enabled((2..=MOST_NAMES).contains(&n));
+            if b.tip("Name the steps", "Words instead of numbers, such as Saw, Square, Noise. The knob becomes a list to choose from. For knobs with up to 24 steps.").show(ui, c.row(26.0)).clicked {
+                name_all(new);
+                *edit = Edit::ONCE;
+            }
+            return;
+        }
+        let small = theme::small().color(theme::BONE_DIM);
+        for (i, name) in s.choices.iter().enumerate() {
+            let mut r = c.row(28.0);
+            ui.p.text_in(r.take_left(24.0), Align::Left, &(s.min.round() as i32 + i as i32).to_string(), &small);
+            let gone = s.choices.len() > 2 && i + 1 == s.choices.len() && {
+                let q = r.take_right(24.0);
+                Button::icon(Icon::Close).id("one choice less").ghost().tip("Remove the last choice", "").show(ui, q.centered(22.0, 22.0)).clicked
+            };
+            let (id, r) = (ui.id(("choice", i)), r.inset_xy(0.0, 1.0));
+            ui.name(&format!("choice {}", i + 1), r);
+            if let Some(t) = self.inspector.entry(id, name, |t| TextField::new(("choice", i)).show(ui, r, t)).filter(|t| !t.is_empty()) {
+                new.choices[i] = t;
+                *edit = Edit::ONCE;
+            }
+            if gone {
+                new.choices.pop();
+                new.max = new.min + new.choices.len() as f32 - 1.0;
+                *edit = Edit::ONCE;
+            }
+        }
+        c.gap(4.0);
+        let (mut l, r) = (c.row(26.0), 8.0);
+        let left = l.take_left((l.w - r) / 2.0);
+        l.take_left(r);
+        if Button::new("Add a choice").with_icon(Icon::Plus).framed().enabled(n < MOST_NAMES).show(ui, left).clicked {
+            new.max = new.min + n as f32;
+            new.choices.push(format!("Choice {}", n + 1));
+            *edit = Edit::ONCE;
+        }
+        if Button::new("Only numbers").ghost().show(ui, l).clicked {
+            new.choices.clear();
+            *edit = Edit::ONCE;
         }
     }
 
