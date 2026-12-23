@@ -9,6 +9,7 @@ mod dub;
 mod funk;
 mod jungle;
 mod lofi;
+mod pop;
 mod rock;
 mod synthwave;
 mod techno;
@@ -29,6 +30,7 @@ pub struct Song {
 pub const SONGS: &[Song] = &[
     synthwave::SONG,
     funk::SONG,
+    pop::SONG,
     lofi::SONG,
     ambient::SONG,
     techno::SONG,
