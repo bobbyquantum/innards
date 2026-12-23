@@ -3,7 +3,7 @@
 mod lamplight;
 mod score;
 
-use innards_song::{Project, Target, TempoPoint, beats};
+use innards_song::{Content, Project, Target, TempoPoint, beats};
 
 use super::Song;
 use crate::compose::*;
@@ -104,16 +104,16 @@ fn kick(s: &mut Composer, to: &Buses) -> u64 {
     s.route(t, to.drums);
     let verse = "X.....x.X.....x.";
     let verse_b = "X.....x.X.x...x. X.....x.X...X.x.";
-    s.clip(t, 2.0, 2.0, "Heartbeat", 2.0, beat(KICK, 2, FOUR, Some("X...X...X.......")));
+    s.clip(t, 2.0, 2.0, "Heartbeat", 2.0, beat(KICK, 2, FOUR, Some("X...X...X.......")).swell(0.6, 0.9));
     s.clip(t, THEME_AT, 8.0, "Four", 8.0, beat(KICK, 8, FOUR, Some("X...X...X..x..X.")));
-    s.clip(t, VERSE_1, 8.0, "Cruise", 8.0, beat(KICK, 8, verse, Some("X.....x.X..X..X.")));
+    s.clip(t, VERSE_1, 8.0, "Cruise", 8.0, beat(KICK, 8, verse, Some("X.....x.X..X..X.")).vel(0.84));
     s.clip(t, PRE_1, 4.0, "Lift", 4.0, beat(KICK, 4, FOUR, Some("X...X...X.......")));
     s.clip(t, CHORUS_1, 8.0, "Four", 8.0, beat(KICK, 8, "X...X...X...X.x. X...X...X..xX...", Some("X...X...X..X..X.")));
     s.clip(t, TURN_AT, 2.0, "Turn", 2.0, grid("X.....X.....X... X.....X.....X...", KICK, 0.25));
-    s.clip(t, VERSE_2, 8.0, "Cruise 2", 8.0, beat(KICK, 8, verse_b, Some("X.....x.X..X..X.")));
+    s.clip(t, VERSE_2, 8.0, "Cruise 2", 8.0, beat(KICK, 8, verse_b, Some("X.....x.X..X..X.")).vel(0.86));
     s.clip(t, PRE_2, 4.0, "Lift", 4.0, beat(KICK, 4, FOUR, Some("X.X.X.X.X.......")));
     s.clip(t, CHORUS_2, 8.0, "Four", 8.0, beat(KICK, 8, "X...X...X...X.x. X...X...X..xX...", Some("X...X...X.......")));
-    s.clip(t, BRIDGE_AT + 4.0, 4.0, "Far away", 4.0, beat(KICK, 4, "x..-............", Some("x..-....x..-..x.")).vel(0.8));
+    s.clip(t, BRIDGE_AT + 4.0, 4.0, "Far away", 4.0, beat(KICK, 4, "x..-............", Some("x..-....x..-..x.")).vel(0.5));
     s.clip(t, LAST_AT, 8.0, "Four", 8.0, beat(KICK, 8, "X...X...X...X.x. X...X...X..xX...", Some("X...X...X..X..X.")));
     s.clip(t, CLIMB_AT, 8.0, "Four, climbing", 8.0, beat(KICK, 8, "X...X...X...X.x. X..xX...X..xX.x.", Some("X...X...X.X.X.X.")));
     s.clip(t, HOME_AT, 5.0, "Coasting", 5.0, beat(KICK, 5, "X...x...X...x...", Some("X.......x.......")).swell(1.0, 0.75));
@@ -143,7 +143,8 @@ fn snares(s: &mut Composer, to: &Buses) {
         (HOME_AT, 5, Some("....x...........")),
     ] {
         let ghosts = if at == VERSE_2 || at == CLIMB_AT { "....X..-.-..X... ....X..-....X.-." } else { back };
-        let notes = beat(SNARE, bars, ghosts, last).at(0.012).human(0.004, 0.06, at as u64);
+        let softly = if at == VERSE_1 || at == VERSE_2 { 0.85 } else { 1.0 };
+        let notes = beat(SNARE, bars, ghosts, last).vel(softly).at(0.012).human(0.004, 0.06, at as u64);
         s.clip(snare, at, bars as f64, "Backbeat", bars as f64, notes);
     }
     s.clip(snare, TURN_AT, 2.0, "Turn", 2.0, grid("....X.......X... ....X...........", SNARE, 0.25).at(0.012));
@@ -189,7 +190,7 @@ fn cymbals(s: &mut Composer, to: &Buses) {
     let tamb = "..o-x..-..o-x..-";
     s.clip(crash, VERSE_2, 8.0, "Tambourine", 1.0, grid(tamb, TAMB, 0.25).human(0.006, 0.1, 5));
     s.clip(crash, CLIMB_AT, 8.0, "Tambourine", 1.0, grid("o-x-o-x-o-x-o-x-", TAMB, 0.25).with(grid("x", 57, 0.25)));
-    for at in [THEME_AT, CHORUS_1, TURN_AT, CHORUS_2, BREATH, LAST_AT, HOME_AT] {
+    for at in [THEME_AT, CHORUS_1, TURN_AT, CHORUS_2, LAST_AT, HOME_AT] {
         let loud = if at == HOME_AT { 0.7 } else { 0.9 };
         s.clip(crash, at, 1.0, "Crash", 1.0, vec![innards_song::Note::new(0.0, 3.9, CRASH, loud)]);
     }
@@ -205,8 +206,11 @@ fn toms(s: &mut Composer, to: &Buses) {
     s.route(t, to.drums);
     s.send(t, to.gate, -2.0);
     let half = 0.5;
-    for (bar, name) in [(THEME_AT, "Tumble"), (CHORUS_1, "Tumble"), (CHORUS_2, "Tumble"), (CLIMB_AT, "Tumble"), (HOME_AT, "Tumble")] {
-        s.clip(t, bar - half, half, name, half, tumble());
+    for bar in [THEME_AT, CHORUS_1, HOME_AT] {
+        s.clip(t, bar - half, half, "Tumble", half, tumble());
+    }
+    for bar in [CHORUS_2, CLIMB_AT] {
+        s.clip(t, bar - half, half, "Cascade", half, cascade());
     }
     for bar in [VERSE_1, TURN_AT, TURN_AT + 1.0, VERSE_2, THEME_AT + 4.0, CHORUS_1 + 4.0, CHORUS_2 + 4.0, LAST_AT + 4.0, CLIMB_AT + 4.0] {
         s.clip(t, bar - half, half, "Three three two", half, three_three_two());
@@ -364,6 +368,7 @@ fn colours(s: &mut Composer, to: &Buses) {
     s.tweak(bells, &[("release", 1.4), ("decay 1", 3.5), ("decay 2", 2.0)]);
     s.clip(bells, VERSE_1, 8.0, "Passing signs", 8.0, answers());
     s.clip(bells, VERSE_2, 8.0, "Passing signs", 8.0, answers());
+    s.clip(bells, CHORUS_2, 8.0, "Signs in the gaps", 8.0, glances());
     s.clip(bells, HOME_AT, 8.0, "The hook, remembered", 9.0, farewell().vel(0.9));
     s.send(bells, to.echo, -8.0);
     s.send(bells, to.plate, -9.0);
@@ -375,7 +380,7 @@ fn colours(s: &mut Composer, to: &Buses) {
     s.send(chug, to.echo, -13.0);
 
     let keys = s.synth("Cabin light", "glass", "stage piano", 0.4);
-    let slow: &[&[(f64, f64, f32)]] = &[&[(0.0, 3.8, 0.6)], &[(2.0, 1.9, 0.4)]];
+    let slow: &[&[(f64, f64, f32)]] = &[&[(0.0, 3.8, 0.5)], &[(2.0, 1.9, 0.3)]];
     s.clip(keys, BRIDGE_AT, 8.0, "Cabin light", 8.0, stabs(BRIDGE, 62, slow).strum(0.03));
     s.clip(keys, HOME_AT + 4.0, 4.0, "Cabin light", 4.0, stabs(&[("Aadd9", 4.0), ("Dm6", 4.0), ("Aadd9", 4.0)], 62, &[&[(0.0, 3.8, 0.6)]]).strum(0.04));
     s.send(keys, to.plate, -8.0);
@@ -399,14 +404,14 @@ fn leads(s: &mut Composer, to: &Buses) {
     s.clip(t, CHORUS_1, 8.0, "The hook, bent", 8.0, chorus());
     s.clip(t, PRE_2, 4.0, "On-ramp", 4.0, pre());
     s.clip(t, CHORUS_2, 8.0, "The hook, bent", 8.0, chorus());
-    s.clip(t, BRIDGE_AT, 8.0, "Alone", 8.0, bridge().vel(0.8));
+    s.clip(t, BRIDGE_AT, 8.0, "Alone", 8.0, bridge().vel(0.62));
     s.clip(t, BREATH + 0.75, 0.25, "Pickup, in A minor", 0.25, mel("b4:.5 d5"));
     s.clip(t, LAST_AT, 8.0, "The hook, up a third", 8.0, chorus().up(3));
     s.clip(t, CLIMB_AT, 8.0, "Climb", 8.0, climb());
     s.clip(t, HOME_AT, 2.0, "Arrival", 2.0, mel("c#6:6 .:2"));
     s.automate(t, d, "darkness", &[
-        (INTRO, 420.0), (2.0, 420.0), (THEME_AT, 1100.0), (PRE_1, 700.0), (CHORUS_1, 1500.0), (TURN_AT, 1500.0), (PRE_2, 700.0),
-        (CHORUS_2, 1600.0), (BRIDGE_AT, 1600.0), (BRIDGE_AT + 0.4, 520.0), (BREATH, 700.0), (LAST_AT, 1800.0), (HOME_AT, 2000.0), (HOME_AT + 1.5, 500.0),
+        (INTRO, 420.0), (2.0, 420.0), (THEME_AT, 1700.0), (PRE_1, 1000.0), (CHORUS_1, 2300.0), (TURN_AT, 2300.0), (PRE_2, 1000.0),
+        (CHORUS_2, 2500.0), (BRIDGE_AT, 2500.0), (BRIDGE_AT + 0.4, 520.0), (BREATH, 700.0), (LAST_AT, 2700.0), (HOME_AT, 3000.0), (HOME_AT + 1.5, 500.0),
     ]);
     sing(s, t, d, &[
         (1.0, 3.5), (THEME_AT + 2.0, 2.5), (THEME_AT + 3.0, 2.5), (THEME_AT + 7.0, 3.5), (CHORUS_1 + 2.0, 2.5), (CHORUS_1 + 3.0, 2.5),
@@ -467,7 +472,13 @@ fn transitions(s: &mut Composer, to: &Buses) {
     let t = s.audio("Tyres and air", 0.58);
     let bars = |seconds: f64| seconds * BPM / 240.0;
     let mut place = |at: f64, seconds: f64, sample: &str, gain: f32| {
-        s.sample(t, at, bars(seconds), sample, gain);
+        let id = s.sample(t, at, bars(seconds), sample, gain);
+        // Weather comes and goes; everything else starts and stops by itself.
+        if sample.ends_with("night air")
+            && let Some(Content::Audio(a)) = s.p.clip_mut(id).map(|c| &mut c.content)
+        {
+            (a.fade_in, a.fade_out) = (1.5, 2.5);
+        }
     };
     let into = |bar: f64, seconds: f64| bar - bars(seconds);
     for bar in [THEME_AT, CHORUS_1, CHORUS_2, CLIMB_AT] {
@@ -476,7 +487,7 @@ fn transitions(s: &mut Composer, to: &Buses) {
     place(into(BREATH, 8.0), 8.0, "factory/fx/riser air 8s", -13.0);
     place(into(HOME_AT, 3.2), 3.2, "factory/fx/reverse crash long", -9.0);
     place(into(BRIDGE_AT, 1.05), 1.05, "factory/fx/tape stop", -10.0);
-    place(BRIDGE_AT, 4.0, "factory/fx/impact deep", -8.0);
+    place(BRIDGE_AT, 4.0, "factory/fx/impact deep", -14.0);
     place(BRIDGE_AT + 2.0, 7.0, "factory/fx/night air", -14.0);
     place(BRIDGE_AT + 5.0, 7.0, "factory/fx/night air", -14.0);
     place(BREATH, 3.0, "factory/fx/downer air", -14.0);
@@ -491,22 +502,22 @@ fn levels(s: &mut Composer) {
     for (name, gain, pan) in [
         ("Kick", 0.0, 0.0),
         ("Snare", 3.0, 0.0),
-        ("Clap", -6.5, 0.0),
-        ("Hats", -4.5, 0.0),
+        ("Clap", -4.5, 0.0),
+        ("Hats", -2.5, 0.0),
         ("Cymbals", -5.5, 0.0),
         ("Toms", -1.0, 0.0),
         ("Drum bus", 2.0, 0.0),
         ("Bass", -2.0, 0.0),
-        ("Sparks", 0.0, 0.0),
+        ("Sparks", 1.0, 0.0),
         ("High sparks", -6.0, 0.0),
         ("Night sky", -7.5, 0.0),
         ("Chrome brass", -7.0, 0.0),
         ("Choir", -7.0, 0.0),
         ("Signs", -4.5, 0.15),
         ("Muted guitar", -3.0, 0.35),
-        ("Cabin light", 0.0, 0.0),
+        ("Cabin light", -2.0, 0.0),
         ("Lamplight lead", 3.0, 0.0),
-        ("Second lead", 1.0, 0.0),
+        ("Second lead", -1.0, 0.0),
         ("Verse voice", -5.0, 0.0),
         ("Sax", -3.5, -0.2),
     ] {
@@ -540,5 +551,5 @@ fn returns(s: &mut Composer, to: &Buses) {
     let tape = s.fx(master, "tape", "Studio machine");
     s.set(tape, &[("hiss", 0.0), ("wow", 0.03), ("flutter", 0.03)]);
     let end = s.fx(master, "master", "Gentle finish");
-    s.set(end, &[("glue", 0.3), ("density", 0.1), ("air", 1.0), ("loudness", 3.0)]);
+    s.set(end, &[("glue", 0.3), ("density", 0.1), ("air", 1.8), ("tilt", 0.4), ("loudness", 3.0)]);
 }

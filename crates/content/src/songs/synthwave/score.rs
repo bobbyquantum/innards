@@ -182,6 +182,13 @@ pub fn answers() -> Notes {
     first.with(second).with(third).with(last)
 }
 
+/// Bells in the second chorus, while the tune holds its breath.
+pub fn glances() -> Notes {
+    let one = mel("e6:.5 c#6 a5 e6:1").at(8.5).with(mel("b5:.5 g#5 e5 b5:1").at(12.5));
+    let two = mel("f#6:.5 d#6 b5:1").at(22.0).with(mel("g#5:.25 b5 c#6 f6 g#6:1").at(30.0));
+    one.with(two)
+}
+
 /// A figure that starts a step higher in every bar.
 pub fn pre() -> Notes {
     mel("f#4:.5 b4 d5:1.5! c#5:.5 b4:1 | a4:.5 c#5 e5:1.5! d5:.5 c#5:1 | a4:.5 d5 f#5:1.5! e5:.5 d5:1 | b4:.5 e5 g#5:1! g#5:.5 f5 c#5:.5 .:.5")
@@ -236,6 +243,13 @@ pub fn three_three_two() -> Notes {
 /// Eight sixteenths across the whole kit.
 pub fn tumble() -> Notes {
     mel("d3:.25 d3? c3! c3? a2! a2? g2! f2!").swell(0.75, 1.0)
+}
+
+/// Two beats of sixteenth triplets, falling.
+pub fn cascade() -> Notes {
+    let keys = [50, 50, 48, 50, 48, 47, 48, 45, 45, 43, 43, 41];
+    let hit = |(i, k): (usize, &u8)| Note::new(i as f64 / 6.0, 0.15, *k, if i % 3 == 0 { 1.0 } else { 0.7 });
+    keys.iter().enumerate().map(hit).collect()
 }
 
 #[cfg(test)]
