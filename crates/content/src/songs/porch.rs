@@ -406,8 +406,8 @@ fn build() -> Project {
     s.clip(boot, ALL, 17.0, "Boot", 17.0, foot(17).vel(1.15).human(0.008, 0.1, 33));
 
     // ---- the goat
-    s.clip(bell, LOOKS_DOWN - 1.0, 9.0, "Goat", 9.0, mel(".:3.5 a#5:.25? a#5:.5? .:7.6 a#5:.3? .:12 a#5:.25? .:.2 a#5:.5? .:3 a#5:.3?"));
-    s.clip(bell, LADDER + 1.0, 2.0, "Goat", 2.0, mel(".:3 a#5:.25? a#5:.5? .:.4 a#5:.5"));
+    s.clip(bell, LOOKS_DOWN - 1.0, 9.0, "Goat", 9.0, mel(".:3.5 e6:.25? e6:.5? .:7.6 e6:.3? .:12 e6:.25? .:.2 e6:.5? .:3 e6:.3?"));
+    s.clip(bell, LADDER + 1.0, 2.0, "Goat", 2.0, mel(".:3 e6:.25? e6:.5? .:.4 e6:.5"));
 
     // ---- the desk
     let d = s.instrument(electric);
@@ -415,15 +415,16 @@ fn build() -> Project {
     let amp = s.fx(electric, "cleanamp", "slow pulse");
     s.set(amp, &[("input", 3.0), ("gain", 4.5), ("treble", 5.0), ("speed", 5.6), ("tremolo", 0.55), ("reverb", 0.38)]);
     for (t, db, pan) in [
-        (flat_top, 0.0, -0.1), (banjo, -2.0, 0.35), (mandolin, -7.0, -0.5), (rhythm, -8.0, 0.6), (dobro, -4.0, -0.3), (electric, -3.0, 0.15),
-        (bass_t, -2.0, 0.0), (boot, -8.0, 0.0), (bell, -20.0, 0.5), (porch, -5.0, 0.0), (yard, -9.0, 0.0),
+        (flat_top, -6.5, -0.1), (banjo, 7.5, 0.35), (mandolin, -4.0, -0.5), (rhythm, -4.0, 0.6), (dobro, 2.5, -0.3), (electric, -7.0, 0.15),
+        (bass_t, -3.5, 0.0), (boot, 4.0, 0.0), (bell, -9.0, 0.5), (porch, -5.0, 0.0), (yard, -9.0, 0.0),
     ] {
         s.mix(t, db, pan);
     }
+    s.tweak(bass_t, &[("bottom", 5.0), ("definition", -2.0)]);
     for (t, knobs) in [
-        (flat_top, &[("low cut", 70.0), ("freq 1", 210.0), ("gain 1", -1.5)][..]),
-        (banjo, &[("low cut", 140.0), ("freq 4", 2800.0), ("gain 4", -1.5)]),
-        (mandolin, &[("low cut", 180.0)]),
+        (flat_top, &[("low cut", 70.0), ("freq 1", 210.0), ("gain 1", -1.5), ("high freq", 5000.0), ("high gain", 3.0)][..]),
+        (banjo, &[("low cut", 140.0), ("freq 4", 2800.0), ("gain 4", -1.0), ("high freq", 5500.0), ("high gain", 3.0)]),
+        (mandolin, &[("low cut", 180.0), ("high freq", 5000.0), ("high gain", 2.0)]),
         (rhythm, &[("low cut", 140.0), ("freq 1", 350.0), ("gain 1", -2.0)]),
         (dobro, &[("low cut", 150.0)]),
         (electric, &[("low cut", 70.0)]),
@@ -443,12 +444,15 @@ fn build() -> Project {
         s.send(t, yard, far);
     }
     // Whoever has the tune takes a step towards the microphone.
-    let step = |s: &mut Composer, t: u64, points: &[(f64, f32)]| s.lane(t, Target::Gain, points);
-    step(&mut s, flat_top, &[(0.0, 0.0), (BANJO_TURN - 0.1, 0.0), (BANJO_TURN, -3.0), (ALL - 0.1, -3.0), (ALL, 1.0)]);
-    step(&mut s, banjo, &[(0.0, 0.0), (DOBRO_TURN - 0.1, 0.0), (DOBRO_TURN, -6.0), (ALL - 0.1, -6.0), (ALL, -3.0), (LADDER, -1.0)]);
-    step(&mut s, dobro, &[(0.0, -7.0), (DOBRO_TURN - 0.1, -6.0), (DOBRO_TURN, -2.0), (ALL, -6.0), (LADDER, -5.0)]);
-    step(&mut s, electric, &[(0.0, 0.0), (DOBRO_TURN, 0.0), (ALL, -7.0), (LADDER, -4.0)]);
+    for (t, points) in [
+        (flat_top, &[(0.0, -5.5), (BANJO_TURN - 0.1, -5.5), (BANJO_TURN, -6.0), (ALL - 0.1, -6.0), (ALL, -5.5), (ALL + 8.0, -5.0)][..]),
+        (banjo, &[(BANJO_TURN, 5.5), (DOBRO_TURN - 0.1, 5.5), (DOBRO_TURN, 2.5), (ALL - 0.1, 2.5), (ALL, 3.0), (LADDER, 3.5)]),
+        (dobro, &[(0.0, -3.0), (DOBRO_TURN - 0.1, -3.0), (DOBRO_TURN, 2.0), (ALL - 0.1, 2.0), (ALL, -2.0), (LADDER, 0.0)]),
+        (electric, &[(0.0, -3.0), (DOBRO_TURN, -3.0), (ALL, -7.0), (LADDER, -4.0)]),
+    ] {
+        s.lane(t, Target::Gain, points);
+    }
     let d = s.fx(MASTER, "master", "Gentle finish");
-    s.set(d, &[("loudness", 4.0), ("ceiling", -1.2)]);
+    s.set(d, &[("loudness", 4.0), ("air", 2.0), ("ceiling", -1.2)]);
     s.finish()
 }

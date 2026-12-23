@@ -78,6 +78,8 @@ pub struct Take {
     groups: usize,
     /// Moments when the hand leaves the strings and all is quiet.
     stops: Vec<f64>,
+    /// When the left hand takes hold of what.
+    grips: Vec<(f64, Shape)>,
 }
 
 /// Furthest a hand reaches, in frets.
@@ -85,7 +87,7 @@ const STRETCH: u8 = 4;
 
 impl Take {
     pub fn new(neck: Neck) -> Self {
-        Self { neck, plucks: Vec::new(), groups: 0, stops: Vec::new() }
+        Self { neck, plucks: Vec::new(), groups: 0, stops: Vec::new(), grips: Vec::new() }
     }
 
     /// Fingers: one group of strings per step, separated by spaces. A string
@@ -94,6 +96,7 @@ impl Take {
     /// another fret, `>2` goes on to a fret without plucking halfway through
     /// the step, `!` and `?` are louder and softer, `.` waits.
     pub fn pick(&mut self, at: f64, step: f64, shape: Shape, pattern: &str) -> &mut Self {
+        self.grips.push((at, shape));
         let played: Vec<usize> = (0..6).filter(|i| shape[*i].is_some()).collect();
         for (i, group) in pattern.split_whitespace().filter(|g| *g != "|").enumerate() {
             let start = at + i as f64 * step;
@@ -130,7 +133,10 @@ impl Take {
                     }
                 }
                 let fret = fret.unwrap_or_else(|| panic!("string {} is not in the shape ({pattern})", 6 - string));
-                let base = Pluck { at: start, string, fret, vel, slide: false, group: self.groups, spread: n as f64 * 0.004, most: f64::MAX };
+                // A finger that is only passing through soon lifts again.
+                let last = then.last().copied().unwrap_or(fret);
+                let most = if last > 0 && shape[string] != Some(last) { 2.5 * step } else { f64::MAX };
+                let base = Pluck { at: start, string, fret, vel, slide: false, group: self.groups, spread: n as f64 * 0.004, most };
                 let share = step / (then.len() + 1) as f64;
                 for (k, f) in then.into_iter().enumerate() {
                     // Fingers come down in time, not halfway to the next step.
@@ -147,6 +153,7 @@ impl Take {
     /// hand holds dead, `C` a chop that is let go at once, `.` waits. Going down the pick meets the low strings
     /// first; going up the high ones, and it rarely gets to the lowest.
     pub fn strum(&mut self, at: f64, step: f64, shape: Shape, pattern: &str) -> &mut Self {
+        self.grips.push((at, shape));
         for (i, c) in pattern.chars().filter(|c| !c.is_whitespace() && *c != '|').enumerate() {
             let (vel, up, dead, from) = match c {
                 'D' => (0.78, false, false, 0),
@@ -234,8 +241,16 @@ impl Take {
         let mut out = Notes::new();
         for (i, p) in plucks.iter().enumerate() {
             let again = plucks[i + 1..].iter().find(|q| q.string == p.string).map_or(end, |q| q.at);
+            // A new chord takes the fingers off the old one; open strings
+            // ring on unless they are now held down.
+            let lifted = self
+                .grips
+                .iter()
+                .filter(|(at, hold)| *at > p.at + 0.01 && hold[p.string] != Some(p.fret) && (p.fret > 0 || hold[p.string].is_some()))
+                .map(|g| g.0)
+                .fold(end, f64::min);
             let stop = self.stops.iter().copied().filter(|s| *s > p.at).fold(end, f64::min);
-            let off = again.min(stop).min(p.at + p.most).min(end);
+            let off = again.min(stop).min(lifted).min(p.at + p.most).min(end);
             let (start, stop) = (beats(p.at), beats(off));
             if stop > start {
                 let mut n = Note::new(0.0, 1.0, self.neck.0[p.string] + p.fret, p.vel);
@@ -272,11 +287,21 @@ mod tests {
 
     #[test]
     fn strings_ring_until_they_are_played_again() {
+        // The hammered D is not part of the chord: that finger lifts again.
         let mut t = Take::new(STANDARD);
         t.pick(0.0, 1.0, STANDARD.shape("x32010"), "b 2 . 2>3 b");
         let n = t.notes(8.0, 60.0, &STIFF);
         let got: Vec<_> = n.iter().map(|n| (n.start / 96, n.end() / 96, n.key, n.slide)).collect();
-        assert_eq!(got, [(0, 40, 48, false), (10, 30, 60, false), (30, 35, 60, false), (35, 80, 62, true), (40, 80, 48, false)]);
+        assert_eq!(got, [(0, 40, 48, false), (10, 30, 60, false), (30, 35, 60, false), (35, 60, 62, true), (40, 80, 48, false)]);
+    }
+
+    #[test]
+    fn a_new_chord_lifts_the_fingers_of_the_old_one() {
+        let mut t = Take::new(STANDARD);
+        t.pick(0.0, 1.0, STANDARD.shape("xx0232"), "4+3+2+1").pick(2.0, 1.0, STANDARD.shape("x02210"), "5");
+        let ends: Vec<_> = t.notes(4.0, 60.0, &STIFF).iter().map(|n| (n.key, n.end() / 960)).collect();
+        // D is let go for E, A stays under its finger, D and F# are lifted.
+        assert_eq!(ends, [(50, 2), (57, 4), (62, 2), (66, 2), (45, 4)]);
     }
 
     #[test]

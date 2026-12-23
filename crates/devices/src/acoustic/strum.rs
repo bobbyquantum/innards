@@ -384,7 +384,7 @@ fn soundbox() -> Arc<Patch> {
     let both = b.add(l, r);
     let both = b.mul(both, on);
     let force = b.scale(both, 0.5);
-    let boxed = b.part("box", "soundbox", 0, &[("in", force), ("model", model), ("size", size)], &[("width", 0.55)]);
+    let boxed = b.part("box", "soundbox", 0, &[("in", force), ("model", model), ("size", size)], &[("width", 0.3)]);
     // The strings themselves are heard too, from their place on the neck, and
     // only the top of them: that is where the pick is.
     let gain = b.konst(2.4);

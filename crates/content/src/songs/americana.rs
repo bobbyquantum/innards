@@ -420,7 +420,7 @@ fn chorus(third: bool, high: bool) -> Notes {
     let l = |n: f64| PICKUP + n * 8.0;
     // The other voice keeps to thirds and sixths above.
     let (a, b, c, d): (&[u8], &[u8], &[u8], &[u8]) = if high {
-        (&[67, 67, 65, 67, 65, 64, 67, 62, 62], &[60, 66, 64, 62, 62, 64], &[64, 67, 67, 65, 67, 65, 64, 67, 62, 67], &[64, 64, 62, 60, 57, 59])
+        (&[67, 67, 66, 67, 66, 64, 67, 62, 62], &[60, 66, 64, 62, 62, 64], &[64, 67, 67, 66, 67, 66, 64, 67, 62, 67], &[64, 64, 62, 60, 57, 59])
     } else {
         (&[64, 64, 62, 64, 62, 60, 62, 59, 59], &[57, 62, 60, 57, 57, 59], &[60, 64, 64, 62, 64, 62, 60, 62, 59, 62], &[60, 60, 59, 57, 54, 55])
     };
@@ -506,7 +506,7 @@ fn build() -> Project {
         let who = Touch { seed: FERRYMAN.seed + at as u64, ..FERRYMAN };
         s.clip(flat_top, at, n, name, n, t.notes(n * 4.0, BPM, &who));
     };
-    play(&mut s, INTRO, "G | C9 | G | D", "By himself", false, &[(0.0, 0.85), (8.0, 1.05), (16.0, 0.85)]);
+    play(&mut s, INTRO, "G | C9 | G | D", "By himself", false, &[(0.0, 0.95), (8.0, 1.12), (16.0, 0.9)]);
     play(&mut s, VERSE_1, VERSE_A, "First verse", false, &[(0.0, 0.8), (32.0, 0.9)]);
     play(&mut s, VERSE_1 + 8.0, VERSE_B, "First verse, on", false, &[(0.0, 0.85), (32.0, 1.0)]);
     play(&mut s, CHORUS_1, CHORUS, "Chorus", false, &[(0.0, 1.05)]);
@@ -671,7 +671,7 @@ fn build() -> Project {
         s.route(t, voices);
     }
     for (t, db, pan) in [
-        (flat_top, -3.0, -0.12), (second, -4.0, 0.55), (bass_t, 0.5, 0.0), (drums, 0.0, 0.05), (steel_t, -2.0, 0.32), (fiddle, -8.0, -0.4),
+        (flat_top, -1.0, -0.12), (second, -2.5, 0.55), (bass_t, -1.0, 0.0), (drums, 0.0, 0.05), (steel_t, -2.0, 0.32), (fiddle, -8.0, -0.4),
         (low, -12.0, -0.15), (piano, -5.0, -0.5), (lead, 1.0, 0.0), (other, -5.0, 0.18), (bell, -2.0, 0.6), (night, -22.0, 0.0),
         (voices, 0.0, 0.0), (band, -3.0, 0.0), (room, -6.0, 0.0), (hall, -8.0, 0.0),
     ] {
@@ -679,8 +679,10 @@ fn build() -> Project {
     }
     s.tweak(lead, &[("growl", -0.35), ("effort", -0.15), ("room", 0.08)]);
     s.tweak(other, &[("effort", -0.2), ("breath", 0.15), ("room", 0.1)]);
+    s.tweak(bass_t, &[("bottom", 5.0), ("definition", -3.0)]);
     for (t, knobs) in [
-        (flat_top, &[("low cut", 60.0), ("freq 1", 210.0), ("gain 1", -1.5)][..]),
+        (flat_top, &[("low cut", 60.0), ("freq 1", 210.0), ("gain 1", -1.5), ("high freq", 5000.0), ("high gain", 2.0)][..]),
+        (bass_t, &[("freq 2", 420.0), ("gain 2", -3.0)]),
         (second, &[("low cut", 170.0), ("freq 1", 400.0), ("gain 1", -2.0)]),
         (steel_t, &[("low cut", 160.0), ("freq 4", 2600.0), ("gain 4", -2.0)]),
         (fiddle, &[("low cut", 170.0), ("freq 4", 2800.0), ("gain 4", -3.0)]),
@@ -702,9 +704,10 @@ fn build() -> Project {
         s.send(t, room, porch);
         s.send(t, hall, valley);
     }
+    s.lane(fiddle, Target::Gain, &[(0.0, -8.0), (BREAK - 0.2, -8.0), (BREAK, -2.5), (BREAK + 4.5, -2.5), (BREAK + 5.0, -7.0), (CHORUS_3, -6.5), (OUT, -8.0)]);
     // The band steps back while he tells the last verse.
     s.lane(voices, Target::Gain, &[(0.0, 0.0), (CHORUS_1 - 0.1, 0.0), (CHORUS_1, 0.6), (LINK, 0.0), (CHORUS_2, 1.0), (BREAK, 0.0), (VERSE_3, -0.8), (CHORUS_3 - 0.1, -0.8), (CHORUS_3, 1.4), (TAG, 0.0)]);
     let d = s.fx(MASTER, "master", "Quiet and open");
-    s.set(d, &[("loudness", 3.0), ("ceiling", -1.2)]);
+    s.set(d, &[("loudness", 2.5), ("air", 1.5), ("ceiling", -1.2)]);
     s.finish()
 }
