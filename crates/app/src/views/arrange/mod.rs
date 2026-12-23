@@ -46,7 +46,7 @@ const GLIDE_SECONDS: f64 = 0.3;
 type Begin = (&'static str, Icon, &'static str, &'static str);
 const BEGIN: &[Begin] = &[
     ("Drums", Icon::Drum, "kit", "A drum kit and a grid to click a beat into."),
-    ("Bass", Icon::Saw, "subline", "A deep synthesizer bass."),
+    ("Bass", Icon::Bass, "subline", "A deep synthesizer bass."),
     ("Keys", Icon::Piano, "tines", "An electric piano, for chords."),
     ("Synth", Icon::Synth, "prism", "A synthesizer for leads and pads."),
     ("Voice", Icon::Voice, "singer", "Sings the words you type onto notes."),
@@ -545,7 +545,7 @@ impl Arrange {
         if row.class != Class::Track {
             self.light.draw(ui, row, &s.time, hue, heard);
         } else {
-            let rows = self.pics.rows(&t);
+            let rows = self.pics.rows(&t).with(self.live(desk, t.id));
             let body = row.body();
             let lifted = self.gesture.as_ref().is_some_and(|g| matches!(g, Gesture::Move { .. }));
             // Selected clips last, so that their edges are complete.
@@ -615,8 +615,24 @@ impl Arrange {
         }
     }
 
+    /// A clip near the middle of what is to be seen, to point at.
+    pub fn clip_in_view(&self, desk: &Desk) -> Option<Rect> {
+        let lanes = self.layout.lanes;
+        let to = vec2(lanes.center().x, lanes.y + lanes.h * 0.3);
+        let clips = self.layout.rows.iter().filter_map(|row| Some((row.body(), desk.p.track(row.track)?)));
+        let clips = clips.flat_map(|(body, t)| t.clips.iter().map(move |c| clips::place(c, &self.time, body)));
+        let seen = clips.filter(|r| r.w > 40.0 && lanes.contains(r.center()) && r.bottom() < lanes.bottom());
+        let far = |r: &Rect| (r.center() - to).len();
+        seen.min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
+
+    /// The notes being played into a track.
+    fn live<'a>(&self, desk: &'a Desk, track: u64) -> &'a [innards_song::Note] {
+        desk.being_played().filter(|t| t.0 == track).map_or(&[], |t| t.1)
+    }
+
     /// Notes or sound being recorded right now.
-    fn draw_take(&self, ui: &mut Ui, desk: &Desk, lay: &Layout, time: &Time) {
+    fn draw_take(&mut self, ui: &mut Ui, desk: &Desk, lay: &Layout, time: &Time) {
         let Some((track, from)) = desk.recording_on() else { return };
         let Some(row) = lay.row(track) else { return };
         let b = row.body();
@@ -626,6 +642,11 @@ impl Arrange {
             let fill = Paint::horizontal(theme::DYE.alpha(0.10), theme::DYE.alpha(0.24));
             ui.p.fill(r, theme::R_CONTROL, fill);
             ui.p.stroke(r, theme::R_CONTROL, 1.0, theme::DYE.alpha(0.8));
+        }
+        let live = self.live(desk, track);
+        if let Some(t) = desk.p.track(track).filter(|_| !live.is_empty()) {
+            let rows = self.pics.rows(t).with(live);
+            ui.clip(lay.lanes, 0.0, |ui| clips::live(ui, live, time, b, rows, hue_of(t)));
         }
     }
 

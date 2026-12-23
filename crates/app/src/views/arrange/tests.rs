@@ -552,7 +552,7 @@ fn automation_by_hand() {
     // By hand.
     t.with(ALT, |t| t.drag(vec2(x(t, 1.0), r.y + 10.0), vec2(x(t, 3.0), r.bottom() - 10.0)));
     let n = lane(&t).points.len();
-    assert!((2..6).contains(&n), "{n}");
+    assert!((2..8).contains(&n), "{n}");
     // Double-click on a point deletes it.
     let q = lane(&t).points[0];
     let spec = innards_song::score::gain_spec();
@@ -606,13 +606,50 @@ fn bends_go_to_whole_semitones() {
     let r = t.page.view.layout.row(id).unwrap().lanes[0];
     let from = vec2(t.at(0, 2.0).x, r.center().y);
     t.drag(from, from + vec2(0.0, -13.0));
-    let v = bent(&t).unwrap();
+    // Only around that place: the rest of the song isn't out of tune.
+    let l = t.p().tracks[0].automation[0].points.clone();
+    assert_eq!((l.len(), l[0].value, l[2].value), (3, 0.0, 0.0));
+    let v = l[1].value;
     assert!(v >= 1.0 && v == v.round(), "{v}");
     // Between the notes with cmd.
-    let from = from + vec2(t.bars(2.0), -13.0);
+    let from = from + vec2(t.bars(2.0), 0.0);
     t.with(CMD, |t| t.drag(from, from + vec2(0.0, 5.3)));
     let v = bent(&t).unwrap();
     assert!((v - v.round()).abs() > 0.01, "{v}");
+}
+
+#[test]
+fn drawing_leaves_the_rest_of_the_song_alone() {
+    use super::gesture::PointEdit;
+    let mut p = fixture::song();
+    let (id, bar) = (p.tracks[0].id, p.bar());
+    p.track_mut(id).unwrap().lane_mut(Target::Bend);
+    let spec = super::lanes::spec(p.track(id).unwrap(), &Target::Bend).unwrap();
+    let draw = |p: &mut Project, a: Tick, b: Tick, u: f32| {
+        let drawn = [(a, u), (b, u + 0.1)].into();
+        super::lanes::apply(p, id, 0, &PointEdit::Free { drawn, last: (0.0, 0.0) });
+    };
+    let at = |p: &Project, t: Tick| {
+        let points = &p.track(id).unwrap().automation[0].points;
+        super::lanes::position(points, &spec, t as f64).unwrap()
+    };
+    draw(&mut p, 2 * bar, 3 * bar, 0.8);
+    for t in [0, bar, 2 * bar - 2, 3 * bar + 2, 9 * bar] {
+        assert!((at(&p, t) - 0.5).abs() < 0.01, "{t}: {}", at(&p, t));
+    }
+    assert!((at(&p, 2 * bar) - 0.8).abs() < 0.01);
+    // Inside a line that is there already.
+    let l = &mut p.track_mut(id).unwrap().automation[0];
+    l.points = [(0, 0.0), (8 * bar, 1.0)].map(|(tick, u)| Point { tick, value: spec.from_unit(u), bend: 0.0, hold: false }).into();
+    draw(&mut p, 2 * bar, 3 * bar, 0.8);
+    for (t, u) in [(bar, 0.125), (2 * bar - 2, 0.25), (3 * bar + 2, 0.375), (6 * bar, 0.75)] {
+        assert!((at(&p, t) - u).abs() < 0.01, "{t}: {}", at(&p, t));
+    }
+    // Going on where the last drawing ended leaves no notch.
+    let n = p.track(id).unwrap().automation[0].points.len();
+    draw(&mut p, 3 * bar + 20, 4 * bar, 0.9);
+    assert!((at(&p, 3 * bar + 10) - 0.9).abs() < 0.02, "{}", at(&p, 3 * bar + 10));
+    assert_eq!(p.track(id).unwrap().automation[0].points.len(), n + 2);
 }
 
 #[test]

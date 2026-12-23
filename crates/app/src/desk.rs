@@ -806,6 +806,11 @@ impl Desk {
         self.recording.as_ref().map(|t| (t.track, t.from))
     }
 
+    /// The notes played so far in this recording, with those still held.
+    pub fn being_played(&self) -> Option<(u64, &[Note])> {
+        self.recording.as_ref().filter(|t| !t.live.is_empty()).map(|t| (t.track, &t.live[..]))
+    }
+
     /// Record notes into the selected instrument track, or the microphone
     /// into the selected audio track: from the cursor on, or from here if
     /// the song is playing.
@@ -841,7 +846,7 @@ impl Desk {
             self.recovery.keep(&self.p, self.path.as_deref(), true);
             m.tape.keep(self.recovery.safe());
         }
-        self.recording = Some(Take { from, notes: Vec::new(), mic, track, heard_from, count, begun: lead == 0 });
+        self.recording = Some(Take { from, notes: Vec::new(), live: Vec::new(), mic, track, heard_from, count, begun: lead == 0 });
         self.studio.recorded();
         self.studio.record(true);
         self.studio.metronome(true);
@@ -854,11 +859,15 @@ impl Desk {
     /// Take in what the recording heard so far.
     fn follow_recording(&mut self) {
         let playing = self.playing() && self.studio.counting().is_none();
+        let (now, looped) = (self.now() as Tick, take::loop_of(&self.p));
         let Some(t) = &mut self.recording else { return };
         t.begun |= playing;
         t.notes.extend(self.studio.recorded());
         if t.heard_from.is_none() && playing {
             t.heard_from = self.studio.heard_from();
+        }
+        if !t.notes.is_empty() {
+            t.live = take::notes(&t.notes, now, looped);
         }
         let spot = t.spot();
         if let Some(m) = &mut t.mic {
@@ -905,16 +914,21 @@ impl Desk {
         if notes.is_empty() {
             return self.notice("No notes were played");
         }
-        let (start, len, notes) = take::whole_bars(notes, from, self.p.bar());
+        let (start, len, mut notes) = take::whole_bars(notes, from, self.p.bar());
         let hue = self.next_hue();
         let (track, id) = self.edit("Record notes", |p| {
             let track = take::track_for(p, track, TrackKind::Instrument, hue);
+            // An empty clip was made to be filled: the take becomes that clip.
+            let blank = p.track(track).and_then(|t| take::blank(t, start, start + len));
+            let (begin, end) = blank.as_ref().map_or((start, start + len), |c| (c.start.min(start), c.end().max(start + len)));
+            notes.iter_mut().for_each(|n| n.start += start - begin);
+            let (start, len) = (begin, end - begin);
             let old = p.track(track).map_or(Vec::new(), |t| take::notes_between(t, start, start + len));
-            let id = p.fresh_id();
+            let (id, name) = blank.map_or_else(|| (p.fresh_id(), "Take".into()), |c| (c.id, c.name.clone()));
             let mut all = [old, notes].concat();
             all.sort_by_key(|n| (n.start, n.key));
             let all = Content::Notes(Arc::new(all));
-            let clip = Clip { id, start, len, name: "Take".into(), content: all, ..Default::default() };
+            let clip = Clip { id, start, len, name, content: all, ..Default::default() };
             crate::views::arrange::put(p, track, clip, &BTreeSet::new());
             (track, id)
         });
@@ -1469,6 +1483,22 @@ mod tests {
         d.redo();
         assert_eq!(d.p.track(t).unwrap().strip.gain_db, -9.0);
         assert!(d.is_dirty());
+    }
+
+    #[test]
+    fn a_take_fills_the_empty_clip_it_was_played_into() {
+        let mut d = Desk::offline();
+        let bar = d.p.bar();
+        let (t, clip) = d.edit("Clip", |p| {
+            let t = p.add_track("Keys", TrackKind::Instrument, 0.0);
+            (t, p.add_notes(t, 4 * bar, 8 * bar, "Verse", vec![]))
+        });
+        let played = Note { start: 6 * bar + 10, len: 100, key: 60, ..Default::default() };
+        d.keep_notes(t, vec![played], 6 * bar);
+        let clips = &d.p.track(t).unwrap().clips;
+        assert_eq!(clips.len(), 1);
+        assert_eq!((clips[0].id, clips[0].start, clips[0].len), (clip, 4 * bar, 8 * bar));
+        assert_eq!((&*clips[0].name, clips[0].notes().unwrap()[0].start), ("Verse", 2 * bar + 10));
     }
 
     /// A folder of its own for a test.

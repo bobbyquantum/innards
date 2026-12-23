@@ -177,6 +177,12 @@ pub struct Rows {
 }
 
 impl Rows {
+    /// Also room for notes that are in no clip yet.
+    pub fn with(mut self, notes: &[Note]) -> Self {
+        self.keys = notes.iter().fold(self.keys, |k, n| k | 1 << (n.key & 127));
+        self
+    }
+
     /// Rows, and the row of `key` from the bottom.
     fn of(&self, key: u8) -> (f32, f32) {
         if self.drums {
@@ -366,6 +372,19 @@ fn grips(ui: &mut Ui, r: Rect, z: Zone) {
             let wound: Vec<_> = (0..6).map(|i| vec2(x - i as f32 * 3.0, y + if i % 2 == 0 { -3.0 } else { 3.0 })).collect();
             ui.p.polyline(&wound, (1.25, theme::BONE));
         }
+    }
+}
+
+/// Notes as they are recorded, before there is a clip of them.
+pub fn live(ui: &mut Ui, notes: &[Note], time: &Time, body: Rect, rows: Rows, hue: Hue) {
+    let r = picture(body);
+    let (n, _) = rows.of(0);
+    let row_h = r.h / n;
+    let h = (row_h - if row_h > 3.0 { 1.0 } else { 0.0 }).clamp(1.25, if rows.drums { 7.0 } else { 5.0 });
+    for m in notes.iter().filter(|m| time.sees(m.start, m.end())) {
+        let w = if rows.drums { time.width(m.len).clamp(1.5, 4.0) } else { (time.width(m.len) - 0.75).max(1.0) };
+        let y = r.bottom() - row_h * (rows.of(m.key).1 + 0.5) - h * 0.5;
+        ui.p.with_glow(0.5, |p| p.fill(rect(time.px(m.start), y, w, h), 1.0, hue.bright));
     }
 }
 

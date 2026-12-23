@@ -15,6 +15,8 @@ pub struct Take {
     /// Song position where it began.
     pub from: Tick,
     pub notes: Vec<Recorded>,
+    /// The same as notes, up to now.
+    pub live: Vec<Note>,
     pub mic: Option<Microphone>,
     pub track: u64,
     /// When the start of the song was or would have been heard.
@@ -147,6 +149,12 @@ pub fn notes_between(t: &Track, from: Tick, to: Tick) -> Vec<Note> {
     out
 }
 
+/// The first clip without any notes between two positions.
+pub fn blank(t: &Track, from: Tick, to: Tick) -> Option<Arc<Clip>> {
+    let empty = |c: &&Arc<Clip>| c.start < to && c.end() > from && !c.muted && c.notes().is_some_and(|n| n.is_empty());
+    t.clips.iter().find(empty).cloned()
+}
+
 /// Put a recording on its track, as the sample `name`. Returns the track, the
 /// clip and how many rounds of the loop there are.
 pub fn lay(p: &mut Project, h: &Heard, spot: Spot, name: &str, hue: f32) -> (u64, u64, usize) {
@@ -193,6 +201,18 @@ mod tests {
     fn recorded_events_become_notes() {
         let e = [ev(100.0, Event::on(60, 0.5)), ev(300.0, Event::off(60)), ev(400.0, Event::on(62, 1.0))];
         assert_eq!(short(&notes(&e, 960, None)), [(100, 200, 60), (400, 560, 62)]);
+    }
+
+    #[test]
+    fn only_a_clip_without_notes_is_filled() {
+        let mut p = Project::default();
+        let t = p.add_track("Keys", TrackKind::Instrument, 0.0);
+        let bar = p.bar();
+        let empty = p.add_notes(t, bar, 8 * bar, "Verse", vec![]);
+        p.add_notes(t, 10 * bar, bar, "Riff", vec![Note { len: 100, key: 60, ..Default::default() }]);
+        let blank = |a, b| super::blank(p.track(t).unwrap(), a * bar, b * bar).map(|c| c.id);
+        assert_eq!(blank(3, 4), Some(empty));
+        assert_eq!((blank(0, 1), blank(10, 11)), (None, None));
     }
 
     #[test]

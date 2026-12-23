@@ -1,11 +1,11 @@
 //! Automation under a track: curves in the track's hue over the faint shape
 //! of its clips.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use innards_engine::{Hand, NodeKind, ParamSpec, Patch, Prim, Unit};
 use innards_song::score::{bend, gain_spec, hand_spec, pan_spec};
-use innards_song::{Device, Lane, Point, Project, Target, Tick, Track, proper_name};
+use innards_song::{Device, Lane, PPQ, Point, Project, Target, Tick, Track, proper_name};
 use innards_ui::theme::{self, Hue};
 use innards_ui::widgets::{Menu, value_flag};
 use innards_ui::{Rect, Stroke, Ui, Vec2, rect, vec2};
@@ -200,7 +200,9 @@ pub fn indices(l: &Lane, chosen: &BTreeSet<Tick>) -> Vec<usize> {
 /// Change the points of a lane.
 pub fn apply(p: &mut Project, track: u64, lane: usize, edit: &PointEdit) {
     let Some(t) = p.track_mut(track) else { return };
-    let Some(spec) = t.automation.get(lane).and_then(|l| self::spec(t, &l.target)) else { return };
+    let Some(target) = t.automation.get(lane).map(|l| l.target.clone()) else { return };
+    let Some(spec) = self::spec(t, &target) else { return };
+    let rest = spec.to_unit(resting(t, &target, &spec));
     let l = &mut t.automation[lane];
     let moved = |q: &Point, by: f32| spec.from_unit(spec.to_unit(q.value) + by);
     match edit {
@@ -222,6 +224,13 @@ pub fn apply(p: &mut Project, track: u64, lane: usize, edit: &PointEdit) {
             sort_points(&mut l.points);
         }
         PointEdit::Add { tick, unit } => {
+            let hand = matches!(target, Target::Bend | Target::Wheel | Target::Pressure);
+            if hand && l.points.is_empty() && (unit - rest).abs() > ALIKE {
+                // A first point alone is the value of the whole song. A fader
+                // can be meant that way, a bent note never is.
+                let sides = [tick - PPQ, tick + PPQ].map(|t| t.max(0));
+                l.points.extend(sides.iter().filter(|t| *t != tick).map(|t| plain(*t, spec.from_unit(rest))));
+            }
             l.points.push(Point { tick: *tick, value: spec.from_unit(*unit), bend: 0.0, hold: false });
             sort_points(&mut l.points);
         }
@@ -232,7 +241,9 @@ pub fn apply(p: &mut Project, track: u64, lane: usize, edit: &PointEdit) {
         }
         PointEdit::Free { drawn, .. } => {
             let (Some((a, _)), Some((b, _))) = (drawn.first_key_value(), drawn.last_key_value()) else { return };
+            let around = around(&mut l.points, &spec, rest, drawn);
             l.points.retain(|q| q.tick < *a || q.tick > *b);
+            l.points.extend(around);
             let line: Vec<(Tick, f32)> = drawn.iter().map(|(t, v)| (*t, *v)).collect();
             let new = simplify(&line).into_iter();
             l.points.extend(new.map(|(tick, u)| Point { tick, value: spec.from_unit(u), bend: 0.0, hold: false }));
@@ -245,6 +256,48 @@ pub fn apply(p: &mut Project, track: u64, lane: usize, edit: &PointEdit) {
         }
         PointEdit::Choose { .. } => {}
     }
+}
+
+/// Knob positions this close are the same.
+const ALIKE: f32 = 0.01;
+
+fn plain(tick: Tick, value: f32) -> Point {
+    Point { tick, value, bend: 0.0, hold: false }
+}
+
+/// Points that keep what is before and after a drawing as it was: a curve
+/// holds its first and last value, and leads from each point to the next.
+fn around(points: &mut Vec<Point>, spec: &ParamSpec, rest: f32, drawn: &BTreeMap<Tick, f32>) -> Vec<Point> {
+    let (Some((&a, &from)), Some((&b, &to))) = (drawn.first_key_value(), drawn.last_key_value()) else { return vec![] };
+    let has = |points: &[Point], t: Tick| points.iter().any(|q| q.tick == t);
+    // A drawing that goes on where another one ended joins it.
+    let close = PPQ / 4;
+    let (mut before, mut after) = (a > 0, true);
+    if let Some(i) = points.iter().rposition(|q| q.tick < a).filter(|i| a - points[*i].tick <= close)
+        && has(points, points[i].tick - 1)
+    {
+        points.remove(i);
+        before = false;
+    }
+    if let Some(i) = points.iter().position(|q| q.tick > b).filter(|i| points[*i].tick - b <= close)
+        && has(points, points[i].tick + 1)
+    {
+        points.remove(i);
+        after = false;
+    }
+    let was = |t: Tick| position(points, spec, t as f64).unwrap_or(rest);
+    let lead = |t: Tick| points.iter().rev().find(|q| q.tick <= t);
+    let mut out = Vec::new();
+    let (t, u) = (a - 1, was(a - 1));
+    if before && (u - from).abs() > ALIKE && !has(points, t) && !lead(t).is_some_and(|q| holds(q, spec)) {
+        out.push(plain(t, spec.from_unit(u)));
+    }
+    let (t, u) = (b + 1, was(b + 1));
+    if after && (u - to).abs() > ALIKE && !has(points, t) {
+        let (bend, hold) = lead(t).map_or((0.0, false), |q| (q.bend, q.hold));
+        out.push(Point { bend, hold, ..plain(t, spec.from_unit(u)) });
+    }
+    out
 }
 
 /// Leave out points that lie on the line between their neighbours.
