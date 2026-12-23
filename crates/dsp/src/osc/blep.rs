@@ -112,7 +112,7 @@ impl Blep {
     }
     #[inline(always)]
     fn add(&mut self, rows: &Rows, i: usize, ago: f32, gain: f32) {
-        let x = ago.max(0.0).min(0.999_99) * PHASES as f32;
+        let x = ago.clamp(0.0, 0.999_99) * PHASES as f32;
         let p = x as usize;
         let f = x - p as f32;
         let (a, b) = (&rows[p], &rows[p + 1]);

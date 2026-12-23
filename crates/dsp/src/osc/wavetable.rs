@@ -397,7 +397,7 @@ const BANKS: &[(&str, Maker)] = &[
     ("metal", |t| {
         harmonics(|h| {
             let n = h as u64;
-            let prime = n > 1 && (2..n).take_while(|d| d * d <= n).all(|d| n % d != 0);
+            let prime = n > 1 && (2..n).take_while(|d| d * d <= n).all(|d| !n.is_multiple_of(d));
             let a = if h == 1.0 {
                 0.6
             } else if prime {

@@ -1,0 +1,146 @@
+//! What the user keeps between songs: their own devices, and which projects
+//! were open lately. Plain text files in the user's app support folder.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use innards_engine::file;
+use innards_song::Device;
+
+const RECENT: usize = 12;
+
+#[derive(Clone, Debug)]
+pub struct Library {
+    root: PathBuf,
+}
+
+/// A device saved by the user.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Saved {
+    pub name: String,
+    pub path: PathBuf,
+}
+
+impl Library {
+    /// The user's own library.
+    pub fn user() -> Self {
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        Self { root: home.join("Library/Application Support/innards") }
+    }
+
+    /// Somewhere else (tests).
+    pub fn at(root: &Path) -> Self {
+        Self { root: root.into() }
+    }
+
+    /// Where new songs are saved unless the user picks another folder.
+    pub fn songs_folder() -> PathBuf {
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        home.join("Music/innards")
+    }
+
+    fn devices_dir(&self) -> PathBuf {
+        self.root.join("devices")
+    }
+
+    /// Saved devices by name.
+    pub fn devices(&self) -> Vec<Saved> {
+        let mut v: Vec<Saved> = std::fs::read_dir(self.devices_dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "device"))
+            .filter_map(|path| Some(Saved { name: path.file_stem()?.to_string_lossy().into(), path }))
+            .collect();
+        v.sort_by_key(|s| s.name.to_lowercase());
+        v
+    }
+
+    /// Keep a device with its wiring; the knob settings become its defaults.
+    pub fn save_device(&self, d: &Device, name: &str) -> Result<Saved, String> {
+        let name: String = name.chars().map(|c| if "/:\\".contains(c) { '-' } else { c }).collect();
+        let name = name.trim().trim_start_matches('.');
+        if name.is_empty() {
+            return Err("it needs a name".into());
+        }
+        let mut patch = d.patch.clone();
+        bake(&mut patch, d);
+        let p = Arc::make_mut(&mut patch);
+        p.name = name.into();
+        p.meta.voice = Some(d.voice);
+        std::fs::create_dir_all(self.devices_dir()).map_err(|e| e.to_string())?;
+        let path = self.devices_dir().join(format!("{name}.device"));
+        std::fs::write(&path, file::save(&patch)).map_err(|e| e.to_string())?;
+        Ok(Saved { name: name.into(), path })
+    }
+
+    pub fn load_device(&self, s: &Saved) -> Result<Arc<innards_engine::Patch>, String> {
+        file::load(&std::fs::read_to_string(&s.path).map_err(|e| e.to_string())?)
+    }
+
+    /// Recently opened projects that still exist, latest first.
+    pub fn recent(&self) -> Vec<PathBuf> {
+        let text = std::fs::read_to_string(self.root.join("recent.txt")).unwrap_or_default();
+        text.lines().map(PathBuf::from).filter(|p| p.join("project.ron").exists()).take(RECENT).collect()
+    }
+
+    pub fn remember(&self, project: &Path) {
+        let mut v = self.recent();
+        v.retain(|p| p != project);
+        v.insert(0, project.into());
+        v.truncate(RECENT);
+        let text: Vec<String> = v.iter().map(|p| p.display().to_string()).collect();
+        // Losing this list is harmless.
+        let _ = std::fs::create_dir_all(&self.root);
+        let _ = std::fs::write(self.root.join("recent.txt"), text.join("\n"));
+    }
+}
+
+/// Make knob settings the defaults of the patch.
+fn bake(p: &mut Arc<innards_engine::Patch>, d: &Device) {
+    use innards_engine::{NodeKind, Prim};
+    for n in &mut Arc::make_mut(p).nodes {
+        match &mut n.kind {
+            NodeKind::Prim(Prim::Param(s)) => {
+                if let Some(v) = d.params.get(&s.name) {
+                    s.default = *v;
+                }
+            }
+            NodeKind::Sub(c) => bake(c, d),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use innards_engine::PatchBuilder;
+
+    #[test]
+    fn devices_keep_their_settings_and_projects_are_remembered() {
+        let dir = std::env::temp_dir().join(format!("innards-lib-{}", std::process::id()));
+        let lib = Library::at(&dir);
+        let mut inner = PatchBuilder::new("inner");
+        let x = inner.param("bite", 0.2, 0.0, 1.0);
+        inner.output("out", x);
+        let mut b = PatchBuilder::new("thing");
+        let y = b.instance1("inner", &inner.build(), &[]);
+        b.output("left", y);
+        let mut d = Device::new(5, b.build());
+        d.set("bite", 0.7);
+        let s = lib.save_device(&d, "My / thing").unwrap();
+        assert_eq!(lib.devices(), [s.clone()]);
+        let back = Device::new(6, lib.load_device(&s).unwrap());
+        assert_eq!((back.name.as_str(), back.param("bite")), ("My - thing", Some(0.7)));
+        assert_eq!(d.patch.name, "thing");
+
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        std::fs::write(dir.join("a/project.ron"), "").unwrap();
+        lib.remember(&dir.join("a"));
+        lib.remember(&dir.join("gone"));
+        assert_eq!(lib.recent(), [dir.join("a")]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

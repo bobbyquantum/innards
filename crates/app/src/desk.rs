@@ -19,6 +19,7 @@ use innards_song::*;
 
 use crate::audio::{Microphone, Midi, Speakers};
 use crate::history::History;
+use crate::library::Library;
 
 /// A place you can dive to. The way there is [`Desk::depth`].
 #[derive(Clone, Debug, PartialEq)]
@@ -113,6 +114,7 @@ pub struct Desk {
     saved: u64,
     pub path: Option<PathBuf>,
 
+    pub library: Library,
     pub studio: Studio,
     sound: Sound,
     midi: Option<Midi>,
@@ -149,7 +151,7 @@ impl Desk {
             Ok((s, out)) => (s, Sound::Live(out), None),
             Err(e) => (Studio::new(48_000.0, 0).0, Sound::None, Some(format!("No sound: {e}"))),
         };
-        let mut d = Self::with(studio, sound);
+        let mut d = Self::with(studio, sound, Library::user());
         d.midi = Some(Midi::open(d.studio.live_sender()));
         d.notices.extend(notice.map(|text| Notice { text, bad: true }));
         d
@@ -158,15 +160,16 @@ impl Desk {
     /// For tests and screenshots: silent, driven by [`Self::run`].
     pub fn offline() -> Self {
         let (studio, audio) = Studio::new(48_000.0, 2);
-        Self::with(studio, Sound::Offline(audio))
+        Self::with(studio, Sound::Offline(audio), Library::at(&std::env::temp_dir().join("innards-offline")))
     }
 
-    fn with(studio: Studio, sound: Sound) -> Self {
+    fn with(studio: Studio, sound: Sound, library: Library) -> Self {
         Self {
             p: Project::default(),
             history: History::default(),
             saved: 0,
             path: None,
+            library,
             studio,
             sound,
             midi: None,
@@ -555,6 +558,9 @@ impl Desk {
     pub fn open(&mut self, p: Project, path: Option<PathBuf>) {
         self.studio.stop();
         self.p = p;
+        if let Some(dir) = &path {
+            self.library.remember(dir);
+        }
         self.path = path;
         self.history.clear();
         self.history.revision += 1;
@@ -647,6 +653,7 @@ impl Desk {
         match file::save(&self.p, dir) {
             Ok(()) => {
                 self.path = Some(dir.to_path_buf());
+                self.library.remember(dir);
                 self.saved = self.history.revision;
                 self.notice(format!("Saved {}", dir.display()));
             }
@@ -712,11 +719,12 @@ impl Desk {
 
 fn write_files(p: &Project, r: Rendered, to: &Path) -> Result<(), String> {
     r.save_wav(to)?;
-    if r.stems.is_empty() {
-        return Ok(());
-    }
-    let dir = to.with_extension("stems");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    if r.stems.is_empty() { Ok(()) } else { write_stems(p, r, &to.with_extension("stems")) }
+}
+
+/// One WAV per track.
+pub fn write_stems(p: &Project, r: Rendered, dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let sample_rate = r.sample_rate;
     for (i, (id, left, right)) in r.stems.into_iter().enumerate() {
         let name = p.track(id).map_or(String::new(), |t| t.name.replace(['/', ':'], "-"));
