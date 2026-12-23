@@ -40,6 +40,7 @@ pub struct LiveSender {
 
 impl LiveSender {
     pub fn send(&self, ev: Event) -> bool {
+        self.link.heard.force_push(ev);
         let t = self.target.load(Ordering::Relaxed);
         t != 0 && self.link.cmds.push(Cmd::Live(t, ev)).is_ok()
     }
@@ -401,6 +402,12 @@ impl Studio {
         std::iter::from_fn(|| self.link.recorded.pop())
             .map(|(track, tick, event)| Recorded { track, tick, event })
             .collect()
+    }
+
+    /// Everything played live (MIDI, letter keys) since the last call,
+    /// recording or not.
+    pub fn heard(&self) -> Vec<Event> {
+        std::iter::from_fn(|| self.link.heard.pop()).collect()
     }
 
     // ---- looking inside --------------------------------------------------------
