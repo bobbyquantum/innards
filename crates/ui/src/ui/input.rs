@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use crate::geom::Vec2;
+use crate::ui::Touch;
 
 /// Modifier keys. `cmd` is ⌘ on macOS and Ctrl elsewhere.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -90,6 +91,11 @@ pub enum Event {
     Preedit(String),
     /// The window is no longer active: releases elsewhere won't be seen.
     FocusLost,
+    /// A finger, numbered as long as it is down. Becomes the events above on
+    /// its way in, see `touch.rs`.
+    Touch { finger: u64, what: Touch, at: Vec2 },
+    /// The screen is made for fingers, whether or not one was used yet.
+    Fingers(bool),
     FilesHovering(bool),
     FilesDropped(Vec<PathBuf>),
 }

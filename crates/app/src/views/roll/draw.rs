@@ -77,6 +77,9 @@ impl Roll {
                     bar(p, r, s.hue, n, Mark { picked: on, lit, ghost: false, lost: !heard }, geo.rows.drums());
                     if !geo.rows.drums() {
                         self.label(p, r, s, n, face);
+                        if on && geo.slack > 0.0 && r.w > 14.0 {
+                            crate::parts::pull_tab(p, vec2(r.right(), r.center().y), r.h);
+                        }
                     } else if geo.row_h() > 22.0 && r.w > 34.0 && on {
                         let st = theme::number().size(10.0).color(s.hue.ink);
                         p.text_in(r, Align::Center, &format!("{:.0}", n.vel * 100.0), &st);

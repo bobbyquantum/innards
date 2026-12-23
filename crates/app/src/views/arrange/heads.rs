@@ -304,8 +304,11 @@ impl Arrange {
 
     /// The lower edge changes the height.
     fn head_edge(&mut self, ui: &mut Ui, t: &Track, r: Rect) {
-        let edge = rect(r.x, r.bottom() - 4.0, r.w, 5.0);
-        let resp = ui.interact(track_id(ui, t.id, "edge"), edge, Sense::DRAG_NOW);
+        // For fingers it is wider, and has to be held: they come by when they
+        // scroll.
+        let (high, sense) = if ui.is_touch() { (12.0, Sense::DRAG) } else { (4.0, Sense::DRAG_NOW) };
+        let edge = rect(r.x, r.bottom() - high, r.w, high + 1.0);
+        let resp = ui.interact(track_id(ui, t.id, "edge"), edge, sense);
         if resp.hovered || resp.held {
             ui.set_cursor(Cursor::ResizeY);
             ui.p.hline(r.x, r.right(), r.bottom() - 0.5, 1.0, theme::BONE_DIM);

@@ -1550,3 +1550,94 @@ fn recordings_stretch_by_their_corner() {
     t.undoes_to(&before);
     assert_eq!(t.audio(3), was);
 }
+
+// ---- fingers ----------------------------------------------------------------------
+
+/// How a finger goes from one place to another.
+impl Test {
+    fn swipe(&mut self, a: Vec2, b: Vec2, rest: bool) {
+        self.h.swipe(a, b, rest);
+        self.go();
+        self.h.wait(600);
+        self.go();
+    }
+    fn tap(&mut self, a: Vec2) {
+        self.h.tap(a).wait(600);
+        self.go();
+    }
+}
+
+#[test]
+fn a_finger_on_a_clip_scrolls_unless_it_rests_first() {
+    let mut t = Test::new(fixture::song());
+    let c = t.clip(2, 0);
+    let before = shape(t.p());
+    t.page.view.axis.scale *= 1.5;
+    t.page.view.axis.start = (c.start - t.p().bar()) as f64 / PPQ as f64;
+    t.go();
+    let from = t.clip_rect(c.id).center();
+    let start = t.page.view.axis.start;
+    let by = t.bars(1.0);
+    t.swipe(from, from - vec2(by, 0.0), false);
+    assert_eq!(shape(t.p()), before);
+    let bars = (t.page.view.axis.start - start) * PPQ as f64 / t.p().bar() as f64;
+    assert!((bars - 1.0).abs() < 0.05, "scrolled by {bars}");
+    assert!(t.page.desk.sel.clips.is_empty() || !t.page.desk.sel.clips.contains(&c.id));
+
+    let from = t.clip_rect(c.id).center();
+    t.swipe(from, from + vec2(by + 3.0, 0.0), true);
+    assert_eq!(t.clip(2, 0).start, c.start + t.p().bar());
+    assert!((t.page.view.axis.start * 1000.0).round() == ((start + bars * 4.0) * 1000.0).round(), "a held clip doesn't scroll");
+}
+
+#[test]
+fn the_ends_of_a_chosen_clip_follow_a_finger_at_once() {
+    let mut t = Test::new(fixture::song());
+    let c = t.clip(2, 0);
+    let bar = t.p().bar();
+    let r = t.clip_rect(c.id);
+    // Beside it, as fingers are. Not chosen yet: that scrolls.
+    let end = vec2(r.right() + 6.0, r.bottom() - 10.0);
+    let before = shape(t.p());
+    t.swipe(end, end - vec2(t.bars(1.0), 0.0), false);
+    assert_eq!(shape(t.p()), before);
+    t.page.view.axis.start = 0.0;
+    t.go();
+    t.tap(t.clip_rect(c.id).center());
+    assert!(t.page.desk.sel.clips.contains(&c.id));
+    let r = t.clip_rect(c.id);
+    let end = vec2(r.right() + 6.0, r.bottom() - 10.0);
+    t.swipe(end, end - vec2(t.bars(1.0), 0.0), false);
+    assert_eq!((t.clip(2, 0).start, t.clip(2, 0).len), (c.start, c.len - bar));
+}
+
+#[test]
+fn two_fingers_zoom_time_or_height() {
+    let mut t = Test::new(fixture::song());
+    let before = shape(t.p());
+    let (scale, zoom) = (t.page.view.axis.scale, t.page.view.zoom);
+    let m = t.at(1, 4.0);
+    t.h.two_fingers((m - vec2(60.0, 0.0), m - vec2(120.0, 0.0)), (m + vec2(60.0, 0.0), m + vec2(120.0, 0.0)));
+    t.go();
+    let k = t.page.view.axis.scale / scale;
+    assert!((1.5..2.6).contains(&k) && t.page.view.zoom == zoom, "{k}");
+    let (scale, m) = (t.page.view.axis.scale, t.at(2, 4.0));
+    t.h.two_fingers((m - vec2(0.0, 60.0), m - vec2(0.0, 90.0)), (m + vec2(0.0, 60.0), m + vec2(0.0, 90.0)));
+    t.go();
+    let k = t.page.view.zoom / zoom;
+    assert!((1.2..1.8).contains(&k) && t.page.view.axis.scale == scale, "{k}");
+    assert_eq!(shape(t.p()), before);
+}
+
+#[test]
+fn a_long_press_opens_the_menu_of_a_clip() {
+    let mut t = Test::new(fixture::song());
+    let c = t.clip(2, 0);
+    t.h.long_press(t.clip_rect(c.id).center());
+    t.go();
+    let row = t.rect("Duplicate");
+    assert!(row.h >= 40.0, "rows for fingers: {row:?}");
+    let n = t.p().tracks[2].clips.len();
+    t.tap(row.center());
+    assert_eq!(t.p().tracks[2].clips.len(), n + 1);
+}

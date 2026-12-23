@@ -61,6 +61,8 @@ pub struct PatchView {
     keep: crate::parts::plate::Keep,
     /// Wants to be asked for a name, next to the tools.
     save: bool,
+    /// How much further than a mouse the pointer reaches: more for fingers.
+    slack: f32,
 }
 
 /// What is remembered about one open patch.

@@ -209,7 +209,7 @@ impl Bench {
     }
 
     fn hands_on_wires(&mut self, ui: &mut Ui, desk: &mut Desk, o: &mut Open, bg: &Response) {
-        let reach = 6.0 / o.canvas.zoom.max(0.7);
+        let reach = (if ui.is_touch() { 14.0 } else { 6.0 }) / o.canvas.zoom.max(0.7);
         let at = ui.pointer().filter(|_| bg.hovered || bg.held);
         let Some(at) = at else { return };
         let drawing = self.tool == Tool::Wire;
@@ -328,7 +328,9 @@ impl Bench {
         for (i, t, at) in pins {
             let part = o.board.circuit.parts[i].id;
             let area = Rect::from_center(world(at), 11.0, 11.0);
-            let resp = ui.interact(ui.id(("pin", part, t)), area, Sense::CLICK | Sense::DRAG);
+            // Those of a chosen part follow a finger at once.
+            let drag = if o.picked.parts.contains(&part) { Sense::GRIP } else { Sense::DRAG };
+            let resp = ui.interact(ui.id(("pin", part, t)), area, Sense::CLICK | drag);
             ui.name(&format!("pin-{part}-{t}"), area);
             if resp.hovered || (drawing && grid(ui.pointer().unwrap_or_default()) == at) {
                 ui.p.with_glow(0.8, |p| p.ring(world(at), 5.0, 1.4, theme::BONE));
@@ -375,7 +377,7 @@ impl Bench {
             }
             let Some(area) = o.board.labels[i].as_ref().map(|l| l.value_at.inset(-2.0)) else { continue };
             let id = ui.id(("value", part.id));
-            let resp = ui.interact(id, area, Sense::CLICK | Sense::DRAG_NOW | Sense::SCROLL);
+            let resp = ui.interact(id, area, Sense::CLICK | Sense::DRAG_NOW | Sense::NUDGE);
             ui.name(&format!("value-{}", part.label), area);
             if resp.hovered || resp.held {
                 ui.set_cursor(Cursor::ResizeY);
@@ -481,7 +483,7 @@ impl Bench {
             let at = symbols::place(&part, world(part.at), handle(&part.kind, turn));
             let area = Rect::from_center(at, 15.0, 15.0);
             let id = ui.id(("wiper", part.id));
-            let resp = ui.interact(id, area, Sense::DRAG_NOW | Sense::SCROLL);
+            let resp = ui.interact(id, area, Sense::DRAG_NOW | Sense::NUDGE);
             ui.name(&format!("wiper-{}", part.label), area);
             let driven = matches!(source, Some(Source::Signal { .. }));
             if resp.hovered || resp.held {

@@ -5,7 +5,7 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow, bail};
 use innards_engine::{NodeKind, Prim, patch_at};
 use innards_song::Tick;
-use innards_ui::{App, Event, Headless, Mods, MouseButton, Shortcut, Vec2, vec2};
+use innards_ui::{App, Event, Headless, Mods, MouseButton, Shortcut, Touch, Vec2, vec2};
 
 use crate::cli::load_song;
 use crate::desk::{Desk, Dock, Place};
@@ -31,6 +31,7 @@ innards shot PLACE OUT.png [options]
   --pointer X,Y                      where the pointer is
   --browser-width N                  220 to 520
   --first-steps                      with the notes for beginners
+  --touch                            as on a screen made for fingers
   --do ACTION                        something to do before the picture; repeatable
   --script FILE                      one action per line, # for remarks
 
@@ -39,6 +40,9 @@ innards shot PLACE OUT.png [options]
           drag:NAME>NAME (stays held) release swipe:NAME>NAME (lets go)
           scroll:NAME>DX,DY pinch:NAME>FACTOR mods:cmd+shift (held until mods:)
           key:cmd+k down:a up:a type:TEXT wait:SECONDS size:WxH
+          tap:NAME taps:NAME (two) hold:NAME (long press)
+          finger:NAME>NAME pull:NAME>NAME (rests first) pulling:NAME>NAME
+                                      (stays held) lift
           drop:FILE>NAME              files from outside
           answer:PATH                 what the next file panel will say
           shot:FILE.png               a picture now
@@ -59,6 +63,7 @@ struct Options {
     pointer: Option<(f32, f32)>,
     actions: Vec<String>,
     first_steps: bool,
+    touch: bool,
 }
 
 pub fn command(args: &[String]) -> Result<()> {
@@ -80,6 +85,7 @@ pub fn command(args: &[String]) -> Result<()> {
         pointer: None,
         actions: Vec::new(),
         first_steps: false,
+        touch: false,
     };
     let mut it = args[2..].iter();
     while let Some(a) = it.next() {
@@ -98,6 +104,7 @@ pub fn command(args: &[String]) -> Result<()> {
             "--stand-ins" => o.stand_ins = value()?.parse()?,
             "--recent" => o.recent = value()?.parse()?,
             "--first-steps" => o.first_steps = true,
+            "--touch" => o.touch = true,
             "--do" => o.actions.push(value()?),
             "--script" => {
                 let text = std::fs::read_to_string(value()?)?;
@@ -130,6 +137,9 @@ pub fn command(args: &[String]) -> Result<()> {
         shell.desk.library = crate::fixture::library(&dir, o.recent);
     }
     let mut view = Headless::new(o.size.0, o.size.1, 2.0)?;
+    if o.touch {
+        view.event(Event::Fingers(true));
+    }
     if let Some((x, y)) = o.pointer {
         view.event(Event::PointerMoved(vec2(x, y)));
     }
@@ -188,6 +198,17 @@ fn act(shell: &mut Shell, view: &mut Headless, what: &str) -> Result<f32> {
                 view.release(MouseButton::Primary);
             }
         }
+        "tap" => drop(view.tap(spot(view, rest)?)),
+        "taps" => drop(view.double_tap(spot(view, rest)?)),
+        "hold" => drop(view.long_press(spot(view, rest)?)),
+        "finger" | "pull" | "pulling" => {
+            let (from, to) = way(view, rest)?;
+            view.swipe_hold(from, to, verb != "finger");
+            if verb != "pulling" {
+                view.finger(0, Touch::Up, to);
+            }
+        }
+        "lift" => drop(view.finger(0, Touch::Up, Vec2::ZERO)),
         "release" => drop(view.release(MouseButton::Primary)),
         "scroll" => {
             let (at, by) = rest.split_once('>').context("scroll:NAME>DX,DY")?;

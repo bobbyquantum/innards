@@ -27,6 +27,8 @@ pub struct Time {
     pub x: f32,
     pub w: f32,
     pub axis: Axis,
+    /// How much further than a mouse the pointer reaches: more for fingers.
+    pub slack: f32,
 }
 
 impl Time {
@@ -218,10 +220,11 @@ fn chosen_box(l: &Lane, spec: &ParamSpec, chosen: &BTreeSet<Tick>) -> Option<(f3
 pub fn pick(l: &Lane, spec: &ParamSpec, rest: f32, time: &Time, r: Rect, at: Vec2, chosen: Option<&BTreeSet<Tick>>) -> Grab {
     let a = area(r);
     let pos = |q: &Point| vec2(time.px(q.tick), y_of(a, spec.to_unit(q.value)));
-    let i = l.points.partition_point(|q| time.px(q.tick) < at.x - 9.0);
-    let near = l.points[i..].iter().take_while(|q| time.px(q.tick) <= at.x + 9.0).enumerate();
+    let reach = 9.0 + time.slack;
+    let i = l.points.partition_point(|q| time.px(q.tick) < at.x - reach);
+    let near = l.points[i..].iter().take_while(|q| time.px(q.tick) <= at.x + reach).enumerate();
     let near = near.map(|(k, q)| (i + k, pos(q).distance(at))).min_by(|a, b| a.1.total_cmp(&b.1));
-    if let Some((i, _)) = near.filter(|n| n.1 < 9.0) {
+    if let Some((i, _)) = near.filter(|n| n.1 < reach) {
         return Grab::Point(i);
     }
     if let Some((lo, hi, from, to)) = chosen.and_then(|c| chosen_box(l, spec, c))
@@ -229,10 +232,11 @@ pub fn pick(l: &Lane, spec: &ParamSpec, rest: f32, time: &Time, r: Rect, at: Vec
         && at.x <= time.px(to) + 4.0
     {
         let (top, bottom) = box_edges(a, lo, hi);
-        if (at.y - top).abs() < 4.0 {
+        let reach = 4.0 + time.slack * 0.5;
+        if (at.y - top).abs() < reach {
             return Grab::Edge { top: true };
         }
-        if (at.y - bottom).abs() < 4.0 {
+        if (at.y - bottom).abs() < reach {
             return Grab::Edge { top: false };
         }
     }

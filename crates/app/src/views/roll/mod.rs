@@ -168,6 +168,13 @@ impl Roll {
         self.frame(ui, desk, r, Some(head), clip);
     }
 
+    /// The middle of a key's row at a time, for tests elsewhere.
+    #[cfg(test)]
+    pub fn place_of(&self, t: innards_song::Tick, key: u8) -> Option<innards_ui::Vec2> {
+        let g = self.geo.as_ref()?;
+        Some(innards_ui::vec2(g.px(t), g.row_y(g.rows.row(key)?) + g.row_h() * 0.5))
+    }
+
     /// Esc has something to do here before it goes up a level.
     pub fn wants_escape(&self) -> bool {
         self.hold.is_some()
@@ -185,7 +192,7 @@ impl Roll {
         };
         self.keep_up(desk, &s);
         // Whoever works in a clip doesn't want to lose it to the playhead.
-        if self.find_keyboard(ui, r, head) && desk.sel.clips.is_empty() {
+        if self.find_keyboard(ui, desk, r, head) && desk.sel.clips.is_empty() {
             desk.sel.clips = [clip].into();
         }
         let kit = self.sounds.entry(clip).or_default().look(&s.track, &s.notes);
@@ -414,12 +421,12 @@ impl Roll {
 
     /// In the dock, keys belong to the view that was clicked last. Returns
     /// whether the dock's editor was clicked just now.
-    fn find_keyboard(&mut self, ui: &mut Ui, r: Rect, head: Option<Rect>) -> bool {
+    fn find_keyboard(&mut self, ui: &mut Ui, desk: &Desk, r: Rect, head: Option<Rect>) -> bool {
         let mut touched = false;
         let down = ui.pointer_down();
         if head.is_none() {
             self.keyboard = true;
-        } else if down && !self.was_down && !ui.any_popup_open() {
+        } else if down && !self.was_down && !ui.any_popup_open() && !desk.is_aside(ui.pointer()) {
             let inside = |p| r.contains(p) || head.is_some_and(|h| h.contains(p));
             self.keyboard = ui.pointer().is_some_and(inside);
             touched = ui.pointer().is_some_and(|p| r.contains(p));
@@ -475,7 +482,8 @@ impl Roll {
             ui.request_redraw();
         }
         self.follow(desk, s, place, grid.w);
-        self.geometry(s, place, plan, face, desk.grid.step)
+        let geo = self.geometry(s, place, plan, face, desk.grid.step);
+        Geo { slack: crate::views::arrange::time_slack(ui), ..geo }
     }
 
     fn rows(&self, s: &Scene, face: Face) -> Rows {
@@ -491,7 +499,7 @@ impl Roll {
         let rows = self.rows(s, face);
         let grid = plan.grid;
         let Some(look) = self.looks.get_mut(&place) else {
-            return Geo { grid, x: Axis::new(0.1, 0.01, 2.0), y: Axis::new(14.0, 5.0, 40.0), rows, cell };
+            return Geo { grid, x: Axis::new(0.1, 0.01, 2.0), y: Axis::new(14.0, 5.0, 40.0), rows, cell, slack: 0.0 };
         };
         let (a, b) = s.window();
         let last = s.notes.iter().map(|n| n.end()).max().unwrap_or(0).max(b);
@@ -508,7 +516,7 @@ impl Roll {
         } else {
             y.limit(grid.h, 0.0, n);
         }
-        Geo { grid, x: look.x, y: *y, rows, cell }
+        Geo { grid, x: look.x, y: *y, rows, cell, slack: 0.0 }
     }
 
     /// Turn the page when the playhead leaves it.

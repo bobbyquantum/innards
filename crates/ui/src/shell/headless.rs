@@ -7,7 +7,7 @@ use anyhow::Result;
 use crate::geom::{Rect, Vec2, vec2};
 use crate::gfx::{Offscreen, write_png};
 use crate::shell::{App, Driver};
-use crate::ui::{Event, Key, KeyEvent, MemoryClipboard, Mods, MouseButton, Shortcut, Ui, Waker};
+use crate::ui::{Event, Key, KeyEvent, MemoryClipboard, Mods, MouseButton, Shortcut, Touch, Ui, Waker};
 
 /// Length of a virtual frame.
 const FRAME: f64 = 1.0 / 60.0;
@@ -175,6 +175,60 @@ impl Headless {
     }
     pub fn pinch(&mut self, factor: f32) -> &mut Self {
         self.event(Event::Pinch(factor))
+    }
+    // Fingers: numbered from 0, each down until it goes up.
+    pub fn finger(&mut self, finger: u64, what: Touch, at: impl Into<Vec2>) -> &mut Self {
+        self.event(Event::Touch { finger, what, at: at.into() })
+    }
+    pub fn tap(&mut self, p: impl Into<Vec2>) -> &mut Self {
+        let p = p.into();
+        self.finger(0, Touch::Down, p).wait(60).finger(0, Touch::Up, p).wait(16)
+    }
+    pub fn double_tap(&mut self, p: impl Into<Vec2>) -> &mut Self {
+        let p = p.into();
+        self.tap(p).wait(60).tap(p)
+    }
+    /// Rest on `p` until the ring closes, and let go.
+    pub fn long_press(&mut self, p: impl Into<Vec2>) -> &mut Self {
+        let p = p.into();
+        self.finger(0, Touch::Down, p).wait(500).finger(0, Touch::Up, p).wait(16)
+    }
+    /// One finger from `from` to `to`, stopping there; `rest` makes it pick up
+    /// what it is on first.
+    pub fn swipe(&mut self, from: impl Into<Vec2>, to: impl Into<Vec2>, rest: bool) -> &mut Self {
+        let to = to.into();
+        self.swipe_hold(from, to, rest).finger(0, Touch::Up, to).wait(16)
+    }
+    /// Like [`Headless::swipe`] without lifting the finger.
+    pub fn swipe_hold(&mut self, from: impl Into<Vec2>, to: impl Into<Vec2>, rest: bool) -> &mut Self {
+        let (from, to) = (from.into(), to.into());
+        self.finger(0, Touch::Down, from).wait(if rest { 500 } else { 16 });
+        for i in 1..=10 {
+            self.finger(0, Touch::Moved, from.lerp(to, i as f32 / 10.0)).wait(16);
+        }
+        self.wait(120)
+    }
+    /// Two fingers, each from one point to another.
+    pub fn two_fingers(&mut self, a: (Vec2, Vec2), b: (Vec2, Vec2)) -> &mut Self {
+        self.finger(0, Touch::Down, a.0).finger(1, Touch::Down, b.0).wait(16);
+        for i in 1..=10 {
+            let t = i as f32 / 10.0;
+            self.finger(0, Touch::Moved, a.0.lerp(a.1, t)).finger(1, Touch::Moved, b.0.lerp(b.1, t)).wait(16);
+        }
+        self.wait(120).finger(0, Touch::Up, a.1).finger(1, Touch::Up, b.1).wait(16)
+    }
+    /// A short tap with `n` fingers around `p`.
+    pub fn tap_with(&mut self, n: u64, p: impl Into<Vec2>) -> &mut Self {
+        let p = p.into();
+        let at = |i: u64| p + vec2(70.0 * i as f32 - 35.0 * (n - 1) as f32, 0.0);
+        for i in 0..n {
+            self.finger(i, Touch::Down, at(i)).wait(16);
+        }
+        self.wait(30);
+        for i in 0..n {
+            self.finger(i, Touch::Up, at(i));
+        }
+        self.wait(16)
     }
     /// Let virtual time pass at 60 frames per second.
     pub fn wait(&mut self, ms: u32) -> &mut Self {

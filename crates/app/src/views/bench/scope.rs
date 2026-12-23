@@ -253,7 +253,7 @@ impl Scope {
     /// Dragging over the trace holds time and moves it by hand.
     fn scrub(&mut self, ui: &mut Ui, r: Rect, lab: &mut Lab) {
         let id = ui.id("scrub");
-        let resp = ui.interact(id, r, Sense::DRAG_NOW | Sense::SCROLL);
+        let resp = ui.interact(id, r, Sense::DRAG_NOW | Sense::NUDGE);
         if resp.hovered {
             ui.set_cursor(Cursor::ResizeX);
         }

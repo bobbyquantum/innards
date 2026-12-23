@@ -329,7 +329,7 @@ fn bands(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut State,
             loose.then(|| vec2(view.x(area, hz), y))
         })
         .collect();
-    let resp = ui.interact(ui.id("eq"), r, Sense::CLICK | Sense::DRAG_NOW | Sense::SCROLL);
+    let resp = ui.interact(ui.id("eq"), r, Sense::CLICK | Sense::DRAG_NOW | Sense::NUDGE);
     ui.name(&s.title, r);
     if (!resp.held && !resp.released) || resp.pressed {
         let near = places.iter().enumerate().filter_map(|(i, p)| Some((i, p.as_ref()?.distance(resp.pointer))));

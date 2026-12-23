@@ -24,6 +24,22 @@ impl Sense {
     /// Keyboard focus by Tab only.
     pub const TAB: Self = Self(128);
 
+    /// Like [`Sense::DRAG`], for handles: a finger needn't rest on it first.
+    pub const GRIP: Self = Self(2 | 256);
+    /// Scrolling changes its value. Fingers scroll what is behind it.
+    pub const NUDGE: Self = Self(8 | 512);
+    /// It scrolls in one direction only; fingers that move across it scroll
+    /// what is behind.
+    pub const SIDEWAYS: Self = Self(8 | 1024);
+    pub const UPRIGHT: Self = Self(8 | 2048);
+    /// Every finger on it counts by itself: [`crate::Ui::fingers_on`].
+    pub const FINGERS: Self = Self(4096);
+    pub(crate) const NUDGE_ONLY: Self = Self(512);
+    pub(crate) const GRIP_ONLY: Self = Self(4 | 256);
+    pub(crate) const HANDLE_ONLY: Self = Self(256);
+    pub(crate) const SIDEWAYS_ONLY: Self = Self(1024);
+    pub(crate) const UPRIGHT_ONLY: Self = Self(2048);
+
     pub(crate) fn has(self, o: Sense) -> bool {
         self.0 & o.0 != 0
     }

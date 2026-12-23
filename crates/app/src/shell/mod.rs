@@ -4,12 +4,15 @@
 mod about;
 mod commands;
 mod dialogs;
+#[cfg(test)]
+mod fingers;
 mod kept;
 mod keys;
 #[cfg_attr(target_family = "wasm", path = "panels_web.rs")]
 mod panels;
 mod sheet;
 mod steps;
+mod strip;
 mod stumble;
 #[cfg(test)]
 mod tests;
@@ -34,6 +37,7 @@ pub struct Shell {
     pub(crate) views: Views,
     ear: Ear,
     keys: keys::Keys,
+    strip: strip::Strip,
     dialogs: dialogs::Dialogs,
     about: about::About,
     /// The field of the tempo, to type into.
@@ -137,6 +141,7 @@ impl Shell {
             views: Views::default(),
             ear: Ear::default(),
             keys: keys::Keys::default(),
+            strip: Default::default(),
             dialogs: dialogs::Dialogs::default(),
             about: about::About::default(),
             tempo_id: None,
@@ -365,6 +370,15 @@ impl App for Shell {
         let mut r = ui.window();
         ui.p.film(r);
         let top = r.take_top(TOP_H);
+        if self.has_strip(ui) {
+            let at = r.take_bottom(strip::STRIP);
+            self.strip(ui, at, false);
+            ui.toast_floor(at.y);
+        }
+        if self.keys.on && ui.is_touch() && self.desk.depth().len() > 1 {
+            let at = r.take_bottom(keys::Keys::height(r));
+            self.keys.piano(ui, &self.desk, at);
+        }
         let rail = r.take_left(RAIL_W);
         if self.browser_open && self.desk.depth().len() > 1 {
             let drawer = r.take_right(self.browser_w);

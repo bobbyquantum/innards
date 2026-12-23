@@ -29,6 +29,7 @@ impl PatchView {
         canvas.show(ui, "patch", r, |ui, bg| {
             grid(ui, zoom);
             l.pointer = ui.pointer().unwrap_or(l.pointer);
+            self.slack = if ui.is_touch() { 9.0 } else { 0.0 };
             self.background(ui, l, bg, zoom, todo);
             let hot = self.cables(ui, desk, here, l, bg, zoom, todo);
             tip = hot.map(|e: Edge| (e.from, Some(e.to)));
@@ -157,7 +158,7 @@ impl PatchView {
     // ---- cables --------------------------------------------------------------------
 
     fn near_cable(&self, l: &Level, at: Vec2, zoom: f32) -> Option<Edge> {
-        let reach = 5.0 / zoom.min(1.0) + 1.5;
+        let reach = (5.0 + self.slack) / zoom.min(1.0) + 1.5;
         let mut best = (reach, None);
         for w in &l.scene.wires {
             let c = l.cable(w);
@@ -712,7 +713,9 @@ impl PatchView {
                     // Generous towards the outside, where nothing else is.
                     let tall = (nodeface::ROW * 0.5).min(if face.shape.is_plate() { 10.0 } else { 9.0 });
                     let hit = if output { rect(c.x - 7.0, c.y - tall, 23.0, tall * 2.0) } else { rect(c.x - 16.0, c.y - tall, 23.0, tall * 2.0) };
-                    let resp = ui.interact(id, hit, Sense::CLICK | Sense::DRAG);
+                    // Those of a chosen part follow a finger at once.
+                    let drag = if l.sel.contains(&n.id) { Sense::GRIP } else { Sense::DRAG };
+                    let resp = ui.interact(id, hit, Sense::CLICK | drag);
                     ui.name(&format!("{}.{}", n.label, s.name), Rect::from_center(c, 8.0, 8.0));
                     if resp.hovered && matches!(l.gesture, Gesture::None) {
                         ui.set_cursor(Cursor::Crosshair);

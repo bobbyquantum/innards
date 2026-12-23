@@ -145,7 +145,7 @@ impl<'a> Knob<'a> {
         };
         let d = r.w.min(r.h - label_h).max(8.0);
         let dial = rect(r.center().x - d * 0.5, r.y, d, d);
-        let sense = Sense::CLICK | Sense::DRAG_NOW | Sense::SCROLL | Sense::TAB;
+        let sense = Sense::CLICK | Sense::DRAG_NOW | Sense::NUDGE | Sense::TAB;
         let mut resp = ui.interact(id, r, sense);
         ui.name(self.label, dial);
         let travel = Travel {

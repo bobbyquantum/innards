@@ -146,6 +146,8 @@ pub struct Geo {
     pub rows: Rows,
     /// Width of a drum hit.
     pub cell: Tick,
+    /// How much further than a mouse the pointer reaches: more for fingers.
+    pub slack: f32,
 }
 
 impl Geo {
@@ -217,15 +219,18 @@ impl Geo {
         let on = |i: usize, shift: Tick| -> Option<Hit> {
             let r = self.note(&s.notes[i], shift)?;
             // Short notes are still easy to grab.
-            let reach = ((9.0 - r.w) * 0.5).max(0.0);
+            let mine = first.contains(&i) && shift == 0;
+            let reach = ((9.0 + self.slack - r.w) * 0.5).max(if mine { self.slack } else { 0.0 });
             let grown = r.inset_xy(-reach, -1.0);
             if !grown.contains(p) {
                 return None;
             }
-            let grip = if self.rows.drums() { 0.0 } else { (r.w * 0.28).min(7.0) };
+            // Fingers find the ends only of what is chosen, which shows them.
+            let ends = !self.rows.drums() && (self.slack == 0.0 || mine);
+            let grip = if ends { (r.w * 0.28).min(7.0 + self.slack * 0.5) } else { 0.0 };
             let part = match p.x {
-                x if x > r.right() - grip => Part::End,
-                x if x < r.x + grip * 0.7 => Part::Start,
+                x if ends && x > r.right() - grip => Part::End,
+                x if ends && x < r.x + grip * 0.7 => Part::Start,
                 _ => Part::Body,
             };
             Some(Hit { note: i, shift, part })

@@ -83,7 +83,10 @@ impl SampleView {
         }
         let area = Rect::from_points(vec2(geo.wave.x, ruler.y), vec2(geo.wave.right(), geo.wave.bottom()));
         let id = ui.id("wave");
-        let resp = ui.interact(id, area, Sense::CLICK | Sense::DRAG | Sense::SCROLL);
+        // Handles follow a finger at once; elsewhere it scrolls.
+        let handle = |z| !matches!(z, Zone::Bare | Zone::Slice(_) | Zone::Clip(Edge::All) | Zone::Loop(Edge::All) | Zone::Wave);
+        let grip = ui.is_touch() && ui.pointer().is_some_and(|p| handle(self.zone(s, geo, p)));
+        let resp = ui.interact(id, area, Sense::CLICK | if grip { Sense::GRIP } else { Sense::DRAG } | Sense::SCROLL);
         ui.name("wave", geo.wave);
         ui.name("slices", geo.slices());
         ui.name(if s.clip.is_some() { "clip bar" } else { "loop bar" }, geo.bar());
@@ -115,12 +118,13 @@ impl SampleView {
     }
 
     fn zone(&self, s: &Subject, geo: &Geo, p: Vec2) -> Zone {
-        let near = |u: f64| (geo.px(u) - p.x).abs() < REACH;
+        let reach = REACH + geo.slack;
+        let near = |u: f64| (geo.px(u) - p.x).abs() < reach;
         let marks = self.marks(s);
         if geo.slices().contains(p) {
             let flag = |i: &usize| {
                 let x = geo.px(s.flip(marks.slices[*i] as f64));
-                (-REACH..12.0).contains(&(p.x - x))
+                (-reach..12.0 + geo.slack).contains(&(p.x - x))
             };
             return match (0..marks.slices.len()).rev().find(flag) {
                 Some(i) => Zone::Flag(i),
@@ -133,7 +137,7 @@ impl SampleView {
         let bar = geo.bar().contains(p);
         if let Some(w) = &s.clip {
             let handles = fade_handles(s, geo).unwrap_or_default();
-            if let Some(i) = handles.iter().position(|h| h.distance(p) < 8.0) {
+            if let Some(i) = handles.iter().position(|h| h.distance(p) < 8.0 + geo.slack) {
                 return Zone::Fade { out: i == 1 };
             }
             let whole = bar || p.y > geo.wave.y;
@@ -412,9 +416,13 @@ impl SampleView {
         } else {
             let x = resp.pointer.x - geo.wave.x;
             (look.goal, look.whole) = (None, false);
-            look.x.zoom_at(x, pinch);
+            if pinch != 1.0 {
+                look.x.zoom_at(x, pinch);
+            }
             // Nothing lies above or below: the wheel zooms.
-            if mods.cmd || (d.y.abs() > d.x.abs() && !mods.shift) {
+            if ui.is_touch() {
+                look.x.scroll(d.x);
+            } else if mods.cmd || (d.y.abs() > d.x.abs() && !mods.shift) {
                 look.x.zoom_at(x, turn);
             } else {
                 look.x.scroll(if d.x != 0.0 { d.x } else { d.y });

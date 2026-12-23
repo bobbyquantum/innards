@@ -79,7 +79,7 @@ impl Tooltips {
 impl Ui {
     /// Explain a widget when the pointer rests on it.
     pub fn tooltip(&mut self, resp: &Response, tip: impl FnOnce() -> Tip) {
-        if !resp.hovered || resp.held {
+        if !resp.hovered || resp.held || self.fingers.is_scrolling() {
             return;
         }
         let now = self.time();

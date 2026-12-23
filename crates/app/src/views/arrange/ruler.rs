@@ -209,7 +209,7 @@ impl Arrange {
         let resp = ui.interact(ui.id("overview"), r, Sense::CLICK | Sense::DRAG_NOW | Sense::SCROLL);
         ui.name("overview", r);
         let px = resp.pointer.x;
-        let near = |x: f32| (px - x).abs() < 5.0;
+        let near = |x: f32| (px - x).abs() < 5.0 + time_slack(ui);
         let over = if near(window.x) && window.w > 14.0 {
             Pull::Left
         } else if near(window.right()) && window.w > 14.0 {
@@ -472,7 +472,10 @@ impl Arrange {
     // ---- bars ----------------------------------------------------------------------------
 
     fn bars(&mut self, ui: &mut Ui, desk: &mut Desk, p: &Project, r: Rect, time: &Time) {
-        let resp = ui.interact(ui.id("bars"), r, Sense::CLICK | Sense::DRAG | Sense::SCROLL);
+        // Fingers scroll here too, but the ends of the loop follow them.
+        let on_end = ui.pointer().is_some_and(|at| matches!(loop_part(p, time, rect(r.x, r.y + 1.0, r.w, LOOP), at.x, at.y), Part::Start | Part::End));
+        let drag = if on_end { Sense::GRIP } else { Sense::DRAG };
+        let resp = ui.interact(ui.id("bars"), r, Sense::CLICK | drag | Sense::SCROLL);
         ui.name("bars", r);
         let strip = rect(r.x, r.y + 1.0, r.w, LOOP);
         self.loop_strip(ui, p, strip, time, &resp);
@@ -556,6 +559,11 @@ impl Arrange {
     }
 }
 
+/// How much further than a mouse fingers reach on a time axis.
+pub(crate) fn time_slack(ui: &Ui) -> f32 {
+    ui.reach(7.0) - 7.0
+}
+
 /// A playhead with an arrow in front of it.
 fn follow_glyph(ui: &mut Ui, r: Rect, c: innards_ui::Color) {
     let m = r.center();
@@ -573,11 +581,11 @@ pub(crate) fn add_tempo(desk: &mut Desk, at: Tick) {
 
 fn loop_part(p: &Project, time: &Time, strip: Rect, x: f32, y: f32) -> Part {
     let (a, b) = p.loop_range;
-    if b <= a || y > strip.bottom() + 1.0 {
+    if b <= a || y > strip.bottom() + 1.0 + time.slack {
         return Part::New;
     }
     let (x0, x1) = (time.px(a), time.px(b));
-    let edge = ((x1 - x0) * 0.3).clamp(2.0, 7.0);
+    let edge = ((x1 - x0) * 0.3).clamp(2.0, 7.0) + time.slack;
     match x {
         _ if (x - x0).abs() < edge => Part::Start,
         _ if (x - x1).abs() < edge => Part::End,
