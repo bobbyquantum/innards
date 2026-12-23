@@ -314,13 +314,13 @@ fn common(held: bool) -> Vec<Preset> {
     let p = Preset::new;
     let (short, late) = if held { (0.22, 0.35) } else { (0.0, 0.03) };
     vec![
-        p("under water", &["dark", "soft"], &[("cutoff", 520.0), ("resonance", 0.3), ("key follow", 0.7), ("chorus", 0.6), ("hall", 0.4), ("level", 2.0)]),
-        p("slow swell", &["pad", "ambient"], &[("attack", 1.2), ("release", 2.5), ("bite", -0.35), ("bite decay", 2.5), ("chorus", 0.4), ("hall", 0.6), ("level", 3.0)]),
-        p("short and dry", &["pluck", "tight"], &[("start", short), ("attack", 0.002), ("decay", 0.4), ("sustain", 0.0), ("release", 0.12), ("bite", 0.4), ("bite decay", 0.12), ("cutoff", 2500.0), ("hall", 0.0), ("chorus", 0.0), ("level", if held { 5.0 } else { 3.0 })]),
-        p("slow wah", &["moving", "funky"], &[("lfo rate", 0.9), ("wah", 0.8), ("cutoff", 1400.0), ("resonance", 0.55), ("vibrato", 0.0), ("level", 1.5)]),
-        p("giant", &["low", "cinematic"], &[("tune", -12.0), ("cutoff", 5000.0), ("release", 1.2), ("hall", 0.55), ("width", 1.6), ("level", -1.0)]),
-        p("miniature", &["high", "bright"], &[("tune", 12.0), ("cutoff", 14_000.0), ("release", 0.4), ("hall", 0.3), ("chorus", 0.2)]),
-        p("torn speaker", &["distorted", "lo-fi"], &[("dirt", 0.9), ("cutoff", 2200.0), ("resonance", 0.45), ("width", 0.2), ("touch", 0.8), ("hall", 0.05), ("level", -1.0)]),
+        p("under water", &["dark", "soft"], &[("cutoff", 520.0), ("resonance", 0.3), ("key follow", 0.7), ("chorus", 0.6), ("hall", 0.4), ("level", 1.0)]),
+        p("slow swell", &["pad", "ambient"], &[("attack", 1.2), ("release", 2.5), ("bite", -0.35), ("bite decay", 2.5), ("chorus", 0.4), ("hall", 0.6), ("level", 2.0)]),
+        p("short and dry", &["pluck", "tight"], &[("start", short), ("attack", 0.002), ("decay", 0.4), ("sustain", 0.0), ("release", 0.12), ("bite", 0.4), ("bite decay", 0.12), ("cutoff", 2500.0), ("hall", 0.0), ("chorus", 0.0), ("level", if held { 3.5 } else { 1.0 })]),
+        p("slow wah", &["moving", "funky"], &[("lfo rate", 0.9), ("wah", 0.8), ("cutoff", 1400.0), ("resonance", 0.55), ("vibrato", 0.0), ("level", -2.5)]),
+        p("giant", &["low", "cinematic"], &[("tune", -12.0), ("cutoff", 5000.0), ("release", 1.2), ("hall", 0.55), ("width", 1.6), ("level", -4.0)]),
+        p("miniature", &["high", "bright"], &[("tune", 12.0), ("cutoff", 14_000.0), ("release", 0.4), ("hall", 0.3), ("chorus", 0.2), ("level", -1.0)]),
+        p("torn speaker", &["distorted", "lo-fi"], &[("dirt", 0.9), ("cutoff", 2200.0), ("resonance", 0.45), ("width", 0.2), ("touch", 0.8), ("hall", 0.05), ("level", -2.0)]),
         p("ghost", &["ambient", "eerie"], &[("start", late), ("attack", 0.15), ("release", 3.0), ("vibrato", 0.35), ("lfo rate", 3.4), ("chorus", 0.8), ("hall", 0.8), ("width", 1.8), ("level", if held { -3.0 } else { 0.0 })]),
     ]
 }
@@ -340,7 +340,7 @@ fn p(name: &'static str, tags: &'static [&'static str], params: &[(&'static str,
 }
 
 presets! {
-    keys_presets(false): p("late lounge", &["keys", "warm"], &[("cutoff", 2600.0), ("chorus", 0.55), ("hall", 0.25), ("vibrato", 0.1), ("level", 1.0)]),
+    keys_presets(false): p("late lounge", &["keys", "warm"], &[("cutoff", 2600.0), ("chorus", 0.55), ("hall", 0.25), ("vibrato", 0.1), ("level", -1.0)]),
         p("bark", &["keys", "funky"], &[("dirt", 0.45), ("bite", 0.45), ("bite decay", 0.2), ("cutoff", 2400.0), ("touch", 0.9), ("hall", 0.05), ("chorus", 0.0)]);
     choir_presets(true): p("cathedral", &["choir", "pad"], &[("hall", 0.9), ("attack", 0.5), ("release", 1.8), ("width", 1.4)]),
         p("breath machine", &["choir", "rhythmic"], &[("attack", 0.01), ("decay", 0.35), ("sustain", 0.15), ("release", 0.25), ("start", 0.22), ("bite", 0.3), ("cutoff", 3000.0), ("level", 4.0)]);
@@ -348,16 +348,16 @@ presets! {
         p("disco section", &["strings", "bright"], &[("attack", 0.03), ("release", 0.25), ("cutoff", 14_000.0), ("chorus", 0.5), ("hall", 0.3), ("tune", 0.0)]);
     brass_presets(true): p("fanfare", &["brass", "bright"], &[("attack", 0.02), ("cutoff", 6500.0), ("bite", 0.5), ("hall", 0.4), ("level", -1.0)]),
         p("velvet horns", &["brass", "soft"], &[("attack", 0.14), ("cutoff", 1100.0), ("bite", 0.12), ("chorus", 0.35), ("release", 0.5), ("level", 2.5)]);
-    stab_presets(false): p("answer", &["brass", "funky"], &[("hall", 0.05), ("touch", 0.8), ("dirt", 0.2), ("width", 1.3)]),
-        p("wet corner", &["brass", "dub"], &[("cutoff", 2500.0), ("bite", 0.4), ("hall", 0.7), ("tune", -5.0), ("level", 2.0)]);
+    stab_presets(false): p("answer", &["brass", "funky"], &[("hall", 0.05), ("touch", 0.8), ("dirt", 0.2), ("width", 1.3), ("level", -1.0)]),
+        p("wet corner", &["brass", "dub"], &[("cutoff", 2500.0), ("bite", 0.4), ("hall", 0.7), ("tune", -5.0), ("level", -2.5)]);
     upright_presets(false): p("smoky", &["bass", "jazz"], &[("cutoff", 1500.0), ("touch", 0.8), ("hall", 0.08), ("level", 1.5)]),
         p("slap and wood", &["bass", "bright"], &[("cutoff", 14_000.0), ("dirt", 0.3), ("bite", 0.3), ("release", 0.05)]);
-    flute_presets(true): p("canyon", &["flute", "ambient"], &[("hall", 0.8), ("vibrato", 0.4), ("lfo rate", 4.6), ("release", 0.8)]),
-        p("choppy tape", &["flute", "lo-fi"], &[("dirt", 0.4), ("cutoff", 3000.0), ("fine", -30.0), ("chorus", 0.5), ("attack", 0.01), ("release", 0.06), ("hall", 0.05), ("level", 1.0)]);
+    flute_presets(true): p("canyon", &["flute", "ambient"], &[("hall", 0.8), ("vibrato", 0.4), ("lfo rate", 4.6), ("release", 0.8), ("level", -3.5)]),
+        p("choppy tape", &["flute", "lo-fi"], &[("dirt", 0.4), ("cutoff", 3000.0), ("fine", -2.0), ("chorus", 0.5), ("attack", 0.01), ("release", 0.06), ("hall", 0.05), ("level", 1.0)]);
     guitar_presets(false): p("ticking", &["guitar", "rhythmic"], &[("cutoff", 5000.0), ("release", 0.05), ("touch", 0.9), ("hall", 0.06), ("chorus", 0.3)]),
-        p("burnt", &["guitar", "distorted"], &[("dirt", 1.0), ("cutoff", 4500.0), ("bite", 0.3), ("hall", 0.15), ("width", 1.5), ("level", -1.0)]);
+        p("burnt", &["guitar", "distorted"], &[("dirt", 1.0), ("cutoff", 4500.0), ("bite", 0.3), ("hall", 0.15), ("width", 1.5), ("level", -2.0)]);
     hits_presets(false): p("curtain", &["hit", "cinematic"], &[("hall", 0.7), ("release", 1.5), ("width", 1.5), ("level", -1.0)]),
         p("early sampler", &["hit", "lo-fi"], &[("dirt", 0.5), ("cutoff", 4500.0), ("release", 0.1), ("hall", 0.0), ("width", 0.3), ("tune", -3.0)]);
     chops_presets(false): p("shouted", &["vocal", "loud"], &[("dirt", 0.4), ("bite", 0.3), ("cutoff", 7000.0), ("hall", 0.08), ("touch", 0.8)]),
-        p("morning haze", &["vocal", "dreamy"], &[("tune", -5.0), ("cutoff", 3500.0), ("chorus", 0.7), ("hall", 0.7), ("release", 0.8), ("level", 2.0)]);
+        p("morning haze", &["vocal", "dreamy"], &[("tune", -5.0), ("cutoff", 3500.0), ("chorus", 0.7), ("hall", 0.7), ("release", 0.8), ("level", -2.5)]);
 }

@@ -611,6 +611,19 @@ fn stutter_repeats_the_slice_before_the_downbeat() {
     assert!(same(&y.0[after..], &x.0[after..]), "comes back late");
 }
 
+/// A tape that stands still has dragged everything down through the sub range.
+#[test]
+fn a_tape_stop_stays_out_of_the_cellar() {
+    let x = both(sine(220.0, 0.3, SR, frames(2.5)));
+    let y = play("stutter", &[("every", 0.0), ("stop", 1.0), ("stop time", 12.0)], &x);
+    // What is left under 40 Hz, at its loudest.
+    let mut low = [0.0f32; 4];
+    let cellar: Vec<f32> = y.0.iter().map(|x| low.iter_mut().fold(*x, |x, l| { *l += (x - *l) * TAU * 40.0 / SR; *l })).collect();
+    let deepest = cellar.chunks(2400).map(rms).fold(0.0, f32::max);
+    println!("under 40 Hz {:.1} dB, whole {:.1} dB", db(deepest), db(rms(&y.0[..frames(0.2)])));
+    assert!(db(deepest) < db(rms(&x.0)) - 14.0, "{:.1} dB", db(deepest));
+}
+
 #[test]
 fn master_respects_the_ceiling_and_gets_louder() {
     let x = music(4.0);
@@ -623,6 +636,31 @@ fn master_respects_the_ceiling_and_gets_louder() {
         assert!(top < -0.8, "{top}");
         assert!(loud > last + 1.0);
         last = loud;
+    }
+}
+
+/// The blade belongs behind the tone stage. In front of it, the low cut turns
+/// flat tops into new peaks, which cost loudness.
+#[test]
+fn master_shaves_after_the_tone() {
+    let x = music(4.0);
+    let measure = |y: &Pair| (loudness(&y.0, &y.1, SR).integrated, innards_dsp::measure::true_peak(&y.0, &y.1));
+    let flat = [("glue", 0.0), ("density", 0.0), ("ceiling", -1.0)];
+    let inside = |push: f32, shave: f32| play("master", &[&flat[..], &[("loudness", push), ("shave", shave)]].concat(), &x);
+    let before = play("clip", &[("drive", 10.0), ("softness", 0.35), ("ceiling", -1.0), ("level match", 0.0)], &x);
+    let before = play("master", &[&flat[..], &[("loudness", 0.0)]].concat(), &before);
+    let (limited, shaved) = (measure(&inside(10.0, 0.0)), measure(&inside(10.0, 1.0)));
+    let before = measure(&before);
+    println!("limiter {limited:?}, shaved {shaved:?}, clipper in front {before:?}");
+    assert!(shaved.0 > before.0 + 0.7 && shaved.0 > limited.0 - 0.3);
+    assert!(shaved.1 < -0.8 && limited.1 < -0.8);
+    // Standing by, the blade is not there.
+    let quiet: Pair = (sine(12_000.0, 0.1, SR, frames(1.0)), sine(50.0, 0.1, SR, frames(1.0)));
+    let y = play("master", &[&flat[..], &[("loudness", 0.0), ("width", 1.0), ("mono below", 20.0)]].concat(), &quiet);
+    let half = frames(0.5);
+    for (y, hz) in [(&y.0, 12_000.0), (&y.1, 50.0)] {
+        let level = tone(&y[half..], hz, SR) / 0.1;
+        assert!((level - 1.0).abs() < 0.06, "{hz} Hz: {level}");
     }
 }
 

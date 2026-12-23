@@ -213,6 +213,12 @@ fn tape_stop() -> Arc<Patch> {
     let time = b.knob(note("stop time", N4, BAR, "How long the tape takes to stand still."));
     let time = b.instance("note length", &note_length(), &[time])[1];
     let y = b.effect("tape", "tapestop", x, wires! { "stop": gate, "stop time": time, "start time": 0.08, "curve": 0.3 });
+    // A tape that slows down drags everything into the cellar, where it only
+    // eats headroom. The floor rises while it stops and is not there before.
+    let sinking = b.place("sinking", "slew", Config::default(), wires! { "in": gate, "up": time, "down": 0.05, "curve": 0.0 }).first();
+    let floor = b.sweep(sinking, 10.0, 110.0);
+    let floor = b.label(floor, "floor in Hz");
+    let y = b.effect_with("no cellar", "eq8", mode(0), y, wires! { "low cut": floor });
     b.stereo_out(y);
     finish(b)
 }

@@ -32,7 +32,7 @@ fn build() -> Arc<Patch> {
     b.section("Envelope", View::Envelope, &["attack", "decay", "sustain", "release"], Some("synth/shape"));
     b.section("Mouth", View::Voice, &["vowel", "diction", "breath", "touch"], Some("mouth/throat"));
     b.section("Tube", View::Bands, &["throat", "smear", "hiss", "clean"], Some("tube/tube"));
-    b.section("Amp", View::Knobs, &["bite", "drive", "chorus", "room", "room size"], None);
+    b.section("Amp", View::Knobs, &["thin", "bite", "drive", "chorus", "room", "room size"], None);
     b.section("Output", View::Knobs, &["level"], None);
     finish(b)
 }
@@ -147,7 +147,7 @@ fn mouth() -> Arc<Patch> {
     let quick = parts::diction(&mut b, 0.3);
     let k = b.place("throat", "singer", Timing::Ahead.config(), wires! {
         "note": 45.0, "gate": gate, "trig": trig, "syllable": word, "velocity": hard, "consonants": quick,
-        "breath": percent("breath", 0.1, "Air blown through the tube along with the tone."),
+        "breath": percent("breath", 0.06, "Air blown through the tube along with the tone."),
         "vibrato": 0.0, "drift": 0.0, "scoop": 0.0, "tension": 0.6, "gender": -0.3, "ring": 0.2, "brightness": 0.2,
         "mouth": plain("vowel", 3.0, 0.0, 5.0, "What notes without words say: 0 mm, 1 ooh, 2 oh, 3 ah, 4 eh, 5 ee; sweep it for a wah."),
     });
@@ -182,7 +182,7 @@ fn amp() -> Arc<Patch> {
     let mut b = PatchBuilder::new("amp");
     let x = b.stereo_in();
     let y = b.effect_with("eq", "eq8", mode(0), x, wires! {
-        "output": 14.0, "low cut": 90.0, "freq 2": 450.0, "gain 2": -1.5,
+        "output": 14.0, "low cut": hz("thin", 90.0, 40.0, 800.0, "Takes the bottom out, down to the size of a doorbell."), "freq 2": 450.0, "gain 2": -1.5,
         "freq 3": 2400.0, "q 3": 0.8,
         "gain 3": db("bite", 2.0, -9.0, 9.0, "The nasal edge that cuts through a band."),
     });
@@ -209,12 +209,12 @@ fn presets() -> Vec<Preset> {
     vec![
         p("tube in the teeth", &["funk", "lead", "classic"], &[("wave", 0.0), ("stack", 0.1), ("drive", 12.0), ("bite", 4.0), ("vibrato", 0.25)]),
         p("robot parade", &["robot", "chords", "vocoder"], &[("wave", 0.5), ("stack", 0.3), ("smear", 0.05), ("hiss", 0.4), ("chorus", 0.1)]),
-        p("satin machine", &["soft", "chords", "smooth"], &[("attack", 0.02), ("stack", 0.5), ("smear", 0.35), ("drive", 3.0), ("bite", 0.0), ("chorus", 0.45), ("room", 0.18), ("room size", 0.5)]),
+        p("satin machine", &["soft", "chords", "smooth"], &[("attack", 0.02), ("stack", 0.5), ("smear", 0.35), ("drive", 3.0), ("bite", 0.0), ("chorus", 0.45), ("room", 0.18), ("room size", 0.5), ("level", -1.5)]),
         p("giant at the door", &["low", "monster", "dark"], &[("throat", -6.0), ("sub", 0.7), ("drive", 14.0), ("bite", 0.0), ("breath", 0.3)]),
         p("toy astronaut", &["small", "high", "toy"], &[("throat", 5.0), ("wave", 0.8), ("sub", 0.0), ("drive", 4.0), ("room", 0.12)]),
-        p("melting choir", &["pad", "smear", "wide"], &[("attack", 0.25), ("release", 1.2), ("smear", 0.8), ("stack", 0.9), ("chorus", 0.6), ("room", 0.35), ("room size", 0.75), ("drive", 2.0)]),
+        p("melting choir", &["pad", "smear", "wide"], &[("attack", 0.25), ("release", 1.2), ("smear", 0.8), ("stack", 0.9), ("chorus", 0.6), ("room", 0.35), ("room size", 0.75), ("drive", 2.0), ("level", -3.0)]),
         p("wah without words", &["wah", "funk", "short"], &[("vowel", 4.0), ("decay", 0.18), ("sustain", 0.25), ("drive", 10.0), ("bite", 3.0), ("clean", 0.1)]),
-        p("broken intercom", &["dirty", "lofi", "growl"], &[("drive", 26.0), ("wave", 1.0), ("breath", 0.5), ("bite", 7.0), ("sub", 0.0), ("smear", 0.0), ("level", -6.0)]),
-        p("talking strings", &["ensemble", "wide", "warm"], &[("attack", 0.08), ("release", 0.6), ("stack", 1.0), ("vibrato", 0.2), ("chorus", 0.7), ("smear", 0.2), ("room", 0.25), ("room size", 0.6)]),
+        p("broken intercom", &["dirty", "lofi", "growl"], &[("drive", 26.0), ("wave", 1.0), ("thin", 420.0), ("breath", 0.2), ("bite", 7.0), ("sub", 0.0), ("smear", 0.0), ("level", -4.0)]),
+        p("talking strings", &["ensemble", "wide", "warm"], &[("attack", 0.08), ("release", 0.6), ("stack", 1.0), ("vibrato", 0.2), ("chorus", 0.7), ("smear", 0.2), ("room", 0.25), ("room size", 0.6), ("level", -2.0)]),
     ]
 }

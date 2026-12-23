@@ -121,9 +121,9 @@ fn lead(s: &mut Composer, to: &Buses) -> u64 {
     let t = s.p.add_track("The machine", TrackKind::Instrument, 0.9);
     let d = s.p.set_instrument(t, &lodger::patch());
     s.set(d, &[
-        ("voice", 1.0), ("key", 4.0), ("scale", 1.0), ("snap to", 1.0), ("human", 0.4), ("touch", 0.5), ("diction", 0.45), ("retune", 0.0), ("double", 0.0), ("compress", 0.7),
+        ("voice", 1.0), ("key", 4.0), ("scale", 1.0), ("snap to", 1.0), ("human", 0.4), ("touch", 0.5), ("diction", 0.75), ("retune", 0.0), ("double", 0.0), ("compress", 0.7),
         ("presence", 4.0), ("air", 5.0), ("echo", 0.0), ("echo time", 9.0), ("repeats", 0.4), ("plate", 0.06),
-        ("somebody home", 0.0), ("corridor", 2.0), ("manners", 0.85),
+        ("somebody home", 0.0), ("corridor", 2.0), ("manners", 1.0),
     ]);
     lay(s, t, VERSE_1_AT, "Kitchen table", words::VERSE_1);
     lay(s, t, PRE_1_AT, "Don't look away", words::PRE_1);
@@ -139,10 +139,11 @@ fn lead(s: &mut Composer, to: &Buses) -> u64 {
     // The tuner knows which key it is in.
     s.automate(t, d, "key", &steps(&[(0.0, 4.0), (ANSWER_AT - 0.6, 6.0)]));
     s.automate(t, d, "scale", &steps(&[(0.0, 1.0), (ROLL_CALL_AT, 2.0), (QUESTION_AT, 1.0)]));
-    // Nobody home in the first verse; by the last chorus it is a duet.
+    // Nobody home in the first verse; by the last chorus it is a duet. The
+    // lodger waits for the gaps: over the next line it would cost its words.
     s.automate(t, d, "somebody home", &steps(&[
-        (0.0, 0.0), (PRE_1_AT + 2.5, 0.22), (HOOK_1_AT, 0.16), (PRE_2_AT, 0.2), (CHORUS_2_AT - 0.5, 0.4), (HOOK_2_AT, 0.3),
-        (ROLL_CALL_AT, 0.2), (QUESTION_AT, 0.0), (ANSWER_AT - 0.5, 0.5), (ANSWER_2_AT - 0.5, 0.7), (OUTRO_AT - 0.5, 0.35), (OUTRO_AT + 4.6, 0.8),
+        (0.0, 0.0), (PRE_1_AT + 2.5, 0.15), (HOOK_1_AT, 0.16), (PRE_2_AT, 0.12), (CHORUS_2_AT - 0.5, 0.22), (HOOK_2_AT, 0.3),
+        (ROLL_CALL_AT, 0.12), (QUESTION_AT, 0.0), (ANSWER_AT - 0.5, 0.28), (ANSWER_2_AT - 0.5, 0.4), (OUTRO_AT - 0.5, 0.2), (OUTRO_AT + 4.6, 0.8),
     ]));
     s.automate(t, d, "double", &steps(&[(0.0, 0.0), (CHORUS_1_AT - 0.5, 0.2), (VERSE_2_AT - 0.5, 0.0), (CHORUS_2_AT - 0.5, 0.25), (ROLL_CALL_AT, 0.0), (ANSWER_AT - 0.5, 0.3), (OUTRO_AT - 0.2, 0.0)]));
     // Single words fly off into the echo, where the next line leaves them
@@ -192,7 +193,9 @@ fn backing(s: &mut Composer, to: &Buses) {
     let low = popvox(s, "Ada, a fourth below", 0.0, 0.94, -0.45);
     for (track, steps, name) in [(high, 2, "A third above"), (low, -3, "A fourth below")] {
         let mut put = |bar: f64, lines: Lines, which: std::ops::Range<usize>, root: u8| {
+            let changes = if bar == ANSWER_AT { ANSWER } else if bar == ANSWER_2_AT { ANSWER_2 } else { CHORUS };
             let (first, notes) = join(lines, which, root, steps);
+            let notes = settle(notes, changes, first);
             lay_notes(s, track, bar + first / 4.0, name, notes);
         };
         // The machine asks alone; the others join in where it says "home".
@@ -530,8 +533,8 @@ fn transitions(s: &mut Composer, to: &Buses) {
 fn levels(s: &mut Composer) {
     let machine = track(s, "The machine");
     s.lane(machine, Target::Gain, &steps(&[
-        (0.0, -2.5), (PRE_1_AT, -0.5), (CHORUS_1_AT - 0.5, 3.0), (VERSE_2_AT - 0.2, 0.3), (PRE_2_AT, 0.5), (CHORUS_2_AT - 0.5, 3.0),
-        (ROLL_CALL_AT, 0.0), (QUESTION_AT, -2.0), (ANSWER_AT - 0.5, 3.0), (ANSWER_2_AT - 0.5, 3.2), (OUTRO_AT - 0.2, 0.0),
+        (0.0, -1.5), (PRE_1_AT, 0.5), (CHORUS_1_AT - 0.5, 4.0), (VERSE_2_AT - 0.2, 1.3), (PRE_2_AT, 1.5), (CHORUS_2_AT - 0.5, 4.0),
+        (ROLL_CALL_AT, 1.0), (QUESTION_AT, -2.0), (ANSWER_AT - 0.5, 4.0), (ANSWER_2_AT - 0.5, 4.2), (OUTRO_AT - 0.2, 1.0),
     ]));
     // The band steps back when the machine is alone with its thoughts.
     let bass = track(s, "Bass");
@@ -569,7 +572,7 @@ fn levels(s: &mut Composer) {
         ("Music box", -5.0, -0.1),
         ("Air", 0.0, 0.0),
         ("Drum bus", 3.0, 0.0),
-        ("Band bus", 1.0, 0.0),
+        ("Band bus", 2.0, 0.0),
     ] {
         let id = track(s, name);
         s.mix(id, gain, pan);
@@ -587,16 +590,16 @@ fn returns(s: &mut Composer, to: &Buses, lead: u64) {
 
     // A window for the words, cut into everything that plays chords.
     let eq = s.fx(to.band, "eq", "Make room for bass");
-    s.set(eq, &[("freq 1", 320.0), ("gain 1", -2.0), ("freq 3", 2300.0), ("gain 3", -2.5), ("q 3", 0.6)]);
+    s.set(eq, &[("freq 1", 320.0), ("gain 1", -2.0), ("freq 3", 2300.0), ("gain 3", -5.0), ("q 3", 0.6)]);
     let polite = s.fx(to.band, "glue", "Mix bus");
-    s.set(polite, &[("sidechain", 1.0), ("auto gain", 0.0), ("threshold", -28.0), ("ratio", 1.3), ("attack", 0.01), ("release", 0.2)]);
+    s.set(polite, &[("sidechain", 1.0), ("auto gain", 0.0), ("threshold", -28.0), ("ratio", 1.6), ("attack", 0.01), ("release", 0.2)]);
     s.sidechain(polite, lead);
     s.track(to.band).strip.width = 1.3;
 
     let eq = s.fx(to.backing, "eq", "");
-    s.set(eq, &[("low cut", 180.0), ("freq 3", 2300.0), ("gain 3", -4.0), ("q 3", 0.6), ("high gain", 1.5)]);
+    s.set(eq, &[("low cut", 180.0), ("freq 3", 2300.0), ("gain 3", -6.0), ("q 3", 0.6), ("high gain", 1.5)]);
     let polite = s.fx(to.backing, "glue", "Mix bus");
-    s.set(polite, &[("sidechain", 1.0), ("auto gain", 0.0), ("threshold", -28.0), ("ratio", 1.3), ("attack", 0.01), ("release", 0.2)]);
+    s.set(polite, &[("sidechain", 1.0), ("auto gain", 0.0), ("threshold", -28.0), ("ratio", 1.6), ("attack", 0.01), ("release", 0.2)]);
     s.sidechain(polite, lead);
     s.track(to.backing).strip.width = 1.25;
 
@@ -609,7 +612,7 @@ fn returns(s: &mut Composer, to: &Buses, lead: u64) {
     s.send(to.echo, to.hall, -14.0);
 
     let end = s.fx(MASTER, "master", "Pop, ready to go");
-    s.set(end, &[("glue", 0.15), ("density", 0.0), ("ceiling", -1.4), ("loudness", 7.0)]);
+    s.set(end, &[("glue", 0.15), ("density", 0.0), ("ceiling", -1.4), ("loudness", 7.0), ("shave", 0.6)]);
     s.automate(MASTER, end, "loudness", &[
         (INTRO_AT, 4.6), (VERSE_1_AT, 4.6), (PRE_1_AT, 4.1), (CHORUS_1_AT - 0.5, 4.6), (CHORUS_1_AT, 8.3), (VERSE_2_AT - 0.1, 8.3), (VERSE_2_AT, 5.6),
         (PRE_2_AT, 4.8), (CHORUS_2_AT - 0.5, 5.4), (CHORUS_2_AT, 8.6), (ROLL_CALL_AT - 0.1, 8.6), (ROLL_CALL_AT, 4.6), (QUESTION_AT, 4.1),

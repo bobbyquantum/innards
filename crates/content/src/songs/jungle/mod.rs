@@ -274,10 +274,13 @@ pub fn build() -> Project {
     harmony(&mut c, &bus);
     melody(&mut c, &bus);
     air(&mut c, &bus);
-    let clip = c.fx(MASTER, "clip", "Round shoulders");
-    c.set(clip, &[("drive", 7.0), ("softness", 0.25), ("ceiling", -1.0)]);
     let m = c.fx(MASTER, "master", "");
-    c.set(m, &[("glue", 0.25), ("density", 0.12), ("mono below", 110.0), ("width", 1.05), ("loudness", 11.0), ("ceiling", -1.2)]);
+    c.set(m, &[("glue", 0.25), ("density", 0.12), ("mono below", 110.0), ("width", 1.05), ("weight", -1.0), ("loudness", 8.0), ("shave", 1.0), ("ceiling", -1.2)]);
+    // Rain and rooms are close by; where the drums come in, they get the space.
+    c.automate(MASTER, m, "loudness", &[
+        (MIST, 10.0), (DROPS, 9.0), (CANOPY - 0.05, 9.0), (CANOPY, 7.5), (UNDERTOW, 7.0), (CLEARING - 0.05, 7.0), (CLEARING, 10.0), (PEDAL, 9.0),
+        (FLOOD - 0.05, 9.0), (FLOOD, 7.0), (LAST, 7.5), (STILL, 10.0),
+    ]);
     c.finish()
 }
 

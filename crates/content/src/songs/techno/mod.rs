@@ -245,13 +245,8 @@ impl Buses {
 
         let m = innards_song::MASTER;
         let tone = s.fx(m, "master", "Club system");
-        s.set(tone, &[("loudness", 0.0), ("density", 0.05), ("ceiling", 0.0), ("glue", 0.12), ("weight", -1.0), ("air", -1.5), ("mono below", 110.0), ("width", 1.15)]);
-        // The loudness is made last: filters behind a clipper would turn its
-        // flat tops into new peaks, and a limiter would duck the mix for them.
-        let clip = s.fx(m, "clip", "Loud and proud");
-        s.set(clip, &[("drive", 7.2), ("ceiling", -1.2), ("softness", 0.4), ("level match", 0.0)]);
-        let safety = s.fx(m, "limiter", "Safety net");
-        s.set(safety, &[("ceiling", -1.2)]);
+        // Kicks are shaved, not ducked: a limiter would pump the rumble.
+        s.set(tone, &[("loudness", 7.5), ("shave", 1.0), ("density", 0.05), ("ceiling", -1.2), ("glue", 0.12), ("weight", -3.0), ("air", -3.0), ("mono below", 110.0), ("width", 1.15)]);
     }
 }
 

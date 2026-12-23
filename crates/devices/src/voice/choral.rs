@@ -86,6 +86,9 @@ fn swell() -> Arc<Patch> {
     let late = b.konst(LOOK_AHEAD - 0.1);
     let late = b.label(late, "singer's look-ahead");
     let later = b.place("in step", "delay", Config::default(), wires! { "in": rise, "time": late }).first();
+    // Singers who carry on into the next chord step back before they grow
+    // again; dropped at once, the note they still hold would click.
+    let later = b.place("step back gently", "slew", Config::default(), wires! { "in": later, "up": 0.0, "down": 0.07, "curve": 0.0 }).first();
     let least = b.konst(0.01);
     let any = b.gt(time, least);
     let one = b.konst(1.0);
@@ -189,10 +192,10 @@ fn presets() -> Vec<Preset> {
     vec![
         p("evensong", &["choir", "church", "ah"], &[("vowel", 3.0), ("hall", 0.38), ("hall length", 3.8)]),
         p("ooh behind the band", &["ooh", "soft", "backing"], &[("vowel", 1.0), ("effort", -0.3), ("swell", 0.25), ("hall", 0.25)]),
-        p("humming bridge", &["hum", "mm", "quiet"], &[("vowel", 0.0), ("swell", 0.4), ("presence", 5.0), ("hall", 0.3)]),
+        p("humming bridge", &["hum", "mm", "quiet"], &[("vowel", 0.0), ("swell", 0.4), ("presence", 5.0), ("hall", 0.3), ("level", -1.0)]),
         p("dawn opens", &["swell", "film", "ooh-ah"], &[("vowel", 3.2), ("opening", 1.0), ("swell", 2.0), ("hall", 0.45), ("hall length", 5.0), ("crowd", 0.6)]),
         p("winter boys", &["children", "pure", "high"], &[("section", 1.0), ("size", -0.6), ("vibrato", 0.2), ("vowel", 2.6), ("looseness", -0.2), ("hall", 0.45), ("hall length", 4.5)]),
-        p("monks at five", &["men", "low", "chant"], &[("section", 4.0), ("vibrato", 0.15), ("vowel", 2.0), ("looseness", -0.2), ("hall", 0.5), ("hall length", 6.0), ("spread", 0.4)]),
+        p("monks at five", &["men", "low", "chant"], &[("section", 4.0), ("vibrato", 0.15), ("vowel", 2.0), ("looseness", -0.2), ("hall", 0.5), ("hall length", 6.0), ("spread", 0.4), ("level", -2.0)]),
         p("clap along", &["gospel", "full", "words"], &[("effort", 0.55), ("vibrato", 1.4), ("touch", 0.8), ("presence", 5.0), ("hall", 0.14), ("hall length", 1.4), ("crowd", 0.45)]),
         p("four round a microphone", &["quartet", "small", "dry"], &[("crowd", 0.0), ("looseness", -0.5), ("vibrato", 0.7), ("spread", 0.45), ("presence", 4.5), ("hall", 0.08), ("hall length", 0.9)]),
         p("whole stadium", &["crowd", "loud", "loose"], &[("crowd", 1.0), ("looseness", 0.7), ("effort", 0.6), ("vibrato", 0.3), ("spread", 1.0), ("hall", 0.3), ("hall length", 3.0), ("presence", 4.0)]),

@@ -175,14 +175,14 @@ fn voice(name: &str) -> f32 {
 fn presets() -> Vec<Preset> {
     let p = Preset::new;
     vec![
-        p("neon wren", &["pop", "tuned", "airy"], &[("voice", voice("Wren")), ("double", 0.3), ("plate", 0.14)]),
-        p("hard steps", &["robot", "hard", "tuned"], &[("voice", voice("Milo")), ("human", 0.6), ("retune", 0.0), ("snap to", 1.0), ("double", 0.15), ("compress", 0.8), ("echo", 0.12)]),
-        p("glue and glass", &["natural", "polished", "pop"], &[("voice", voice("Juno")), ("retune", 0.06), ("human", 0.7), ("double", 0.25), ("presence", 1.0)]),
-        p("three part chorus", &["harmony", "chorus", "wide"], &[("voice", voice("Juno")), ("harmonies", 0.6), ("voice 1", 2.0), ("voice 2", 4.0), ("double", 0.5), ("plate", 0.2)]),
-        p("octave shadow", &["low", "dark", "octave"], &[("voice", voice("Ada")), ("octave", 0.7), ("throat", -1.0), ("breath", 0.2), ("double", 0.2), ("echo", 0.15), ("presence", 3.0)]),
-        p("cartoon star", &["high", "toy", "bright"], &[("voice", voice("Wren")), ("size", -0.3), ("throat", 3.0), ("double", 0.35), ("body", -4.0)]),
-        p("late night trap", &["dark", "tuned", "echo"], &[("voice", voice("Rook")), ("effort", -0.3), ("human", 0.5), ("snap to", 1.0), ("scale", 2.0), ("echo", 0.22), ("repeats", 0.5), ("octave", 0.25), ("compress", 0.8), ("plate", 0.2)]),
-        p("stacked to the sky", &["anthem", "wide", "harmony"], &[("voice", voice("Wren")), ("harmonies", 0.75), ("voice 1", 2.0), ("voice 2", -3.0), ("octave", 0.35), ("double", 0.8), ("plate", 0.28), ("echo", 0.12)]),
-        p("whisper hook", &["soft", "close", "airy"], &[("voice", voice("Ada")), ("breath", 0.5), ("effort", -0.4), ("compress", 0.9), ("double", 0.6), ("presence", 4.0), ("plate", 0.08)]),
+        p("neon wren", &["pop", "tuned", "airy"], &[("voice", voice("Wren")), ("double", 0.3), ("plate", 0.14), ("level", -2.0)]),
+        p("hard steps", &["robot", "hard", "tuned"], &[("voice", voice("Milo")), ("human", 0.6), ("retune", 0.0), ("snap to", 1.0), ("double", 0.15), ("compress", 0.8), ("echo", 0.12), ("level", -3.5)]),
+        p("glue and glass", &["natural", "polished", "pop"], &[("voice", voice("Juno")), ("retune", 0.06), ("human", 0.7), ("double", 0.25), ("presence", 1.0), ("level", -4.0)]),
+        p("three part chorus", &["harmony", "chorus", "wide"], &[("voice", voice("Juno")), ("harmonies", 0.6), ("voice 1", 2.0), ("voice 2", 4.0), ("double", 0.5), ("plate", 0.2), ("level", -1.5)]),
+        p("octave shadow", &["low", "dark", "octave"], &[("voice", voice("Ada")), ("octave", 0.7), ("throat", -1.0), ("breath", 0.2), ("double", 0.2), ("echo", 0.15), ("presence", 3.0), ("level", -3.5)]),
+        p("cartoon star", &["high", "toy", "bright"], &[("voice", voice("Wren")), ("size", -0.3), ("throat", 3.0), ("double", 0.35), ("body", -4.0), ("level", -3.5)]),
+        p("late night trap", &["dark", "tuned", "echo"], &[("voice", voice("Rook")), ("effort", -0.3), ("human", 0.5), ("snap to", 1.0), ("scale", 2.0), ("echo", 0.22), ("repeats", 0.5), ("octave", 0.25), ("compress", 0.8), ("plate", 0.2), ("level", -4.0)]),
+        p("stacked to the sky", &["anthem", "wide", "harmony"], &[("voice", voice("Wren")), ("harmonies", 0.75), ("voice 1", 2.0), ("voice 2", -3.0), ("octave", 0.35), ("double", 0.8), ("plate", 0.28), ("echo", 0.12), ("level", -1.0)]),
+        p("whisper hook", &["soft", "close", "airy"], &[("voice", voice("Ada")), ("breath", 0.5), ("effort", -0.4), ("compress", 0.9), ("double", 0.6), ("presence", 4.0), ("plate", 0.08), ("level", -3.0)]),
     ]
 }
