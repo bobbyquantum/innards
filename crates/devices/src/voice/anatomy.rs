@@ -118,7 +118,12 @@ fn mouth() -> Arc<Patch> {
 
     let locked = b.instance("find an overtone", &overtone(), &[tongue, note, size]);
     let amount = b.knob(percent("overtones", 0.0, "Overtone singing: the tongue snaps to the overtones of the note and one of them starts to whistle. Move it with `tongue` or the wheel."));
-    let tongue = b.mix(tongue, locked[0], amount);
+    // A tongue half way to an overtone whistles on none: it is there when
+    // the knob is half up, and the rest makes it louder.
+    let one = b.konst(1.0);
+    let near = b.scale(amount, 2.0);
+    let near = b.min(near, one);
+    let tongue = b.mix(tongue, locked[0], near);
     let through = b.knob(percent("nose", 0.0, "Sings through the nose, as with a cold."));
     let nose = b.max(nose, through);
     for (name, x) in [("jaw", jaw), ("tongue", tongue), ("lips", lips), ("nose", nose), ("shut", shut), ("focus", amount)] {

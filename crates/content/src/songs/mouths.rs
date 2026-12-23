@@ -328,7 +328,7 @@ fn build() -> Project {
     s.clip(flute, WHISTLE, 4.0, "Two notes, one mouth", 4.0, says(41, &[(0.0, 15.8, 0.95, "")]));
     s.clip(flute, LAST, 5.0, "Two notes, one mouth", 5.0, says(43, &[(0.0, 15.5, 0.8, "")]));
     let tongue_ = s.instrument(flute);
-    s.set(tongue_, &[("overtones", 0.85), ("body", 3.0)]);
+    s.set(tongue_, &[("overtones", 1.0), ("body", 2.0)]);
     let mut lane = picks(1.0, 41, &FLUTE);
     lane.extend(picks(BEAT, 41, &FLUTE));
     lane.extend(picks(WHISTLE, 41, &FLUTE));
@@ -380,6 +380,7 @@ fn build() -> Project {
     }
     s.lane(lead, Target::Send(throw), &lane);
     s.send(mouse, echo, -10.0);
+    s.lane(flute, Target::Gain, &[(0.0, -8.0), (WHISTLE - 0.1, -8.0), (WHISTLE, -5.0), (LAST - 0.1, -5.0), (LAST, -8.0)]);
     s.track(flute).show_automation = true;
 
     let last = s.fx(MASTER, "master", "Gentle finish");
