@@ -81,6 +81,18 @@ other's files.
 **Text** is drawn by the browser with the fonts that are installed. Apple's
 fonts can't be passed on, so other systems show their own.
 
+## Online
+
+`crates/web/online/cloudflare.config.ts` says where the page lives:
+innards.quantum.observer, as plain files without any code on the server.
+
+    cargo web
+    cd crates/web/online && cf deploy ../../../dist
+
+This needs `cf` 1.0 or later and `cf auth login`. `page/_headers` holds the
+headers. Paths on the building computer are replaced in the program, and the
+build stops if the home folder is named anywhere in `dist/`.
+
 ## What is different from the Mac
 
 * “Save” keeps a song in the browser. “Download song” makes a zip file of its

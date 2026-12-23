@@ -38,6 +38,7 @@ fn build(root: &Path, dist: &Path) -> Result<()> {
         fs::copy(&f, dist.join(f.file_name().context("a file has a name")?))?;
     }
     fs::write(dist.join("demos.txt"), demos::describe())?;
+    says_nothing_of_home(dist)?;
     tell_size(dist)?;
     for f in fs::read_dir(dist)? {
         let f = f?;
@@ -50,10 +51,22 @@ fn build(root: &Path, dist: &Path) -> Result<()> {
 fn compile(root: &Path) -> Result<PathBuf> {
     let target = env::var_os("INNARDS_WASM_TARGET").map_or_else(|| root.join("target/web"), PathBuf::from);
     let cargo = env::var_os("CARGO").unwrap_or("cargo".into());
+    // Messages about mistakes name source files. Whoever opens the page needn't
+    // know where they lie on the computer that built it. These flags replace
+    // the ones in .cargo/config.toml, so the vectors are named again.
+    let home = env::home_dir().context("no home folder")?;
+    let cache = env::var_os("CARGO_HOME").map_or_else(|| home.join(".cargo"), PathBuf::from);
+    let flags = [
+        "-Ctarget-feature=+simd128".to_string(),
+        format!("--remap-path-prefix={}=home", home.display()),
+        format!("--remap-path-prefix={}=cargo", cache.display()),
+        format!("--remap-path-prefix={}=innards", root.display()),
+    ];
     let done = Command::new(cargo)
         .current_dir(root)
         .args(["build", "--release", "-p", "innards-web", "--target", TARGET])
         .env("CARGO_TARGET_DIR", &target)
+        .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"))
         .status()?;
     ensure!(done.success(), "the page doesn't compile (is the target there? rustup target add {TARGET})");
     Ok(target.join(TARGET).join("release/innards_web.wasm"))
@@ -66,4 +79,16 @@ fn tell_size(dist: &Path) -> Result<()> {
     let page = dist.join("index.html");
     let text = fs::read_to_string(&page)?.replace("<title>", &format!("<meta name=\"size\" content=\"{size}\">\n<title>"));
     Ok(fs::write(page, text)?)
+}
+
+/// The page may go anywhere, so nothing in it may tell whose computer made it.
+fn says_nothing_of_home(dist: &Path) -> Result<()> {
+    let home = env::home_dir().context("no home folder")?;
+    let home = home.to_string_lossy();
+    for f in fs::read_dir(dist)? {
+        let f = f?.path();
+        let found = fs::read(&f)?.windows(home.len()).any(|w| w == home.as_bytes());
+        ensure!(!found, "{} contains the path of your home folder", f.display());
+    }
+    Ok(())
 }
