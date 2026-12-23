@@ -29,6 +29,16 @@ silicon; other systems have never been tried.
 | ![The wiring of a bass](docs/pictures/wiring.jpg) | ![A filter as a circuit](docs/pictures/circuit.jpg) |
 | The inside of a drum and bass sound | An acid line's filter, transistor by transistor |
 
+## Make your own
+
+* **From nothing**: `⌘K`, "New empty instrument". Drop a cable and what it needs
+  comes along: a mixer for a second sound, a sweep for an envelope. `P` over an
+  input puts a knob on the front. Save it under a name and it is yours.
+* **An effect inside the voice**: in the menu of an effect that follows a synth,
+  "Move into the voice". Now every key has its own, opened by its own envelope.
+* **Loops may run away**: a sound far louder than music is held down, and the
+  device says why and offers a remedy.
+
 ## The demo songs
 
 Every one is an ordinary project: open it, take it apart, keep the pieces. All
@@ -53,7 +63,7 @@ sounds come from this program, including the samples and the singers.
 ![A song in the studio](docs/pictures/song.jpg)
 
 * **Arranging**: note, audio and bus tracks, clips, loops, markers, tempo
-  changes, automation of any knob, recording, 500 steps of undo.
+  changes, automation of any knob, recording with a count-in, 500 steps of undo.
 * **Notes**: piano roll, drum grid, step input, scales and chords, humanise,
   swing, bends and slides per note, and lyrics written on the notes.
 * **120 devices** (listed by `innards devices`): synths, electric pianos,
@@ -113,8 +123,8 @@ Unsaved work is copied every 15 seconds and offered again after a crash.
 
 ## Making your own devices
 
-In the app: open a device's wiring, change it, and save it under a new name from
-its menu. In code: [docs/DEVICES.md](docs/DEVICES.md).
+In the app: start from nothing as above, or open a device's wiring, change it,
+and save it under a new name. In code: [docs/DEVICES.md](docs/DEVICES.md).
 
 ## How it is built
 
