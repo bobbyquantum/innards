@@ -105,7 +105,7 @@ fn cost_of_frames() {
         h.wait(30).frame(&mut shell);
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    let mut time = |shell: &mut Shell, h: &mut Headless, what: &str| {
+    let time = |shell: &mut Shell, h: &mut Headless, what: &str| {
         h.wait(500).frame(shell);
         let t = std::time::Instant::now();
         for _ in 0..200 {

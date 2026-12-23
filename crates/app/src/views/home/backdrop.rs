@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-use innards_circuit::{Circuit, PartKind};
+use innards_circuit::Circuit;
 use innards_song::Device;
 use innards_ui::theme::{self, Hue};
 use innards_ui::{Color, Painter, Rect, Ui, Vec2, cubic, rect, smoothstep, vec2};
@@ -452,57 +452,7 @@ impl View<'_> {
         });
         let ink = theme::BONE.alpha(0.35 + 0.45 * near);
         for part in &c.parts {
-            symbol(p, part, &place, ink);
-        }
-    }
-}
-
-fn symbol(p: &mut Painter, part: &innards_circuit::Part, place: &impl Fn(f32, f32) -> Vec2, ink: Color) {
-    let ends = part.terminal_points();
-    let at = |q: &[i32; 2]| place(q[0] as f32, q[1] as f32);
-    let mid = place(part.at[0] as f32, part.at[1] as f32);
-    let line = |p: &mut Painter, a: Vec2, b: Vec2| p.line(a, b, (0.9, ink));
-    match (&part.kind, &ends[..]) {
-        (PartKind::Resistor(_) | PartKind::Rheostat { .. } | PartKind::Pot { .. }, [a, .., b]) => {
-            let (a, b) = (at(a), at(b));
-            let n = (b - a).perp() * 0.16;
-            let zig = [0.0, 0.2, 0.26, 0.38, 0.5, 0.62, 0.74, 0.8, 1.0].map(|t| (t, a.lerp(b, t)));
-            let side = [0.0, 0.0, 1.0, -1.0, 1.0, -1.0, 1.0, 0.0, 0.0];
-            let pts: Vec<Vec2> = zig.iter().zip(side).map(|((_, q), s)| *q + n * s).collect();
-            p.polyline(&pts, (0.9, ink));
-        }
-        (PartKind::Capacitor(_), [a, b]) => {
-            let (a, b) = (at(a), at(b));
-            let n = (b - a).perp() * 0.24;
-            for (from, t) in [(a, 0.44), (b, 0.56)] {
-                let c = a.lerp(b, t);
-                line(p, from, c);
-                p.line(c - n, c + n, (1.2, ink));
-            }
-        }
-        (PartKind::Diode(_), [a, b]) => {
-            let (a, b) = (at(a), at(b));
-            let n = (b - a).perp() * 0.2;
-            let (u, v) = (a.lerp(b, 0.34), a.lerp(b, 0.66));
-            line(p, a, b);
-            p.polygon(&[u - n, u + n, v], ink);
-            line(p, v - n, v + n);
-        }
-        (PartKind::Ground, [a]) => {
-            let a = at(a);
-            line(p, a, mid);
-            for (i, w) in [0.9, 0.55, 0.2].iter().enumerate() {
-                let y = i as f32 * 0.4;
-                let c = [part.at[0] as f32, part.at[1] as f32 + y];
-                line(p, place(c[0] - w, c[1]), place(c[0] + w, c[1]));
-            }
-        }
-        _ => {
-            for e in &ends {
-                line(p, mid, at(e));
-            }
-            let r = mid.distance(place(part.at[0] as f32 + 0.9, part.at[1] as f32));
-            p.disc(mid, r, theme::FILM.alpha(0.8), 0.9, ink);
+            xray::symbol(p, part, &place, ink);
         }
     }
 }

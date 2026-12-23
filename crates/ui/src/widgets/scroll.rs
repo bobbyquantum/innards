@@ -31,6 +31,7 @@ pub struct ScrollArea {
     horizontal: bool,
     vertical: bool,
     stick_to_end: bool,
+    bars: bool,
     to: Option<Rect>,
 }
 
@@ -50,6 +51,7 @@ impl ScrollArea {
             horizontal: false,
             vertical: true,
             stick_to_end: false,
+            bars: true,
             to: None,
         }
     }
@@ -71,6 +73,13 @@ impl ScrollArea {
     pub fn stick_to_end(self) -> Self {
         Self {
             stick_to_end: true,
+            ..self
+        }
+    }
+    /// Without scrollbars: a line of small things.
+    pub fn bare(self) -> Self {
+        Self {
+            bars: false,
             ..self
         }
     }
@@ -125,10 +134,10 @@ impl ScrollArea {
             s.target.y = max.y;
             ui.request_redraw();
         }
-        if self.vertical && max.y > 0.0 {
+        if self.bars && self.vertical && max.y > 0.0 {
             bar(ui, &resp, r, &mut s, false);
         }
-        if self.horizontal && max.x > 0.0 {
+        if self.bars && self.horizontal && max.x > 0.0 {
             bar(ui, &resp, r, &mut s, true);
         }
         *ui.state::<Scroll>(id) = s;

@@ -28,6 +28,9 @@ innards shot PLACE OUT.png [options]
   --stand-ins N                      N made-up demo songs on the start screen
   --recent N                         and N made-up recent songs
   --pointer X,Y                      where the pointer is
+  --first-steps                      with the notes for beginners
+  --do ACTION                        click:NAME, double:NAME, right:NAME, hover:NAME,
+                                     key:cmd+k or type:TEXT before the picture; repeatable
 ";
 
 struct Options {
@@ -41,6 +44,8 @@ struct Options {
     stand_ins: usize,
     recent: usize,
     pointer: Option<(f32, f32)>,
+    actions: Vec<String>,
+    first_steps: bool,
 }
 
 pub fn command(args: &[String]) -> Result<()> {
@@ -59,6 +64,8 @@ pub fn command(args: &[String]) -> Result<()> {
         stand_ins: 0,
         recent: 0,
         pointer: None,
+        actions: Vec::new(),
+        first_steps: false,
     };
     let mut it = args[2..].iter();
     while let Some(a) = it.next() {
@@ -76,6 +83,8 @@ pub fn command(args: &[String]) -> Result<()> {
             "--browser" => o.browser = true,
             "--stand-ins" => o.stand_ins = value()?.parse()?,
             "--recent" => o.recent = value()?.parse()?,
+            "--first-steps" => o.first_steps = true,
+            "--do" => o.actions.push(value()?),
             "--pointer" => {
                 let v = value()?;
                 let (x, y) = v.split_once(',').context("a pointer is X,Y")?;
@@ -88,6 +97,9 @@ pub fn command(args: &[String]) -> Result<()> {
     let mut shell = Shell::new(open(&args[0], &o)?);
     shell.dock_open = o.dock != "none";
     shell.browser_open = o.browser;
+    if o.first_steps {
+        shell.steps.again(&shell.desk.library);
+    }
     if o.stand_ins > 0 {
         shell.show_demos(crate::fixture::demos(o.stand_ins));
     }
@@ -101,7 +113,28 @@ pub fn command(args: &[String]) -> Result<()> {
         view.event(Event::PointerMoved(vec2(x, y)));
     }
     run(&mut shell, &mut view, o.seconds);
+    for a in &o.actions {
+        act(&mut view, a)?;
+        run(&mut shell, &mut view, 0.5);
+    }
     view.screenshot(Path::new(&args[1]))
+}
+
+/// One thing a user might do.
+fn act(view: &mut Headless, what: &str) -> Result<()> {
+    let (verb, rest) = what.split_once(':').context("an action is VERB:WHAT")?;
+    let at = view.find(rest).map(|r| r.center());
+    let there = || at.with_context(|| format!("there is no `{rest}` to {verb}"));
+    match verb {
+        "click" => view.click(there()?),
+        "double" => view.double_click(there()?),
+        "right" => view.right_click(there()?),
+        "hover" => view.move_to(there()?),
+        "key" => view.key(rest),
+        "type" => view.type_text(rest),
+        _ => bail!("unknown action {verb}"),
+    };
+    Ok(())
 }
 
 /// Let the interface run for a while with sound.

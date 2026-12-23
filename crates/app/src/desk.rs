@@ -225,6 +225,11 @@ impl Desk {
         }
     }
 
+    /// With a person in front of it, not a test or a picture.
+    pub fn is_live(&self) -> bool {
+        !matches!(self.sound, Sound::Offline(_))
+    }
+
     pub fn output_name(&self) -> &str {
         match &self.sound {
             Sound::Live(s) => &s.device,
@@ -675,6 +680,21 @@ impl Desk {
         });
         self.select_track(track);
         self.sel.clips = [id].into();
+    }
+
+    /// A clip or device plays this sample of the pool.
+    pub fn uses_sample(&self, name: &str) -> bool {
+        fn within(p: &Patch, name: &str) -> bool {
+            p.nodes.iter().any(|n| match &n.kind {
+                innards_engine::NodeKind::Prim(innards_engine::Prim::Kernel(k)) => {
+                    k.config.sample.as_deref() == Some(name) || k.config.zones.iter().any(|z| z.sample == name)
+                }
+                innards_engine::NodeKind::Sub(s) => within(s, name),
+                _ => false,
+            })
+        }
+        let in_clip = |c: &Arc<Clip>| matches!(&c.content, Content::Audio(a) if a.sample == name);
+        self.p.tracks.iter().any(|t| t.clips.iter().any(in_clip)) || self.p.devices().any(|d| within(&d.patch, name))
     }
 
     /// A hue away from the last track's.

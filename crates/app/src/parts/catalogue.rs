@@ -23,6 +23,12 @@ pub struct Product {
     pub presets: Vec<(&'static str, &'static [&'static str])>,
 }
 
+/// Names on the shelf begin with a capital.
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+}
+
 static SHELF: OnceLock<Vec<Product>> = OnceLock::new();
 
 /// All stock devices. The first call builds every one of them, which takes a
@@ -33,7 +39,7 @@ pub fn stock() -> &'static [Product] {
             let p = innards_devices::patch(d.id)?;
             Some(Product {
                 id: d.id,
-                name: p.name.clone(),
+                name: capital(&p.name),
                 category: p.meta.category.clone(),
                 blurb: p.meta.blurb.clone(),
                 hue: p.meta.hue,

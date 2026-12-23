@@ -3,7 +3,7 @@
 use innards_song::{MASTER, PPQ, SCALES};
 use innards_ui::theme::{self, NEUTRAL};
 use innards_ui::widgets::{Button, Level, Meter, NumberField, Palette, Unit, ValueRange};
-use innards_ui::{Align, Icon, Rect, Tip, Ui, rect};
+use innards_ui::{Align, Icon, Rect, Response, Sense, Tip, Ui, rect, vec2};
 
 use super::Shell;
 
@@ -20,20 +20,27 @@ impl Shell {
         let mut left = r;
         left.skip_left(ui.titlebar_buttons().right().max(14.0) + 6.0);
         if !home {
-            self.song_name(ui, left);
-            let w = 470.0_f32.min(r.w * 0.5);
-            self.transport(ui, rect(r.center().x - w / 2.0, r.y, w, r.h));
+            let name = self.song_name(ui, left);
+            // In the middle, but never over the name.
+            let w = 5.0 * 33.0 + 15.0 + READOUT_W;
+            let x = (r.center().x - w / 2.0).max(left.x + name + 12.0);
+            self.transport(ui, rect(x, r.y, w, r.h));
         }
         self.right_side(ui, r, home);
     }
 
-    fn song_name(&mut self, ui: &mut Ui, mut r: Rect) {
+    /// Returns the width it takes.
+    fn song_name(&mut self, ui: &mut Ui, mut r: Rect) -> f32 {
         let name = self.desk.p.name.clone();
-        let room = (r.w * 0.22).max(60.0);
+        let left = r.x;
+        let room = (r.w * 0.15).max(60.0);
         let shown = ui.p.ellipsize(&name, &theme::strong(), room);
         let w = ui.p.text_in(r, Align::Left, &shown, &theme::strong());
         if self.desk.is_dirty() {
-            ui.p.circle(innards_ui::vec2(r.x + w + 9.0, r.center().y), 2.2, theme::BONE_DIM);
+            let dot = rect(r.x + w + 3.0, r.y, 12.0, r.h);
+            ui.p.circle(dot.center(), 2.2, theme::BONE_DIM);
+            let hover = ui.interact(ui.id("unsaved"), dot, Sense::HOVER);
+            ui.tooltip(&hover, || Tip::new("Not saved yet").shortcut("cmd+s"));
         }
         r.skip_left(w + 20.0);
         let undo = self.desk.can_undo().map(|s| format!("Undo: {s}"));
@@ -47,10 +54,11 @@ impl Shell {
         if b.show(ui, r.take_left(28.0).centered(28.0, 28.0)).clicked {
             self.desk.redo();
         }
+        r.x - left
     }
 
     fn transport(&mut self, ui: &mut Ui, r: Rect) {
-        let mut row = r.flow_x(4.0);
+        let mut row = r.flow_x(3.0);
         let mut cell = |w: f32| row.next_centered(w, 30.0);
         let (playing, recording) = (self.desk.playing(), self.desk.is_recording());
 
@@ -60,11 +68,13 @@ impl Shell {
         }
         let icon = if playing { Icon::Stop } else { Icon::Play };
         let play = Button::icon(icon).id("play").on(playing).tip_key("Play / stop", "Stops where it started.", "space");
-        if play.show(ui, cell(36.0)).clicked {
+        let at = cell(38.0);
+        self.play_at = Some(at);
+        if play.show(ui, at).clicked {
             self.desk.toggle_play();
         }
         let at = cell(30.0);
-        let red = innards_ui::theme::Hue { base: theme::DYE, ..NEUTRAL };
+        let red = theme::Hue { base: theme::DYE, ..NEUTRAL };
         let tip = "Notes on an instrument track, the microphone on an audio track.";
         if Button::icon(Icon::Record).on(recording).hue(red).tip_key("Record", tip, "r").show(ui, at).clicked {
             self.desk.record();
@@ -81,9 +91,27 @@ impl Shell {
         if b.show(ui, cell(30.0)).clicked {
             self.desk.set_metronome(!self.desk.metronome);
         }
-        self.clock(ui, cell(112.0));
-        self.tempo(ui, cell(64.0));
-        self.key(ui, cell(110.0));
+        cell(4.0);
+        self.readout(ui, cell(READOUT_W));
+    }
+
+    /// Where we are, how fast, in what time and key: one plate, four windows.
+    fn readout(&mut self, ui: &mut Ui, r: Rect) {
+        let hair = ui.p.hair();
+        ui.p.plate(r, theme::R_CONTROL, theme::FILM.alpha(0.75), hair, theme::EDGE);
+        let mut x = r;
+        for (i, w) in CELLS.into_iter().enumerate() {
+            let c = x.take_left(w);
+            match i {
+                0 => self.clock(ui, c),
+                1 => self.tempo(ui, c),
+                2 => self.signature(ui, c),
+                _ => self.key(ui, c),
+            }
+            if i + 1 < CELLS.len() {
+                ui.p.vline(c.right(), r.y + 6.0, r.bottom() - 6.0, hair, theme::EDGE);
+            }
+        }
     }
 
     fn clock(&mut self, ui: &mut Ui, r: Rect) {
@@ -91,44 +119,126 @@ impl Shell {
         let (beats, unit) = self.desk.p.signature;
         let beat = PPQ as f64 * 4.0 / unit as f64;
         let bar = beat * beats as f64;
-        let text = format!(
-            "{:>3}.{}.{}",
-            (t / bar) as i64 + 1,
-            (t % bar / beat) as i64 + 1,
-            (t % beat / (beat / 4.0)) as i64 + 1
-        );
+        let places = [(t / bar) as i64 + 1, (t % bar / beat) as i64 + 1, (t % beat / (beat / 4.0)) as i64 + 1];
         // A breath of light on every beat.
         let pulse = if self.desk.playing() { 1.0 - ((t % beat / beat) as f32 * 2.5).min(1.0) } else { 0.0 };
-        let st = theme::number().size(21.0).color(theme::BONE.mix(theme::DYE, pulse * 0.35));
-        ui.p.with_glow(pulse * 0.7, |p| p.text_in(r, Align::Center, &text, &st));
+        let st = theme::number().size(20.0);
+        // Every number has its place, so that nothing jumps about.
+        let digit = ui.p.text_width("0", &st);
+        let lit = theme::BONE.mix(theme::DYE, pulse * 0.35);
+        let widths = [digit * 3.0, digit, digit];
+        let gap = 9.0;
+        let mut x = r.centered(widths.iter().sum::<f32>() + 2.0 * gap, r.h);
+        for (i, (n, w)) in places.into_iter().zip(widths).enumerate() {
+            let c = if i == 0 { lit } else { lit.alpha(0.86 - 0.22 * i as f32) };
+            let at = x.take_left(w);
+            ui.p.with_glow(if i < 2 { pulse * 0.6 } else { 0.0 }, |p| p.text_in(at, Align::Right, &n.to_string(), &st.color(c)));
+            if i < 2 {
+                let dot = x.take_left(gap);
+                ui.p.circle(vec2(dot.center().x, r.center().y + 5.5), 1.1, theme::BONE_DIM);
+            }
+        }
         ui.name("clock", r);
-        let hover = ui.interact(ui.id("clock"), r, innards_ui::Sense::HOVER);
+        let hover = ui.interact(ui.id("clock"), r, Sense::HOVER);
         let s = self.desk.p.tempo_map().seconds(t);
         ui.tooltip(&hover, || Tip::new(format!("{}:{:06.3}", s as i64 / 60, s % 60.0)).text("Bar, beat, sixteenth."));
     }
 
-    fn tempo(&mut self, ui: &mut Ui, r: Rect) {
+    fn set_tempo(&mut self, bpm: f64) {
         let now = self.desk.now();
-        let mut bpm = self.desk.p.tempo_map().bpm_at(now) as f32;
+        self.desk.drag("Tempo", 1, |p| {
+            let i = p.tempo.iter().rposition(|t| t.tick as f64 <= now).unwrap_or(0);
+            if let Some(t) = p.tempo.get_mut(i) {
+                t.bpm = bpm;
+            }
+        });
+    }
+
+    fn tempo(&mut self, ui: &mut Ui, mut r: Rect) {
+        let mut bpm = self.desk.p.tempo_map().bpm_at(self.desk.now()) as f32;
+        let tap = r.take_right(30.0);
         let field = NumberField::new("Tempo").unit(Unit::None).range(ValueRange::stepped(30.0, 300.0, 0.1)).travel(1600.0);
         let resp = field.tip("Beats per minute. Drag, or double-click to type.").show(ui, r, &mut bpm);
         if resp.changed() {
-            self.desk.drag("Tempo", 1, |p| {
-                let i = p.tempo.iter().rposition(|t| t.tick as f64 <= now).unwrap_or(0);
-                if let Some(t) = p.tempo.get_mut(i) {
-                    t.bpm = bpm as f64;
-                }
-            });
+            self.set_tempo(bpm as f64);
         }
         if resp.edit.ended {
             self.desk.seal();
+        }
+        // Lights up with every tap.
+        let id = ui.id("tap");
+        let since = self.taps.last().map_or(1.0, |t| (ui.time() - t) as f32);
+        if since < 0.4 {
+            ui.request_redraw();
+        }
+        let light = (1.0 - since / 0.4).max(0.0);
+        let resp = ui.interact(id, tap, Sense::CLICK | Sense::TAB);
+        ui.name("Tap tempo", tap);
+        let color = ui.hover_mix(&resp, theme::BONE_DIM, theme::BONE).mix(theme::DYE, light);
+        ui.p.with_glow(light, |p| p.text_in(tap, Align::Center, "TAP", &theme::engraved().size(theme::T_TINY).color(color)));
+        ui.tooltip(&resp, || Tip::new("Tap the tempo").text("Click in time, four times or more.").shortcut("shift+t"));
+        if resp.pressed {
+            self.tap(ui.time());
+        }
+    }
+
+    /// One tap; from the second on they set the tempo.
+    pub(super) fn tap(&mut self, now: f64) {
+        if self.taps.last().is_some_and(|t| now - t > 2.2) {
+            self.taps.clear();
+            self.desk.seal();
+        }
+        self.taps.push(now);
+        let n = self.taps.len();
+        // The last eight count.
+        let first = n.saturating_sub(9);
+        if n - first > 1 {
+            let each = (now - self.taps[first]) / (n - 1 - first) as f64;
+            let bpm = (60.0 / each).clamp(30.0, 300.0);
+            // Nobody taps tenths.
+            self.set_tempo(if n > 4 { bpm.round() } else { (bpm * 10.0).round() / 10.0 });
+        }
+    }
+
+    fn signature(&mut self, ui: &mut Ui, r: Rect) {
+        let (beats, unit) = self.desk.p.signature;
+        let text = format!("{beats}/{unit}");
+        let resp = cell_button(ui, "Time signature", r, &text, "Beats in a bar, and which note is a beat.");
+        let id = ui.id("signature menu");
+        if resp.clicked {
+            ui.toggle_popup(id, r);
+        }
+        let mut new = (beats, unit);
+        ui.menu(id, |m| {
+            for s in [(4, 4), (3, 4), (6, 8), (2, 4), (5, 4), (7, 8), (12, 8)] {
+                if m.check(&format!("{}/{}", s.0, s.1), s == (beats, unit)) {
+                    new = s;
+                }
+            }
+            m.separator();
+            m.submenu("Beats in a bar", |m| {
+                for n in 1..=16 {
+                    if m.check(&n.to_string(), n == beats) {
+                        new.0 = n;
+                    }
+                }
+            });
+            m.submenu("One beat is", |m| {
+                for (n, name) in [(2, "a half note"), (4, "a quarter note"), (8, "an eighth note"), (16, "a sixteenth note")] {
+                    if m.check(name, n == unit) {
+                        new.1 = n;
+                    }
+                }
+            });
+        });
+        if new != (beats, unit) {
+            self.desk.edit("Time signature", |p| p.signature = new);
         }
     }
 
     fn key(&mut self, ui: &mut Ui, r: Rect) {
         let name = self.desk.p.key.name();
-        let b = Button::new(&name).id("song key").ghost().tip("Key of the song", "For the piano roll, autotune and chords.");
-        let resp = b.show(ui, r);
+        let resp = cell_button(ui, "Key of the song", r, &name, "For the piano roll, autotune and chords.");
         let id = ui.id("song key menu");
         if resp.clicked {
             ui.toggle_popup(id, r);
@@ -158,10 +268,16 @@ impl Shell {
         r.take_right(10.0);
         let icon = |r: &mut Rect| r.take_right(32.0).centered(30.0, 30.0);
         let b = Button::icon(Icon::Search).tip_key("Do anything", "Commands, devices, presets, songs by name.", "cmd+k");
-        if b.show(ui, icon(&mut r)).clicked {
+        let at = icon(&mut r);
+        self.search_at = Some(at);
+        if b.show(ui, at).clicked {
             Palette::open(ui);
         }
         if home {
+            let b = Button::icon(Icon::Settings).tip_key("Settings", "", "cmd+,");
+            if b.show(ui, icon(&mut r)).clicked {
+                self.dialogs.settings_open = true;
+            }
             return;
         }
         let b = Button::icon(Icon::Sampler).on(self.browser_open).tip_key("Browser", "Devices, presets, samples.", "cmd+b");
@@ -178,24 +294,62 @@ impl Shell {
         if b.show(ui, icon(&mut r)).clicked {
             self.keys.on = !self.keys.on;
         }
-        r.take_right(8.0);
-        self.load(ui, r.take_right(36.0));
+        r.take_right(10.0);
+        self.load(ui, r.take_right(30.0));
+        r.take_right(12.0);
         let m = self.desk.level(MASTER);
         let channels = [0, 1].map(|c| Level { peak: m.peak[c], rms: m.rms[c] });
-        Meter::new("master").graded().horizontal().show(ui, r.take_right(110.0).centered(110.0, 10.0), &channels);
-        r.take_right(10.0);
-        if r.w > 900.0 {
+        let w = if r.w > 900.0 { 110.0 } else { 64.0 };
+        Meter::new("master").graded().horizontal().show(ui, r.take_right(w).centered(w, 10.0), &channels);
+        r.take_right(12.0);
+        if r.w > 1050.0 {
             self.ear.draw(ui, r.take_right(120.0).centered(120.0, 28.0));
         }
     }
 
+    /// How much of its time the sound engine needs. Quiet as long as all is
+    /// well.
     fn load(&mut self, ui: &mut Ui, r: Rect) {
-        let load = self.desk.studio.load();
-        let color = if load > 0.85 { theme::HOT } else { theme::BONE_DIM };
-        ui.p.text_in(r, Align::Center, &format!("{:.0}%", load * 100.0), &theme::number().color(color));
-        let hover = ui.interact(ui.id("load"), r, innards_ui::Sense::HOVER);
-        let ms = self.desk.studio.latency() as f32 / self.desk.studio.sample_rate() * 1000.0;
-        let out = format!("Playing through {}. The mix is delayed by {ms:.0} ms to keep every track in time.", self.desk.output_name());
-        ui.tooltip(&hover, || Tip::new("Sound engine load").text(&out));
+        // The engine's number jumps with every buffer.
+        let load = ui.animate_with(ui.id("load"), 0.0, self.desk.studio.load(), 3.0);
+        let color = match load {
+            l if l > 0.95 => theme::HOT,
+            l if l > 0.7 => theme::WARN,
+            _ => theme::BONE_DIM,
+        };
+        let mut x = r.centered(r.w, 20.0);
+        let bar = x.take_bottom(3.0);
+        let st = theme::number().size(11.0).color(color);
+        ui.p.text_in(x, Align::Center, &format!("{:.0}%", load * 100.0), &st);
+        ui.p.fill(bar, 1.5, theme::BONE.alpha(0.10));
+        let full = Rect { w: bar.w * load.min(1.0), ..bar };
+        ui.p.with_glow(((load - 0.7) * 3.0).clamp(0.0, 1.0), |p| p.fill(full, 1.5, color));
+        ui.name("load", r);
+        let hover = ui.interact(ui.id("load"), r, Sense::HOVER);
+        let what = match load {
+            l if l > 0.95 => "Too much to do: it will crackle. Freeze or mute a track.",
+            l if l > 0.7 => "Getting busy. Above 100% it crackles.",
+            _ => "The share of its time the sound engine needs. Plenty left.",
+        };
+        ui.tooltip(&hover, || Tip::new(format!("Engine: {:.0}% busy", load * 100.0)).text(what));
     }
+}
+
+/// Clock, tempo, signature, key.
+const CELLS: [f32; 4] = [104.0, 86.0, 48.0, 92.0];
+const READOUT_W: f32 = CELLS[0] + CELLS[1] + CELLS[2] + CELLS[3];
+
+/// A window of the readout that opens a menu.
+fn cell_button(ui: &mut Ui, name: &str, r: Rect, text: &str, tip: &str) -> Response {
+    let resp = ui.interact(ui.id(name), r, Sense::CLICK | Sense::TAB);
+    ui.name(name, r);
+    let hover = ui.animate_bool(resp.id.with("hover"), resp.hovered);
+    ui.p.fill(r.inset(2.0), theme::R_CONTROL - 1.0, theme::BONE.alpha(0.07 * hover));
+    let st = theme::body().color(theme::BONE_DIM.mix(theme::BONE, 0.45 + 0.55 * hover));
+    let shown = ui.p.ellipsize(text, &st, r.w - 10.0);
+    ui.p.text_in(r, Align::Center, &shown, &st);
+    ui.tooltip(&resp, || Tip::new(name).text(tip));
+    ui.focus_ring(&resp, r, theme::R_CONTROL);
+    let key = resp.focused && ui.key_pressed(innards_ui::Key::Enter);
+    Response { clicked: resp.clicked || key, ..resp }
 }

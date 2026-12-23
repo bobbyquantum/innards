@@ -801,7 +801,7 @@ impl Ui {
             })
     }
     /// Take a plain key even from a text field that would use it.
-    pub(crate) fn take_raw_key(&mut self, key: Key) -> bool {
+    pub fn take_raw_key(&mut self, key: Key) -> bool {
         let before = self.text.len();
         self.text
             .retain(|t| !matches!(t, TextInput::Key(k) if k.key == key && k.pressed));

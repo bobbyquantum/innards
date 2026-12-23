@@ -84,6 +84,18 @@ pub fn category_icon(category: &str) -> Icon {
         "voice" | "vocal" => Icon::Voice,
         "circuit" => Icon::Circuit,
         "synth" => Icon::Synth,
+        "bass" => Icon::Saw,
+        "eq" | "filter" => Icon::Fader,
+        "dynamics" => Icon::Envelope,
+        "colour" => Icon::Diode,
+        "delay" => Icon::Steps,
+        "reverb" => Icon::Layers,
+        "movement" => Icon::Sine,
+        "pitch" => Icon::Note,
+        "performance" => Icon::Pads,
+        "spectral" => Icon::Waveform,
+        "mixing" => Icon::Mixer,
+        "utility" => Icon::Knob,
         _ => Icon::Fx,
     }
 }
