@@ -27,7 +27,7 @@ pub struct Rendered {
     pub sample_rate: f32,
     pub left: Vec<f32>,
     pub right: Vec<f32>,
-    /// (track id, left, right); not latency compensated against the mix.
+    /// (track id, left, right), as long as the mix and in time with it.
     pub stems: Vec<(u64, Vec<f32>, Vec<f32>)>,
     /// Devices whose patch failed to compile: (device id, why).
     pub errors: Vec<(u64, String)>,
@@ -100,6 +100,12 @@ pub fn render(p: &Project, o: &RenderOptions, mut progress: impl FnMut(f32) -> b
     }
     out.left.drain(..skip.min(out.left.len()));
     out.right.drain(..skip.min(out.right.len()));
+    for (id, l, r) in &mut out.stems {
+        for x in [l, r] {
+            x.drain(..studio.track_latency(*id).min(x.len()));
+            x.resize(out.left.len(), 0.0);
+        }
+    }
     progress(1.0);
     out.took = started.elapsed().as_secs_f32();
     out

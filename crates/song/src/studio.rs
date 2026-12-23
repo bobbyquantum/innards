@@ -41,7 +41,23 @@ pub struct LiveSender {
 impl LiveSender {
     pub fn send(&self, ev: Event) -> bool {
         self.link.heard.force_push(ev);
-        let t = self.target.load(Ordering::Relaxed);
+        let mut t = self.target.load(Ordering::Relaxed);
+        // A key ends on the track where it began, whatever was selected since.
+        match ev {
+            Event::NoteOn { key, velocity, .. } if velocity > 0.0 => {
+                let before = self.link.struck[key as usize & 127].swap(t, Ordering::Relaxed);
+                if before != 0 && before != t {
+                    let _ = self.link.cmds.push(Cmd::Live(before, Event::off(key)));
+                }
+            }
+            Event::NoteOn { key, .. } | Event::NoteOff { key } => {
+                match self.link.struck[key as usize & 127].swap(0, Ordering::Relaxed) {
+                    0 => {}
+                    began => t = began,
+                }
+            }
+            _ => {}
+        }
         t != 0 && self.link.cmds.push(Cmd::Live(t, ev)).is_ok()
     }
 }
@@ -62,7 +78,8 @@ pub struct Studio {
     last: Option<Project>,
     shape: Vec<TrackShape>,
     live_target: Arc<AtomicU64>,
-    latency: usize,
+    /// How late each track's own output is, in samples.
+    late: HashMap<u64, usize>,
 }
 
 /// The parts of a track that decide how the rig is wired.
@@ -95,7 +112,7 @@ impl Studio {
             last: None,
             shape: Vec::new(),
             live_target: Arc::new(AtomicU64::new(0)),
-            latency: 0,
+            late: HashMap::new(),
         };
         let p = Project::default();
         let score = Score::build(&p, &|_, _| None);
@@ -325,7 +342,8 @@ impl Studio {
             rts.push(TrackRt::new(t.id, shared, t.instrument.is_some(), slots, sources, sends));
             deps.push(dep);
         }
-        self.latency = late[master];
+        self.link.mix_delay.store((late[master] as f32).to_bits(), Ordering::Relaxed);
+        self.late = tracks.iter().zip(&late).map(|(t, l)| (t.id, *l)).collect();
         Rig::new(rts, deps)
     }
 
@@ -383,7 +401,16 @@ impl Studio {
     }
     /// Total latency compensation in samples.
     pub fn latency(&self) -> usize {
-        self.latency
+        self.track_latency(MASTER)
+    }
+    /// The same up to the output of one track.
+    pub fn track_latency(&self, track: u64) -> usize {
+        self.late.get(&track).copied().unwrap_or(0)
+    }
+    /// When the start of the song was heard, or would have been, on the clock
+    /// of the sound card. `None` before anything was played.
+    pub fn heard_from(&self) -> Option<f64> {
+        Some(f64::from_bits(self.link.heard_from.load(Ordering::Relaxed))).filter(|t| !t.is_nan())
     }
 
     // ---- live playing --------------------------------------------------------

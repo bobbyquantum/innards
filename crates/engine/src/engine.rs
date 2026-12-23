@@ -525,6 +525,7 @@ impl Engine {
         let mut next = 0;
         let mut at = 0;
         let mut audible = false;
+        let mut sane = true;
         while at < frames {
             let n = (frames - at).min(BLOCK);
             self.globals(clock, clock.beat + at as f64 * beats_per_frame, beats_per_frame, inputs, at, n);
@@ -555,6 +556,7 @@ impl Engine {
                 let mut peak = 0.0f32;
                 for (d, s) in o[at..at + n].iter_mut().zip(src) {
                     let x = if s.is_finite() { s.clamp(-1000.0, 1000.0) } else { 0.0 };
+                    sane &= s.is_finite();
                     *d = x;
                     peak = peak.max(x.abs());
                 }
@@ -562,6 +564,12 @@ impl Engine {
             }
             self.record(n);
             at += n;
+            if !sane {
+                // Whatever went round in a loop has grown beyond all numbers
+                // and would never come back by itself.
+                self.program.reset();
+                sane = true;
+            }
         }
         // Events past the end belong to nobody else: play them now.
         for e in &events[next..] {
