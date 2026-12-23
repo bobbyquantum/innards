@@ -3,7 +3,7 @@
 use innards_ui::{App, Headless, Rect, Vec2};
 
 use super::Shell;
-use crate::desk::{Desk, Place};
+use crate::desk::{Desk, Dock, Place};
 use crate::fixture;
 
 /// A library nobody else uses.
@@ -293,11 +293,16 @@ fn cost_of_frames() {
     }
     let time = |shell: &mut Shell, h: &mut Headless, what: &str| {
         h.wait(500).frame(shell);
-        let t = std::time::Instant::now();
-        for _ in 0..200 {
+        let one = |_| {
+            let t = std::time::Instant::now();
             h.frame(shell);
-        }
-        println!("{what:<32} {:.2} ms", t.elapsed().as_secs_f64() * 1000.0 / 200.0);
+            t.elapsed().as_secs_f64() * 1000.0
+        };
+        let mut each: Vec<f64> = (0..200).map(one).collect();
+        each.sort_by(f64::total_cmp);
+        let mean = each.iter().sum::<f64>() / 200.0;
+        // Other programs only ever make it slower.
+        println!("{what:<32} {mean:.2} ms, typically {:.2}, the best tenth {:.2}", each[100], each[20]);
     };
     time(&mut shell, &mut h, "home");
     h.move_to(at(&h, "Night Bus").center());
@@ -313,6 +318,21 @@ fn cost_of_frames() {
     time(&mut shell, &mut h, "song and browser, searching");
     h.key("escape").frame(&mut shell).key("escape").frame(&mut shell).key("cmd+k");
     time(&mut shell, &mut h, "song and palette");
+    h.key("escape").frame(&mut shell);
+    shell.browser_open = false;
+    for id in ["pop", "cinema"] {
+        let Some(song) = innards_content::songs::SONGS.iter().find(|s| s.id == id) else { continue };
+        shell.desk.open((song.build)(), None);
+        let bar = shell.desk.p.bar();
+        shell.desk.locate(40 * bar);
+        shell.desk.toggle_play();
+        for dock in [Dock::Devices, Dock::Clip, Dock::Mixer] {
+            shell.desk.dock = dock;
+            time(&mut shell, &mut h, &format!("{id}, {dock:?}"));
+        }
+        shell.desk.go([Place::Mixer]);
+        time(&mut shell, &mut h, &format!("{id}, mixer"));
+    }
 }
 
 const KEYS: [&str; 58] = [
