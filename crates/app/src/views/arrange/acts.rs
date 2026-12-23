@@ -14,6 +14,7 @@ use super::lanes::{self, Grab};
 use super::layout::Layout;
 use super::{Arrange, Named, ops, song_end};
 use crate::desk::{Clipboard, Desk, Place, id_of};
+use crate::sung::{Recording, Wanted};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
@@ -29,6 +30,8 @@ pub enum Act {
     RenameClip,
     LoopClips,
     Reverse,
+    /// A recording becomes notes, sung or not.
+    Hear(Wanted),
     /// Grid steps or bars.
     Nudge(Tick, bool),
     Transpose(i8),
@@ -89,6 +92,8 @@ const ACTS: &[Row] = &[
     (Act::MuteClips, "Mute clips", "Clip", "0", Icon::Mute, false),
     (Act::RenameClip, "Rename clip", "Clip", "cmd+r", Icon::Pencil, false),
     (Act::LoopClips, "Repeat clip content", "Clip", "", Icon::Loop, false),
+    (Act::Hear(Wanted::Voice), "Sing this with a voice", "Clip", "", Icon::Voice, false),
+    (Act::Hear(Wanted::Notes), "Make notes from this", "Clip", "", Icon::Note, false),
     (Act::Nudge(-1, false), "Move clips left", "Clip", "left", Icon::ChevronLeft, true),
     (Act::Nudge(1, false), "Move clips right", "Clip", "right", Icon::ChevronRight, true),
     (Act::Nudge(-1, true), "Move clips a bar left", "Clip", "shift+left", Icon::ChevronLeft, true),
@@ -139,6 +144,13 @@ fn check(m: &mut Menu, out: &mut Option<Act>, act: Act, text: &str, on: bool) {
     }
 }
 
+/// The selected clip, if it is one and a recording.
+fn recording(desk: &Desk) -> Option<Recording> {
+    let mut ids = desk.sel.clips.iter();
+    let (_, c) = desk.p.clip(*ids.next()?)?;
+    (ids.next().is_none() && matches!(c.content, Content::Audio(_))).then(|| Recording::Clip(c.clone()))
+}
+
 /// Seconds after which a nudge is a new undo step.
 const NUDGE_PAUSE: f64 = 0.8;
 
@@ -149,6 +161,7 @@ impl Arrange {
         match act {
             Act::Cut | Act::Copy | Act::Duplicate | Act::MuteClips | Act::RenameClip | Act::LoopClips | Act::Nudge(..) | Act::Transpose(_) => clips,
             Act::Join => desk.sel.clips.len() > 1,
+            Act::Hear(_) => recording(desk).is_some(),
             Act::Delete => clips || !self.chosen.ticks.is_empty(),
             Act::Paste | Act::PasteAt(_) => matches!(desk.clipboard, Clipboard::Clips(_)),
             Act::DeleteTime => desk.sel.range.is_some(),
@@ -249,6 +262,11 @@ impl Arrange {
                 desk.edit("Repeat content", |p| if looped { ops::unloop(p, &ids) } else { ops::make_loop(p, &ids) });
             }
             Act::Reverse => desk.edit("Reverse", |p| reverse(p, &ids)),
+            Act::Hear(wanted) => {
+                if let Some(of) = recording(desk) {
+                    desk.hear(of, wanted);
+                }
+            }
             Act::Nudge(n, bar) => {
                 let grid = self.grid(desk);
                 let step = if bar { desk.p.bar() } else if grid.on { grid.step } else { PPQ / 16 };
@@ -556,6 +574,9 @@ impl Arrange {
         check(m, out, Act::MuteClips, "Mute", c.muted);
         if let Content::Audio(a) = &c.content {
             check(m, out, Act::Reverse, "Reverse", a.reverse);
+            m.separator();
+            row(m, out, Act::Hear(Wanted::Voice), "Sing this with a voice", self.can(desk, &Act::Hear(Wanted::Voice)));
+            row(m, out, Act::Hear(Wanted::Notes), "Make notes from this", self.can(desk, &Act::Hear(Wanted::Notes)));
         } else {
             m.submenu("Transpose", |m| {
                 for (n, text) in [(12, "Octave up"), (1, "Semitone up"), (-1, "Semitone down"), (-12, "Octave down")] {

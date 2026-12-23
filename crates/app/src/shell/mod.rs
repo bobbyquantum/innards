@@ -324,7 +324,7 @@ impl App for Shell {
         self.notices(ui);
         self.title(ui);
 
-        if self.desk.playing() || self.ear.hears() || self.desk.exporting().is_some() || self.desk.opening().is_some() || self.desk.saving().is_some() {
+        if self.desk.playing() || self.ear.hears() || self.desk.exporting().is_some() || self.desk.opening().is_some() || self.desk.saving().is_some() || self.desk.hearing().is_some() {
             ui.request_redraw();
         } else {
             // Notice MIDI playing and unplugged sound cards.

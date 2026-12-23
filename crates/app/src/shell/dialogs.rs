@@ -221,6 +221,7 @@ impl Shell {
         self.settings(ui);
         self.sheet(ui);
         self.exporting(ui);
+        self.hearing(ui);
         self.saving(ui);
     }
 
@@ -459,6 +460,24 @@ impl Shell {
         });
         self.dialogs.settings_open = open && !sheet && !again;
         self.dialogs.sheet_open |= sheet;
+    }
+
+    fn hearing(&mut self, ui: &mut Ui) {
+        let Some(name) = self.desk.hearing() else { return };
+        let w = ui.window();
+        let up = if self.desk.exporting().is_some() { 66.0 } else { 0.0 } + if self.desk.saving().is_some() { 54.0 } else { 0.0 };
+        let r = rect(w.right() - 316.0, w.bottom() - 74.0 - up, 300.0, 58.0);
+        ui.overlay(innards_ui::layer::POPUP, |ui| {
+            ui.p.frosted(r, theme::R_PLATE, theme::PLATE.alpha(0.86), theme::EDGE);
+            let mut inner = r.inset(12.0);
+            let bar = inner.take_bottom(4.0);
+            let stop = inner.take_right(60.0);
+            ui.p.text_in(inner, Align::Left, &format!("Listening to “{name}”"), &theme::small());
+            progress(ui, bar, None, theme::NEUTRAL);
+            if Button::new("Cancel").id("cancel hearing").ghost().show(ui, stop.centered(60.0, 22.0)).clicked {
+                self.desk.stop_hearing();
+            }
+        });
     }
 
     fn exporting(&mut self, ui: &mut Ui) {

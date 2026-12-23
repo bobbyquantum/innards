@@ -98,6 +98,8 @@ A view never opens another one directly; it calls `desk.dive(Place::…)`,
   "burnt" warnings, stock variations.
 * **sample** — waveform editor: trim, normalise, fade, reverse, slice at onsets,
   loop points, root key, stretch/pitch, "make instrument", "slice to pads".
+  "Sing this with a voice" and "Make notes from this" (also in the menu of audio
+  clips) work in the background: `sung.rs`, `Desk::hear`.
 * **palette** — ⌘K: every command, device, preset, song, track by name.
 
 ## Checking

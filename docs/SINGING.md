@@ -140,3 +140,23 @@ The other devices on their own:
 * Peaks can pass 0 dBFS on very low notes: keep a limiter on the master.
 * Presence (2–5 kHz) is already lifted. If words sink into the band, first cut
   guitars and synths there by 2–4 dB.
+
+## From a recording
+
+"Sing this with a voice" (menu of an audio clip, sample editor, ⌘K) listens to
+someone singing or humming and makes a `singer` track right below:
+
+* the notes, in tune with the song however flat the person was; no lyrics yet,
+  so it sings on `vowel` until words are typed on them,
+* a lane **Pitch bend**: slides, vibrato and everything else between the notes,
+* a lane **dynamics**: how loud the voice was, less what the velocities do,
+* `own expression` at 0, so that the singer adds no vibrato and no slides of
+  its own. Turn it up and clear the bend lane for a trained voice instead.
+
+One voice alone works best. In a hall one note in four or five is wrong, and
+two syllables on the same pitch joined by an l, n or r often become one note.
+"Make notes from this" makes the notes alone, for any instrument.
+
+The singer reads the bend about 20 ms before it is heard; `sung.rs` draws the
+lane that much later. The singer also looks 0.24 s ahead, and `level` doesn't
+wait for that: automate `dynamics` instead, which is in time with the notes.

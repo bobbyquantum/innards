@@ -14,6 +14,7 @@ use std::time::Instant;
 
 use innards_content::{factory, songs};
 use innards_dsp::Sample;
+use innards_dsp::pitch::notes::Singing;
 use innards_engine::{Event, Fragment, NodeId, Patch, Port, Signal, listen_at, node_key, patch_at, patch_at_mut};
 use innards_song::file::{Refused, Stamp};
 use innards_song::*;
@@ -24,6 +25,7 @@ use crate::history::History;
 use crate::library::Library;
 use crate::recovery::{Leftover, Recovery};
 use crate::saving::{Order, Saver};
+use crate::sung::{self, Recording, Wanted};
 use crate::take::{self, Growing, Take};
 use crate::tape::{Heard, Spot};
 use crate::versions::{self, Versions};
@@ -112,6 +114,8 @@ enum Job {
     Open(Opening),
     /// The result is how many dB it is too loud, or `None` if it was cancelled.
     Export { to: PathBuf, result: Receiver<Result<Option<f32>, String>>, progress: Arc<AtomicU32>, cancel: Arc<AtomicBool> },
+    /// The melody of a recording, for the song it was asked for in.
+    Hear { of: Recording, wanted: Wanted, song: u64, result: Receiver<Singing> },
 }
 
 struct Opening {
@@ -1353,6 +1357,12 @@ impl Desk {
                     Ok(Err(e)) => self.complain(format!("Export failed: {e}")),
                     Err(_) => self.complain("Export failed"),
                 },
+                Job::Hear { song, .. } if song != self.songs => {}
+                Job::Hear { of, wanted, song, result } => match result.try_recv() {
+                    Err(std::sync::mpsc::TryRecvError::Empty) => self.jobs.push(Job::Hear { of, wanted, song, result }),
+                    Ok(s) => self.heard(&of, &s, wanted),
+                    Err(_) => self.complain(format!("Listening to “{}” failed", of.title())),
+                },
             }
         }
     }
@@ -1538,6 +1548,51 @@ impl Desk {
             Job::Export { progress, .. } => Some(f32::from_bits(progress.load(Ordering::Relaxed))),
             _ => None,
         })
+    }
+
+    /// Listen to a recording of a voice in the background, and make a track
+    /// of what it sings.
+    pub fn hear(&mut self, of: Recording, wanted: Wanted) {
+        // The last wish counts.
+        self.stop_hearing();
+        let (p, from) = (self.p.clone(), of.clone());
+        let (tx, result) = channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(from.hear(&p));
+        });
+        self.jobs.push(Job::Hear { of, wanted, song: self.songs, result });
+    }
+
+    /// Name of the recording being listened to.
+    pub fn hearing(&self) -> Option<String> {
+        self.jobs.iter().find_map(|j| match j {
+            Job::Hear { of, .. } => Some(of.title()),
+            _ => None,
+        })
+    }
+
+    pub fn stop_hearing(&mut self) {
+        self.jobs.retain(|j| !matches!(j, Job::Hear { .. }));
+    }
+
+    fn heard(&mut self, of: &Recording, s: &Singing, wanted: Wanted) {
+        let title = of.title();
+        if s.notes.is_empty() {
+            return self.notice(format!("No melody found in “{title}”. It takes one voice, singing or humming, without other instruments"));
+        }
+        let (mut p, hue) = (self.p.clone(), self.next_hue());
+        let Some((track, clip)) = sung::put(&mut p, of, s, wanted, hue) else {
+            return self.notice(format!("“{title}” has changed or gone meanwhile, so nothing was made of it"));
+        };
+        let name = match wanted {
+            Wanted::Voice => "Sing with a voice",
+            Wanted::Notes => "Make notes",
+        };
+        self.edit(name, |now| *now = p);
+        self.select_track(track);
+        self.sel.clips = [clip].into();
+        self.sel.range = None;
+        self.notice(sung::report(&self.p, of, s, track, wanted));
     }
 
     pub fn cancel_export(&mut self) {
