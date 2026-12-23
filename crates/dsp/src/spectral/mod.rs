@@ -1,4 +1,6 @@
-//! Pitch tracking, correction, shifting, harmonies.
+//! Vocoder and FFT-domain effects.
+
+mod fast;
 
 use crate::kernel::KernelDef;
 
