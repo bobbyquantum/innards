@@ -2,6 +2,7 @@
 
 use crate::filter::parts::{Tpt2, audio, flush, lim, prewarp, time_coef, to_db};
 use crate::kernel::{BLOCK, Kernel};
+use crate::time::parts::Linger;
 use crate::math::db_to_gain;
 
 /// Averaging time of the RMS detector.
@@ -290,11 +291,34 @@ pub struct Glue {
     c: Core,
     /// Previous sample per channel, for the antialiased output stage.
     x1: [f32; 2],
+    linger: Linger,
 }
 
 impl Glue {
     pub fn new(sr: f32) -> Self {
-        Self { c: Core::new(sr), x1: [0.0; 2] }
+        Self { c: Core::new(sr), x1: [0.0; 2], linger: Linger::default() }
+    }
+
+    /// With the mix at zero for long: pass the signal, reduce nothing.
+    fn bypass(&mut self, i: &[&[f32]], o: &mut [&mut [f32]]) -> bool {
+        let n = o[0].len();
+        let sr = self.c.sr;
+        let closed = i[11].iter().all(|m| *m <= 0.0);
+        let (c, x1) = (&mut self.c, &mut self.x1);
+        let forget = || {
+            c.reset();
+            *x1 = [0.0; 2];
+        };
+        if !self.linger.asleep(closed, n, sr, forget) {
+            return false;
+        }
+        for (o, i) in o.iter_mut().zip(i) {
+            o.iter_mut().zip(*i).for_each(|(o, i)| *o = audio(*i));
+        }
+        let peak = loudest(o);
+        o[2].fill(1.0);
+        self.c.finish([peak; 2], n);
+        true
     }
 }
 
@@ -308,6 +332,9 @@ impl Kernel for Glue {
         let n = o[0].len();
         if steady & Self::KNOBS != Self::KNOBS || n > BLOCK {
             return self.process(i, o);
+        }
+        if self.bypass(i, o) {
+            return;
         }
         let c = &mut self.c;
         let makeup = lim(i[10][0], -60.0, 60.0);
@@ -367,6 +394,9 @@ impl Kernel for Glue {
         self.c.finish([peak, loudest(o)], n);
     }
     fn process(&mut self, i: &[&[f32]], o: &mut [&mut [f32]]) {
+        if self.bypass(i, o) {
+            return;
+        }
         let c = &mut self.c;
         let n = o[0].len();
         let g = prewarp(i[12], 1.0 / c.sr, 5.0);
@@ -417,6 +447,7 @@ impl Kernel for Glue {
     fn reset(&mut self) {
         self.c.reset();
         self.x1 = [0.0; 2];
+        self.linger = Linger::default();
     }
     fn telemetry(&self, out: &mut [f32]) -> usize {
         self.c.telemetry(out)

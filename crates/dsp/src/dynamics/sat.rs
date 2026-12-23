@@ -205,7 +205,7 @@ impl Sat {
 
     /// The curve and what belongs to it, for one channel at the high rate.
     /// `x` starts with the last sample of the block before.
-    fn bend(&mut self, l: usize, x: &[f64], k: &Knobs, y: &mut [[f32; 2]]) {
+    fn bend(x: &[f64], k: &Knobs, y: &mut [f32; HIGH]) {
         let mut wet = [0.0; HIGH];
         // With the mix at zero only the clean signal comes along.
         if k.wet_gain != 0.0 {
@@ -215,13 +215,9 @@ impl Sat {
             }
             means(&k.curve, &at[..x.len()], &mut wet);
         }
-        let mut sum = [0.0f32; HIGH];
         for s in 0..x.len() - 1 {
             let dry = 0.5 * (x[s + 1] + x[s]) * k.dry_gain;
-            sum[s] = ((wet[s] - k.rest) * k.wet_gain + dry) as f32;
-        }
-        for (y, x) in y.iter_mut().zip(sum) {
-            y[l] = self.bright[l].run(x);
+            y[s] = ((wet[s] - k.rest) * k.wet_gain + dry) as f32;
         }
     }
 }
@@ -276,10 +272,10 @@ impl Kernel for Sat {
                 hi[1][2 * s + 1 + t] = v[1] as f64;
             }
         }
-        let mut bent = [[0.0f32; 2]; 2 * BLOCK];
+        let mut bent = [[0.0f32; HIGH]; 2];
         for l in 0..2 {
             self.x1[l] = hi[l][2 * n];
-            self.bend(l, &hi[l][..=2 * n], &knobs, &mut bent[..2 * n]);
+            Self::bend(&hi[l][..=2 * n], &knobs, &mut bent[l]);
         }
 
         let g = prewarp(&[1500.0], 1.0 / self.sr, 10.0)[0];
@@ -287,7 +283,12 @@ impl Kernel for Sat {
         let out = db_to_gain(lim(i[8][0], -60.0, 24.0));
         let mut loud = 0.0f32;
         for s in 0..n {
-            let mut y = self.os.down([bent[2 * s], bent[2 * s + 1]]);
+            // All that feeds back on itself shares one loop: waiting for one
+            // result leaves room for the others.
+            let [l, r] = &mut self.bright;
+            let a = [l.run(bent[0][2 * s]), r.run(bent[1][2 * s])];
+            let b = [l.run(bent[0][2 * s + 1]), r.run(bent[1][2 * s + 1])];
+            let mut y = self.os.down([a, b]);
             for l in 0..2 {
                 self.dc[l] += self.dc_coef * (y[l] as f64 - self.dc[l]);
                 y[l] -= self.dc[l] as f32;

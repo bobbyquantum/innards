@@ -232,6 +232,74 @@ impl<const L: usize> Band<L> {
     fn flush(&mut self) {
         self.s1.iter_mut().chain(&mut self.s2).for_each(flush);
     }
+
+    fn still(&self) -> bool {
+        self.s1.iter().chain(&self.s2).all(|s| *s == 0.0)
+    }
+}
+
+/// A section at rest, multiplied out: the next state and the output as plain
+/// sums of input and state. The usual form waits for seven operations in a
+/// row before it can start on the next sample, this one for three.
+#[derive(Clone, Copy)]
+struct Resting<const L: usize> {
+    /// Weights of (input, s1, s2) in the next s1, the next s2 and the output.
+    to1: [f32; 3],
+    to2: [f32; 3],
+    out: [f32; 3],
+    s1: [f32; L],
+    s2: [f32; L],
+}
+
+impl<const L: usize> Resting<L> {
+    const NONE: Self = Self { to1: [0.0; 3], to2: [0.0; 3], out: [0.0; 3], s1: [0.0; L], s2: [0.0; L] };
+
+    fn new(b: &Band<L>) -> Self {
+        // In double precision: some weights are close to one.
+        let [g, k, hp, bp, lp] = [b.now.g, b.now.k, b.now.hp, b.now.bp, b.now.lp].map(f64::from);
+        let d = 1.0 / (1.0 + g * (g + k));
+        let high = [d, -d * (g + k), -d];
+        let band = [g * high[0], g * high[1] + 1.0, g * high[2]];
+        let low = [g * band[0], g * band[1], g * band[2] + 1.0];
+        let sum = |i: usize| (hp * high[i] + bp * band[i] + lp * low[i]) as f32;
+        Self {
+            to1: [2.0 * band[0], 2.0 * band[1] - 1.0, 2.0 * band[2]].map(|v| v as f32),
+            to2: [2.0 * low[0], 2.0 * low[1], 2.0 * low[2] - 1.0].map(|v| v as f32),
+            out: [sum(0), sum(1), sum(2)],
+            s1: b.s1,
+            s2: b.s2,
+        }
+    }
+
+    #[inline(always)]
+    fn tick(&mut self, x: [f32; L]) -> [f32; L] {
+        let mut y = [0.0; L];
+        for l in 0..L {
+            let (x, s1, s2) = (x[l], self.s1[l], self.s2[l]);
+            self.s1[l] = (x * self.to1[0] + s2 * self.to1[2]) + s1 * self.to1[1];
+            self.s2[l] = (x * self.to2[0] + s1 * self.to2[1]) + s2 * self.to2[2];
+            y[l] = (x * self.out[0] + s1 * self.out[1]) + s2 * self.out[2];
+        }
+        y
+    }
+}
+
+/// Run `N` resting sections one after the other, side by side in time: while
+/// one waits for its feedback the others use the adders.
+fn cascade<const L: usize, const N: usize>(mut bands: [&mut Band<L>; N], x: &mut [[f32; L]]) {
+    let mut parts = [Resting::NONE; N];
+    for (p, b) in parts.iter_mut().zip(&bands) {
+        *p = Resting::new(b);
+    }
+    for x in x {
+        for p in &mut parts {
+            *x = p.tick(*x);
+        }
+    }
+    for (p, b) in parts.iter().zip(&mut bands) {
+        (b.s1, b.s2) = (p.s1, p.s2);
+        b.flush();
+    }
 }
 
 /// Split a block at hop boundaries: calls `f(from, len, at_boundary)`.
@@ -270,6 +338,24 @@ impl EqBand {
 }
 
 impl Kernel for EqBand {
+    fn process_steady(&mut self, steady: u32, i: &[&[f32]], o: &mut [&mut [f32]]) {
+        let n = o[0].len();
+        let key = || [lim(i[1][0], 10.0, 24_000.0), lim(i[2][0], -48.0, 48.0), lim(i[3][0], 0.05, 40.0)];
+        if steady & 0b1110 != 0b1110 || self.band.moving || n > BLOCK || self.key != Some(key()) {
+            return self.process(i, o);
+        }
+        self.phase = (self.phase + n) % HOP;
+        let mut x = [[0.0; 1]; BLOCK];
+        for (x, s) in x.iter_mut().zip(i[0]) {
+            x[0] = audio(*s);
+        }
+        if !self.band.is_flat() && !(self.band.still() && x[..n].iter().all(|x| x[0] == 0.0)) {
+            cascade([&mut self.band], &mut x[..n]);
+        }
+        for (o, x) in o[0].iter_mut().zip(&x) {
+            *o = x[0];
+        }
+    }
     fn process(&mut self, i: &[&[f32]], o: &mut [&mut [f32]]) {
         let n = o[0].len();
         let mut x = [[0.0; 1]; BLOCK];
@@ -331,6 +417,7 @@ const LOW_CUT: usize = 2;
 const HIGH_CUT: usize = 19;
 const OUTPUT: usize = 20;
 const MAX_CUT: usize = 4;
+const MAX_SECTIONS: usize = TONE.len() + 2 * MAX_CUT;
 
 /// Butterworth Qs for 2, 4 and 8 poles.
 fn cut_qs(mode: u32) -> &'static [f32] {
@@ -371,23 +458,36 @@ impl Eq8 {
         }
     }
 
+    /// Frequency, gain and Q of a band at frame `at`.
+    fn tone_at(i: &[&[f32]], b: usize, at: usize) -> [f32; 3] {
+        let (shape, p) = TONE[b];
+        let q = if shape == Shape::Bell { i[p + 2][at] } else { 0.707 };
+        [lim(i[p][at], 10.0, 24_000.0), lim(i[p + 1][at], -36.0, 36.0), lim(q, 0.05, 40.0)]
+    }
+
+    fn cuts_at(i: &[&[f32]], at: usize) -> [f32; 2] {
+        [LOW_CUT, HIGH_CUT].map(|p| lim(i[p][at], 10.0, 22_000.0))
+    }
+
+    /// Is every band where the ports want it?
+    fn settled(&self, i: &[&[f32]]) -> bool {
+        !self.fresh
+            && self.cut_key == Self::cuts_at(i, 0)
+            && (0..TONE.len()).all(|b| self.tone_key[b] == Self::tone_at(i, b, 0))
+            && !self.cuts.iter().flatten().chain(&self.tone).any(|b| b.moving)
+    }
+
     /// Read the parameters at frame `at` and aim the bands that changed.
     fn update(&mut self, i: &[&[f32]], at: usize) {
-        for (b, (shape, p)) in TONE.iter().enumerate() {
-            let q = if *shape == Shape::Bell { i[p + 2][at] } else { 0.707 };
-            let key = [
-                lim(i[*p][at], 10.0, 24_000.0),
-                lim(i[p + 1][at], -36.0, 36.0),
-                lim(q, 0.05, 40.0),
-            ];
+        for (b, (shape, _)) in TONE.iter().enumerate() {
+            let key = Self::tone_at(i, b, at);
             if key != self.tone_key[b] {
                 self.tone_key[b] = key;
                 let c = design(*shape, key[0], key[1], key[2], self.sr);
                 self.tone[b].aim(c, self.fresh);
             }
         }
-        for (b, port) in [LOW_CUT, HIGH_CUT].into_iter().enumerate() {
-            let hz = lim(i[port][at], 10.0, 22_000.0);
+        for (b, hz) in Self::cuts_at(i, at).into_iter().enumerate() {
             if hz == self.cut_key[b] {
                 continue;
             }
@@ -417,7 +517,47 @@ impl Eq8 {
     }
 }
 
+/// All ports of `eq8` but the audio.
+const EQ8_KNOBS: u32 = (1 << (OUTPUT + 1)) - 4;
+
 impl Kernel for Eq8 {
+    fn process_steady(&mut self, steady: u32, i: &[&[f32]], o: &mut [&mut [f32]]) {
+        let n = o[0].len();
+        if steady & EQ8_KNOBS != EQ8_KNOBS || n > BLOCK || !self.settled(i) {
+            return self.process(i, o);
+        }
+        self.phase = (self.phase + n) % HOP;
+        self.out_db = lim(i[OUTPUT][0], -60.0, 36.0);
+        let silent = i[0].iter().chain(i[1]).all(|x| *x == 0.0);
+        if silent && self.sections().all(|b| b.still()) {
+            o.iter_mut().for_each(|o| o.fill(0.0));
+            return;
+        }
+        let mut x = [[0.0; 2]; BLOCK];
+        for (s, x) in x[..n].iter_mut().enumerate() {
+            *x = [audio(i[0][s]), audio(i[1][s])];
+        }
+        let g = db_to_gain(self.out_db);
+        let mut active: [Option<&mut Band<2>>; MAX_SECTIONS] = Default::default();
+        let mut count = 0;
+        for b in self.sections().filter(|b| !b.is_flat()) {
+            active[count] = Some(b);
+            count += 1;
+        }
+        // Four at a time is as much as the processor can look ahead.
+        for part in active[..count].chunks_mut(4) {
+            match part {
+                [Some(a), Some(b), Some(c), Some(d)] => cascade([a, b, c, d], &mut x[..n]),
+                [Some(a), Some(b), Some(c)] => cascade([a, b, c], &mut x[..n]),
+                [Some(a), Some(b)] => cascade([a, b], &mut x[..n]),
+                _ => part.iter_mut().flatten().for_each(|a| cascade([a], &mut x[..n])),
+            }
+        }
+        for s in 0..n {
+            o[0][s] = x[s][0] * g;
+            o[1][s] = x[s][1] * g;
+        }
+    }
     fn process(&mut self, i: &[&[f32]], o: &mut [&mut [f32]]) {
         let n = o[0].len();
         let mut x = [[0.0; 2]; BLOCK];
