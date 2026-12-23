@@ -9,6 +9,7 @@
 //! 6. allocate registers, emit steps, build kernels
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use innards_dsp::{BLOCK, KernelSpec, MAX_INPUTS, MAX_OUTPUTS, MakeCtx, SamplePool};
 
@@ -564,6 +565,7 @@ impl<'a> Emitter<'a> {
         let choke = choke_table(flat, self.live);
         infos.sort_by_key(|p| p.slot);
 
+        let (steps, labels) = regroup(self.steps, self.labels, self.nregs as usize, v);
         let mut regs = vec![0.0f32; self.nregs as usize * BLOCK];
         for (r, x) in &self.inits {
             regs[*r as usize * BLOCK..(*r as usize + 1) * BLOCK].fill(*x);
@@ -571,10 +573,11 @@ impl<'a> Emitter<'a> {
         let program = Program {
             generation: 0,
             voices: v,
+            flat: vec![true; self.nregs as usize],
             regs,
             state: vec![0.0; self.state_len as usize],
             scratch: vec![0.0; self.max_slots as usize * MAX_VOICES],
-            steps: self.steps,
+            steps,
             kernels: self.kernels,
             params: binds,
             voice_regs,
@@ -585,7 +588,7 @@ impl<'a> Emitter<'a> {
             choke,
             lanes: Lanes::default(),
             probing: false,
-            labels: self.labels,
+            labels,
             costs: None,
             migrate_from: u64::MAX,
             migrate_map: Vec::new(),
@@ -675,14 +678,14 @@ impl<'a> Emitter<'a> {
             }
             p if is_chip(p) => {
                 let ins = (0..p.arity()).map(|k| self.operand(nd, k)).collect();
-                Step::Kernel(KernelCall {
+                Step::Kernels(vec![KernelCall {
                     node: self.chips[&nd.key],
                     poly,
                     ins,
                     outs: dst,
                     nouts: p.num_outputs() as u32,
                     lanes: self.lanes_of(i) as u32,
-                })
+                }])
             }
             p => {
                 let Some(op) = prim_op(p) else { return };
@@ -827,6 +830,82 @@ impl<'a> Emitter<'a> {
         }
         self.flat.outputs.iter().flatten().map(|r| at[r.node]).max().unwrap_or(0)
     }
+}
+
+/// Reorder steps, never past one that they depend on, so that kernels of one
+/// kind which can run side by side meet in one step.
+fn regroup(steps: Vec<Step>, labels: Vec<String>, nregs: usize, voices: usize) -> (Vec<Step>, Vec<String>) {
+    let width = |o: &Operand| if o.stride == 0 { 1 } else { voices };
+    let (mut writer, mut needs) = (vec![usize::MAX; nregs], Vec::new());
+    for (i, s) in steps.iter().enumerate() {
+        let (ins, outs): (Vec<Operand>, Vec<Range<usize>>) = match s {
+            Step::Op { poly, dst, a, b, c, .. } => {
+                (vec![*a, *b, *c], vec![*dst as usize..*dst as usize + if *poly { voices } else { 1 }])
+            }
+            Step::Sum { dst, src } => (vec![*src], vec![*dst as usize..*dst as usize + 1]),
+            Step::Delay { poly, dst, src, .. } => {
+                (vec![*src], vec![*dst as usize..*dst as usize + if *poly { voices } else { 1 }])
+            }
+            Step::Kernels(calls) => (
+                calls.iter().flat_map(|k| k.ins.iter().copied()).collect(),
+                calls.iter().map(|k| k.outs as usize..(k.outs + k.nouts * k.lanes) as usize).collect(),
+            ),
+            Step::Loop(l) => (
+                l.loads.iter().map(|x| x.1).collect(),
+                l.stores.iter().map(|(_, o)| o.base as usize..o.base as usize + width(o)).collect(),
+            ),
+        };
+        // Steps arrive in running order, so all writers are known by now.
+        let mut from: Vec<usize> = ins.iter().map(|o| writer[o.base as usize]).filter(|w| *w != usize::MAX).collect();
+        from.sort_unstable();
+        from.dedup();
+        needs.push(from);
+        outs.into_iter().for_each(|r| writer[r].fill(i));
+    }
+
+    let kind = |l: &str| l.rsplit(" [").next().unwrap_or(l).to_string();
+    let mut left: Vec<usize> = (0..steps.len()).collect();
+    let mut done = vec![false; steps.len()];
+    let mut steps: Vec<Option<Step>> = steps.into_iter().map(Some).collect();
+    let (mut out, mut names) = (Vec::new(), Vec::new());
+    while !left.is_empty() {
+        // Everything else first, until only kernels are ready to go.
+        let mut kinds: Vec<(String, Vec<usize>)> = Vec::new();
+        let before = out.len();
+        for &i in &left {
+            if !needs[i].iter().all(|j| done[*j]) {
+                continue;
+            }
+            if matches!(steps[i], Some(Step::Kernels(_))) {
+                let k = kind(&labels[i]);
+                match kinds.iter_mut().find(|x| x.0 == k) {
+                    Some(x) => x.1.push(i),
+                    None => kinds.push((k, vec![i])),
+                }
+            } else {
+                out.extend(steps[i].take());
+                names.push(labels[i].clone());
+                done[i] = true;
+            }
+        }
+        if out.len() == before {
+            // A stable choice: the biggest group, the earliest of equals.
+            let most = kinds.iter().map(|k| k.1.len()).max().unwrap_or(0);
+            let Some((_, group)) = kinds.into_iter().find(|k| k.1.len() == most) else { break };
+            let mut calls = Vec::new();
+            for &i in &group {
+                if let Some(Step::Kernels(c)) = steps[i].take() {
+                    calls.extend(c);
+                }
+                done[i] = true;
+            }
+            let more = if group.len() > 1 { format!("+{} ", group.len() - 1) } else { String::new() };
+            names.push(format!("{more}{}", labels[group[0]]));
+            out.push(Step::Kernels(calls));
+        }
+        left.retain(|i| !done[*i]);
+    }
+    (out, names)
 }
 
 /// Short name of what a node does, for profiles.

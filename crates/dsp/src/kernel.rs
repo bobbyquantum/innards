@@ -27,6 +27,19 @@ pub trait Kernel: Send {
     /// of every output must be written.
     fn process(&mut self, inputs: &[&[f32]], outputs: &mut [&mut [f32]]);
 
+    /// The same as [`Self::process`], bit for bit. Bit `i` of `steady` says
+    /// that input `i` holds one value for the whole call, so that anything
+    /// worked out from it alone needs working out only once.
+    fn process_steady(&mut self, _steady: u32, inputs: &[&[f32]], outputs: &mut [&mut [f32]]) {
+        self.process(inputs, outputs);
+    }
+
+    /// A way to run several independent instances of this kind side by side,
+    /// with the same results as one after the other.
+    fn batch(&self) -> Option<Batch> {
+        None
+    }
+
     /// Back to the freshly constructed state (transport stop, offline render
     /// start). Must not allocate.
     fn reset(&mut self);
@@ -52,6 +65,49 @@ pub trait Kernel: Send {
     /// For [`Self::adopt`]: kernels that can hand over state return themselves.
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         None
+    }
+
+    /// For [`Self::batch`]: kernels that have one return themselves.
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        None
+    }
+}
+
+/// Runs at most [`BATCH`] jobs. All kernels are of one kind, though their
+/// configurations may differ, and all calls have the same length.
+pub type Batch = fn(&mut [Job]);
+/// Largest number of jobs in a batch.
+pub const BATCH: usize = 8;
+/// Most ports of a kernel that can be batched.
+pub const BATCH_INPUTS: usize = 8;
+pub const BATCH_OUTPUTS: usize = 4;
+
+/// One call of one kernel, to be run together with others.
+pub struct Job<'a> {
+    pub kernel: &'a mut dyn Kernel,
+    /// As in [`Kernel::process_steady`].
+    pub steady: u32,
+    pub inputs: [&'a [f32]; BATCH_INPUTS],
+    pub outputs: [&'a mut [f32]; BATCH_OUTPUTS],
+}
+
+impl Job<'_> {
+    /// Does input `i` hold one value?
+    #[inline(always)]
+    pub fn steady(&self, i: usize) -> bool {
+        self.steady >> i & 1 == 1
+    }
+
+    /// Run just this one, without the others. `ins` and `outs` count the
+    /// kernel's ports.
+    pub fn alone(&mut self, ins: usize, outs: usize) {
+        self.kernel.process_steady(self.steady, &self.inputs[..ins], &mut self.outputs[..outs]);
+    }
+
+    /// The kernel as what it is.
+    #[inline(always)]
+    pub fn get<K: 'static>(&mut self) -> Option<&mut K> {
+        self.kernel.as_any_mut()?.downcast_mut()
     }
 }
 

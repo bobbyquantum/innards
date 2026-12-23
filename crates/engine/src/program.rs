@@ -6,12 +6,20 @@
 //! [`LoopBlock`]s, run sample by sample, for the parts inside feedback
 //! loops. Poly loops pack the sounding voices into SIMD-friendly groups.
 //!
+//! Many signals stand still for a block or for ever: knobs, held notes,
+//! envelopes at rest. A register knows when all its samples are the same,
+//! and arithmetic on such registers is done once instead of [`BLOCK`] times.
+//! Kernels of one kind that don't depend on each other are called together,
+//! so that they can share SIMD registers.
+//!
 //! Only lanes marked active are computed. Everything is preallocated:
 //! [`Program::run`] never allocates.
 
+use std::mem::MaybeUninit;
 use std::ops::Range;
 
 use innards_dsp::math;
+use innards_dsp::kernel::{BATCH, BATCH_INPUTS, Batch, Job};
 use innards_dsp::{BLOCK, Kernel, MAX_INPUTS, MAX_OUTPUTS};
 
 use crate::compile::MAX_VOICES;
@@ -94,7 +102,8 @@ pub enum Step {
         dst: u32,
         src: Operand,
     },
-    Kernel(KernelCall),
+    /// Independent calls of different nodes of the same kind.
+    Kernels(Vec<KernelCall>),
     Loop(LoopBlock),
 }
 
@@ -253,6 +262,8 @@ pub struct Program {
     pub(crate) generation: u64,
     pub(crate) voices: usize,
     pub(crate) regs: Vec<f32>,
+    /// Per register: do all [`BLOCK`] samples hold the same value?
+    pub(crate) flat: Vec<bool>,
     pub(crate) state: Vec<f32>,
     pub(crate) scratch: Vec<f32>,
     pub(crate) steps: Vec<Step>,
@@ -292,6 +303,21 @@ fn at(o: Operand, lane: usize) -> usize {
     (o.base as usize + o.stride as usize * lane) * BLOCK
 }
 
+#[inline(always)]
+fn reg_of(o: Operand, lane: usize) -> usize {
+    o.base as usize + o.stride as usize * lane
+}
+
+/// Is this a full block of one value?
+#[inline(always)]
+fn is_flat(x: &[f32]) -> bool {
+    let a = x[0].to_bits();
+    x.len() == BLOCK
+        && x[BLOCK - 1].to_bits() == a
+        && x[BLOCK / 2].to_bits() == a
+        && x.iter().fold(true, |same, v| same & (v.to_bits() == a))
+}
+
 /// Disjoint views into the register file.
 ///
 /// The compiler gives every value its own registers (single assignment), so
@@ -307,6 +333,21 @@ impl Regs {
     #[inline(always)]
     unsafe fn write<'a>(&self, start: usize, n: usize) -> &'a mut [f32] {
         unsafe { std::slice::from_raw_parts_mut(self.0.add(start), n) }
+    }
+    /// The value of a flat register.
+    #[inline(always)]
+    unsafe fn level(&self, reg: usize) -> f32 {
+        unsafe { *self.0.add(reg * BLOCK) }
+    }
+    /// Make a register flat. Costs next to nothing if it already was.
+    #[inline(always)]
+    unsafe fn fill(&self, flat: &mut [bool], reg: usize, x: f32) {
+        unsafe {
+            if !flat[reg] || self.level(reg).to_bits() != x.to_bits() {
+                self.write(reg * BLOCK, BLOCK).fill(x);
+                flat[reg] = true;
+            }
+        }
     }
 }
 
@@ -344,9 +385,18 @@ impl Program {
         &self.regs[r..r + BLOCK]
     }
 
+    /// For writing something that varies.
     pub(crate) fn reg_mut(&mut self, reg: u32) -> &mut [f32] {
+        self.flat[reg as usize] = false;
         let r = reg as usize * BLOCK;
         &mut self.regs[r..r + BLOCK]
+    }
+    /// Give the whole register one value.
+    pub(crate) fn set(&mut self, reg: u32, x: f32) {
+        // SAFETY: register numbers come from the compiler, which allocated
+        // both vectors for them; the assertion makes sure.
+        assert!((reg as usize) < self.flat.len() && self.regs.len() == self.flat.len() * BLOCK);
+        unsafe { Regs(self.regs.as_mut_ptr()).fill(&mut self.flat, reg as usize, x) };
     }
     pub(crate) fn reg(&self, reg: u32) -> &[f32] {
         let r = reg as usize * BLOCK;
@@ -364,9 +414,11 @@ impl Program {
             }
             let r = p.reg as usize * BLOCK;
             let reg = &mut self.regs[r..r + BLOCK];
+            self.flat[p.reg as usize] = false;
             let near = (target - p.last).abs() <= 1e-4 * target.abs().max(p.last.abs());
             if p.stepped || p.last.is_nan() || near {
                 reg.fill(target);
+                self.flat[p.reg as usize] = true;
                 p.last = target;
                 continue;
             }
@@ -393,6 +445,9 @@ impl Program {
     /// Check the invariants [`Regs`] relies on. Host thread, once.
     pub(crate) fn validate(&self) -> Result<(), String> {
         let nregs = self.regs.len() / BLOCK;
+        if self.flat.len() != nregs {
+            return Err("register flags missing".into());
+        }
         let v = self.voices;
         let span = |poly: bool| if poly { v } else { 1 };
         let src = |o: Operand| -> Result<Range<usize>, String> {
@@ -421,16 +476,27 @@ impl Program {
                         return Err("delay state out of range".into());
                     }
                 }
-                Step::Kernel(k) => {
-                    let d = dst(k.outs, k.nouts as usize * k.lanes as usize)?;
-                    if k.ins.len() > MAX_INPUTS || k.nouts as usize > MAX_OUTPUTS {
-                        return Err("too many kernel ports".into());
-                    }
-                    if k.lanes as usize != span(k.poly) {
-                        return Err("kernel lane mismatch".into());
-                    }
-                    for o in &k.ins {
-                        apart(&d, &src(*o)?)?;
+                Step::Kernels(calls) => {
+                    for (i, k) in calls.iter().enumerate() {
+                        let d = dst(k.outs, k.nouts as usize * k.lanes as usize)?;
+                        if k.ins.len() > MAX_INPUTS || k.nouts as usize > MAX_OUTPUTS {
+                            return Err("too many kernel ports".into());
+                        }
+                        if k.lanes as usize != span(k.poly) || k.node as usize >= self.kernels.len() {
+                            return Err("kernel lane mismatch".into());
+                        }
+                        // Calls in a group run at the same time.
+                        for other in calls {
+                            for o in &other.ins {
+                                apart(&d, &src(*o)?)?;
+                            }
+                        }
+                        for other in &calls[..i] {
+                            apart(&d, &dst(other.outs, other.nouts as usize * other.lanes as usize)?)?;
+                            if other.node == k.node {
+                                return Err("kernel called twice at once".into());
+                            }
+                        }
                     }
                 }
                 Step::Loop(l) => {
@@ -471,7 +537,8 @@ impl Program {
     }
 
     fn run_steps(&mut self, which: Range<usize>, n: usize) {
-        let Program { regs, state, scratch, steps, kernels, lanes, probing, .. } = self;
+        let voices = self.voices;
+        let Program { regs, flat, state, scratch, steps, kernels, lanes, probing, .. } = self;
         let r = Regs(regs.as_mut_ptr());
         for step in &steps[which] {
             // SAFETY: `validate` proved that every operand is in range and
@@ -479,19 +546,40 @@ impl Program {
             unsafe {
                 match step {
                     Step::Op { op, poly, dst, a, b, c } => {
-                        if *poly {
-                            for &l in &lanes.list[..lanes.count] {
-                                let l = l as usize;
-                                let d = r.write((*dst as usize + l) * BLOCK, n);
-                                block_op(*op, d, r.read(at(*a, l), n), r.read(at(*b, l), n), r.read(at(*c, l), n));
+                        let mut one = |l: usize| {
+                            let (d, from) = (*dst as usize + l, [reg_of(*a, l), reg_of(*b, l), reg_of(*c, l)]);
+                            if from.iter().all(|x| flat[*x]) {
+                                let [x, y, z] = from.map(|x| r.level(x));
+                                r.fill(flat, d, scalar_op(*op, x, y, z));
+                            } else {
+                                let [x, y, z] = from.map(|x| r.read(x * BLOCK, n));
+                                block_op(*op, r.write(d * BLOCK, n), x, y, z);
+                                flat[d] = false;
                             }
+                        };
+                        if *poly {
+                            lanes.list[..lanes.count].iter().for_each(|&l| one(l as usize));
                         } else {
-                            let d = r.write(*dst as usize * BLOCK, n);
-                            block_op(*op, d, r.read(at(*a, 0), n), r.read(at(*b, 0), n), r.read(at(*c, 0), n));
+                            one(0);
                         }
                     }
                     Step::Sum { dst, src } => {
-                        sum_lanes(r.write(*dst as usize * BLOCK, n), &r, *src, lanes);
+                        let still = lanes.list[..lanes.count].iter().all(|&l| {
+                            flat[reg_of(*src, l as usize)] && lanes.fade[l as usize] == (1.0, 1.0)
+                        });
+                        if still {
+                            let mut sum = 0.0;
+                            for &l in &lanes.list[..lanes.count] {
+                                let x = r.level(reg_of(*src, l as usize));
+                                sum += x;
+                                let peak = &mut lanes.peak[l as usize];
+                                *peak = peak.max(x.abs());
+                            }
+                            r.fill(flat, *dst as usize, sum);
+                        } else {
+                            sum_lanes(r.write(*dst as usize * BLOCK, n), &r, *src, lanes);
+                            flat[*dst as usize] = false;
+                        }
                     }
                     Step::Delay { state: st, poly, dst, src } => {
                         let mut one = |l: usize| {
@@ -501,6 +589,7 @@ impl Program {
                             d[0] = *s;
                             d[1..].copy_from_slice(&x[..n - 1]);
                             *s = math::clean(x[n - 1]);
+                            flat[*dst as usize + l] = false;
                         };
                         if *poly {
                             lanes.list[..lanes.count].iter().for_each(|&l| one(l as usize));
@@ -508,23 +597,28 @@ impl Program {
                             one(0);
                         }
                     }
-                    Step::Kernel(k) => {
-                        let node = &mut kernels[k.node as usize];
-                        if k.poly {
-                            for &l in &lanes.list[..lanes.count] {
-                                call_kernel(&r, k, node, l as usize, n);
-                            }
-                        } else {
-                            call_kernel(&r, k, node, 0, n);
-                        }
-                    }
+                    Step::Kernels(calls) => call_kernels(calls, &r, flat, kernels, lanes, n),
                     Step::Loop(l) => {
-                        run_loop(l, &r, state, scratch, kernels, lanes, n, *probing)
+                        run_loop(l, &r, state, scratch, kernels, lanes, n, *probing);
+                        for (_, o) in &l.stores {
+                            let from = o.base as usize;
+                            flat[from..from + if o.stride == 0 { 1 } else { voices }].fill(false);
+                        }
                     }
                 }
             }
         }
     }
+}
+
+/// One application of an operation.
+fn scalar_op(op: Op, a: f32, b: f32, c: f32) -> f32 {
+    macro_rules! go {
+        ($f:expr) => {
+            $f(a, b, c)
+        };
+    }
+    for_op!(op, go)
 }
 
 #[inline(always)]
@@ -565,22 +659,100 @@ unsafe fn sum_lanes(d: &mut [f32], r: &Regs, src: Operand, lanes: &mut Lanes) {
     }
 }
 
-unsafe fn call_kernel(r: &Regs, k: &KernelCall, node: &mut KernelNode, lane: usize, n: usize) {
-    let out_at = |p: usize| (k.outs as usize + p * k.lanes as usize + lane) * BLOCK;
-    let nouts = k.nouts as usize;
-    let Some(Some(kernel)) = node.lanes.get_mut(lane) else {
-        (0..nouts).for_each(|p| unsafe { r.write(out_at(p), n) }.fill(0.0));
-        return;
+/// Run every active lane of every call, together where the kind can.
+unsafe fn call_kernels(
+    calls: &[KernelCall],
+    r: &Regs,
+    flat: &mut [bool],
+    kernels: &mut [KernelNode],
+    lanes: &Lanes,
+    n: usize,
+) {
+    const MONO: [u8; 1] = [0];
+    let mut jobs = [const { MaybeUninit::<Job>::uninit() }; BATCH];
+    let mut waiting = 0;
+    let mut batch: Option<Batch> = None;
+    let run = |batch: Option<Batch>, jobs: &mut [MaybeUninit<Job>; BATCH], count: usize| {
+        if let Some(b) = batch {
+            // SAFETY: the first `count` have been filled in; nothing in a
+            // job needs dropping.
+            b(unsafe { std::slice::from_raw_parts_mut(jobs.as_mut_ptr().cast::<Job>(), count) });
+        }
     };
-    let mut ins: [&[f32]; MAX_INPUTS] = [&[]; MAX_INPUTS];
-    for (slot, o) in ins.iter_mut().zip(&k.ins) {
-        *slot = unsafe { r.read(at(*o, lane), n) };
+    let nodes = kernels.as_mut_ptr();
+    for k in calls {
+        // SAFETY: `validate` saw to it that the nodes of a group are all
+        // different; lanes are too, so no kernel is borrowed twice.
+        let own = unsafe { &mut (&mut *nodes.add(k.node as usize)).lanes };
+        let (own, count) = (own.as_mut_ptr(), own.len());
+        let which = if k.poly { &lanes.list[..lanes.count] } else { &MONO[..] };
+        for l in which.iter().map(|l| *l as usize) {
+            let kernel = if l < count { unsafe { &mut *own.add(l) }.as_deref_mut() } else { None };
+            let Some(kernel) = kernel else {
+                for p in 0..k.nouts as usize {
+                    unsafe { r.fill(flat, k.outs as usize + p * k.lanes as usize + l, 0.0) };
+                }
+                continue;
+            };
+            let together = if calls.len() > 1 || which.len() > 1 { kernel.batch() } else { None };
+            if together.is_none() {
+                unsafe { call_kernel(r, k, flat, kernel, l, n) };
+                continue;
+            }
+            jobs[waiting].write(unsafe { job(r, k, flat, kernel, l, n) });
+            (waiting, batch) = (waiting + 1, together);
+            if waiting == BATCH {
+                run(batch, &mut jobs, waiting);
+                waiting = 0;
+            }
+        }
     }
+    if waiting > 0 {
+        run(batch, &mut jobs, waiting);
+    }
+    for k in calls {
+        let which = if k.poly { &lanes.list[..lanes.count] } else { &MONO[..] };
+        for &l in which {
+            for p in 0..k.nouts as usize {
+                let reg = k.outs as usize + p * k.lanes as usize + l as usize;
+                flat[reg] = is_flat(unsafe { r.read(reg * BLOCK, n) });
+            }
+        }
+    }
+}
+
+unsafe fn job<'a>(
+    r: &Regs,
+    k: &KernelCall,
+    flat: &[bool],
+    kernel: &'a mut dyn Kernel,
+    lane: usize,
+    n: usize,
+) -> Job<'a> {
+    let mut job = Job { kernel, steady: 0, inputs: [&[]; BATCH_INPUTS], outputs: Default::default() };
+    for (i, (slot, o)) in job.inputs.iter_mut().zip(&k.ins).enumerate() {
+        *slot = unsafe { r.read(at(*o, lane), n) };
+        job.steady |= (flat[reg_of(*o, lane)] as u32) << i;
+    }
+    for (p, slot) in job.outputs.iter_mut().enumerate().take(k.nouts as usize) {
+        *slot = unsafe { r.write((k.outs as usize + p * k.lanes as usize + lane) * BLOCK, n) };
+    }
+    job
+}
+
+unsafe fn call_kernel(r: &Regs, k: &KernelCall, flat: &[bool], kernel: &mut dyn Kernel, lane: usize, n: usize) {
+    let mut ins: [&[f32]; MAX_INPUTS] = [&[]; MAX_INPUTS];
+    let mut steady = 0;
+    for (i, (slot, o)) in ins.iter_mut().zip(&k.ins).enumerate() {
+        *slot = unsafe { r.read(at(*o, lane), n) };
+        steady |= (flat[reg_of(*o, lane)] as u32) << i;
+    }
+    let nouts = k.nouts as usize;
     let mut outs: [&mut [f32]; MAX_OUTPUTS] = Default::default();
     for (p, slot) in outs.iter_mut().enumerate().take(nouts) {
-        *slot = unsafe { r.write(out_at(p), n) };
+        *slot = unsafe { r.write((k.outs as usize + p * k.lanes as usize + lane) * BLOCK, n) };
     }
-    kernel.process(&ins[..k.ins.len()], &mut outs[..nouts]);
+    kernel.process_steady(steady, &ins[..k.ins.len()], &mut outs[..nouts]);
 }
 
 #[allow(clippy::too_many_arguments)]
