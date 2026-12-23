@@ -1,0 +1,804 @@
+//! Movement as blocks. Wherever a curve moves, that stretch of time is a
+//! block that can be moved, copied and stretched like a clip. Blocks aren't
+//! stored: they are found in the points, a bar of stillness between them.
+//! Only where movement goes on without a pause does a lane know cuts.
+
+use std::collections::BTreeSet;
+
+use innards_engine::{Curve, ParamSpec, Unit};
+use innards_song::{Lane, PPQ, Point, Project, Target, Tick, Track};
+
+use super::{Time, format, holds, plain, position, resting, sort_points, spec};
+use innards_ui::{Rect, Vec2, rect};
+
+/// Two points this close with different values are a jump and not a slope.
+const JUMP: Tick = PPQ / 16;
+/// Knob positions this close are the same.
+const SAME: f32 = 0.004;
+/// Shortest block.
+const LEAST: Tick = PPQ / 8;
+/// Height of a block's header.
+pub const HEADER: f32 = 12.0;
+
+/// From where the curve begins to move to where it goes on as if nothing had
+/// happened.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Block {
+    pub from: Tick,
+    pub to: Tick,
+}
+
+/// Names a block in a song: the lane and where it begins.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spot {
+    pub track: u64,
+    pub target: Target,
+    pub from: Tick,
+}
+
+/// A slope, or a jump at `to`.
+#[derive(Clone, Copy, Debug)]
+struct Move {
+    from: Tick,
+    to: Tick,
+    /// Knob positions before and after.
+    was: f32,
+    is: f32,
+}
+
+impl Move {
+    fn is_jump(&self) -> bool {
+        self.from == self.to
+    }
+}
+
+fn is_jump(a: &Point, b: &Point, spec: &ParamSpec) -> bool {
+    b.tick - a.tick <= JUMP && (spec.to_unit(a.value) - spec.to_unit(b.value)).abs() > 0.04
+}
+
+fn movements(points: &[Point], spec: &ParamSpec) -> Vec<Move> {
+    let mut out = Vec::new();
+    for w in points.windows(2) {
+        let (was, is) = (spec.to_unit(w[0].value), spec.to_unit(w[1].value));
+        if (was - is).abs() > SAME {
+            let jump = holds(&w[0], spec) || is_jump(&w[0], &w[1], spec);
+            out.push(Move { from: if jump { w[1].tick } else { w[0].tick }, to: w[1].tick, was, is });
+        }
+    }
+    out
+}
+
+/// Movement with no bar of stillness in it, regardless of cuts.
+fn spans(moves: &[Move], bar: Tick) -> Vec<Block> {
+    struct Span {
+        block: Block,
+        was: f32,
+        /// One jump and nothing else so far.
+        lone: bool,
+    }
+    let mut out: Vec<Span> = Vec::new();
+    for m in moves {
+        if let Some(s) = out.last_mut() {
+            // Somewhere else for a while and back again is one thing.
+            let back = s.lone && m.is_jump() && (m.is - s.was).abs() <= SAME;
+            if m.from - s.block.to < bar || back {
+                s.block.to = m.to;
+                s.lone = false;
+                continue;
+            }
+        }
+        out.push(Span { block: Block { from: m.from, to: m.to }, was: m.was, lone: m.is_jump() });
+    }
+    let next: Vec<Tick> = out.iter().skip(1).map(|s| s.block.from).chain([Tick::MAX]).collect();
+    for (s, next) in out.iter_mut().zip(next).filter(|(s, _)| s.block.from == s.block.to) {
+        // A jump to stay takes no time, but has to be seen and held.
+        s.block.to = (s.block.from + bar).min(next);
+    }
+    out.into_iter().map(|s| s.block).collect()
+}
+
+/// The blocks of a lane, in order.
+pub fn blocks(l: &Lane, spec: &ParamSpec, bar: Tick) -> Vec<Block> {
+    let moves = movements(&l.points, spec);
+    let mut out = Vec::new();
+    for s in spans(&moves, bar) {
+        let inside: Vec<Tick> = l.cuts.iter().copied().filter(|c| s.from < *c && *c < s.to).collect();
+        if inside.is_empty() {
+            out.push(s);
+            continue;
+        }
+        let edges: Vec<Tick> = [s.from].into_iter().chain(inside).chain([s.to]).collect();
+        let mut sloped = false;
+        for w in edges.windows(2) {
+            let flat = flat(&l.points, spec, w[0], w[1]);
+            // A jump on a cut ends a slope before it, or else begins a step.
+            let jumps = before(&l.points, spec, w[0]).is_some_and(|b| !same(b, at(&l.points, spec, w[0])));
+            if !flat || jumps && !sloped {
+                out.push(Block { from: w[0], to: w[1] });
+            }
+            sloped = !flat;
+        }
+    }
+    out
+}
+
+fn same(a: f32, b: f32) -> bool {
+    (a - b).abs() <= SAME
+}
+
+fn at(points: &[Point], spec: &ParamSpec, t: Tick) -> f32 {
+    position(points, spec, t as f64).unwrap_or(0.0)
+}
+
+/// The curve stays where it is from `a` until just before `b`.
+fn flat(points: &[Point], spec: &ParamSpec, a: Tick, b: Tick) -> bool {
+    let u = at(points, spec, a);
+    let last = before(points, spec, b).unwrap_or(u);
+    same(u, last) && points.iter().filter(|q| q.tick > a && q.tick < b).all(|q| same(u, spec.to_unit(q.value)))
+}
+
+/// Where a curve stands just before `t`, or before the jump that ends there.
+fn before(points: &[Point], spec: &ParamSpec, t: Tick) -> Option<f32> {
+    let i = points.partition_point(|q| q.tick < t);
+    let p = points.get(i.checked_sub(1)?)?;
+    let jumps = points.get(i).is_some_and(|q| q.tick == t && (holds(p, spec) || is_jump(p, q, spec)));
+    if jumps { Some(spec.to_unit(p.value)) } else { position(points, spec, (t - 1) as f64) }
+}
+
+/// The end of a jump that is going on at `t`, so that a stretch of time takes
+/// all of it or nothing.
+fn snug(points: &[Point], spec: &ParamSpec, t: Tick) -> Tick {
+    let i = points.partition_point(|q| q.tick <= t);
+    match (i.checked_sub(1).and_then(|i| points.get(i)), points.get(i)) {
+        (Some(a), Some(b)) if !holds(a, spec) && is_jump(a, b, spec) => b.tick,
+        _ => t,
+    }
+}
+
+/// A piece of a curve, apart from any lane.
+#[derive(Clone, Debug)]
+pub struct Piece {
+    pub len: Tick,
+    /// What it was taken from: for others only the knob positions count.
+    target: Target,
+    /// Times from its start, with knob positions.
+    points: Vec<(Point, f32)>,
+    /// Borders of blocks in it.
+    edges: BTreeSet<Tick>,
+    /// It leads to another level, which held afterwards.
+    lasting: bool,
+}
+
+impl Piece {
+    fn flat(len: Tick, target: &Target, value: f32, unit: f32, lasting: bool) -> Self {
+        Self { len, target: target.clone(), points: vec![(plain(0, value), unit)], edges: BTreeSet::new(), lasting }
+    }
+
+    /// Longer or shorter. Jumps stay jumps.
+    fn scaled(&self, len: Tick) -> Self {
+        let k = len as f64 / self.len.max(1) as f64;
+        let to = |t: Tick| (t as f64 * k).round() as Tick;
+        let mut points = self.points.clone();
+        for (i, (q, _)) in points.iter_mut().enumerate() {
+            q.tick = to(q.tick);
+            let next = self.points.get(i + 1);
+            if let Some((n, u)) = next.filter(|n| n.0.tick - self.points[i].0.tick <= JUMP)
+                && (u - self.points[i].1).abs() > 0.04
+            {
+                q.tick = q.tick.max(to(n.tick) - (n.tick - self.points[i].0.tick));
+            }
+        }
+        for i in 1..points.len() {
+            points[i].0.tick = points[i].0.tick.max(points[i - 1].0.tick + 1);
+        }
+        points.retain(|q| q.0.tick <= len);
+        Self { len, points, edges: self.edges.iter().map(|e| to(*e)).collect(), ..self.clone() }
+    }
+
+    /// Its beginning.
+    fn head(&self, len: Tick, spec: &ParamSpec) -> Self {
+        if len >= self.len {
+            return self.clone();
+        }
+        let mut points: Vec<Point> = self.points.iter().map(|q| q.0).collect();
+        split_at(&mut points, spec, 0.0, len);
+        points.retain(|q| q.tick <= len);
+        Self { len, points: points.into_iter().map(|q| (q, spec.to_unit(q.value))).collect(), ..self.clone() }
+    }
+}
+
+/// Put a point at `t` without changing the curve. A bent line falls into two
+/// of the same kind.
+fn split_at(points: &mut Vec<Point>, spec: &ParamSpec, rest: f32, t: Tick) {
+    let i = points.partition_point(|q| q.tick < t);
+    if points.get(i).is_some_and(|q| q.tick == t) {
+        return;
+    }
+    let (a, b) = (i.checked_sub(1).map(|i| points[i]), points.get(i).copied());
+    let new = match (a, b) {
+        (None, None) => plain(t, rest),
+        (None, Some(q)) => plain(t, q.value),
+        (Some(q), None) => Point { tick: t, bend: 0.0, ..q },
+        (Some(q), Some(_)) if holds(&q, spec) => Point { tick: t, ..q },
+        (Some(q), Some(n)) => {
+            let k = (t - q.tick) as f32 / (n.tick - q.tick).max(1) as f32;
+            points[i - 1].bend = q.bend * k;
+            let unit = {
+                let u = [q, n].map(|q| spec.to_unit(q.value));
+                u[0] + (u[1] - u[0]) * innards_song::score::bend(k, q.bend)
+            };
+            Point { tick: t, value: spec.from_unit(unit), bend: q.bend * (1.0 - k), hold: false }
+        }
+    };
+    points.insert(i, new);
+}
+
+/// A lane being worked on. What is taken and what is put somewhere is given
+/// as stretches of time; the curve around them stays exactly as it is.
+struct Bench<'a> {
+    lane: &'a mut Lane,
+    spec: ParamSpec,
+    /// The value of the knob without a curve.
+    rest: f32,
+    bar: Tick,
+    /// Points somebody made; others may go again if they say nothing.
+    known: BTreeSet<Tick>,
+    edges: BTreeSet<Tick>,
+}
+
+/// Work on the lane of a control, which is made if there is none.
+fn on_lane<R>(p: &mut Project, track: u64, target: &Target, f: impl FnOnce(&mut Bench) -> R) -> Option<R> {
+    let bar = p.bar();
+    let t = p.track_mut(track)?;
+    let spec = spec(t, target)?;
+    let rest = resting(t, target, &spec);
+    let lane = t.lane_mut(target.clone());
+    // Songs can have two points at the same time; the later one counts.
+    sort_points(&mut lane.points);
+    let known = lane.points.iter().map(|q| q.tick).collect();
+    let edges = blocks(lane, &spec, bar).iter().flat_map(|b| [b.from, b.to]).chain(lane.cuts.iter().copied()).collect();
+    let mut b = Bench { lane, spec, rest, bar, known, edges };
+    let r = f(&mut b);
+    b.done();
+    Some(r)
+}
+
+impl Bench<'_> {
+    fn unit(&self, t: Tick) -> f32 {
+        position(&self.lane.points, &self.spec, t as f64).unwrap_or_else(|| self.spec.to_unit(self.rest))
+    }
+
+    /// The first time from `t` on at which the curve moves.
+    fn next_move(&self, t: Tick) -> Option<Tick> {
+        let i = self.lane.points.partition_point(|q| q.tick < t);
+        movements(&self.lane.points[i..], &self.spec).first().map(|m| m.from)
+    }
+
+    fn take(&self, a: Tick, b: Tick) -> Piece {
+        let (l, spec) = (&*self.lane, &self.spec);
+        let (was, is) = (before(&l.points, spec, a).filter(|_| a > 0), self.unit(b));
+        let mut points = l.points.clone();
+        split_at(&mut points, spec, self.rest, a);
+        let i = points.partition_point(|q| q.tick < b);
+        let jumps = matches!((i.checked_sub(1).map(|i| points[i]), points.get(i)), (Some(p), Some(q)) if holds(&p, spec) || q.tick == b && is_jump(&p, q, spec));
+        if !jumps {
+            split_at(&mut points, spec, self.rest, b);
+        }
+        points.retain(|q| q.tick >= a && (q.tick < b || q.tick == b && !jumps));
+        let inside = |b: &Block, t: Tick| b.from < t && t < b.to;
+        let blocks = blocks(l, spec, self.bar);
+        let mut edges: BTreeSet<Tick> = self.edges.range(a..=b).map(|e| e - a).collect();
+        edges.extend([a, b].into_iter().filter(|t| blocks.iter().any(|b| inside(b, *t))).map(|t| t - a));
+        let still = self.next_move(b).is_none_or(|n| n > b);
+        Piece {
+            len: b - a,
+            target: l.target.clone(),
+            points: points.into_iter().map(|q| (Point { tick: q.tick - a, hold: holds(&q, spec), ..q }, spec.to_unit(q.value))).collect(),
+            edges,
+            lasting: still && was.is_some_and(|w| !same(w, is)),
+        }
+    }
+
+    /// Put a piece at `c`, in place of what is there. If it leads to another
+    /// level and `lasting` is wanted, the stillness after it is at that level.
+    fn put(&mut self, piece: &Piece, c: Tick, lasting: bool) {
+        let (a, d) = (c, c + piece.len);
+        let spec = self.spec.clone();
+        let points = &mut self.lane.points;
+        // The curve after it begins with a point, and the one before ends in one.
+        split_at(points, &spec, self.rest, d);
+        let i = points.partition_point(|q| q.tick < a);
+        let jumps = matches!((i.checked_sub(1).map(|i| points[i]), points.get(i)), (Some(p), Some(q)) if q.tick == a && is_jump(&p, q, &spec));
+        if a > 0 && !jumps {
+            split_at(points, &spec, self.rest, a - 1);
+        }
+        points.retain(|q| q.tick < a || q.tick >= d);
+        let mine = piece.target == self.lane.target;
+        let value = |q: &(Point, f32)| if mine { q.0.value } else { spec.from_unit(q.1) };
+        let after = points.iter().find(|q| q.tick == d).map_or(0.0, |q| spec.to_unit(q.value));
+        let (mut end, mut held) = (0.0, false);
+        for q in &piece.points {
+            (end, held) = (value(q), q.0.hold);
+            let tick = a + q.0.tick;
+            if tick < d {
+                points.push(Point { tick, value: end, ..q.0 });
+                self.known.insert(tick);
+            }
+        }
+        // It holds its last value up to where the old curve goes on.
+        let last = piece.points.last().map_or(0, |q| q.0.tick);
+        let close = last < piece.len && piece.len - last <= JUMP;
+        if !held && !close && !same(spec.to_unit(end), after) && d - 1 > a {
+            points.retain(|q| q.tick != d - 1);
+            points.push(plain(d - 1, end));
+        }
+        sort_points(points);
+        if lasting && piece.lasting {
+            self.level_from(d, end);
+        }
+        self.edges.retain(|e| *e <= a || *e >= d);
+        self.edges.extend(piece.edges.iter().map(|e| a + e));
+    }
+
+    /// The stillness that begins at `d` is at another value.
+    fn level_from(&mut self, d: Tick, value: f32) {
+        let next = self.next_move(d);
+        let i = self.lane.points.partition_point(|q| q.tick < d);
+        let slope = movements(&self.lane.points[i..], &self.spec).first().is_some_and(|m| !m.is_jump());
+        for q in self.lane.points[i..].iter_mut().filter(|q| next.is_none_or(|n| q.tick < n)) {
+            (q.value, q.bend) = (value, 0.0);
+        }
+        if let Some(n) = next.filter(|n| slope && *n - 1 > d) {
+            self.lane.insert(plain(n - 1, value));
+        }
+    }
+
+    /// Take a stretch away: the value from before it stays. At the start of a
+    /// song there is no such value, so the one after it counts.
+    fn lift(&mut self, a: Tick, b: Tick, lasting: bool) {
+        let after = self.unit(b);
+        let was = before(&self.lane.points, &self.spec, a).filter(|_| a > 0).unwrap_or(after);
+        let flat = Piece::flat(b - a, &self.lane.target.clone(), self.spec.from_unit(was), was, !same(was, after));
+        self.put(&flat, a, lasting);
+        self.known.remove(&a);
+    }
+
+    fn done(self) {
+        let (l, spec) = (self.lane, &self.spec);
+        // Points that only repeat what is said on both sides.
+        let mut i = 0;
+        while i < l.points.len() && l.points.len() > 1 {
+            let q = l.points[i];
+            let like = |o: Option<&Point>| o.is_none_or(|o| (spec.to_unit(o.value) - spec.to_unit(q.value)).abs() < 1e-4);
+            let (a, b) = (i.checked_sub(1).and_then(|i| l.points.get(i)), l.points.get(i + 1));
+            if !self.known.contains(&q.tick) && like(a) && like(b) {
+                l.points.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+        // Cuts are only needed where nothing else divides.
+        let spans = spans(&movements(&l.points, spec), self.bar);
+        l.cuts = self.edges.into_iter().filter(|e| spans.iter().any(|s| s.from < *e && *e < s.to)).collect();
+    }
+}
+
+// ---- what can be done with blocks -----------------------------------------------------
+
+/// The block at a spot, if it is still there.
+pub fn find(p: &Project, s: &Spot) -> Option<Block> {
+    let t = p.track(s.track)?;
+    let l = t.lane(&s.target)?;
+    let all = blocks(l, &spec(t, &s.target)?, p.bar());
+    all.into_iter().filter(|b| (b.from - s.from).abs() <= JUMP).min_by_key(|b| (b.from - s.from).abs())
+}
+
+/// First start and last end.
+pub fn extent(p: &Project, spots: &[Spot]) -> Option<(Tick, Tick)> {
+    let all: Vec<Block> = spots.iter().filter_map(|s| find(p, s)).collect();
+    Some((all.iter().map(|b| b.from).min()?, all.iter().map(|b| b.to).max()?))
+}
+
+/// A piece with its place.
+#[derive(Clone, Debug)]
+pub struct Held {
+    pub track: u64,
+    pub target: Target,
+    pub from: Tick,
+    pub piece: Piece,
+}
+
+/// Copies of blocks.
+pub fn pick_up(p: &mut Project, spots: &[Spot]) -> Vec<Held> {
+    let mut out: Vec<Held> = Vec::new();
+    for s in spots {
+        let Some(b) = find(p, s) else { continue };
+        let piece = on_lane(p, s.track, &s.target, |l| l.take(b.from, b.to));
+        out.extend(piece.map(|piece| Held { track: s.track, target: s.target.clone(), from: b.from, piece }));
+    }
+    out.sort_by_key(|h| h.from);
+    out
+}
+
+fn lift(p: &mut Project, held: &[Held], lasting: bool) {
+    for h in held {
+        on_lane(p, h.track, &h.target, |l| l.lift(h.from, h.from + h.piece.len, lasting));
+    }
+}
+
+fn put(p: &mut Project, held: &[Held], lasting: bool) -> Vec<Spot> {
+    for h in held {
+        on_lane(p, h.track, &h.target, |l| l.put(&h.piece, h.from, lasting));
+    }
+    held.iter().map(|h| Spot { track: h.track, target: h.target.clone(), from: h.from }).collect()
+}
+
+/// Move or copy blocks in time.
+pub fn shift(p: &mut Project, spots: &[Spot], by: Tick, copy: bool) -> Vec<Spot> {
+    let mut held = pick_up(p, spots);
+    let by = by.max(-held.first().map_or(0, |h| h.from));
+    if by == 0 && !copy {
+        return spots.to_vec();
+    }
+    if !copy {
+        lift(p, &held, true);
+    }
+    held.iter_mut().for_each(|h| h.from += by);
+    put(p, &held, true)
+}
+
+/// Copies right after the originals, on the next beat. A jump back at the
+/// very end doesn't count.
+pub fn duplicate(p: &mut Project, spots: &[Spot]) -> Vec<Spot> {
+    let Some((a, b)) = extent(p, spots) else { return vec![] };
+    shift(p, spots, ((b - a - JUMP).max(1) + PPQ - 1) / PPQ * PPQ, true)
+}
+
+pub fn delete(p: &mut Project, spots: &[Spot]) {
+    // From the last to the first, since each leaves the value before it.
+    let mut held = pick_up(p, spots);
+    held.reverse();
+    lift(p, &held, true);
+}
+
+/// How far the right edge of a block can go.
+pub fn pull_limit(b: Block, by: Tick, repeat: bool) -> Tick {
+    by.max(if repeat { 0 } else { LEAST.min(b.to - b.from) - (b.to - b.from) })
+}
+
+/// Pull the right edge: slower or faster, or again and again.
+pub fn pull(p: &mut Project, s: &Spot, by: Tick, repeat: bool) {
+    let Some(b) = find(p, s) else { return };
+    let len = b.to - b.from + pull_limit(b, by, repeat);
+    on_lane(p, s.track, &s.target, |l| {
+        let piece = l.take(b.from, b.to);
+        if repeat {
+            let mut at = 0;
+            while at < len {
+                let one = piece.head(len - at, &l.spec.clone());
+                l.put(&one, b.from + at, at + piece.len >= len);
+                at += piece.len;
+            }
+            l.edges.retain(|e| *e <= b.from || *e >= b.from + len);
+            return;
+        }
+        let after = l.unit(b.to);
+        let flat = Piece::flat(b.to - b.from, &s.target, l.spec.from_unit(after), after, false);
+        l.put(&flat, b.from, false);
+        l.known.remove(&b.from);
+        l.put(&piece.scaled(len), b.from, true);
+    });
+}
+
+/// Cut blocks in two. Returns the right halves.
+pub fn cut(p: &mut Project, spots: &[Spot], at: Tick) -> Vec<Spot> {
+    let mut out = Vec::new();
+    for s in spots {
+        if !find(p, s).is_some_and(|b| b.from < at && at < b.to) {
+            continue;
+        }
+        if let Some(l) = p.track_mut(s.track).and_then(|t| t.automation.iter_mut().find(|l| l.target == s.target)) {
+            l.cuts.push(at);
+            l.cuts.sort();
+            out.push(Spot { from: at, ..s.clone() });
+        }
+    }
+    out
+}
+
+/// Make one block of several that touch.
+pub fn join(p: &mut Project, spots: &[Spot]) -> Result<Vec<Spot>, &'static str> {
+    let mut all: Vec<(Spot, Block)> = spots.iter().filter_map(|s| Some((s.clone(), find(p, s)?))).collect();
+    all.sort_by_key(|a| a.1.from);
+    let Some((first, _)) = all.first().cloned().filter(|_| all.len() > 1) else { return Err("Select two or more blocks to join") };
+    if all.iter().any(|(s, _)| (s.track, &s.target) != (first.track, &first.target)) {
+        return Err("Only blocks of the same lane can be joined");
+    }
+    if all.windows(2).any(|w| w[0].1.to != w[1].1.from) {
+        return Err("Only blocks that touch can be joined");
+    }
+    let seams: Vec<Tick> = all[1..].iter().map(|a| a.1.from).collect();
+    if let Some(l) = p.track_mut(first.track).and_then(|t| t.automation.iter_mut().find(|l| l.target == first.target)) {
+        l.cuts.retain(|c| !seams.contains(c));
+    }
+    Ok(vec![first])
+}
+
+/// Paste blocks whose starts are relative to `at`. Those of a single lane go
+/// to `onto`, if there is one.
+pub fn paste(p: &mut Project, held: &[Held], at: Tick, onto: Option<(u64, Target)>) -> Vec<Spot> {
+    let one = held.windows(2).all(|w| (w[0].track, &w[0].target) == (w[1].track, &w[1].target));
+    let mut new = Vec::new();
+    for h in held {
+        let (track, target) = onto.clone().filter(|_| one).unwrap_or((h.track, h.target.clone()));
+        if p.track(track).and_then(|t| spec(t, &target)).is_some() {
+            new.push(Held { track, target, from: h.from + at, piece: h.piece.clone() });
+        }
+    }
+    put(p, &new, true)
+}
+
+// ---- in company of clips ------------------------------------------------------------
+
+/// What moves on a track within some stretches of time.
+pub fn under(p: &mut Project, track: u64, ranges: &[(Tick, Tick)]) -> Vec<Held> {
+    let Some(t) = p.track(track) else { return vec![] };
+    let targets: Vec<Target> = t.automation.iter().filter(|l| spec(t, &l.target).is_some()).map(|l| l.target.clone()).collect();
+    let mut out = Vec::new();
+    for target in targets {
+        for &(a, b) in ranges {
+            let piece = on_lane(p, track, &target, |l| {
+                let (a, b) = (snug(&l.lane.points, &l.spec, a.max(0)), snug(&l.lane.points, &l.spec, b));
+                let moves = movements(&l.lane.points, &l.spec);
+                let any = moves.iter().any(|m| if m.is_jump() { m.to >= a.max(1) && m.to < b } else { m.from < b && m.to > a });
+                (any && b > a).then(|| (a, l.take(a, b)))
+            });
+            if let Some((from, piece)) = piece.flatten() {
+                out.push(Held { track, target: target.clone(), from, piece });
+            }
+        }
+    }
+    out
+}
+
+/// The same control on another track; the knobs of its devices are others.
+fn counterpart(p: &Project, from: u64, to: u64, target: &Target) -> Option<Target> {
+    if from == to {
+        return Some(target.clone());
+    }
+    let there = p.track(to)?;
+    let target = match target {
+        Target::Param { .. } => return None,
+        Target::Send(i) => {
+            let bus = p.track(from)?.sends.get(*i)?.to;
+            Target::Send(there.sends.iter().position(|s| s.to == bus)?)
+        }
+        Target::Wheel | Target::Bend | Target::Pressure if there.instrument.is_none() => return None,
+        other => other.clone(),
+    };
+    Some(target)
+}
+
+/// Let automation go along with clips that went by `by`; `to` says which
+/// track those of a track are on now.
+pub fn follow(p: &mut Project, held: &[Held], by: Tick, copy: bool, to: impl Fn(u64) -> u64) {
+    let mut goes: Vec<(Held, u64, Target)> = Vec::new();
+    for h in held {
+        let track = to(h.track);
+        if let Some(target) = counterpart(p, h.track, track, &h.target) {
+            goes.push((h.clone(), track, target));
+        }
+    }
+    if !copy {
+        lift(p, &goes.iter().map(|g| g.0.clone()).collect::<Vec<_>>(), false);
+    }
+    let new: Vec<Held> = goes.into_iter().map(|(h, track, target)| Held { track, target, from: (h.from + by).max(0), ..h }).collect();
+    put(p, &new, false);
+}
+
+// ---- on screen ---------------------------------------------------------------------
+
+/// Where a block is drawn.
+pub fn place(b: &Block, time: &Time, r: Rect) -> Rect {
+    let (x0, x1) = (time.px(b.from), time.px(b.to));
+    rect(x0, r.y + 1.0, (x1 - x0).max(4.0), r.h - 2.0)
+}
+
+/// The block whose header is at a place, and whether it is its right edge.
+pub fn header_at(t: &Track, l: &Lane, bar: Tick, time: &Time, r: Rect, at: Vec2) -> Option<(Block, bool)> {
+    if at.y > r.y + 1.0 + HEADER || l.points.len() < 2 {
+        return None;
+    }
+    let all = blocks(l, &spec(t, &l.target)?, bar);
+    let b = all.into_iter().rev().find(|b| {
+        let r = place(b, time, r);
+        at.x >= r.x - 1.0 && at.x < r.x + r.w.max(8.0)
+    })?;
+    let r = place(&b, time, r);
+    Some((b, at.x > r.right() - (r.w * 0.25).min(7.0)))
+}
+
+/// What a block does, from the longest way of saying it to the shortest.
+pub fn labels(l: &Lane, spec: &ParamSpec, b: &Block) -> Vec<String> {
+    let was = before(&l.points, spec, b.from).unwrap_or_else(|| at(&l.points, spec, b.from));
+    let ends = [at(&l.points, spec, b.from), before(&l.points, spec, b.to).unwrap_or(was)];
+    let inside = l.points.iter().filter(|q| q.tick >= b.from && q.tick < b.to).map(|q| spec.to_unit(q.value));
+    let far = inside.chain(ends).max_by(|x, y| (x - was).abs().total_cmp(&(y - was).abs())).unwrap_or(was);
+    let (from, to) = (spec.from_unit(was), spec.from_unit(far));
+    if l.target == Target::Bend || spec.unit == Unit::Semitones {
+        let by = ((to - from) * 10.0).round() / 10.0;
+        return vec![format!("{}{} st", if by < 0.0 { "−" } else { "+" }, by.abs())];
+    }
+    let say = |v: f32| format(&l.target, spec, v);
+    if matches!(spec.curve, Curve::Steps | Curve::Switch) {
+        return vec![say(to)];
+    }
+    vec![format!("{} → {}", say(from), say(to)), say(to)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use innards_song::TrackKind;
+
+    const BAR: Tick = 4 * PPQ;
+
+    /// A song with a volume lane; times in bars.
+    fn song(points: &[(f64, f32)]) -> (Project, u64) {
+        let mut p = Project::new("t", 120.0);
+        let t = p.add_track("a", TrackKind::Instrument, 0.0);
+        p.track_mut(t).unwrap().lane_mut(Target::Gain).points = points.iter().map(|q| Point::new(q.0 * 4.0, q.1)).collect();
+        (p, t)
+    }
+    fn lane(p: &Project, t: u64) -> &Lane {
+        p.track(t).unwrap().lane(&Target::Gain).unwrap()
+    }
+    fn found(p: &Project, t: u64) -> Vec<(f64, f64)> {
+        let l = lane(p, t);
+        blocks(l, &innards_song::score::gain_spec(), BAR).iter().map(|b| [b.from, b.to].map(|t| (t as f64 / BAR as f64 * 100.0).round() / 100.0)).map(|b| (b[0], b[1])).collect()
+    }
+    fn db(p: &Project, t: u64, bar: f64) -> f32 {
+        let s = innards_song::score::gain_spec();
+        s.from_unit(position(&lane(p, t).points, &s, bar * BAR as f64).unwrap())
+    }
+    fn spot(t: u64, bar: f64) -> Spot {
+        Spot { track: t, target: Target::Gain, from: (bar * BAR as f64) as Tick }
+    }
+    /// Up from -20 to 0 dB over bars 4 to 6 and back at once.
+    const RISE: [(f64, f32); 5] = [(0.0, -20.0), (4.0, -20.0), (6.0, 0.0), (6.001, -20.0), (20.0, -20.0)];
+
+    #[test]
+    fn blocks_are_where_it_moves() {
+        let (p, t) = song(&RISE);
+        assert_eq!(found(&p, t), [(4.0, 6.0)]);
+        // Less than a bar of rest belongs to it, a bar divides.
+        let (p, t) = song(&[(1.0, 0.0), (2.0, -9.0), (2.9, -9.0), (4.0, 0.0), (5.0, 0.0), (6.0, -9.0)]);
+        assert_eq!(found(&p, t), [(1.0, 4.0), (5.0, 6.0)]);
+        // On for six bars is one block, a jump to stay is as long as a bar.
+        let (mut p, t) = song(&[(0.0, 0.0), (2.0, -9.0), (8.0, 0.0), (12.0, -3.0)]);
+        p.track_mut(t).unwrap().automation[0].points.iter_mut().for_each(|q| q.hold = true);
+        assert_eq!(found(&p, t), [(2.0, 8.0), (12.0, 13.0)]);
+        // Still lines have none.
+        assert_eq!(found(&song(&[(0.0, -3.0), (9.0, -3.0)]).0, 2), []);
+    }
+
+    #[test]
+    fn moving_leaves_everything_else_alone() {
+        let (p, t) = song(&RISE);
+        let mut q = p.clone();
+        let new = shift(&mut q, &[spot(t, 4.0)], 6 * BAR, false);
+        assert_eq!(found(&q, t), [(10.0, 12.0)]);
+        assert_eq!(find(&q, &new[0]).unwrap().from, 10 * BAR);
+        for (bar, v) in [(3.0, -20.0), (5.0, -20.0), (5.99, -20.0), (9.99, -20.0), (11.0, -10.0), (12.5, -20.0), (30.0, -20.0)] {
+            assert!((db(&q, t, bar) - v).abs() < 0.2, "{bar}: {} {:?}", db(&q, t, bar), lane(&q, t).points);
+        }
+        // There and back again, nothing has changed.
+        shift(&mut q, &new, -6 * BAR, false);
+        for i in 0..80 {
+            let bar = i as f64 * 0.25;
+            assert!((db(&q, t, bar) - db(&p, t, bar)).abs() < 0.05, "{bar}");
+        }
+        assert!(lane(&q, t).points.len() <= RISE.len() + 1, "{:?}", lane(&q, t).points);
+        // A copy, right after it: two blocks, though without a pause.
+        let mut q = p.clone();
+        let new = duplicate(&mut q, &[spot(t, 4.0)]);
+        assert_eq!(found(&q, t).len(), 2, "{:?}", found(&q, t));
+        assert_eq!(new[0].from, 6 * BAR);
+        assert!((db(&q, t, 5.0) + 10.0).abs() < 0.2);
+        // Deleted: the value from before.
+        delete(&mut q, &new);
+        delete(&mut q, &[spot(t, 4.0)]);
+        assert_eq!(found(&q, t), []);
+        assert!((db(&q, t, 5.5) + 20.0).abs() < 0.01);
+        assert!(lane(&q, t).cuts.is_empty());
+    }
+
+    #[test]
+    fn a_change_of_level_takes_the_rest_along() {
+        // A fade out at 4, and something else at 12.
+        let (p, t) = song(&[(0.0, 0.0), (4.0, 0.0), (6.0, -40.0), (12.0, -40.0), (13.0, -10.0)]);
+        assert_eq!(found(&p, t), [(4.0, 6.0), (12.0, 13.0)]);
+        let mut later = p.clone();
+        shift(&mut later, &[spot(t, 4.0)], 3 * BAR, false);
+        for (bar, v) in [(5.0, 0.0), (6.9, 0.0), (8.0, -20.0), (9.5, -40.0), (11.9, -40.0), (12.5, -25.0), (14.0, -10.0)] {
+            assert!((db(&later, t, bar) - v).abs() < 0.3, "{bar}: {}", db(&later, t, bar));
+        }
+        let mut sooner = p.clone();
+        shift(&mut sooner, &[spot(t, 4.0)], -3 * BAR, false);
+        for (bar, v) in [(0.5, 0.0), (2.0, -20.0), (3.5, -40.0), (5.0, -40.0), (12.5, -25.0)] {
+            assert!((db(&sooner, t, bar) - v).abs() < 0.3, "{bar}: {}", db(&sooner, t, bar));
+        }
+        let mut gone = p.clone();
+        delete(&mut gone, &[spot(t, 4.0)]);
+        assert_eq!(found(&gone, t).len(), 1);
+        assert!(db(&gone, t, 11.0).abs() < 0.01 && (db(&gone, t, 12.5) + 25.0).abs() < 0.3);
+    }
+
+    #[test]
+    fn bent_lines_are_cut_exactly() {
+        let (mut p, t) = song(&[(0.0, -40.0), (4.0, 0.0), (9.0, 0.0)]);
+        p.track_mut(t).unwrap().automation[0].points[0].bend = 0.7;
+        let was = p.clone();
+        let right = cut(&mut p, &[spot(t, 0.0)], 3 * BAR);
+        assert_eq!(found(&p, t), [(0.0, 3.0), (3.0, 4.0)]);
+        shift(&mut p, &right, 10 * BAR, true);
+        for i in 0..40 {
+            let k = i as f64 / 40.0;
+            assert!((db(&p, t, k * 4.0) - db(&was, t, k * 4.0)).abs() < 0.02);
+            assert!((db(&p, t, 13.0 + k) - db(&was, t, 3.0 + k)).abs() < 0.05, "{k}");
+        }
+        // Together again.
+        let both = [spot(t, 0.0), spot(t, 3.0)];
+        assert_eq!(join(&mut p, &both).unwrap(), [spot(t, 0.0)]);
+        assert_eq!(found(&p, t)[0], (0.0, 4.0));
+        assert!(join(&mut p, &[spot(t, 0.0), spot(t, 13.0)]).is_err());
+    }
+
+    #[test]
+    fn slower_faster_and_again() {
+        let (p, t) = song(&RISE);
+        let mut q = p.clone();
+        pull(&mut q, &spot(t, 4.0), 2 * BAR, false);
+        assert_eq!(found(&q, t), [(4.0, 8.0)]);
+        assert!((db(&q, t, 6.0) + 10.0).abs() < 0.2 && (db(&q, t, 8.01) + 20.0).abs() < 0.01);
+        pull(&mut q, &spot(t, 4.0), -3 * BAR, false);
+        assert_eq!(found(&q, t), [(4.0, 5.0)]);
+        assert!((db(&q, t, 4.5) + 10.0).abs() < 0.2 && (db(&q, t, 6.0) + 20.0).abs() < 0.01);
+        // Two and a half times.
+        let mut q = p.clone();
+        pull(&mut q, &spot(t, 4.0), 3 * BAR, true);
+        assert_eq!(found(&q, t).len(), 1, "{:?}", found(&q, t));
+        for (bar, v) in [(5.0, -10.0), (7.0, -10.0), (8.5, -15.0), (9.5, -20.0)] {
+            assert!((db(&q, t, bar) - v).abs() < 0.3, "{bar}: {}", db(&q, t, bar));
+        }
+    }
+
+    #[test]
+    fn on_another_knob_the_position_counts() {
+        let (mut p, t) = song(&RISE);
+        let mut held = pick_up(&mut p, &[spot(t, 4.0)]);
+        held[0].from = 0;
+        paste(&mut p, &held, 2 * BAR, Some((t, Target::Pan)));
+        let track = p.track(t).unwrap();
+        let (pan, spec) = (track.lane(&Target::Pan).unwrap(), spec(track, &Target::Pan).unwrap());
+        // -20 and 0 dB of -60 to 12, on the way from left to right.
+        let unit = |bar: f64| position(&pan.points, &spec, bar * BAR as f64).unwrap();
+        assert!((unit(1.0) - 0.5).abs() < 0.01 && (unit(5.0) - 0.5).abs() < 0.01, "{:?}", pan.points);
+        assert!((unit(2.0) - 40.0 / 72.0).abs() < 0.01 && (unit(3.99) - 60.0 / 72.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn blocks_say_what_they_do() {
+        let s = innards_song::score::gain_spec();
+        let (p, t) = song(&RISE);
+        let l = lane(&p, t);
+        let b = blocks(l, &s, BAR)[0];
+        assert!(labels(l, &s, &b)[0].contains('→') && labels(l, &s, &b)[1].contains('0'));
+        let mut p = p.clone();
+        let l = p.track_mut(t).unwrap().lane_mut(Target::Bend);
+        l.points = vec![Point::new(0.0, 0.0), Point::new(4.0, 7.0), Point::new(8.0, 7.0)];
+        let l = p.track(t).unwrap().lane(&Target::Bend).unwrap();
+        let s = spec(p.track(t).unwrap(), &Target::Bend).unwrap();
+        assert_eq!(labels(l, &s, &blocks(l, &s, BAR)[0]), ["+7 st"]);
+    }
+}

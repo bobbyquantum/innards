@@ -130,6 +130,8 @@ pub struct Arrange {
     /// When a point was added by a click, so that the second click of a
     /// double-click doesn't remove it.
     added: f64,
+    /// Tracks whose many lanes have been folded once.
+    opened: BTreeSet<u64>,
     /// A lane just opened from elsewhere glows for a moment.
     lit: Option<(u64, Target, f64)>,
     /// When clips were last moved or transposed by key.
@@ -173,6 +175,7 @@ impl Default for Arrange {
             chosen: Chosen::default(),
             picker: lanes::Picker::default(),
             added: -1.0,
+            opened: BTreeSet::new(),
             lit: None,
             nudged: -1.0,
             dyeing: 0,
@@ -205,6 +208,11 @@ impl Arrange {
         let top = below.take_top(ruler::height(&desk.p));
         self.head_w = self.head_w.clamp(150.0, (r.w * 0.5).max(150.0));
         if self.song != Some(desk.songs) {
+            // A song of one's own is as one left it.
+            let new = desk.p.all_tracks().filter(|t| desk.path.is_none() && t.show_automation);
+            for t in new.map(|t| t.id).collect::<Vec<_>>() {
+                self.tidy_lanes(desk, t);
+            }
             self.start_afresh(desk, below);
         }
         self.follow(ui, desk);
@@ -597,18 +605,9 @@ impl Arrange {
     /// Folded lanes shimmer behind the clips: something moves here. The two
     /// that move the most have to do, more would be a thicket.
     fn hint(&self, ui: &mut Ui, s: &Scene, t: &innards_song::Track, r: Rect) {
-        let mut all: Vec<_> = Vec::new();
-        for l in t.automation.iter().filter(|l| !l.off) {
+        for l in lanes::liveliest(t, 2).into_iter().map(|i| &t.automation[i]) {
             let Some(spec) = lanes::spec(t, &l.target) else { continue };
-            let units = l.points.iter().map(|q| spec.to_unit(q.value));
-            let (lo, hi) = units.fold((1.0f32, 0.0f32), |(a, b), u| (a.min(u), b.max(u)));
-            if hi - lo > 0.03 {
-                all.push((hi - lo, l, spec));
-            }
-        }
-        all.sort_by(|a, b| b.0.total_cmp(&a.0));
-        for (_, l, spec) in all.iter().take(2) {
-            let line = lanes::outline(&l.points, spec, &s.time, r.inset_xy(0.0, 4.0));
+            let line = lanes::outline(&l.points, &spec, &s.time, r.inset_xy(0.0, 4.0));
             ui.p.polyline(&line, (1.0, hue_of(t).base.alpha(0.45)));
         }
     }
@@ -625,6 +624,9 @@ impl Arrange {
             ui.p.fill(c, 2.0, hue.ink.alpha(0.38));
         }
         let Some(l) = t.automation.get(i) else { return };
+        if l.folded {
+            return lanes::draw_slim(ui, t, l, r, hue, &s.time);
+        }
         if let Some((track, target, since)) = &self.lit
             && (*track, target) == (t.id, &l.target)
         {

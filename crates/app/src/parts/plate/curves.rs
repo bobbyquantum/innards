@@ -171,7 +171,7 @@ mod tests {
     #[test]
     fn lanes_match_their_points() {
         let s = ParamSpec::new("cutoff", 100.0, 20.0, 20_000.0).log();
-        let mut l = Lane { target: Target::Gain, points: vec![Point::new(0.0, 20.0), Point::new(2.0, 20_000.0)], off: false };
+        let mut l = Lane { points: vec![Point::new(0.0, 20.0), Point::new(2.0, 20_000.0)], ..Lane::new(Target::Gain) };
         let mid = l.points[1].tick as f64 / 2.0;
         assert!((lane_value(&l, &s, mid) - 632.5).abs() < 1.0);
         assert_eq!(lane_value(&l, &s, 1e9), 20_000.0);

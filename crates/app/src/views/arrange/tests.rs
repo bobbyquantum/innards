@@ -556,6 +556,104 @@ fn automation_is_found_from_the_track_head() {
     assert!(r.y >= seen.y - 1.0 && r.bottom() <= seen.bottom() + 1.0, "{r:?} {seen:?}");
 }
 
+/// A track with six lanes, the third of which moves the least.
+fn many_lanes() -> (Project, u64) {
+    let mut p = fixture::song();
+    let id = p.tracks[0].id;
+    let t = p.track_mut(id).unwrap();
+    let targets = [Target::Gain, Target::Pan, Target::Bend, Target::Wheel, Target::Pressure];
+    for (i, target) in targets.into_iter().enumerate() {
+        let high = if i == 2 { 0.1 } else { 0.8 };
+        t.lane_mut(target).points = vec![Point::new(0.0, 0.0), Point::new(8.0, high)];
+    }
+    let d = t.instrument.as_ref().unwrap().id;
+    t.lane_mut(Target::Param { device: d, name: "cutoff".into() }).points = vec![Point::new(0.0, 200.0), Point::new(9.0, 9000.0)];
+    (p, id)
+}
+
+#[test]
+fn lanes_fold_without_a_step_or_a_change() {
+    let (p, id) = many_lanes();
+    let name = p.tracks[0].name.clone();
+    let mut t = Test::new(p);
+    let folded = |t: &Test| t.p().track(id).unwrap().automation.iter().map(|l| l.folded).collect::<Vec<_>>();
+    let steps = |t: &Test| (t.page.desk.can_undo().map(str::to_string), t.page.desk.is_dirty());
+    // One real step before, which undo is to find.
+    t.page.desk.edit("Rename", |p| p.track_mut(id).unwrap().name = "Other".into());
+    t.page.desk.edit("Rename", |p| p.track_mut(id).unwrap().name = name.clone());
+    let was = steps(&t);
+    let heights = |t: &Test| t.page.view.layout.row(id).unwrap().lanes.iter().map(|r| r.h).collect::<Vec<_>>();
+    t.go();
+    t.click(t.rect(&format!("automation {name}")).center());
+    // Four that move are open, the rest is slim.
+    assert_eq!(folded(&t).iter().filter(|f| !**f).count(), 4);
+    assert!(folded(&t)[2] && !folded(&t)[5], "{:?}", folded(&t));
+    assert_eq!(heights(&t).iter().filter(|h| **h == super::layout::SLIM).count(), 2);
+    // Chevron, then a double-click on the slim head.
+    t.click(t.rect(&format!("fold {name} 1")).center());
+    assert!(folded(&t)[1]);
+    let r = t.page.view.layout.row(id).unwrap().lanes[1];
+    t.h.double_click(vec2(60.0, r.center().y)).wait(600);
+    t.go();
+    assert!(!folded(&t)[1]);
+    // The strip itself unfolds too, and can't be drawn on by accident.
+    let r = t.page.view.layout.row(id).unwrap().lanes[2];
+    let at = vec2(t.at(0, 3.0).x, r.center().y);
+    t.drag(at, at + vec2(t.bars(1.0), 5.0));
+    t.h.double_click(at).wait(600);
+    t.go();
+    assert!(!folded(&t)[2]);
+    // With alt all of them.
+    let at = t.rect(&format!("fold {name} 0")).center();
+    t.with(ALT, |t| t.click(at));
+    assert_eq!(folded(&t), [true; 6]);
+    // Closing and opening leaves them as they were.
+    t.click(t.rect(&format!("automation {name}")).center());
+    t.click(t.rect(&format!("automation {name}")).center());
+    assert_eq!(folded(&t), [true; 6]);
+    let at = t.rect(&format!("fold {name} 0")).center();
+    t.with(ALT, |t| t.click(at));
+    t.click(t.rect(&format!("automation {name}")).center());
+    t.click(t.rect(&format!("automation {name}")).center());
+    assert_eq!(folded(&t), [false; 6]);
+    // None of that was an edit, and undoing one leaves the lanes alone.
+    assert_eq!(steps(&t), was);
+    t.page.desk.undo();
+    let track = t.p().track(id).unwrap();
+    assert_eq!((track.name.as_str(), track.show_automation), ("Other", true));
+}
+
+#[test]
+fn all_automation_is_shown_and_hidden_at_once() {
+    let (mut p, id) = many_lanes();
+    let other = p.tracks[2].id;
+    p.track_mut(other).unwrap().lane_mut(Target::Pan).points = vec![Point::new(0.0, 0.0), Point::new(8.0, 0.5)];
+    let mut t = Test::new(p);
+    let shown = |t: &Test| t.p().all_tracks().filter(|t| t.show_automation).map(|t| t.id).collect::<Vec<_>>();
+    t.click(t.rect("all automation").center());
+    assert_eq!(shown(&t), [id, other]);
+    assert!(t.p().track(id).unwrap().automation.iter().any(|l| l.folded));
+    t.key("shift+a");
+    assert!(shown(&t).is_empty());
+    assert!(!t.page.desk.is_dirty() && t.page.desk.can_undo().is_none());
+}
+
+#[test]
+fn removing_a_lane_takes_the_menu_and_says_how_to_get_it_back() {
+    let (mut p, id) = many_lanes();
+    p.track_mut(id).unwrap().automation.truncate(2);
+    p.track_mut(id).unwrap().show_automation = true;
+    let name = p.tracks[0].name.clone();
+    let mut t = Test::new(p);
+    let before = t.p().clone();
+    t.click(t.rect(&format!("lane menu {name} 0")).center());
+    t.h.click_on("Remove this automation");
+    t.go();
+    assert_eq!(t.p().track(id).unwrap().automation.len(), 1);
+    assert!(t.page.desk.notices.iter().any(|n| n.text.contains("Volume") && n.text.contains("Undo")));
+    t.undoes_to(&before);
+}
+
 #[test]
 fn a_fader_in_a_track_head_is_automated_from_its_menu() {
     let mut p = fixture::song();

@@ -42,6 +42,8 @@ pub enum Act {
     MuteTrack,
     SoloTrack,
     ShowAutomation,
+    /// Of all tracks, or of none.
+    AllAutomation,
     StepTrack(i32),
     RenameTrack,
     DuplicateTrack,
@@ -102,6 +104,7 @@ const ACTS: &[Row] = &[
     (Act::MuteTrack, "Mute track", "Track", "m", Icon::Mute, false),
     (Act::SoloTrack, "Solo track", "Track", "shift+s", Icon::Solo, false),
     (Act::ShowAutomation, "Show automation", "Track", "a", Icon::Automation, false),
+    (Act::AllAutomation, "Show or hide all automation", "View", "shift+a", Icon::Automation, false),
     (Act::StepTrack(-1), "Previous track", "Track", "up", Icon::ChevronUp, true),
     (Act::StepTrack(1), "Next track", "Track", "down", Icon::ChevronDown, true),
     (Act::RenameTrack, "Rename track", "Track", "", Icon::Pencil, false),
@@ -146,6 +149,8 @@ fn recording(desk: &Desk) -> Option<Recording> {
     (ids.next().is_none() && matches!(c.content, Content::Audio(_))).then(|| Recording::Clip(c.clone()))
 }
 
+/// Lanes that a track opens with; more than this are folded.
+const MANY: usize = 4;
 /// Seconds after which a nudge is a new undo step.
 const NUDGE_PAUSE: f64 = 0.8;
 
@@ -346,6 +351,7 @@ impl Arrange {
                 self.glide_to(ui, to);
             }
             Act::StepMarker(by) => step_marker(desk, by),
+            Act::AllAutomation => self.all_automation(desk),
             _ => self.track_act(ui, desk, track, act),
         }
     }
@@ -362,7 +368,7 @@ impl Arrange {
             Act::MuteTrack => change(desk, "Mute track", &|t| t.strip.mute = !t.strip.mute),
             Act::SoloTrack => change(desk, "Solo track", &|t| t.strip.solo = !t.strip.solo),
             Act::ShowAutomation => {
-                change(desk, "Show automation", &|t| t.show_automation = !t.show_automation);
+                desk.look(&[track], |t| t.show_automation = !t.show_automation);
                 if desk.p.track(track).is_some_and(|t| t.show_automation) {
                     desk.show_lane = Some((track, None));
                 }
@@ -397,6 +403,49 @@ impl Arrange {
         }
     }
 
+    /// Whether the automation of any track is shown.
+    pub(super) fn shows_automation(p: &Project) -> bool {
+        p.all_tracks().any(|t| t.show_automation && !t.automation.is_empty())
+    }
+
+    fn all_automation(&mut self, desk: &mut Desk) {
+        let on = !Self::shows_automation(&desk.p);
+        let all: Vec<u64> = desk.p.all_tracks().filter(|t| if on { !t.automation.is_empty() } else { t.show_automation }).map(|t| t.id).collect();
+        if on && all.is_empty() {
+            return desk.notice("Nothing is automated yet. Right-click any fader or knob to begin.");
+        }
+        desk.look(&all, |t| t.show_automation = on);
+        for t in all.into_iter().filter(|_| on) {
+            self.tidy_lanes(desk, t);
+        }
+    }
+
+    /// A track with many lanes opens with those that move the most; the rest
+    /// is folded. Only once: after that it stays as one leaves it.
+    pub(super) fn tidy_lanes(&mut self, desk: &mut Desk, track: u64) {
+        let Some(t) = desk.p.track(track).filter(|t| t.automation.len() > MANY) else { return };
+        if !self.opened.insert(track) || t.automation.iter().any(|l| l.folded) {
+            return;
+        }
+        let keep = lanes::liveliest(t, MANY);
+        desk.look(&[track], |t| {
+            for (i, l) in t.automation.iter_mut().enumerate() {
+                l.folded = !keep.contains(&i);
+            }
+        });
+    }
+
+    /// Fold or unfold one lane, or all of the track.
+    pub(super) fn fold(&mut self, desk: &mut Desk, track: u64, lane: Option<usize>, on: bool) {
+        self.opened.insert(track);
+        self.chosen.ticks.clear();
+        desk.look(&[track], |t| {
+            for (_, l) in t.automation.iter_mut().enumerate().filter(|(i, _)| lane.is_none_or(|n| n == *i)) {
+                l.folded = on;
+            }
+        });
+    }
+
     fn lane_act(&mut self, desk: &mut Desk, act: LaneAct) {
         if let LaneAct::Add(target) = act {
             let Some(track) = desk.sel.track else { return };
@@ -410,8 +459,14 @@ impl Arrange {
             return;
         }
         let Hit::Lane { track, lane, grab } = self.menu_on.0 else { return };
-        if act == LaneAct::DeletePoints {
-            return self.delete(desk, &BTreeSet::new());
+        match act {
+            LaneAct::DeletePoints => return self.delete(desk, &BTreeSet::new()),
+            LaneAct::Fold => {
+                let on = desk.p.track(track).and_then(|t| t.automation.get(lane)).is_some_and(|l| !l.folded);
+                return self.fold(desk, track, Some(lane), on);
+            }
+            LaneAct::FoldAll(on) => return self.fold(desk, track, None, on),
+            _ => {}
         }
         self.change_lane(desk, track, lane, grab, act);
     }
@@ -519,6 +574,11 @@ impl Arrange {
     /// Bring a lane that was asked for elsewhere into view and light it up.
     pub(super) fn show_lane(&mut self, ui: &Ui, desk: &mut Desk, lay: &Layout) {
         let Some((track, target)) = desk.show_lane.take() else { return };
+        self.tidy_lanes(desk, track);
+        if let Some(target) = &target {
+            desk.look(&[track], |t| t.automation.iter_mut().filter(|l| l.target == *target).for_each(|l| l.folded = false));
+        }
+        let lay = &Layout::new(&desk.p, lay.heads.union(lay.floor), self.head_w, self.zoom, self.scroll.round());
         self.layout = lay.clone();
         let from = self.scroll;
         self.show_row(track);
@@ -548,7 +608,8 @@ impl Arrange {
             Hit::Clip { id, .. } => self.clip_menu(m, desk, id, at, &mut out),
             Hit::Lane { track, lane, grab } => self.lane_menu(m, desk, track, lane, grab, &mut out),
             Hit::Empty(track) => self.space_menu(m, desk, track, at, &mut out),
-            Hit::Nothing => {}
+            // Folded lanes are asked about as lanes.
+            Hit::Strip { .. } | Hit::Nothing => {}
         });
         if let Some(a) = out {
             self.run(ui, desk, a);
@@ -607,10 +668,22 @@ impl Arrange {
         add_rows(m, out);
     }
 
-    fn lane_menu(&self, m: &mut Menu, desk: &Desk, track: u64, lane: usize, grab: Grab, out: &mut Option<Act>) {
+    pub(super) fn lane_menu(&self, m: &mut Menu, desk: &Desk, track: u64, lane: usize, grab: Grab, out: &mut Option<Act>) {
         let Some(t) = desk.p.track(track) else { return };
         let Some(l) = t.automation.get(lane) else { return };
-        *out = lanes::rows(m, l, grab, !self.chosen.ticks.is_empty()).map(Act::Lane);
+        let mut fold = |m: &mut Menu, text: &str, act: LaneAct, on: bool| {
+            if m.row(MenuRow { text, disabled: !on, ..Default::default() }) {
+                *out = Some(Act::Lane(act));
+            }
+        };
+        let (all, any) = (t.automation.iter().all(|l| l.folded), t.automation.iter().any(|l| l.folded));
+        fold(m, if l.folded { "Unfold" } else { "Fold" }, LaneAct::Fold, true);
+        fold(m, "Fold all lanes of this track", LaneAct::FoldAll(true), !all);
+        fold(m, "Unfold all lanes of this track", LaneAct::FoldAll(false), any);
+        m.separator();
+        if let Some(act) = lanes::rows(m, l, grab, !self.chosen.ticks.is_empty()) {
+            *out = Some(Act::Lane(act));
+        }
         m.separator();
         m.submenu("Add lane for", |m| {
             if let Some(target) = lanes::menu(m, &desk.p, t) {

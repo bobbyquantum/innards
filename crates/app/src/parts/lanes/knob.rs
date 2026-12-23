@@ -76,9 +76,9 @@ fn show(desk: &mut Desk, track: u64, target: &Target) {
     let Some(spec) = spec(t, target) else { return };
     let (value, tick) = (resting(t, target, &spec), desk.cursor);
     let empty = t.lane(target).is_none_or(|l| l.points.is_empty());
-    if empty || !t.show_automation {
+    if empty {
         let what = target_name(&desk.p, t, target).0.to_lowercase();
-        desk.edit(&if empty { format!("Automate {what}") } else { "Show automation".into() }, |p| {
+        desk.edit(&format!("Automate {what}"), |p| {
             if let Some(t) = p.track_mut(track) {
                 t.show_automation = true;
                 let lane = t.lane_mut(target.clone());
@@ -88,6 +88,7 @@ fn show(desk: &mut Desk, track: u64, target: &Target) {
             }
         });
     }
+    desk.look(&[track], |t| t.show_automation = true);
     desk.show_lane = Some((track, Some(target.clone())));
     desk.go([] as [Place; 0]);
 }

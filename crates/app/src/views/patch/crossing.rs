@@ -116,7 +116,7 @@ fn an_effect_goes_in_with_its_cables_knobs_settings_and_automation() {
         p.device_mut(wah).unwrap().params.insert("pedal".into(), 0.12);
         p.device_mut(wah).unwrap().params.insert("level".into(), -3.0);
         let target = Target::Param { device: wah, name: "level".into() };
-        p.track_mut(t).unwrap().automation.push(innards_song::Lane { target, points: vec![innards_song::Point { tick: 0, value: 0.5, bend: 0.0, hold: false }], off: false });
+        p.track_mut(t).unwrap().automation.push(innards_song::Lane { points: vec![innards_song::Point { tick: 0, value: 0.5, bend: 0.0, hold: false }], ..innards_song::Lane::new(target) });
     });
     let was = desk.p.clone();
     let synth = synth_of(&desk, t).id;

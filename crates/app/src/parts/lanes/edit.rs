@@ -305,6 +305,10 @@ pub fn sort_points(points: &mut Vec<Point>) {
 #[derive(Clone, Debug, PartialEq)]
 pub enum LaneAct {
     Add(Target),
+    /// Make it slim, or as high as the others again.
+    Fold,
+    /// The same for all lanes of the track.
+    FoldAll(bool),
     Remove,
     Clear,
     TurnOff,
@@ -334,12 +338,18 @@ pub fn rows(m: &mut Menu, l: &Lane, grab: Grab, any_chosen: bool) -> Option<Lane
     m.separator();
     row(m, LaneAct::TurnOff, MenuRow { checked: Some(l.off), ..plain("Turn off", true) });
     row(m, LaneAct::Clear, plain("Clear", !l.points.is_empty()));
-    row(m, LaneAct::Remove, plain("Remove lane", true));
+    row(m, LaneAct::Remove, MenuRow { icon: Some(Icon::Trash), ..plain("Remove this automation", true) });
     out
 }
 
 /// Do one of [`rows`] to a lane; `grab` is what was clicked.
 pub fn act(desk: &mut Desk, track: u64, lane: usize, grab: Grab, act: LaneAct) {
+    if act == LaneAct::Remove
+        && let Some((t, l)) = desk.p.track(track).and_then(|t| Some((t, t.automation.get(lane)?)))
+    {
+        let (name, _) = super::target_name(&desk.p, t, &l.target);
+        desk.notice(format!("Removed the automation of {name}. Undo brings it back."));
+    }
     let name = match act {
         LaneAct::Remove => "Remove automation",
         LaneAct::Clear => "Clear automation",

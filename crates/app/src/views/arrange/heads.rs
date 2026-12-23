@@ -9,6 +9,7 @@ use innards_ui::{Align, Cursor, Icon, Id, Placement, Rect, Response, Sense, Tip,
 use super::acts::{self, Act};
 use super::gesture::{Gesture, sort_markers};
 use super::lanes::{self, Grab, LaneAct};
+use super::input::Hit;
 use super::layout::{Class, DEFAULT_H, Layout, Row};
 use super::{Arrange, Named, track_id};
 use crate::desk::{Desk, Dock, id_of};
@@ -347,26 +348,43 @@ impl Arrange {
         ui.p.fill(r, 0.0, theme::FILM.alpha(0.35));
         ui.p.fill(rect(r.x, r.y, 3.0, r.h - 1.0), 0.0, hue.dim.alpha(0.7));
         ui.p.hline(r.x + 14.0, r.right(), r.y, hair, theme::EDGE.alpha(0.7));
-        let mut inner = r.inset_xy(0.0, 6.0);
+        let slim = t.automation.get(i).is_some_and(|l| l.folded);
+        let mut inner = if slim { r } else { r.inset_xy(0.0, 6.0) };
         inner.take_left(24.0);
         inner.take_right(8.0);
-        let mut top = inner.take_top(20.0);
+        let mut top = inner.take_top(if slim { r.h } else { 20.0 });
         let Some(l) = t.automation.get(i) else {
             let b = Button::new("Choose a control").id((t.id, "automate")).ghost().menu_arrow();
             let w = b.width(ui, 22.0).min(top.w);
             return self.target_menu(ui, desk, p, t, i, b, rect(top.x - 12.0, top.y, w, 22.0));
         };
         let (name, place) = lanes::target_name(p, t, &l.target);
-        let mut button = |ui: &mut Ui, icon: Icon, tip: &str| {
-            let at = top.take_right(18.0);
-            Button::icon(icon).id((t.id, i, tip)).tip(tip, "").show(ui, at.centered(18.0, 18.0)).clicked
-        };
-        if button(ui, Icon::Close, "Remove this lane") {
-            self.change_lane(desk, t.id, i, Grab::Nothing, LaneAct::Remove);
-            return;
+        self.fold_button(ui, desk, t, i, rect(r.x + 5.0, top.center().y - 9.0, 18.0, 18.0));
+        if resp.double_clicked {
+            self.fold(desk, t.id, Some(i), !slim);
         }
-        if button(ui, Icon::Power, if l.off { "Turn on" } else { "Turn off" }) {
-            self.change_lane(desk, t.id, i, Grab::Nothing, LaneAct::TurnOff);
+        let mut out = None;
+        if resp.secondary_clicked {
+            self.menu_on = (Hit::Lane { track: t.id, lane: i, grab: Grab::Nothing }, 0);
+        }
+        ui.context_menu(&resp, |m| self.lane_menu(m, desk, t.id, i, Grab::Nothing, &mut out));
+        if !slim {
+            let at = top.take_right(18.0).centered(18.0, 18.0);
+            let more = Button::icon(Icon::More).id((t.id, i, "more")).tip("More", "Fold, clear or remove it.").show(ui, at);
+            ui.name(&format!("lane menu {} {i}", t.name), at);
+            if more.clicked {
+                self.menu_on = (Hit::Lane { track: t.id, lane: i, grab: Grab::Nothing }, 0);
+                ui.toggle_popup(more.id, at);
+            }
+            ui.menu(more.id, |m| self.lane_menu(m, desk, t.id, i, Grab::Nothing, &mut out));
+            let at = top.take_right(18.0).centered(18.0, 18.0);
+            let tip = if l.off { "Turn on" } else { "Turn off" };
+            if Button::icon(Icon::Power).id((t.id, i, "power")).tip(tip, "").show(ui, at).clicked {
+                self.change_lane(desk, t.id, i, Grab::Nothing, LaneAct::TurnOff);
+            }
+        }
+        if let Some(a) = out {
+            self.run(ui, desk, a);
         }
         let b = Button::new(&name).id((t.id, i, "target")).ghost().menu_arrow();
         let spec = lanes::spec(t, &l.target);
@@ -376,6 +394,13 @@ impl Arrange {
             lanes::format(&l.target, s, v)
         });
         let text = value.unwrap_or_else(|| "gone".into());
+        if slim {
+            let c = if l.off { theme::BONE_FAINT } else { theme::BONE_DIM };
+            let w = ui.p.text_in(top, Align::Right, &text, &theme::number().size(10.0).color(c));
+            top.take_right(w + 8.0);
+            crate::parts::tight_name(ui, top, &name, &theme::small().size(10.5).color(c));
+            return;
+        }
         // In low lanes the value has to fit beside the name.
         let low = inner.h < 12.0;
         let beside = ui.p.text_width(&text, &theme::number()) + 8.0;
@@ -390,6 +415,18 @@ impl Arrange {
         }
         line.take_right(w + 8.0);
         ui.p.text_in(line, Align::Left, &place, &theme::small().size(10.5));
+    }
+
+    /// The chevron of a lane. With alt it folds all of the track.
+    fn fold_button(&mut self, ui: &mut Ui, desk: &mut Desk, t: &Track, i: usize, at: Rect) {
+        let folded = t.automation.get(i).is_some_and(|l| l.folded);
+        let b = Button::icon(if folded { Icon::ChevronRight } else { Icon::ChevronDown }).id((t.id, i, "fold"));
+        let b = b.tip(if folded { "Unfold" } else { "Fold" }, "With ⌥ all lanes of this track.");
+        let resp = b.show(ui, at);
+        ui.name(&format!("fold {} {i}", t.name), at);
+        if resp.clicked {
+            self.fold(desk, t.id, if ui.mods().alt { None } else { Some(i) }, !folded);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

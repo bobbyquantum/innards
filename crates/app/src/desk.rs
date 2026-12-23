@@ -652,6 +652,13 @@ impl Desk {
         r
     }
 
+    /// Change how tracks are shown, such as folded lanes. That is no edit:
+    /// there is nothing to save or to undo, and undoing something else leaves
+    /// it as it is.
+    pub fn look(&mut self, tracks: &[u64], f: impl Fn(&mut Track)) {
+        self.history.look(&mut self.p, tracks, &f);
+    }
+
     /// Change something more as part of the undo step just made.
     pub fn extend<R>(&mut self, f: impl FnOnce(&mut Project) -> R) -> R {
         let r = f(&mut self.p);

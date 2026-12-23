@@ -32,6 +32,8 @@ pub enum Hit {
     Empty(Option<u64>),
     Clip { track: u64, id: u64, zone: Zone },
     Lane { track: u64, lane: usize, grab: Grab },
+    /// A folded lane.
+    Strip { track: u64, lane: usize },
 }
 
 /// A sample held over the stage.
@@ -106,6 +108,9 @@ impl Arrange {
         let Some(row) = lay.row_at(at.y) else { return Hit::Empty(None) };
         let Some(t) = p.track(row.track) else { return Hit::Nothing };
         if let Some((lane, r)) = row.lanes.iter().enumerate().find(|(_, r)| at.y >= r.y && at.y < r.bottom()) {
+            if t.automation.get(lane).is_some_and(|l| l.folded) {
+                return Hit::Strip { track: t.id, lane };
+            }
             let seat = Seat { track: t.id, lane, r: *r, time: *time, grid: self.grid(desk) };
             return seat.grab(p, &self.chosen, at).map_or(Hit::Nothing, |grab| Hit::Lane { track: t.id, lane, grab });
         }
@@ -146,7 +151,11 @@ impl Arrange {
             self.pressed(ui, desk, press);
         }
         if stage.secondary_clicked {
-            self.menu_on = (self.hot, self.grid(desk).snap(time.tick(at.x) as Tick).max(0));
+            let hit = match self.hot {
+                Hit::Strip { track, lane } => Hit::Lane { track, lane, grab: Grab::Nothing },
+                hit => hit,
+            };
+            self.menu_on = (hit, self.grid(desk).snap(time.tick(at.x) as Tick).max(0));
             self.choose_for_menu(desk);
         }
         if let Some((press, hit)) = self.press {
@@ -204,6 +213,7 @@ impl Arrange {
                     self.chosen = Chosen { track, lane, ticks: BTreeSet::new() };
                 }
             }
+            Hit::Strip { track, .. } => desk.select_track(track),
             Hit::Empty(track) if ui.click_count() == 2 => {
                 let kind = track.and_then(|t| desk.p.track(t)).map(|t| t.kind);
                 if matches!(kind, None | Some(TrackKind::Instrument)) {
@@ -239,7 +249,7 @@ impl Arrange {
                     desk.sel.range = None;
                 }
             }
-            Hit::Lane { track, .. } | Hit::Empty(Some(track)) => desk.select_track(track),
+            Hit::Lane { track, .. } | Hit::Strip { track, .. } | Hit::Empty(Some(track)) => desk.select_track(track),
             _ => {}
         }
     }
@@ -309,6 +319,7 @@ impl Arrange {
                 let edit = seat.double_click(&desk.p, &press, grab, fresh);
                 self.change_points(ui, desk, track, lane, edit);
             }
+            Hit::Strip { track, lane } => self.fold(desk, track, Some(lane), false),
             _ => {}
         }
     }
@@ -390,7 +401,7 @@ impl Arrange {
                 }
                 Some(Gesture::Points { track, lane, edit })
             }
-            Hit::Nothing => None,
+            Hit::Strip { .. } | Hit::Nothing => None,
         }
     }
 

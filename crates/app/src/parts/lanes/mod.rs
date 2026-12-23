@@ -2,6 +2,7 @@
 //! their track, the note editor under the notes; drawing, editing and choosing
 //! a control are the same in both.
 
+pub mod blocks;
 mod edit;
 mod knob;
 mod picker;
@@ -103,6 +104,25 @@ pub fn spec(t: &Track, target: &Target) -> Option<ParamSpec> {
 
 fn device_of(t: &Track, id: u64) -> Option<&Device> {
     t.devices().find(|d| d.id == id)
+}
+
+/// The lanes that move the most, at most `n`: as numbers, in order. Going on
+/// and off counts for less than a knob that travels.
+pub fn liveliest(t: &Track, n: usize) -> Vec<usize> {
+    let mut all: Vec<(f32, usize)> = Vec::new();
+    for (i, l) in t.automation.iter().enumerate().filter(|(_, l)| !l.off) {
+        let Some(spec) = spec(t, &l.target) else { continue };
+        let way: f32 = l.points.windows(2).map(|w| (spec.to_unit(w[1].value) - spec.to_unit(w[0].value)).abs()).sum();
+        let switch = l.points.iter().all(|q| holds(q, &spec));
+        let way = if switch { way * 0.25 } else { way };
+        if way > 0.03 {
+            all.push((way, i));
+        }
+    }
+    all.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut out: Vec<usize> = all.into_iter().take(n).map(|a| a.1).collect();
+    out.sort();
+    out
 }
 
 /// What a lane is called: (knob, where it is).
@@ -442,6 +462,13 @@ pub fn draw(ui: &mut Ui, t: &Track, l: &Lane, r: Rect, look: &Look) {
         let value = spec.from_unit(u);
         value_flag(ui, vec2(time.px(tick), y_of(a, u) - 9.0), &format(&l.target, &spec, value));
     }
+}
+
+/// A folded lane: only the line, small.
+pub fn draw_slim(ui: &mut Ui, t: &Track, l: &Lane, r: Rect, hue: Hue, time: &Time) {
+    let Some(spec) = spec(t, &l.target).filter(|_| !l.points.is_empty()) else { return };
+    let line = outline(&l.points, &spec, time, r.inset_xy(0.0, 4.0));
+    ui.p.polyline(&line, (1.0, if l.off { hue.dim.alpha(0.6) } else { hue.base.alpha(0.8) }));
 }
 
 /// Bends are aimed at notes: lines at the octave, the fifth and the whole

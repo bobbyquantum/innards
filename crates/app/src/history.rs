@@ -1,7 +1,10 @@
 //! Undo by snapshots. A project is a tree of `Arc`s, so a step costs a few
 //! pointers plus whatever was really changed.
 
-use innards_song::Project;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use innards_song::{Project, Track};
 
 use crate::versions;
 
@@ -49,6 +52,24 @@ impl History {
                 return;
             }
             s.before.samples.remove(sample);
+        }
+    }
+
+    /// Change how some tracks are shown, now and in every step: as if it had
+    /// always been so. Steps go on sharing what they have in common.
+    pub fn look(&mut self, p: &mut Project, tracks: &[u64], f: &dyn Fn(&mut Track)) {
+        // Old and new, by address; the old ones are kept so that none is used twice.
+        let mut done: HashMap<*const Track, (Arc<Track>, Arc<Track>)> = HashMap::new();
+        let steps = self.undo.iter_mut().chain(&mut self.redo).map(|s| &mut s.before);
+        for p in steps.chain([p]) {
+            for t in p.tracks.iter_mut().chain([&mut p.master]).filter(|t| tracks.contains(&t.id)) {
+                let pair = done.entry(Arc::as_ptr(t)).or_insert_with(|| {
+                    let mut new = (**t).clone();
+                    f(&mut new);
+                    (t.clone(), Arc::new(new))
+                });
+                *t = pair.1.clone();
+            }
         }
     }
 
