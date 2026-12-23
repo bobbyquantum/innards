@@ -61,7 +61,7 @@ fn run(s: &stock::StockCircuit, os: u32, wobble: bool) -> Run {
         let mut o: Vec<&mut [f32]> = outs.iter_mut().map(|v| v.as_mut_slice()).collect();
         sim.process(&ins, &mut o);
         peak_out = outs[0].iter().fold(peak_out, |m, v| m.max(v.abs()));
-        if (at + BLOCK) % (SR as usize / 2) == 0 {
+        if (at + BLOCK).is_multiple_of(SR as usize / 2) {
             quickest = quickest.min(start.elapsed().as_secs_f64());
             start = Instant::now();
         }

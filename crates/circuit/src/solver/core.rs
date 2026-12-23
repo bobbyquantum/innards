@@ -16,9 +16,9 @@ const REFINEMENTS: usize = 5;
 /// Newton iterations before falling back to more patient methods.
 const PLAIN_ITERATIONS: usize = 12;
 /// Hard limit on Newton iterations per step, fallback included.
-const MAX_ITERATIONS: usize = 120;
+const MAX_ITERATIONS: usize = 160;
 /// Iterations given to source stepping.
-const STEPPING: usize = 24;
+const STEPPING: usize = 48;
 /// Iterations given to a circuit that is falling over (see
 /// [`Core::topple`]), and how hard they are braked: a deviation grows
 /// 1 / (1 − 1 / BRAKE) times per iteration.

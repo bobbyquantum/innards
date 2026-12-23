@@ -98,7 +98,7 @@ impl Junction {
     }
     /// Two different diodes back to back in parallel.
     pub fn antiparallel(self, other: Self) -> Option<Self> {
-        (self.vr > 1e8 && other.vr > 1e8).then(|| Junction {
+        (self.vr > 1e8 && other.vr > 1e8).then_some(Junction {
             vr: other.vf,
             inv_nr: other.inv_nf,
             i0: self.i0 - other.i0,
