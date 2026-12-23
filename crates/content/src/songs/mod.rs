@@ -6,6 +6,7 @@ mod ambient;
 mod cinema;
 mod jungle;
 mod lofi;
+mod pop;
 mod synthwave;
 mod techno;
 
@@ -24,6 +25,7 @@ pub struct Song {
 /// In start screen order.
 pub const SONGS: &[Song] = &[
     synthwave::SONG,
+    pop::SONG,
     lofi::SONG,
     ambient::SONG,
     techno::SONG,
