@@ -268,7 +268,9 @@ impl Browser {
             Section::Instruments | Section::Effects => self.device_chips(ui, x),
             Section::Samples => {
                 let tags = common_tags(factory::recipes().flat_map(|r| r.tags.iter().copied()), 18);
-                self.filter_row(ui, x, "tags", &tags, false, !tags.is_empty());
+                if !tags.is_empty() {
+                    self.filter_row(ui, x, "tags", &tags, false, true);
+                }
             }
             Section::Files => self.places(ui, x),
             Section::Mine | Section::Demos => {}
@@ -430,7 +432,7 @@ impl Browser {
             self.drag(ui, desk, thing, text, hue.map_or(NEUTRAL, theme::hue));
         }
         if let Some(p) = device_of(thing) {
-            ui.tooltip(&resp, || Tip::new(&p.name).text(p.blurb.as_str()));
+            ui.tooltip(&resp, || Tip::new(&p.name).text(p.blurb.as_str()).beside());
         }
         // Always there: a star that is being pressed takes the hover away
         // from its row, and must not vanish by that.
@@ -565,7 +567,7 @@ impl Browser {
             Thing::Device { id, preset } => desk.add_stock(id, *preset),
             Thing::Own { name, path } => desk.add_own(&Saved { name: name.clone(), path: path.clone() }),
             Thing::Sample(name) => desk.add_sample(name),
-            Thing::File(path) => desk.import(path, desk.sel.track, desk.cursor),
+            Thing::File(path) => _ = desk.import(path, desk.sel.track, desk.cursor),
             Thing::Folder(path) => self.enter(path.clone()),
             Thing::Demo(id) => desk.wishes.extend(self.songs.iter().find(|s| s.id == *id).map(Wish::Demo)),
         }

@@ -202,7 +202,7 @@ const DEMOS: [Song; 5] = [
 
 /// Made-up notes over a made-up form.
 fn demo<const N: u64>() -> Project {
-    let mut p = Project::new("Stand-in", 84.0 + 11.0 * N as f64);
+    let mut p = Project::new(DEMOS[N as usize].title, 84.0 + 11.0 * N as f64);
     p.key = Key { root: (N * 5 % 12) as u8, scale: (N % 3) as u8 };
     let bar = p.bar();
     let mut dice = N.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;

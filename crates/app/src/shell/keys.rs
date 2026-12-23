@@ -82,8 +82,8 @@ impl Keys {
                 let act = match c {
                     'z' => "oct −",
                     'x' => "oct +",
-                    'c' => "softer",
-                    'v' => "louder",
+                    'c' => "soft",
+                    'v' => "loud",
                     _ => "",
                 };
                 let held = self.held.iter().any(|h| h.0 == c);

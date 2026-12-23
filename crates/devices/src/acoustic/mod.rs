@@ -1,0 +1,22 @@
+//! Acoustic instruments, modelled physically or shaped by hand.
+
+use crate::DeviceDef;
+
+mod bells;
+mod bowed;
+mod ensemble;
+mod harp;
+mod horns;
+mod mallets;
+pub(crate) mod parts;
+mod sitar;
+mod strum;
+mod upright;
+mod wind;
+
+#[cfg(test)]
+pub(crate) mod bench;
+#[cfg(test)]
+mod tests;
+
+pub const DEVICES: &[DeviceDef] = &[strum::DEF, upright::DEF, bowed::DEF, ensemble::DEF, wind::DEF, horns::DEF, harp::DEF, sitar::DEF, mallets::DEF, bells::DEF];

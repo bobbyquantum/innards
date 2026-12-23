@@ -30,7 +30,8 @@ innards shot PLACE OUT.png [options]
   --pointer X,Y                      where the pointer is
   --first-steps                      with the notes for beginners
   --do ACTION                        click:NAME, double:NAME, right:NAME, hover:NAME,
-                                     key:cmd+k or type:TEXT before the picture; repeatable
+                                     key:cmd+k, type:TEXT or drag:NAME>X,Y (stays
+                                     held) before the picture; repeatable
 ";
 
 struct Options {
@@ -132,6 +133,12 @@ fn act(view: &mut Headless, what: &str) -> Result<()> {
         "hover" => view.move_to(there()?),
         "key" => view.key(rest),
         "type" => view.type_text(rest),
+        "drag" => {
+            let (from, to) = rest.split_once('>').context("a drag is NAME>X,Y")?;
+            let (x, y) = to.split_once(',').context("a drag is NAME>X,Y")?;
+            let from = view.find(from).with_context(|| format!("there is no `{from}` to drag"))?;
+            view.drag_hold(from.center(), vec2(x.parse()?, y.parse()?))
+        }
         _ => bail!("unknown action {verb}"),
     };
     Ok(())

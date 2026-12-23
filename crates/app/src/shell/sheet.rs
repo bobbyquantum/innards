@@ -24,6 +24,8 @@ const HEAD: f32 = 34.0;
 
 struct Group {
     name: String,
+    /// Things to do with the hand rather than keys.
+    gestures: bool,
     /// Key and what it does.
     lines: Vec<(String, String)>,
 }
@@ -36,13 +38,13 @@ fn groups(ui: &Ui) -> Vec<Group> {
         let line = (s.to_string(), c.name.clone());
         match out.iter_mut().find(|g| g.name == name) {
             Some(g) => g.lines.push(line),
-            None => out.push(Group { name: name.into(), lines: vec![line] }),
+            None => out.push(Group { name: name.into(), gestures: false, lines: vec![line] }),
         }
     }
     let place = |g: &Group| ORDER.iter().position(|o| *o == g.name).unwrap_or(ORDER.len());
     out.sort_by_key(place);
     let mouse = GESTURES.iter().map(|(k, t)| (k.to_string(), t.to_string())).collect();
-    out.push(Group { name: "Mouse and trackpad".into(), lines: mouse });
+    out.push(Group { name: "Mouse and trackpad".into(), gestures: true, lines: mouse });
     out
 }
 
@@ -73,9 +75,10 @@ impl Shell {
         ui.modal("Keyboard shortcuts", size, &mut open, |ui, r| {
             let area = innards_ui::widgets::ScrollArea::new("shortcuts");
             area.show(ui, r, |ui, r| {
-                let each = r.w / n as f32;
+                const GAP: f32 = 30.0;
+                let each = (r.w + GAP) / n as f32;
                 for (i, c) in columns.iter().enumerate() {
-                    let at = Rect { x: r.x + each * i as f32, w: each - 28.0, ..r };
+                    let at = Rect { x: r.x + each * i as f32, w: each - GAP, ..r };
                     column(ui, at, c);
                 }
                 vec2(r.w, content)
@@ -95,9 +98,7 @@ fn column(ui: &mut Ui, mut r: Rect, groups: &[Group]) {
         r.skip_top(4.0);
         for (key, what) in &g.lines {
             let mut line = r.take_top(LINE);
-            let words = key.chars().count() > 4;
-            if words {
-                // A gesture rather than a key.
+            if g.gestures {
                 let w = ui.p.text_in(line, Align::Left, key, &theme::small().color(theme::BONE));
                 line.take_left((w + 10.0).max(126.0));
                 let what = ui.p.ellipsize(what, &theme::small(), line.w);

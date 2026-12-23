@@ -4,6 +4,7 @@ pub mod catalogue;
 pub mod ear;
 pub mod miniature;
 pub mod payload;
+pub mod peaks;
 pub mod thumb;
 pub mod xray;
 

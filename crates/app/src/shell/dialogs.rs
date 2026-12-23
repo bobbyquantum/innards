@@ -1,6 +1,6 @@
 //! Dialogs and file panels.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 
 use innards_song::Project;
@@ -222,7 +222,7 @@ impl Shell {
             let map = p.tempo_map();
             let (a, b) = part.unwrap_or((0, p.end()));
             let seconds = map.seconds(b as f64) - map.seconds(a as f64);
-            let text = format!("{} of audio, WAV, 24 bit, {} Hz.", duration(seconds as f32), self.desk.studio.sample_rate());
+            let text = format!("{} of audio, WAV, 24 bit, {} kHz.", duration(seconds as f32), self.desk.studio.sample_rate() / 1000.0);
             ui.p.text_in(r.take_top(18.0), Align::Left, &text, &theme::small().color(theme::BONE_DIM));
             let enter = ui.key_pressed(Key::Enter);
             Button::new("Choose file…").primary().show(ui, buttons.take_right(122.0)).clicked || enter
@@ -238,11 +238,15 @@ impl Shell {
         let mut open = self.dialogs.settings_open;
         let (desk, keys, steps) = (&mut self.desk, &self.keys, &mut self.steps);
         let mut sheet = false;
-        ui.modal("Settings", vec2(560.0, 470.0), &mut open, |ui, mut r| {
+        ui.modal("Settings", vec2(560.0, 488.0), &mut open, |ui, mut r| {
             heading(ui, &mut r, "Sound");
             let ms = |frames: usize| frames as f32 / desk.studio.sample_rate() * 1000.0;
-            line(ui, &mut r, "Output", &format!("{}, {} Hz", desk.output_name(), desk.studio.sample_rate()));
-            line(ui, &mut r, "Mix delay", &format!("{:.0} ms, so that all tracks stay in time", ms(desk.studio.latency())));
+            line(ui, &mut r, "Output", &format!("{}, {} kHz", desk.output_name(), desk.studio.sample_rate() / 1000.0));
+            let delay = match desk.studio.latency() {
+                0 => "none".into(),
+                n => format!("{:.1} ms, so that all tracks stay in time", ms(n)),
+            };
+            line(ui, &mut r, "Mix delay", &delay);
             let midi = desk.midi_names().join(", ");
             let mut row = r.take_top(28.0);
             if Button::new("Look again").tip("Look for devices again", "After plugging something in.").show(ui, row.take_right(96.0)).clicked {
@@ -265,7 +269,7 @@ impl Shell {
                 // If that fails there is nothing useful to say.
                 let _ = std::process::Command::new("open").arg(&songs).spawn();
             }
-            line(ui, &mut row, "Songs folder", &songs.display().to_string());
+            line(ui, &mut row, "Songs folder", &short_path(&songs));
             let mut row = r.take_bottom(28.0);
             sheet = Button::new("Keyboard shortcuts").tip_key("Keyboard shortcuts", "", "?").show(ui, row.take_left(150.0)).clicked;
             row.take_left(8.0);
@@ -293,6 +297,15 @@ impl Shell {
                 self.desk.cancel_export();
             }
         });
+    }
+}
+
+/// With `~` for the home folder.
+fn short_path(p: &Path) -> String {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    match home.and_then(|h| p.strip_prefix(h).ok().map(Path::to_path_buf)) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => p.display().to_string(),
     }
 }
 
