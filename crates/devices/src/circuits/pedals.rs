@@ -382,7 +382,7 @@ pub fn ringmod_presets() -> Vec<Preset> {
         Preset::new("underwater station", &["ring", "wobble", "scifi"], &[("frequency", 300.0), ("wobble", 5.0), ("wobble rate", 0.3), ("spread", 20.0)]),
         Preset::new("two clocks", &["ring", "beating", "wide"], &[("frequency", 110.0), ("spread", 60.0), ("mix", 0.6)]),
         Preset::new("glass dust", &["ring", "high", "shimmer"], &[("frequency", 1500.0), ("mix", 0.35), ("depth", 7.0)]),
-        Preset::new("falling satellites", &["ring", "wild", "sweep"], &[("frequency", 700.0), ("wobble", 20.0), ("wobble rate", 0.12), ("shape", 1.0), ("spread", 35.0)]),
+        Preset::new("falling satellites", &["ring", "wild", "sweep"], &[("frequency", 450.0), ("wobble", 16.0), ("wobble rate", 0.12), ("shape", 1.0), ("spread", 35.0)]),
     ]
 }
 
