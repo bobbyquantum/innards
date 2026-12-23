@@ -636,12 +636,19 @@ impl Arrange {
         let Some((track, from)) = desk.recording_on() else { return };
         let Some(row) = lay.row(track) else { return };
         let b = row.body();
-        let (x0, x1) = (time.px(from), time.pxf(desk.now()));
+        let sound = desk.being_sung().map(|s| s.1);
+        let (x0, x1) = match sound.as_ref().and_then(|s| s.round()) {
+            Some((a, b)) => (time.pxf(a), time.pxf(b)),
+            None => (time.px(from), time.pxf(desk.now())),
+        };
         if x1 > x0 {
             let r = rect(x0, b.y, x1 - x0, b.h);
             let fill = Paint::horizontal(theme::DYE.alpha(0.10), theme::DYE.alpha(0.24));
             ui.p.fill(r, theme::R_CONTROL, fill);
             ui.p.stroke(r, theme::R_CONTROL, 1.0, theme::DYE.alpha(0.8));
+        }
+        if let (Some(s), Some(t)) = (sound, desk.p.track(track)) {
+            ui.clip(lay.lanes, 0.0, |ui| clips::growing(ui, &s, time, b, (x0, x1), hue_of(t)));
         }
         let live = self.live(desk, track);
         if let Some(t) = desk.p.track(track).filter(|_| !live.is_empty()) {

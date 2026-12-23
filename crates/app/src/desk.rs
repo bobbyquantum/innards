@@ -15,6 +15,7 @@ use std::time::Instant;
 use innards_content::{factory, songs};
 use innards_dsp::Sample;
 use innards_engine::{Event, Fragment, NodeId, Patch, Port, Signal, listen_at, node_key, patch_at, patch_at_mut};
+use innards_song::file::{Refused, Stamp};
 use innards_song::*;
 use innards_ui::Rect;
 
@@ -22,7 +23,8 @@ use crate::audio::{self, Microphone, Midi, News, Speakers};
 use crate::history::History;
 use crate::library::Library;
 use crate::recovery::{Leftover, Recovery};
-use crate::take::{self, Take};
+use crate::saving::{Order, Saver};
+use crate::take::{self, Growing, Take};
 use crate::tape::{Heard, Spot};
 use crate::versions::{self, Versions};
 use crate::parts::looks::Looks;
@@ -114,7 +116,7 @@ enum Job {
 
 struct Opening {
     title: String,
-    result: Receiver<Result<Project, String>>,
+    result: Receiver<Result<(Project, Option<Stamp>), String>>,
     path: Option<PathBuf>,
     play: bool,
     /// Unsaved work that is being brought back.
@@ -168,6 +170,11 @@ pub struct Desk {
     history: History,
     saved: u64,
     pub path: Option<PathBuf>,
+    /// The project file there as it was when this program read or wrote it.
+    stamp: Option<Stamp>,
+    saver: Saver,
+    /// A save that came to nothing, for the shell to deal with.
+    refused: Option<Refused>,
 
     pub library: Library,
     pub studio: Studio,
@@ -231,7 +238,7 @@ impl Desk {
             Ok((s, out)) => (s, Sound::Live(out), None),
             Err(e) => {
                 let (s, a) = Studio::new(48_000.0, 0);
-                (s, Sound::Mute(a), Some(format!("No sound: {e}")))
+                (s, Sound::Mute(a), Some(format!("No sound: {}", audio::plain(&e))))
             }
         };
         let mut d = Self::with(studio, sound, Library::user());
@@ -265,6 +272,9 @@ impl Desk {
             history: History::default(),
             saved: 0,
             path: None,
+            stamp: None,
+            saver: Saver::default(),
+            refused: None,
             library,
             studio,
             looks: Looks::default(),
@@ -496,7 +506,7 @@ impl Desk {
             Err(e) => {
                 self.change_studio(mute);
                 if !was_mute {
-                    self.complain(format!("No sound: {e}"));
+                    self.complain(format!("No sound: {}", audio::plain(&e)));
                 }
             }
         }
@@ -815,6 +825,13 @@ impl Desk {
         self.recording.as_ref().filter(|t| !t.live.is_empty()).map(|t| (t.track, &t.live[..]))
     }
 
+    /// The track that a microphone is recorded on, and its sound so far.
+    /// Not to be held for longer than it takes to draw it.
+    pub fn being_sung(&self) -> Option<(u64, Growing<'_>)> {
+        let t = self.recording.as_ref()?;
+        Some((t.track, Growing::new(t, &self.p)?))
+    }
+
     /// Record notes into the selected instrument track, or the microphone
     /// into the selected audio track: from the cursor on, or from here if
     /// the song is playing.
@@ -831,7 +848,7 @@ impl Desk {
             TrackKind::Audio if self.is_offline() => return self.complain("Can't record: no microphone"),
             TrackKind::Audio => match Microphone::open() {
                 Ok(m) => Some(m),
-                Err(e) => return self.complain(format!("Can't record: {e}")),
+                Err(e) => return self.complain(format!("Can't record: {}", audio::plain(&e))),
             },
         };
         self.record_on(t.id, mic);
@@ -847,7 +864,7 @@ impl Desk {
         if let Some(m) = &mic {
             // From here on it survives a crash, together with its song.
             self.autosaved = (Instant::now(), self.history.revision);
-            self.recovery.keep(&self.p, self.path.as_deref(), true);
+            self.recovery.keep(&self.p, self.path.as_deref(), self.stamp, true);
             m.tape.keep(self.recovery.safe());
         }
         self.recording = Some(Take { from, notes: Vec::new(), live: Vec::new(), mic, track, heard_from, count, begun: lead == 0 });
@@ -914,9 +931,11 @@ impl Desk {
         }
     }
 
-    /// A take has ended: it is in the project now, or not wanted.
+    /// A take has ended, or the song was saved: go on with a new copy of
+    /// what isn't on the disk yet, or without any.
     fn settle_copy(&mut self) {
-        if self.is_dirty() { self.autosave_now() } else { self.recovery.clear() }
+        let taping = self.recording.as_ref().is_some_and(|t| t.mic.is_some());
+        if self.is_dirty() || taping { self.autosave_now() } else { self.recovery.clear() }
     }
 
     fn keep_notes(&mut self, track: u64, notes: Vec<Note>, from: Tick) {
@@ -1151,6 +1170,17 @@ impl Desk {
         self.p.tracks.iter().any(|t| t.clips.iter().any(in_clip)) || self.p.devices().any(|d| within(&d.patch, name))
     }
 
+    /// A sample came into the pool to be dragged over the song, outside of
+    /// any step. It stays if it found a place there, as if it had come with
+    /// that step: undo takes it away again.
+    pub fn settle_guest(&mut self, name: &str) {
+        if self.uses_sample(name) {
+            self.history.never_had(name);
+        } else {
+            self.p.samples.remove(name);
+        }
+    }
+
     /// A hue away from the last track's.
     pub fn next_hue(&self) -> f32 {
         let last = self.p.tracks.last().map_or(0.0, |t| t.hue);
@@ -1176,6 +1206,7 @@ impl Desk {
             self.library.remember(dir);
         }
         self.path = path;
+        self.stamp = None;
         self.versions = Versions::default();
         self.history.clear();
         self.history.revision += 1;
@@ -1199,7 +1230,7 @@ impl Desk {
 
     /// Build a new song in the background, then show it.
     pub fn open_new(&mut self, title: &str, build: fn() -> Project) {
-        self.open_later(title.into(), None, false, move || Ok(build()));
+        self.open_later(title.into(), None, false, move || Ok((build(), None)));
     }
 
     /// A song has been opened or made since the program started.
@@ -1210,13 +1241,17 @@ impl Desk {
     /// Build a demo song in the background, then show it.
     pub fn open_demo(&mut self, song: &'static songs::Song, play: bool) {
         let build = song.build;
-        self.open_later(song.title.into(), None, play, move || Ok(build()));
+        self.open_later(song.title.into(), None, play, move || Ok((build(), None)));
     }
 
     pub fn open_file(&mut self, dir: &Path) {
         let d = dir.to_path_buf();
         let title = title_of(dir);
-        self.open_later(title, Some(d.clone()), false, move || file::load(&d, factory::get));
+        self.open_later(title, Some(d.clone()), false, move || {
+            // First, so that whatever is written from now on is noticed.
+            let stamp = Stamp::of(&d);
+            Ok((file::load(&d, factory::get)?, stamp))
+        });
     }
 
     fn open_later(
@@ -1224,7 +1259,7 @@ impl Desk {
         title: String,
         path: Option<PathBuf>,
         play: bool,
-        f: impl FnOnce() -> Result<Project, String> + std::marker::Send + 'static,
+        f: impl FnOnce() -> Result<(Project, Option<Stamp>), String> + std::marker::Send + 'static,
     ) {
         let (tx, result) = channel();
         std::thread::spawn(move || {
@@ -1239,7 +1274,7 @@ impl Desk {
     /// Bring back the unsaved work of an earlier run.
     pub fn recover(&mut self, l: Leftover) {
         let from = l.clone();
-        self.open_later("the unsaved song".into(), l.origin.clone(), false, move || from.load());
+        self.open_later("the unsaved song".into(), l.origin.clone(), false, move || Ok((from.load()?, from.stamp)));
         if let Some(Job::Open(o)) = self.jobs.last_mut() {
             o.leftover = Some(l);
         }
@@ -1255,18 +1290,21 @@ impl Desk {
 
     /// Wait for background work (headless use).
     pub fn finish_jobs(&mut self) {
-        while !self.jobs.is_empty() {
+        while !self.jobs.is_empty() || self.saver.is_busy() {
             self.poll_jobs();
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
 
     fn poll_jobs(&mut self) {
+        self.poll_saves();
         for j in std::mem::take(&mut self.jobs) {
             match j {
+                // The song that is being saved has to be safe first.
+                Job::Open(o) if self.saver.is_busy() => self.jobs.push(Job::Open(o)),
                 Job::Open(o) => match o.result.try_recv() {
                     Err(std::sync::mpsc::TryRecvError::Empty) => self.jobs.push(Job::Open(o)),
-                    Ok(Ok(p)) => self.opened(p, o),
+                    Ok(Ok((p, stamp))) => self.opened(p, stamp, o),
                     Ok(Err(e)) => self.complain(format!("Can't open {}: {e}", o.title)),
                     Err(_) => self.complain(format!("Can't open {}", o.title)),
                 },
@@ -1285,7 +1323,7 @@ impl Desk {
         }
     }
 
-    fn opened(&mut self, p: Project, o: Opening) {
+    fn opened(&mut self, p: Project, stamp: Option<Stamp>, o: Opening) {
         // Begun while it was loading.
         self.stop_recording();
         if self.is_dirty() && self.history.revision != o.revision {
@@ -1293,6 +1331,7 @@ impl Desk {
             return self.complain(format!("{} wasn't opened, because this song has changed meanwhile", o.title));
         }
         self.open(p, o.path);
+        self.stamp = stamp;
         if o.play {
             self.studio.play();
         }
@@ -1312,22 +1351,84 @@ impl Desk {
         }
     }
 
+    /// Save to a folder that the user has just chosen, in the background.
     pub fn save(&mut self, dir: &Path) {
-        match file::save(&self.p, dir) {
-            Ok(()) => {
-                self.path = Some(dir.to_path_buf());
-                self.library.remember(dir);
-                self.saved = self.history.revision;
-                if self.recording.as_ref().is_some_and(|t| t.mic.is_some()) {
-                    // What is being recorded isn't in it yet.
-                    self.autosave_now();
-                } else {
-                    self.recovery.clear();
-                }
-                self.notice(format!("Saved {}", dir.display()));
-            }
-            Err(e) => self.complain(format!("Couldn't save: {e}")),
+        self.order_save(dir.to_path_buf(), false);
+    }
+
+    /// Save where the song was opened from or saved before. If that place has
+    /// changed since, nothing is written: see [`Self::refusal`].
+    pub fn save_again(&mut self) {
+        // A place that was chosen a moment ago counts already.
+        let next = self.saver.last().filter(|o| o.song == self.songs).map(|o| o.to.clone());
+        if let Some(to) = next.or_else(|| self.path.clone()) {
+            self.order_save(to, true);
         }
+    }
+
+    /// The song has a place, or gets one as soon as it is saved.
+    pub fn has_place(&self) -> bool {
+        self.path.is_some() || self.saver.last().is_some_and(|o| o.song == self.songs)
+    }
+
+    fn order_save(&mut self, to: PathBuf, again: bool) {
+        self.refused = None;
+        self.saver.order(Order { p: self.p.clone(), to, again, song: self.songs, revision: self.history.revision });
+        self.next_save();
+    }
+
+    fn next_save(&mut self) {
+        let (path, stamp, song) = (&self.path, self.stamp, self.songs);
+        self.saver.go_on(|o| (path.as_ref() == Some(&o.to) && o.song == song).then_some(stamp));
+    }
+
+    /// No song is written while this is locked.
+    #[cfg(test)]
+    pub fn gate(&self) -> Arc<std::sync::Mutex<()>> {
+        self.saver.gate.clone()
+    }
+
+    /// Seconds that a running save has taken so far.
+    pub fn saving(&self) -> Option<f32> {
+        self.saver.is_busy().then(|| self.saver.seconds().unwrap_or(0.0))
+    }
+
+    /// All there is now is being saved.
+    pub fn is_being_saved(&self) -> bool {
+        self.saver.last().is_some_and(|o| (o.song, o.revision) == (self.songs, self.history.revision))
+    }
+
+    /// A save has come to nothing. If it failed, the user knows already.
+    pub fn refusal(&mut self) -> Option<Refused> {
+        self.refused.take()
+    }
+
+    fn poll_saves(&mut self) {
+        let Some(done) = self.saver.done() else { return };
+        let o = done.order;
+        match done.result {
+            Ok(stamp) => {
+                self.library.remember(&o.to);
+                self.notice(format!("Saved {}", o.to.display()));
+                if o.song == self.songs {
+                    self.path = Some(o.to);
+                    self.stamp = Some(stamp);
+                    // It may have been edited meanwhile.
+                    self.saved = o.revision;
+                    self.settle_copy();
+                }
+            }
+            Err(r) => {
+                if let Refused::Failed(e) = &r {
+                    self.complain(format!("Couldn't save “{}”: {e}", o.p.name));
+                }
+                self.saver.give_up(&o.to);
+                // Whoever wanted another song thought this one was safe.
+                self.jobs.retain(|j| !matches!(j, Job::Open(_)));
+                self.refused = Some(r);
+            }
+        }
+        self.next_save();
     }
 
     /// Keep a copy of unsaved work for the case that the program dies.
@@ -1345,7 +1446,7 @@ impl Desk {
     pub fn autosave_now(&mut self) {
         self.autosaved = (Instant::now(), self.history.revision);
         let taping = self.recording.as_ref().is_some_and(|t| t.mic.is_some());
-        self.recovery.keep(&self.p, self.path.as_deref(), taping);
+        self.recovery.keep(&self.p, self.path.as_deref(), self.stamp, taping);
     }
 
     /// Wait until the copy is on the disk.
@@ -1360,6 +1461,10 @@ impl Desk {
     /// The user is done, and either saved or didn't want to: leave no copy
     /// behind. Without this call, the next start offers it.
     pub fn farewell(&mut self) {
+        while self.saver.is_busy() {
+            self.poll_saves();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         self.recovery.clear();
         self.recovery.finish();
     }
@@ -1470,7 +1575,7 @@ pub fn id_of(x: &impl std::hash::Hash) -> u64 {
 pub(crate) mod torture;
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     #[test]
@@ -1539,6 +1644,7 @@ mod tests {
             d.open(crate::fixture::song(), None);
             if let Some(at) = &saved {
                 d.save(at);
+                d.finish_jobs();
                 assert!(!d.is_dirty());
             }
             let sound = Sample::mono("x", 48_000.0, vec![0.25; 480]);
@@ -1606,6 +1712,7 @@ mod tests {
             d.tick(0.01);
             if saved_meanwhile {
                 d.save(&dir.join("songs/Mine.innards"));
+                d.finish_jobs();
                 assert!(!d.is_dirty());
             }
             d.recovery.finish();
@@ -1736,6 +1843,79 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A song that is recorded into from bar 2 on, with 1.5 s that get louder
+    /// every quarter of a second, heard a tenth of a second late.
+    pub fn singing(name: &str, looped: bool, level: f32) -> (Desk, u64, PathBuf) {
+        let dir = folder(name);
+        let mut d = Desk::offline_at(Library::at(&dir));
+        d.open(crate::fixture::song(), None);
+        let bar = d.p.bar();
+        let t = d.edit("Add track", |p| {
+            p.loop_on = looped;
+            // Half a second.
+            p.loop_range = (bar, bar + p.tempo_map().tick(0.5).round() as Tick);
+            p.add_track("Voice", TrackKind::Audio, 0.0)
+        });
+        d.select_track(t);
+        d.locate(bar);
+        d.record_on(t, Some(Microphone::silent(48_000.0)));
+        if let Sound::Offline(a) = &mut d.sound {
+            a.set_clock(5.1, 5.1);
+        }
+        for _ in 0..16 {
+            d.run(0.1);
+            d.tick(0.01);
+        }
+        let head = &d.recording.as_ref().and_then(|t| t.mic.as_ref()).unwrap().tape.head;
+        let wave = |i: usize| (i as f32 * 0.03).sin() * level * (0.1 + 0.15 * ((i as f32 - 4800.0) / 12_000.0).floor().max(0.0));
+        head.put(5.0, (0..76_800).map(|i| [wave(i); 2]));
+        for _ in 0..200 {
+            if head.outline().frames() == 76_800 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        (d, t, dir)
+    }
+
+    #[test]
+    fn a_take_shows_what_it_will_be() {
+        for looped in [false, true] {
+            let (mut d, t, dir) = singing("grows", looped, 1.0);
+            let bar = d.p.bar();
+            let map = d.p.tempo_map();
+            let at = |seconds: f64| map.tick(map.seconds(bar as f64) + seconds);
+            let steps: Vec<f64> = (0..60).map(|i| i as f64 * 0.025).collect();
+            let look = |s: &Growing| steps.iter().map(|x| s.between(at(*x), at(x + 0.0125))).collect::<Vec<_>>();
+            let (track, growing) = d.being_sung().unwrap();
+            assert_eq!((track, growing.round().is_some()), (t, looped));
+            assert_eq!(growing.between(at(-0.1), at(-0.05)), None);
+            let live = look(&growing);
+            drop(growing);
+            d.stop_recording();
+            let c = d.p.track(t).unwrap().clips[0].clone();
+            let Content::Audio(a) = &c.content else { panic!() };
+            let s = d.p.samples.get(&a.sample).unwrap();
+            let mut seen = 0;
+            for (x, live) in steps.iter().zip(live) {
+                let (from, to) = (at(*x), at(x + 0.0125));
+                if to >= c.end() as f64 {
+                    assert!(!looped || live.is_none(), "{x}: nothing beyond the loop");
+                    continue;
+                }
+                let live = live.unwrap_or_else(|| panic!("nothing at {x}"));
+                let frame = |t: f64| ((a.start + map.seconds(t) - map.seconds(c.start as f64)) * 48_000.0) as usize;
+                let real = s.left()[frame(from)..frame(to)].iter().fold(0.0f32, |m, v| m.max(*v));
+                assert!((live[1] - real).abs() < 0.16, "{x}: {} for {real}", live[1]);
+                seen += ((live[1] - real).abs() < 0.02) as usize;
+            }
+            // The rest is at the edges of a step, where bins are coarse.
+            assert!(seen >= if looped { 16 } else { 52 }, "{seen}");
+            d.farewell();
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
     #[test]
     fn no_copy_is_no_secret() {
         let dir = folder("full");
@@ -1763,6 +1943,7 @@ mod tests {
         d.open(crate::fixture::song(), None);
         let song = disk.join("Song");
         d.save(&song);
+        d.finish_jobs();
         assert!(!d.is_dirty(), "{:?}", d.notices);
         let was = std::fs::read_to_string(song.join("project.ron")).unwrap();
         // Ten times as long as there is room for.
@@ -1783,6 +1964,7 @@ mod tests {
         assert_eq!(d.p.samples.get("take 1").unwrap().len(), 150 * 48_000);
         d.recovery.finish();
         d.save(&song);
+        d.finish_jobs();
         assert!(d.is_dirty() && bad(&d).len() == 2, "{:?}", bad(&d));
         assert_eq!(std::fs::read_to_string(song.join("project.ron")).unwrap(), was);
         file::load(&song, factory::get).unwrap();
@@ -1797,6 +1979,7 @@ mod tests {
         // Without the long take there is room again.
         d.undo();
         d.save(&song);
+        d.finish_jobs();
         assert!(!d.is_dirty(), "{:?}", bad(&d));
         d.farewell();
     }
@@ -1808,13 +1991,222 @@ mod tests {
         d.open(crate::fixture::song(), None);
         let song = dir.join("songs/Song");
         d.save(&song);
+        d.finish_jobs();
         d.rename("Later");
         std::fs::remove_dir_all(dir.join("songs")).unwrap();
         d.autosave_now();
         d.recovery.finish();
         d.save(&song);
+        d.finish_jobs();
         assert!(!d.is_dirty() && d.notices.iter().all(|n| !n.bad), "{:?}", d.notices);
         assert!(file::load(&song, factory::get).unwrap().missing.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A desk with a song that has never been saved, and a folder for it.
+    fn unsaved(name: &str) -> (Desk, PathBuf) {
+        let dir = folder(name);
+        let mut d = Desk::offline_at(Library::at(&dir.join("library")));
+        d.open(crate::fixture::song(), None);
+        d.rename("First");
+        (d, dir)
+    }
+
+    fn name_in(song: &Path) -> String {
+        file::load(song, factory::get).unwrap().name
+    }
+
+    #[test]
+    fn work_goes_on_while_a_song_is_saved() {
+        let (mut d, dir) = unsaved("while");
+        let song = dir.join("Song");
+        let gate = d.gate();
+        let slow = gate.lock().unwrap();
+        d.save(&song);
+        for _ in 0..3 {
+            d.tick(0.01);
+        }
+        // Nothing is said before it is true.
+        assert!(d.saving().is_some() && d.is_dirty() && d.is_being_saved() && d.notices.is_empty());
+        assert!(!song.exists());
+        d.rename("Second");
+        assert!(!d.is_being_saved());
+        d.autosave_now();
+        drop(slow);
+        d.finish_jobs();
+        assert_eq!((name_in(&song).as_str(), d.path.as_ref()), ("First", Some(&song)));
+        assert!(d.is_dirty(), "what was changed meanwhile isn't saved");
+        // The copy for a crash has that, and knows the new place.
+        d.recovery.finish();
+        drop(d);
+        let mut d = restart(&dir.join("library"));
+        let l = d.leftovers.pop().unwrap();
+        assert_eq!(l.origin.as_ref(), Some(&song));
+        d.recover(l);
+        d.finish_jobs();
+        assert_eq!(d.p.name, "Second");
+        d.save_again();
+        d.finish_jobs();
+        assert!(!d.is_dirty() && name_in(&song) == "Second", "{:?}", d.notices);
+        // With everything on the disk there is nothing to offer any more.
+        d.recovery.finish();
+        drop(d);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(Desk::offline_at(Library::at(&dir.join("library"))).leftovers.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn saves_wait_for_each_other() {
+        let (mut d, dir) = unsaved("queue");
+        let (a, b) = (dir.join("A"), dir.join("B"));
+        let gate = d.gate();
+        let slow = gate.lock().unwrap();
+        d.save(&a);
+        for name in ["Second", "Third"] {
+            d.rename(name);
+            // It goes to the place that was just chosen.
+            d.save_again();
+        }
+        d.rename("Fourth");
+        d.save(&b);
+        d.tick(0.01);
+        assert!(!a.exists() && !b.exists());
+        drop(slow);
+        d.finish_jobs();
+        assert_eq!((name_in(&a), name_in(&b)), ("Third".into(), "Fourth".into()));
+        assert!(!d.is_dirty() && d.path == Some(b), "{:?}", d.notices);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn another_song_waits_until_this_one_is_safe() {
+        let (mut d, dir) = unsaved("another");
+        let song = dir.join("Song");
+        let gate = d.gate();
+        let slow = gate.lock().unwrap();
+        d.save(&song);
+        d.open_later("Slow".into(), None, false, || Ok((Project::new("Slow", 120.0), None)));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        d.tick(0.01);
+        assert_eq!((d.p.name.as_str(), d.opening()), ("First", Some("Slow")));
+        drop(slow);
+        d.finish_jobs();
+        assert_eq!((name_in(&song).as_str(), d.p.name.as_str(), &d.path), ("First", "Slow", &None));
+        // It can't be saved: then it stays.
+        d.rename("Mine");
+        std::fs::write(dir.join("file"), "").unwrap();
+        d.save(&dir.join("file/Song"));
+        d.open_later("Slow".into(), None, false, || Ok((Project::new("Slow", 120.0), None)));
+        d.finish_jobs();
+        assert_eq!((d.p.name.as_str(), d.is_dirty()), ("Mine", true));
+        assert!(d.notices.last().is_some_and(|n| n.bad && n.text.starts_with("Couldn't save “Mine”: ")), "{:?}", d.notices);
+        // Replaced all the same: that is no news about the song that is open.
+        d.save(&song);
+        d.open(Project::new("New", 120.0), None);
+        d.rename("Newer");
+        d.finish_jobs();
+        assert_eq!((name_in(&song).as_str(), &d.path, d.is_dirty()), ("Mine", &None, true));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_song_that_two_programs_save_is_not_lost() {
+        let (mut a, dir) = unsaved("two");
+        let song = dir.join("Song");
+        a.save(&song);
+        a.finish_jobs();
+        let mut b = Desk::offline_at(Library::at(&dir.join("library b")));
+        b.open_file(&song);
+        b.finish_jobs();
+        a.rename("From a");
+        b.rename("From b");
+        // As if this one crashed later on.
+        b.autosave_now();
+        a.save_again();
+        a.finish_jobs();
+        assert_eq!((name_in(&song).as_str(), a.refusal()), ("From a", None));
+        b.save_again();
+        b.finish_jobs();
+        assert_eq!((name_in(&song).as_str(), b.refusal(), b.is_dirty()), ("From a", Some(Refused::Changed), true));
+        b.recovery.finish();
+        drop(b);
+        let mut b = restart(&dir.join("library b"));
+        let l = b.leftovers.pop().unwrap();
+        b.recover(l);
+        b.finish_jobs();
+        b.save_again();
+        b.finish_jobs();
+        assert_eq!((name_in(&song).as_str(), b.refusal()), ("From a", Some(Refused::Changed)));
+        // The user wants it so.
+        b.save(&song);
+        b.finish_jobs();
+        assert_eq!((name_in(&song).as_str(), b.is_dirty()), ("From b", false));
+        b.rename("From b again");
+        b.save_again();
+        a.save_again();
+        b.finish_jobs();
+        a.finish_jobs();
+        assert_eq!((name_in(&song).as_str(), a.refusal()), ("From b again", Some(Refused::Changed)));
+        a.farewell();
+        b.farewell();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_song_whose_folder_was_renamed_is_not_saved_twice() {
+        let (mut d, dir) = unsaved("renamed");
+        let (song, new) = (dir.join("Song"), dir.join("New name"));
+        d.save(&song);
+        d.finish_jobs();
+        std::fs::rename(&song, &new).unwrap();
+        d.rename("Later");
+        d.save_again();
+        d.finish_jobs();
+        assert_eq!(d.refusal(), Some(Refused::Gone));
+        assert!(!song.exists() && d.is_dirty());
+        assert_eq!(name_in(&new), "First");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn nobody_reads_numbers_of_the_system() {
+        let (mut d, dir) = unsaved("words");
+        std::fs::create_dir_all(dir.join("closed")).unwrap();
+        std::fs::write(dir.join("file"), "x").unwrap();
+        std::fs::write(dir.join("bad.wav"), "RIFF and nothing else").unwrap();
+        std::fs::create_dir_all(dir.join("Bad")).unwrap();
+        std::fs::write(dir.join("Bad/project.ron"), "(version: 1, devices: {").unwrap();
+        std::fs::write(dir.join("bad.ron"), "(").unwrap();
+        let mode = |m| std::fs::set_permissions(dir.join("closed"), std::os::unix::fs::PermissionsExt::from_mode(m)).unwrap();
+        mode(0o555);
+        d.save(&dir.join("closed/Song"));
+        d.finish_jobs();
+        d.save(&dir.join("file/Song"));
+        d.finish_jobs();
+        for song in ["none", "Bad"] {
+            d.open_file(&dir.join(song));
+            d.finish_jobs();
+        }
+        for file in ["none.wav", "bad.wav", "file"] {
+            d.import(&dir.join(file), None, 0);
+        }
+        for path in ["closed/mix.wav", "none/mix.wav"] {
+            d.export(dir.join(path), None, true);
+            d.finish_jobs();
+        }
+        for path in ["none.ron", "bad.ron"] {
+            d.add_own(&crate::library::Saved { name: "Mine".into(), path: dir.join(path) });
+        }
+        mode(0o755);
+        let texts: Vec<&str> = d.notices.iter().map(|n| n.text.as_str()).collect();
+        println!("{texts:#?}");
+        assert_eq!(texts.len(), 11);
+        for t in texts {
+            for raw in ["os error", "No such", "denied", "expected", "Expected", "parse"] {
+                assert!(!t.contains(raw), "{t}");
+            }
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1963,7 +2355,7 @@ mod tests {
     fn a_take_begun_while_a_song_was_loading_is_kept() {
         let mut d = Desk::offline();
         d.open(crate::fixture::song(), None);
-        d.open_later("Slow".into(), None, false, || Ok(Project::new("Slow", 120.0)));
+        d.open_later("Slow".into(), None, false, || Ok((Project::new("Slow", 120.0), None)));
         let t = d.p.tracks[0].id;
         d.edit("Clear", |p| p.track_mut(t).map(|t| t.clips.clear()));
         d.jobs.iter_mut().for_each(|j| if let Job::Open(o) = j { o.revision = d.history.revision });
@@ -2021,8 +2413,10 @@ mod tests {
         step("stop", &mut |d| d.stop_recording());
         step("one frame", &mut |d| d.tick(0.01));
         step("copy", &mut |d| d.recovery.finish());
-        step("save", &mut |d| d.save(&dir.join("Song")));
-        step("save again", &mut |d| d.save(&dir.join("Song")));
+        for what in ["save", "save again"] {
+            step(what, &mut |d| d.save(&dir.join("Song")));
+            step("until it is done", &mut |d| d.finish_jobs());
+        }
         assert_eq!(d.p.samples.get("take 1").unwrap().len(), minutes * 60 * 48_000);
         d.farewell();
         let _ = std::fs::remove_dir_all(dir);
@@ -2048,7 +2442,7 @@ mod tests {
     fn opening_waits_for_nobody_to_have_worked_meanwhile() {
         let mut d = Desk::offline();
         d.new_song();
-        d.open_later("Slow".into(), None, false, || Ok(crate::fixture::song()));
+        d.open_later("Slow".into(), None, false, || Ok((crate::fixture::song(), None)));
         d.rename("Edited");
         d.finish_jobs();
         assert_eq!(d.p.name, "Edited");
@@ -2081,6 +2475,7 @@ mod tests {
         let mut d = Desk::offline_at(Library::at(&dir));
         d.open(crate::fixture::song(), None);
         d.save(&at);
+        d.finish_jobs();
         std::fs::remove_dir_all(at.join("samples")).unwrap();
         d.open_file(&at);
         assert_eq!(d.opening(), Some("Lost v1.2"));

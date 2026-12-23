@@ -6,13 +6,14 @@
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crossbeam_queue::ArrayQueue;
+use innards_dsp::words::plain;
 use innards_song::Tick;
 use innards_song::file::write_text;
 use serde::{Deserialize, Serialize};
@@ -120,6 +121,50 @@ impl FromIterator<[f32; 2]> for Sound {
     }
 }
 
+/// What a take looks like while it grows: lowest and highest value of both
+/// sides, for every few frames.
+#[derive(Default)]
+pub struct Outline {
+    /// [`Self::BIN`] frames each.
+    fine: Vec<[f32; 2]>,
+    /// [`Self::MANY`] of those each, for hours seen from afar.
+    coarse: Vec<[f32; 2]>,
+    frames: usize,
+}
+
+impl Outline {
+    const BIN: usize = 256;
+    const MANY: usize = 64;
+
+    fn push(&mut self, [l, r]: [f32; 2]) {
+        let v = [l.min(r), l.max(r)];
+        let bin = self.frames / Self::BIN;
+        for (bins, i) in [(&mut self.fine, bin), (&mut self.coarse, bin / Self::MANY)] {
+            match bins.get_mut(i) {
+                Some(b) => *b = [b[0].min(v[0]), b[1].max(v[1])],
+                None => bins.push(v),
+            }
+        }
+        self.frames += 1;
+    }
+
+    /// Between two places in frames; `None` where nothing was heard yet.
+    pub fn span(&self, from: f64, to: f64) -> Option<[f32; 2]> {
+        if from < 0.0 || from >= self.frames as f64 {
+            return None;
+        }
+        let far = to - from > (4 * Self::BIN * Self::MANY) as f64;
+        let (bins, size) = if far { (&self.coarse, Self::BIN * Self::MANY) } else { (&self.fine, Self::BIN) };
+        let i = (from as usize / size).min(bins.len() - 1);
+        let j = ((to / size as f64).ceil() as usize).clamp(i + 1, bins.len());
+        bins[i..j].iter().copied().reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])
+    }
+
+    pub fn frames(&self) -> usize {
+        self.frames
+    }
+}
+
 /// Everything needed to make a clip of the file with the sound.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 struct Memo {
@@ -137,13 +182,15 @@ pub struct Head {
     first: Arc<AtomicU64>,
     /// Frames on the tape.
     long: Arc<AtomicUsize>,
+    /// Between the thread that empties the queue and the interface.
+    outline: Arc<Mutex<Outline>>,
 }
 
 impl Head {
     fn new(sample_rate: f32) -> Self {
         // Enough for the machine to be busy with something else for a while.
         let queue = Arc::new(ArrayQueue::new(sample_rate as usize * 20));
-        Self { queue, first: Arc::new(AtomicU64::new(f64::NAN.to_bits())), long: Arc::default() }
+        Self { queue, first: Arc::new(AtomicU64::new(f64::NAN.to_bits())), long: Arc::default(), outline: Arc::default() }
     }
 
     /// Frames heard at `when` (of the first) in seconds.
@@ -161,7 +208,12 @@ impl Head {
         !self.queue.is_empty()
     }
 
-    fn first(&self) -> Option<f64> {
+    /// What it looks like so far. Not for the audio callback: this may wait.
+    pub fn outline(&self) -> MutexGuard<'_, Outline> {
+        self.outline.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn first(&self) -> Option<f64> {
         Some(f64::from_bits(self.first.load(Ordering::Relaxed))).filter(|t| !t.is_nan())
     }
 }
@@ -181,7 +233,7 @@ enum Order {
 /// A recording that is going on. Dropping it throws it away, but not its file.
 pub struct Tape {
     pub head: Head,
-    sample_rate: f32,
+    pub sample_rate: f32,
     /// Frames that fit into a file when both sides differ: three hours at
     /// 48 kHz. What doesn't fit can't be saved with the song.
     most: usize,
@@ -286,14 +338,17 @@ impl Reel {
             }
             Err(e) => e == RecvTimeoutError::Timeout,
         };
+        let mut outline = self.head.outline();
         while let Some(f) = self.head.queue.pop() {
             self.take.push(f);
+            outline.push(f);
         }
+        drop(outline);
         self.head.long.store(self.take.len(), Ordering::Relaxed);
         if let Err(e) = self.save() {
             // Once is enough; the recording itself goes on.
             if let Some(safe) = self.safe.take() {
-                let _ = safe.trouble.send(e.to_string());
+                let _ = safe.trouble.send(plain(&e));
             }
             self.copy = None;
         }

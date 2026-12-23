@@ -135,6 +135,31 @@ fn a_dragged_file_leaves_nothing_behind_unless_used() {
 }
 
 #[test]
+fn undo_takes_a_dropped_file_out_of_the_song() {
+    let dir = folder("file-undo");
+    let (mut d, mut h) = drawer(&dir);
+    let tone = Sample::mono("knock", 48_000.0, (0..4800).map(|i| (i as f32 * 0.05).sin()).collect());
+    tone.save_wav(&dir.join("knock.wav")).expect("wav");
+    d.browser.enter(dir.clone());
+    h.click_on("Files").frame(&mut d).wait(300).frame(&mut d);
+    h.drag_hold(at(&h, "knock").center(), vec2(200.0, 300.0)).frame(&mut d).frame(&mut d);
+    let name = h.ui().dragged::<SamplePayload>().expect("carries the file").0.clone();
+    // It is dropped where something takes it.
+    d.desk.add_sample(&name);
+    h.release(MouseButton::Primary).frame(&mut d).frame(&mut d);
+    assert!(d.desk.uses_sample(&name));
+    d.desk.undo();
+    assert!(d.desk.p.samples.get(&name).is_none(), "still in the pool");
+    d.desk.save(&dir.join("Song"));
+    d.desk.finish_jobs();
+    let text = std::fs::read_to_string(dir.join("Song/project.ron")).expect("saved");
+    let files = std::fs::read_dir(dir.join("Song/samples")).expect("samples").flatten();
+    assert!(!text.contains("knock") && files.count() == d.desk.p.samples.names().iter().filter(|n| !n.starts_with("factory/")).count());
+    d.desk.redo();
+    assert!(d.desk.uses_sample(&name) && d.desk.p.samples.get(&name).is_some());
+}
+
+#[test]
 fn samples_of_the_song_can_be_added_until_they_vanish() {
     let (mut d, mut h) = drawer(&folder("pool"));
     let click = Sample::mono("click", 48_000.0, vec![0.5; 4800]);

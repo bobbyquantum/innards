@@ -11,6 +11,7 @@ pub mod library;
 pub mod notes;
 pub mod parts;
 pub mod recovery;
+mod saving;
 pub mod shell;
 pub mod shot;
 #[cfg(test)]

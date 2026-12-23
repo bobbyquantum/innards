@@ -91,6 +91,16 @@ Projects are folders in `Music/innards`, one readable text file plus the sounds.
 Your own devices and unsaved work live in `Library/Application Support/innards`.
 Unsaved work is copied every 15 seconds and offered again after a crash.
 
+## Limits
+
+* A recording is held in memory: an hour at 48 kHz takes 0.7 GB in mono and
+  1.4 GB in stereo. It ends by itself after three hours, when no WAV file could
+  hold more.
+* A microphone and an output that are different devices have clocks of their
+  own, which drift apart by some milliseconds per minute at worst. A long take
+  is lined up at its start and not corrected after that. One device for both,
+  or an aggregate device made in Audio MIDI Setup, avoids it.
+
 ## Without the window
 
 ```bash
