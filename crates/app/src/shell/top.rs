@@ -9,17 +9,17 @@ use super::Shell;
 
 impl Shell {
     pub(super) fn top(&mut self, ui: &mut Ui, r: Rect) {
-        ui.p.fill(r, 0.0, theme::FILM.alpha(0.72));
-        let hair = ui.p.hair();
-        ui.p.hline(r.x, r.right(), r.bottom(), hair, theme::EDGE);
+        let home = self.desk.depth().len() < 2;
         ui.window_drag_area(r);
+        if !home {
+            ui.p.fill(r, 0.0, theme::FILM.alpha(0.72));
+            let hair = ui.p.hair();
+            ui.p.hline(r.x, r.right(), r.bottom(), hair, theme::EDGE);
+        }
 
         let mut left = r;
         left.skip_left(ui.titlebar_buttons().right().max(14.0) + 6.0);
-        let home = self.desk.depth().len() < 2;
-        if home {
-            ui.p.text_in(left, Align::Left, "innards", &theme::engraved().size(theme::T_BODY).color(theme::BONE));
-        } else {
+        if !home {
             self.song_name(ui, left);
             let w = 470.0_f32.min(r.w * 0.5);
             self.transport(ui, rect(r.center().x - w / 2.0, r.y, w, r.h));

@@ -6,7 +6,7 @@ use innards_ui::{Command, Icon, Key, Ui};
 
 use super::Shell;
 use super::dialogs::Ask;
-use crate::desk::{Dock, Place};
+use crate::desk::{Dock, Place, Wish};
 
 impl Shell {
     pub(super) fn commands(&mut self, ui: &mut Ui) {
@@ -22,7 +22,7 @@ impl Shell {
             self.dialogs.guard(&self.desk, Ask::New);
         }
         if ui.command(file("Open…").shortcut("cmd+o").icon(Icon::Folder)) {
-            self.dialogs.guard(&self.desk, Ask::Open);
+            self.dialogs.guard(&self.desk, Ask::Open(Wish::Browse));
         }
         if self.desk.depth().len() < 2 {
             return;

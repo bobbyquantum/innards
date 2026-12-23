@@ -8,13 +8,13 @@ use innards_ui::widgets::{Button, Switch, progress};
 use innards_ui::{Align, Ui, Waker, vec2};
 
 use super::Shell;
-use crate::desk::Desk;
+use crate::desk::{Desk, Wish};
 
 /// What to do once unsaved work is safe.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone)]
 pub enum Ask {
     New,
-    Open,
+    Open(Wish),
     Quit,
 }
 
@@ -62,7 +62,7 @@ fn wait_for(
 impl Dialogs {
     /// Do `ask`, but offer to save first if there are changes.
     pub fn guard(&mut self, desk: &Desk, ask: Ask) {
-        if desk.is_dirty() && desk.depth().len() > 1 {
+        if desk.is_dirty() {
             self.guarded = Some(ask);
         } else {
             self.ready = Some(ask);
@@ -139,12 +139,20 @@ impl Dialogs {
 impl Shell {
     pub(super) fn dialogs(&mut self, ui: &mut Ui) {
         self.dialogs.collect(&mut self.desk);
+        if let Some(w) = std::mem::take(&mut self.desk.wishes).pop() {
+            self.dialogs.guard(&self.desk, Ask::Open(w));
+        }
         if self.dialogs.after_save.is_some() && !self.desk.is_dirty() {
             self.dialogs.ready = self.dialogs.after_save.take();
         }
         match self.dialogs.ready.take() {
             Some(Ask::New) => self.desk.new_song(),
-            Some(Ask::Open) => self.dialogs.open(&self.desk, ui.waker()),
+            Some(Ask::Open(w)) => match w {
+                Wish::New(title, build) => self.desk.open_new(title, build),
+                Wish::Demo(song) => self.desk.open_demo(song, true),
+                Wish::File(path) => self.desk.open_file(&path),
+                Wish::Browse => self.dialogs.open(&self.desk, ui.waker()),
+            },
             Some(Ask::Quit) => ui.quit(),
             None => {}
         }

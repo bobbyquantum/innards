@@ -5,7 +5,7 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow, bail};
 use innards_engine::{NodeKind, Prim, patch_at};
 use innards_song::Tick;
-use innards_ui::{App, Headless};
+use innards_ui::{App, Event, Headless, vec2};
 
 use crate::cli::load_song;
 use crate::desk::{Desk, Dock, Place};
@@ -25,6 +25,8 @@ innards shot PLACE OUT.png [options]
   --dock devices|clip|mixer|none     dock under the arrangement
   --browser                          with the browser open
   --track NAME                       select this track
+  --stand-ins N                      N made-up demo songs on the start screen
+  --pointer X,Y                      where the pointer is
 ";
 
 struct Options {
@@ -35,6 +37,8 @@ struct Options {
     dock: String,
     browser: bool,
     track: Option<String>,
+    stand_ins: usize,
+    pointer: Option<(f32, f32)>,
 }
 
 pub fn command(args: &[String]) -> Result<()> {
@@ -50,6 +54,8 @@ pub fn command(args: &[String]) -> Result<()> {
         dock: "devices".into(),
         browser: false,
         track: None,
+        stand_ins: 0,
+        pointer: None,
     };
     let mut it = args[2..].iter();
     while let Some(a) = it.next() {
@@ -65,6 +71,12 @@ pub fn command(args: &[String]) -> Result<()> {
             "--seconds" => o.seconds = value()?.parse()?,
             "--dock" => o.dock = value()?,
             "--browser" => o.browser = true,
+            "--stand-ins" => o.stand_ins = value()?.parse()?,
+            "--pointer" => {
+                let v = value()?;
+                let (x, y) = v.split_once(',').context("a pointer is X,Y")?;
+                o.pointer = Some((x.parse()?, y.parse()?));
+            }
             "--track" => o.track = Some(value()?),
             _ => bail!("unknown option {a}"),
         }
@@ -72,18 +84,33 @@ pub fn command(args: &[String]) -> Result<()> {
     let mut shell = Shell::new(open(&args[0], &o)?);
     shell.dock_open = o.dock != "none";
     shell.browser_open = o.browser;
-    picture(&mut shell, o.size, o.seconds, Path::new(&args[1]))
+    if o.stand_ins > 0 {
+        shell.show_demos(crate::fixture::demos(o.stand_ins));
+    }
+    let mut view = Headless::new(o.size.0, o.size.1, 2.0)?;
+    if let Some((x, y)) = o.pointer {
+        view.event(Event::PointerMoved(vec2(x, y)));
+    }
+    run(&mut shell, &mut view, o.seconds);
+    view.screenshot(Path::new(&args[1]))
 }
 
-/// Let the interface run for a while with sound, then save what it shows.
-pub fn picture(shell: &mut Shell, (w, h): (u32, u32), seconds: f32, to: &Path) -> Result<()> {
-    let mut view = Headless::new(w, h, 2.0)?;
+/// Let the interface run for a while with sound.
+fn run(shell: &mut Shell, view: &mut Headless, seconds: f32) {
     let frames = ((seconds * 60.0) as usize).max(30);
     for _ in 0..frames {
         shell.desk.run(1.0 / 60.0);
         view.frame(shell as &mut dyn App);
     }
-    view.screenshot(to)
+    // The start screen makes its pictures in the background.
+    while !shell.settled() {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        view.frame(shell as &mut dyn App);
+    }
+    for _ in 0..frames {
+        shell.desk.run(1.0 / 60.0);
+        view.frame(shell as &mut dyn App);
+    }
 }
 
 fn open(place: &str, o: &Options) -> Result<Desk> {

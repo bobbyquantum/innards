@@ -57,14 +57,14 @@ pub fn notes(ui: &mut Ui, c: &Clip, r: Rect, color: innards_ui::Color) {
     let span = (hi - lo).max(8) as f32 + 1.0;
     let h = (r.h / span).clamp(1.0, 4.0);
     let k = r.w / c.len as f32;
-    for (start, len, i) in c.sounding() {
+    for (start, end, i) in c.sounding() {
         let n = &list[i];
         let y = r.bottom() - h - (r.h - h) * (n.key - lo) as f32 / (span - 1.0);
         let x = r.x + (start - c.start) as f32 * k;
         if x > r.right() {
             continue;
         }
-        let w = (len as f32 * k - 0.6).max(0.8);
+        let w = ((end - start) as f32 * k - 0.6).max(0.8);
         ui.p.fill(rect(x, y, w, h), 0.0, color.alpha(0.45 + 0.5 * n.vel));
     }
 }

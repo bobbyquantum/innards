@@ -2,7 +2,10 @@
 
 pub mod catalogue;
 pub mod ear;
+pub mod miniature;
+pub mod payload;
 pub mod thumb;
+pub mod xray;
 
 use innards_song::TrackKind;
 use innards_ui::theme::{self, Hue, NEUTRAL};

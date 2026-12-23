@@ -113,6 +113,16 @@ impl Shell {
         self.travel.moving = None;
     }
 
+    /// Offer other demos than the real ones (pictures, tests).
+    pub fn show_demos(&mut self, songs: &'static [innards_content::songs::Song]) {
+        self.views.home.songs = songs;
+    }
+
+    /// Nothing that is on screen is still being made (pictures).
+    pub fn settled(&self) -> bool {
+        *self.desk.place() != Place::Home || self.views.home.is_ready()
+    }
+
     fn stage(&mut self, ui: &mut Ui, stage: Rect) {
         let now = ui.time();
         self.travel.update(&mut self.desk, stage, now);
@@ -127,7 +137,9 @@ impl Shell {
             );
         } else {
             let here = self.desk.place().clone();
-            ui.clip(stage, 0.0, |ui| self.place(ui, stage, &here));
+            // Home has the whole window behind it.
+            let visible = if here == Place::Home { ui.window() } else { stage };
+            ui.clip(visible, 0.0, |ui| self.place(ui, stage, &here));
         }
     }
 
@@ -169,6 +181,9 @@ impl Shell {
 
     fn rail(&mut self, ui: &mut Ui, r: Rect) {
         let depth: Vec<Place> = self.desk.depth().to_vec();
+        if depth.len() < 2 {
+            return;
+        }
         let names: Vec<String> = depth.iter().map(|p| crate::parts::place_name(&self.desk, p)).collect();
         let levels: Vec<Depth> = depth
             .iter()

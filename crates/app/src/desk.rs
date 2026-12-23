@@ -95,6 +95,19 @@ enum Job {
     Export { result: Receiver<Result<PathBuf, String>>, progress: Arc<AtomicU32>, cancel: Arc<AtomicBool> },
 }
 
+/// Something that replaces the open song. The shell asks about unsaved
+/// changes first: push it to [`Desk::wishes`] instead of opening directly.
+#[derive(Clone)]
+pub enum Wish {
+    /// Build a new song, titled for the time that takes.
+    New(&'static str, fn() -> Project),
+    Demo(&'static songs::Song),
+    /// A project folder.
+    File(PathBuf),
+    /// Let the user find one.
+    Browse,
+}
+
 /// Message for the user, shown as a toast by the shell.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notice {
@@ -139,6 +152,7 @@ pub struct Desk {
 
     recording: Option<Take>,
     pub notices: Vec<Notice>,
+    pub wishes: Vec<Wish>,
     jobs: Vec<Job>,
     autosaved: (Instant, u64),
 }
@@ -193,6 +207,7 @@ impl Desk {
             now: 0.0,
             recording: None,
             notices: Vec::new(),
+            wishes: Vec::new(),
             jobs: Vec::new(),
             autosaved: (Instant::now(), 0),
         }
@@ -615,6 +630,53 @@ impl Desk {
         self.aim_live();
     }
 
+    /// Add a device the user saved: like [`Self::add_stock`].
+    pub fn add_own(&mut self, s: &crate::library::Saved) {
+        let patch = match self.library.load_device(s) {
+            Ok(p) => p,
+            Err(e) => return self.complain(format!("Can't read {}: {e}", s.name)),
+        };
+        let effect = !patch.inputs.is_empty();
+        let hue = self.next_hue();
+        let track = self.sel.track.and_then(|t| self.p.track(t)).filter(|t| effect || t.kind == TrackKind::Instrument);
+        let track = track.map(|t| t.id);
+        let (track, device) = self.edit(&format!("Add {}", s.name), |p| {
+            let track = track.unwrap_or_else(|| {
+                if effect { MASTER } else { p.add_track(&s.name, TrackKind::Instrument, hue) }
+            });
+            (track, if effect { p.add_insert(track, &patch) } else { p.set_instrument(track, &patch) })
+        });
+        self.select_track(track);
+        self.sel.device = Some(device);
+        self.aim_live();
+    }
+
+    /// Put a sample on an audio track at the cursor: the selected one, or a
+    /// new one. Factory samples come from their recipes.
+    pub fn add_sample(&mut self, name: &str) {
+        let Some(s) = self.p.samples.get(name).cloned().or_else(|| factory::get(name)) else {
+            return self.complain(format!("There is no sample {name}"));
+        };
+        let short = name.rsplit('/').next().unwrap_or(name);
+        let audio = self.sel.track.filter(|t| self.p.track(*t).is_some_and(|t| t.kind == TrackKind::Audio));
+        let hue = self.next_hue();
+        let (at, map) = (self.cursor, self.p.tempo_map());
+        let end = map.tick(map.seconds(at as f64) + s.seconds() as f64).ceil() as Tick;
+        let (track, id) = self.edit("Add audio", |p| {
+            p.samples.insert(name, s);
+            let track = audio.unwrap_or_else(|| p.add_track(short, TrackKind::Audio, hue));
+            let id = p.fresh_id();
+            let content = Content::Audio(AudioClip { sample: name.into(), ..Default::default() });
+            let c = Clip { id, start: at, len: (end - at).max(1), name: short.into(), content, ..Default::default() };
+            if let Some(t) = p.track_mut(track) {
+                t.clips.push(Arc::new(c));
+            }
+            (track, id)
+        });
+        self.select_track(track);
+        self.sel.clips = [id].into();
+    }
+
     /// A hue away from the last track's.
     pub fn next_hue(&self) -> f32 {
         let last = self.p.tracks.last().map_or(0.0, |t| t.hue);
@@ -652,6 +714,16 @@ impl Desk {
         let mut p = Project::new("Untitled", 120.0);
         p.key = Key { root: 9, scale: 2 };
         self.open(p, None);
+    }
+
+    /// Build a new song in the background, then show it.
+    pub fn open_new(&mut self, title: &str, build: fn() -> Project) {
+        self.open_later(title.into(), None, false, move || Ok(build()));
+    }
+
+    /// A song has been opened or made since the program started.
+    pub fn has_song(&self) -> bool {
+        self.history.revision > 0
     }
 
     /// Build a demo song in the background, then show it.

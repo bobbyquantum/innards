@@ -86,6 +86,17 @@ impl Library {
         file::load(&std::fs::read_to_string(&s.path).map_err(|e| e.to_string())?)
     }
 
+    /// A small text file of the library, empty if there is none.
+    pub fn read(&self, name: &str) -> String {
+        std::fs::read_to_string(self.root.join(name)).unwrap_or_default()
+    }
+
+    /// Keep a small text file. Only for things that may get lost.
+    pub fn write(&self, name: &str, text: &str) {
+        let _ = std::fs::create_dir_all(&self.root);
+        let _ = std::fs::write(self.root.join(name), text);
+    }
+
     /// Recently opened projects that still exist, latest first.
     pub fn recent(&self) -> Vec<PathBuf> {
         let text = std::fs::read_to_string(self.root.join("recent.txt")).unwrap_or_default();

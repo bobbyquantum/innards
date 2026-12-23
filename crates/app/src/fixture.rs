@@ -6,6 +6,7 @@ use std::sync::Arc;
 use innards_circuit::stock;
 use innards_dsp::{Config, Sample};
 use innards_engine::{Node, Patch, PatchBuilder, View, VoiceMode, layout};
+use innards_content::songs::Song;
 use innards_song::*;
 
 fn tidy(p: Arc<Patch>) -> Arc<Patch> {
@@ -167,6 +168,48 @@ pub fn song() -> Project {
     p.markers = vec![Marker { tick: 0, name: "Verse".into() }, Marker { tick: bar * 4, name: "Chorus".into() }];
     p.loop_range = (0, bar * 8);
     p.loop_on = true;
+    p
+}
+
+/// `n` stand-ins, repeated if need be.
+pub fn demos(n: usize) -> &'static [Song] {
+    DEMOS.into_iter().cycle().take(n).collect::<Vec<_>>().leak()
+}
+
+/// Stand-ins for demo songs, for pictures of the start screen.
+const DEMOS: [Song; 5] = [
+    Song { id: "one", title: "Night Bus", style: "slow house", blurb: "A bass that breathes with the kick. Open the filter and follow it down to the capacitor.", hue: 0.555, build: demo::<0> },
+    Song { id: "two", title: "Paper Boats", style: "chamber pop", blurb: "Strings, a small choir and one patient piano.", hue: 0.235, build: demo::<1> },
+    Song { id: "three", title: "Copper", style: "techno", blurb: "Everything here is one oscillator, bent eleven ways; the wiring of the bell is worth a look, and so is the delay behind it.", hue: 0.08, build: demo::<2> },
+    Song { id: "four", title: "Undergrowth", style: "ambient", blurb: "Seven minutes of weather.", hue: 0.425, build: demo::<3> },
+    Song { id: "five", title: "Say It Backwards", style: "synth pop", blurb: "The singer is made of tubes. Dive in and move her tongue.", hue: 0.855, build: demo::<4> },
+];
+
+/// Made-up notes over a made-up form.
+fn demo<const N: u64>() -> Project {
+    let mut p = Project::new("Stand-in", 84.0 + 11.0 * N as f64);
+    p.key = Key { root: (N * 5 % 12) as u8, scale: (N % 3) as u8 };
+    let bar = p.bar();
+    let mut dice = N.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut roll = |n: u64| {
+        dice ^= dice << 13;
+        dice ^= dice >> 7;
+        dice ^= dice << 17;
+        dice % n
+    };
+    for i in 0..6 + N as usize {
+        let t = p.add_track(&format!("Part {i}"), TrackKind::Instrument, ((i as u64 * 5 + N * 3) % 12) as f32 / 12.0);
+        let (base, step) = (30 + 6 * i as u8, [4.0, 1.0, 0.5, 0.25][roll(4) as usize]);
+        let mut at = [0, 4, 8, 16][roll(4) as usize];
+        while at < 48 + 8 * N as i64 {
+            let len = [4, 8, 8, 16][roll(4) as usize];
+            let n = (len as f64 * 4.0 / step) as u64;
+            let note = |k: u64, up: u64| Note::new(k as f64 * step, step * 0.9, base + up as u8, 0.4 + 0.05 * up as f32);
+            let notes = (0..n).filter_map(|k| (roll(4) > 0).then(|| note(k, roll(12)))).collect();
+            p.add_notes(t, at * bar, len * bar, "Bit", notes);
+            at += len + [0, 0, 8][roll(3) as usize];
+        }
+    }
     p
 }
 
