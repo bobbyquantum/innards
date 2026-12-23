@@ -3,6 +3,7 @@
 use innards_song::Project;
 
 mod ambient;
+mod americana;
 mod chip;
 mod cinema;
 mod dub;
@@ -10,6 +11,7 @@ mod funk;
 mod jungle;
 mod lofi;
 mod pop;
+mod porch;
 mod rock;
 mod synthwave;
 mod techno;
@@ -39,6 +41,8 @@ pub const SONGS: &[Song] = &[
     jungle::SONG,
     rock::SONG,
     chip::SONG,
+    americana::SONG,
+    porch::SONG,
 ];
 
 pub fn find(id: &str) -> Option<&'static Song> {

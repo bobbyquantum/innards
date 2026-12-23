@@ -21,6 +21,10 @@ pub struct Neck(pub [u8; 6]);
 
 pub const STANDARD: Neck = Neck([40, 45, 50, 55, 59, 64]);
 pub const OPEN_D: Neck = Neck([38, 45, 50, 54, 57, 62]);
+/// Five strings, the fifth a short drone; the sixth place is empty.
+pub const BANJO: Neck = Neck([0, 67, 50, 55, 59, 62]);
+/// Four pairs, in the places of the four high strings.
+pub const MANDOLIN: Neck = Neck([0, 0, 55, 62, 69, 76]);
 pub const OPEN_G: Neck = Neck([38, 43, 50, 55, 59, 62]);
 
 /// The fret on each string, low to high; `None` is not played.
@@ -140,7 +144,7 @@ impl Take {
 
     /// The other way of playing: `D` and `U` are strokes down and up, `d` and
     /// `u` soft ones, `B` only the bass strings, `x` strings that the left
-    /// hand holds dead, `.` waits. Going down the pick meets the low strings
+    /// hand holds dead, `C` a chop that is let go at once, `.` waits. Going down the pick meets the low strings
     /// first; going up the high ones, and it rarely gets to the lowest.
     pub fn strum(&mut self, at: f64, step: f64, shape: Shape, pattern: &str) -> &mut Self {
         for (i, c) in pattern.chars().filter(|c| !c.is_whitespace() && *c != '|').enumerate() {
@@ -150,6 +154,7 @@ impl Take {
                 'B' => (0.7, false, false, 0),
                 'U' => (0.64, true, false, 2),
                 'u' => (0.44, true, false, 3),
+                'C' => (0.74, false, false, 0),
                 'x' => (0.34, i % 2 == 1, true, 0),
                 '.' => continue,
                 _ => panic!("`{c}` in a strum"),
@@ -175,7 +180,7 @@ impl Take {
                     slide: false,
                     group: self.groups,
                     spread: n as f64 * pace,
-                    most: if dead { 0.04 } else { f64::MAX },
+                    most: if dead { 0.04 } else if c == 'C' { 0.13 } else { f64::MAX },
                 });
             }
         }

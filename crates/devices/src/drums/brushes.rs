@@ -217,20 +217,25 @@ fn circles() -> Arc<Patch> {
     let up = b.exp2(up);
     let at = b.mul(tone, up);
     let at = b.scale(at, 0.62);
-    let band = part(&mut b, "on the skin", "svf", &[("in", noise.out("white")), ("cutoff", at)], &[("resonance", 0.12)]);
     // The drum below answers with a breath of its own.
     let hollow = part(&mut b, "hollow", "svf", &[("in", noise.out("pink"))], &[("cutoff", 330.0), ("resonance", 0.25)]);
     let hollow = b.scale(hollow.out("band"), 0.35);
-    let y = b.add(band.out("band"), hollow);
-    let y = b.mul(y, speed);
-    let y = b.mul(y, rough);
     let gain = parts::gain(&mut b, level);
-    let y = b.mul(y, gain);
-    let y = b.scale(y, 0.62);
-    let late = b.konst(0.0007);
-    let other = b.kernel("other microphone", "delay", Config::default(), &[("in", y), ("time", late)]);
-    b.output("left", y);
-    b.output("right", other.first());
+    let loud = b.mul(speed, rough);
+    let loud = b.mul(loud, gain);
+    let loud = b.scale(loud, 0.62);
+    // Two microphones hear different wires; the middle hears both.
+    let far = part(&mut b, "wires further off", "noise", &[], &[]);
+    let near = noise.out("white");
+    for (name, key, own) in [("left", "on the skin", near), ("right", "across the skin", far.out("white"))] {
+        let x = b.scale(own, 0.75);
+        let shared = b.scale(near, if name == "left" { 0.25 } else { 0.55 });
+        let x = b.add(x, shared);
+        let band = part(&mut b, key, "svf", &[("in", x), ("cutoff", at)], &[("resonance", 0.12)]);
+        let y = b.add(band.out("band"), hollow);
+        let y = b.mul(y, loud);
+        b.output(name, y);
+    }
     b.build()
 }
 

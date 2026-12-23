@@ -181,9 +181,11 @@ fn the_left_hand_plays_too() {
         score.extend(slid(key, vel, 0.5, 1.6));
     }
     let x = steel.mono(&score, 1.6);
-    for (from, to) in [(50, 0.0), (59, 200.0), (64, 100.0)] {
-        let way = path(&x, from, 1.0, 1.4);
-        assert!(way.iter().all(|c| (c - to).abs() < 25.0), "{from} should end {to} cents up: {way:?}");
+    let end = at(&x, 1.0, 1.5);
+    for goal in [50, 61, 65] {
+        let level = |cents: f32| partial(end, hz(goal) * (cents / 1200.0).exp2());
+        let beside = [-100.0, -60.0, 60.0].map(level);
+        assert!(beside.iter().all(|b| level(0.0) > 2.0 * b), "nothing arrived at {goal}: {} and {beside:?} beside it", level(0.0));
     }
 }
 
