@@ -25,7 +25,7 @@ impl Shell {
             self.back(ui, &mut left);
             let name = left.x - start + self.song_name(ui, left);
             // In the middle, but never over the name.
-            let w = 5.0 * 33.0 + COUNT_W + 15.0 + READOUT_W;
+            let w = TRANSPORT_W;
             let x = (r.center().x - w / 2.0).max(start + name + 12.0);
             self.transport(ui, rect(x, r.y, w, r.h));
             taken = x + w;
@@ -58,7 +58,9 @@ impl Shell {
     fn song_name(&mut self, ui: &mut Ui, mut r: Rect) -> f32 {
         let name = self.desk.p.name.clone();
         let left = r.x;
-        let room = (r.w * 0.15).max(60.0);
+        // Beside it: undo and redo, the transport, and the load with its buttons.
+        let free = r.w - 88.0 - TRANSPORT_W - 190.0;
+        let room = (r.w * 0.15).min(free).max(60.0);
         let shown = ui.p.ellipsize(&name, &theme::strong(), room);
         let w = ui.p.text_width(&shown, &theme::strong());
         let at = rect(r.x - 6.0, r.center().y - 14.0, w + 12.0, 28.0);
@@ -475,6 +477,8 @@ const COUNT_W: f32 = 25.0;
 /// Clock, tempo, signature, key.
 const CELLS: [f32; 4] = [104.0, 86.0, 48.0, 92.0];
 const READOUT_W: f32 = CELLS[0] + CELLS[1] + CELLS[2] + CELLS[3];
+/// Its buttons, the count-in and the readout.
+const TRANSPORT_W: f32 = 5.0 * 33.0 + COUNT_W + 15.0 + READOUT_W;
 
 /// A window of the readout that opens a menu.
 fn cell_button(ui: &mut Ui, name: &str, r: Rect, text: &str, tip: &str) -> Response {
