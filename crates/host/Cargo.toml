@@ -2,6 +2,7 @@
 name = "innards-host"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 # std has no clock there. winit needs it anyway.

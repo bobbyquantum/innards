@@ -161,3 +161,8 @@ and save it under a new name. In code: [docs/DEVICES.md](docs/DEVICES.md).
 Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first, then
 [docs/DESIGN.md](docs/DESIGN.md) for how it should look and feel.
 `cargo test` runs all checks; `docs/WORKING.md` has the house rules.
+
+## Licence
+
+[MIT](LICENSE). What comes from published science is in
+[docs/CREDITS.md](docs/CREDITS.md).

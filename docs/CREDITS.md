@@ -24,5 +24,6 @@ What does come from elsewhere is published science:
 * **Finding the pitch** (`crates/dsp/src/pitch/tracker.rs`): P. McLeod's
   normalised square difference.
 
-The libraries innards is built with are listed in `Cargo.lock`; each has its own
-licence.
+The libraries innards is built with are listed in `Cargo.lock`. All of them can be
+used under a permissive licence (MIT, Apache 2.0, BSD, Zlib, ISC, Unicode or
+Unlicense); none requires the GPL or anything like it.
