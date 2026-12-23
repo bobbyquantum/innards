@@ -20,7 +20,14 @@ for state.
   being recorded is written beside it as it comes.
 * `take.rs` — from recorded events or sound to clips: latency, loops, count-in.
 * `tape.rs` — the way of the microphone's sound: the audio callback fills a
-  queue, a thread empties it into memory and the recovery folder.
+  queue, a thread empties it into memory and the recovery folder, and keeps the
+  outline that the arrangement draws meanwhile. All of a take is in memory, and
+  the drift between the clocks of two devices isn't corrected: see the limits
+  in `README.md`.
+* `saving.rs` — songs are saved on a thread, one after the other, each as it was
+  when that was asked for. Quitting and opening wait for it. Before the project
+  file is replaced it has to be the one that was read or written last;
+  otherwise, or if the folder is gone, nothing is written and the shell asks.
 * `audio.rs` — speakers, microphone, MIDI keyboards. A thread looks for
   keyboards that come and go, and lets go of the keys of those that went.
 * `parts/*.rs` — pieces that several views share: faceplate, section

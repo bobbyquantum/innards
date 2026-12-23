@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use innards_dsp::Sample;
+use innards_dsp::words::plain;
 use innards_engine::Patch;
 use innards_engine::file::{DeviceDef, LibraryReader, LibraryWriter};
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,8 @@ use crate::model::Project;
 pub const VERSION: u32 = 1;
 pub const FACTORY: &str = "factory/";
 pub const EXTENSION: &str = "innards";
+/// The project itself, in its folder.
+const FILE: &str = "project.ron";
 
 #[derive(Serialize)]
 struct Saved<'a> {
@@ -122,15 +125,15 @@ pub fn from_text(
     text: &str,
     mut sample: impl FnMut(&str, Option<&str>) -> Option<Arc<Sample>>,
 ) -> Result<Project, String> {
-    let err = |e: ron::error::SpannedError| format!("damaged project file: {e}");
+    let err = |e: ron::error::SpannedError| format!("its file project.ron is damaged in line {}", e.span.start.line);
     if ron::from_str::<OnlyVersion>(text).map_err(err)?.version > VERSION {
-        return Err("this project was made with a newer version of innards".into());
+        return Err("it was made with a newer version of innards".into());
     }
     let devices = ron::from_str::<OnlyDevices>(text).map_err(err)?.devices;
     let mut reader = LibraryReader::new(&devices);
     let mut patches = BTreeMap::new();
     for key in devices.keys() {
-        patches.insert(key.clone(), reader.get(key)?);
+        patches.insert(key.clone(), reader.get(key).map_err(|e| format!("its file project.ron is damaged: {e}"))?);
     }
     PATCHES.set(patches);
     let loaded = ron::from_str::<Loaded>(text);
@@ -159,18 +162,90 @@ pub fn from_text(
     Ok(p)
 }
 
+/// Tells whether the project file in a folder is still the one it was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp(pub u64);
+
+impl Stamp {
+    /// Of the project file in the folder `dir`, if there is one.
+    pub fn of(dir: &Path) -> Option<Self> {
+        std::fs::read(dir.join(FILE)).ok().map(|b| Self::new(&b))
+    }
+
+    fn new(file: &[u8]) -> Self {
+        Self(file.iter().fold(HASH, |h, b| mix(h, *b as u32)))
+    }
+}
+
+/// Why a project wasn't saved where it was before.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Refused {
+    /// Its folder isn't there any more.
+    Gone,
+    /// Somebody else wrote the project file.
+    Changed,
+    Failed(String),
+}
+
 /// Write the project folder. Whatever goes wrong on the way, the project
 /// that was there before can still be opened: new samples go to files of
 /// their own, and `project.ron` is replaced last and at once.
-pub fn save(p: &Project, dir: &Path) -> Result<(), String> {
-    save_beside(p, dir, None)
+pub fn save(p: &Project, dir: &Path) -> Result<Stamp, String> {
+    write(p, dir, None, || Ok(())).map_err(|r| match r {
+        Refused::Failed(e) => e,
+        Refused::Gone | Refused::Changed => "its folder has changed".into(),
+    })
 }
 
-/// The same, but leave out samples that the project folder `other` has.
+/// Save a project where it came from. It isn't put in place of what others
+/// did: `known` is the stamp from when it was opened or saved last.
+pub fn save_again(p: &Project, dir: &Path, known: Option<Stamp>) -> Result<Stamp, Refused> {
+    let look = || match Stamp::of(dir) {
+        // A folder on a disk that isn't connected must not be made anew.
+        None if !dir.exists() => Err(Refused::Gone),
+        Some(now) if known.is_some_and(|k| k != now) => Err(Refused::Changed),
+        _ => Ok(()),
+    };
+    look()?;
+    // Long sounds take their time: look once more just before the end.
+    write(p, dir, None, look).map_err(|e| if dir.exists() { e } else { Refused::Gone })
+}
+
+/// Save to `dir`, but leave out samples that the project folder `other` has.
 pub fn save_beside(p: &Project, dir: &Path, other: Option<&Path>) -> Result<(), String> {
-    let text = to_text(p)?;
+    match write(p, dir, other, || Ok(())) {
+        Err(Refused::Failed(e)) => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// `ready` is asked just before the project file is replaced.
+fn write(p: &Project, dir: &Path, other: Option<&Path>, ready: impl FnOnce() -> Result<(), Refused>) -> Result<Stamp, Refused> {
+    let text = to_text(p).map_err(Refused::Failed)?;
+    write_samples(p, dir, other).map_err(Refused::Failed)?;
+    ready()?;
+    write_text(&dir.join(FILE), &text).map_err(Refused::Failed)?;
+    tidy(dir);
+    Ok(Stamp::new(text.as_bytes()))
+}
+
+/// Remove what programs left that ended while they were saving. Whoever is
+/// still at it has touched his files since yesterday.
+fn tidy(dir: &Path) {
+    const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+    for d in [dir, &dir.join("samples")] {
+        for f in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            let old = || f.metadata().ok()?.modified().ok()?.elapsed().ok().map(|t| t > DAY);
+            if f.file_name().to_string_lossy().ends_with(".tmp") && old() == Some(true) {
+                let _ = std::fs::remove_file(f.path());
+            }
+        }
+    }
+}
+
+fn write_samples(p: &Project, dir: &Path, other: Option<&Path>) -> Result<(), String> {
     let samples = dir.join("samples");
-    std::fs::create_dir_all(&samples).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&samples).map_err(|e| plain(&e))?;
     for (name, s) in p.samples.iter().filter(|(n, _)| !n.starts_with(FACTORY)) {
         let file = file_name(name, s);
         // The name tells the contents; the size, whether they are complete.
@@ -181,23 +256,24 @@ pub fn save_beside(p: &Project, dir: &Path, other: Option<&Path>) -> Result<(), 
             replace(&path, |tmp| s.save_wav(tmp))?;
         }
     }
-    write_text(&dir.join("project.ron"), &text)
+    Ok(())
 }
 
 /// Replace a text file at once: afterwards there is the old one or the new
 /// one, never half of it.
 pub fn write_text(path: &Path, text: &str) -> Result<(), String> {
-    replace(path, |tmp| std::fs::write(tmp, text).map_err(|e| e.to_string()))
+    replace(path, |tmp| std::fs::write(tmp, text).map_err(|e| plain(&e)))
 }
 
 /// Let `write` make a file beside `path`, then put it in its place.
 pub fn replace(path: &Path, write: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
+    // Two programs may be at it at the same time.
+    tmp.push(format!(".{}.tmp", std::process::id()));
     let tmp = Path::new(&tmp);
     let done = write(tmp).and_then(|_| {
         let put = || std::fs::File::open(tmp)?.sync_all().and_then(|_| std::fs::rename(tmp, path));
-        put().map_err(|e: std::io::Error| e.to_string())
+        put().map_err(|e: std::io::Error| plain(&e))
     });
     if done.is_err() {
         // On a full disk every bit counts.
@@ -217,7 +293,7 @@ pub fn load_beside(
     other: Option<&Path>,
     mut factory: impl FnMut(&str) -> Option<Arc<Sample>>,
 ) -> Result<Project, String> {
-    let text = std::fs::read_to_string(dir.join("project.ron")).map_err(|e| e.to_string())?;
+    let text = std::fs::read_to_string(dir.join(FILE)).map_err(|e| plain(&e))?;
     from_text(&text, |name, file| match file {
         // Only names, no paths: a project can't reach out of its folder.
         Some(f) if Path::new(f).file_name().is_some_and(|n| n == f) => {
@@ -233,6 +309,13 @@ pub fn load_beside(
 /// allow 255 in all.
 const NAME_BYTES: usize = 120;
 
+/// Where a hash begins.
+const HASH: u64 = 0xcbf2_9ce4_8422_2325;
+
+fn mix(h: u64, x: u32) -> u64 {
+    (h ^ x as u64).wrapping_mul(0x0000_0100_0000_01b3)
+}
+
 /// A file name for a sample that no other sample has, neither one of another
 /// name nor another sound of the same name.
 fn file_name(name: &str, s: &Sample) -> String {
@@ -241,8 +324,7 @@ fn file_name(name: &str, s: &Sample) -> String {
         .map(|c| if c.is_alphanumeric() || "-_ ".contains(c) { c } else { '_' })
         .collect();
     clean.truncate(clean.floor_char_boundary(NAME_BYTES));
-    let mix = |h: u64, x: u32| (h ^ x as u64).wrapping_mul(0x0000_0100_0000_01b3);
-    let start = name.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| mix(h, b as u32));
+    let start = name.bytes().fold(HASH, |h, b| mix(h, b as u32));
     let start = mix(mix(start, s.sample_rate.to_bits()), s.channels.len() as u32);
     let hash = s.channels.iter().flatten().fold(start, |h, x| mix(h, x.to_bits()));
     format!("{clean}-{hash:016x}.wav")
@@ -304,10 +386,11 @@ mod tests {
         let dir = Folder::new("failed");
         save(&song(0.25), &dir.0).unwrap();
         // Something in the way of `project.ron`, after the samples.
-        std::fs::create_dir(dir.0.join("project.ron.tmp")).unwrap();
+        let tmp = dir.0.join(format!("project.ron.{}.tmp", std::process::id()));
+        std::fs::create_dir(&tmp).unwrap();
         assert!(save(&song(0.5), &dir.0).is_err());
         assert_eq!(level(&dir.0), 0.25);
-        std::fs::remove_dir(dir.0.join("project.ron.tmp")).unwrap();
+        std::fs::remove_dir(&tmp).unwrap();
         // A folder that can't be written to.
         let samples = dir.0.join("samples");
         let set = |read_only| {
@@ -324,7 +407,51 @@ mod tests {
         assert_eq!(level(&dir.0), 0.25);
         save(&song(0.5), &dir.0).unwrap();
         assert_eq!(level(&dir.0), 0.5);
-        assert!(!dir.0.join("project.ron.tmp").exists());
+        assert!(!tmp.exists());
+    }
+
+    #[test]
+    fn what_others_did_is_not_replaced() {
+        let dir = Folder::new("others");
+        let mine = save(&song(0.25), &dir.0).unwrap();
+        assert_eq!(Stamp::of(&dir.0), Some(mine));
+        let mine = save_again(&song(0.5), &dir.0, Some(mine)).unwrap();
+        let theirs = save(&song(0.75), &dir.0).unwrap();
+        assert_eq!(save_again(&song(0.1), &dir.0, Some(mine)), Err(Refused::Changed));
+        assert_eq!(level(&dir.0), 0.75);
+        // Somebody saves while the samples are being written.
+        let late = || {
+            save(&song(0.3), &dir.0).unwrap();
+            if Stamp::of(&dir.0) == Some(theirs) { Ok(()) } else { Err(Refused::Changed) }
+        };
+        assert_eq!(write(&song(0.1), &dir.0, None, late), Err(Refused::Changed));
+        assert_eq!(level(&dir.0), 0.3);
+        // Whoever knows no better may write.
+        save_again(&song(0.1), &dir.0, None).unwrap();
+        assert_eq!(level(&dir.0), 0.1);
+        // Without the project file nothing can be lost.
+        std::fs::remove_file(dir.0.join(FILE)).unwrap();
+        let mine = save_again(&song(0.2), &dir.0, Some(mine)).unwrap();
+        // A folder that was moved isn't made a second time.
+        let away = Folder::new("others-moved");
+        std::fs::rename(&dir.0, &away.0).unwrap();
+        assert_eq!(save_again(&song(0.6), &dir.0, Some(mine)), Err(Refused::Gone));
+        assert!(!dir.0.exists());
+        assert_eq!(level(&away.0), 0.2);
+    }
+
+    #[test]
+    fn remains_of_a_killed_save_are_tidied_up() {
+        let dir = Folder::new("remains");
+        save(&song(0.25), &dir.0).unwrap();
+        let (old, new) = (dir.0.join("samples/x.wav.1.tmp"), dir.0.join("samples/y.wav.2.tmp"));
+        for f in [&old, &new] {
+            std::fs::write(f, "RI").unwrap();
+        }
+        let then = std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
+        std::fs::File::options().write(true).open(&old).unwrap().set_modified(then).unwrap();
+        save(&song(0.25), &dir.0).unwrap();
+        assert!(!old.exists() && new.exists());
     }
 
     #[test]

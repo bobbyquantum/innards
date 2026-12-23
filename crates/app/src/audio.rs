@@ -42,6 +42,20 @@ impl News {
     }
 }
 
+/// Why there is no sound, for the user.
+pub fn plain(e: &anyhow::Error) -> String {
+    let Some(e) = e.downcast_ref::<cpal::Error>() else { return e.to_string() };
+    let text = match e.kind() {
+        ErrorKind::DeviceBusy => "another program is using the sound device",
+        ErrorKind::DeviceNotAvailable | ErrorKind::DeviceChanged | ErrorKind::StreamInvalidated => "the sound device was unplugged",
+        ErrorKind::HostUnavailable => "the sound system isn't running",
+        ErrorKind::PermissionDenied => "the system doesn't allow it. Look under Privacy in System Settings",
+        ErrorKind::UnsupportedConfig | ErrorKind::UnsupportedOperation | ErrorKind::InvalidInput => "innards can't use this sound device. Choose another one in System Settings",
+        _ => "the sound device doesn't work. Try another one, or plug it in again",
+    };
+    text.into()
+}
+
 /// Is there anything to play through?
 pub fn has_output() -> bool {
     cpal::default_host().default_output_device().is_some()
@@ -66,10 +80,10 @@ impl Speakers {
     }
 
     fn start(silent: Option<Arc<ArrayQueue<f32>>>) -> Result<(Studio, Speakers)> {
-        let device = cpal::default_host().default_output_device().context("no audio output device")?;
+        let device = cpal::default_host().default_output_device().context("there is nothing to play through")?;
         let supported = device.default_output_config()?;
         if supported.sample_format() != cpal::SampleFormat::F32 {
-            bail!("the output device wants {:?} samples", supported.sample_format());
+            bail!("innards can't use this sound device. Choose another one in System Settings");
         }
         let config = supported.config();
         let (channels, sample_rate) = (config.channels as usize, config.sample_rate as f32);
@@ -147,10 +161,10 @@ pub struct Microphone {
 
 impl Microphone {
     pub fn open() -> Result<Microphone> {
-        let device = cpal::default_host().default_input_device().context("no audio input device")?;
+        let device = cpal::default_host().default_input_device().context("there is no microphone")?;
         let supported = device.default_input_config()?;
         if supported.sample_format() != cpal::SampleFormat::F32 {
-            bail!("the input device delivers {:?} samples", supported.sample_format());
+            bail!("innards can't use this microphone. Choose another one in System Settings");
         }
         let config = supported.config();
         let channels = config.channels as usize;

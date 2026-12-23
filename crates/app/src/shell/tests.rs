@@ -1,5 +1,6 @@
 //! The frame, start screen and browser, used the way a person would.
 
+use innards_song::Project;
 use innards_ui::{App, Headless, Rect, Vec2};
 
 use super::Shell;
@@ -144,11 +145,153 @@ fn a_failed_save_does_not_quit_later() {
     shell.desk.rename("Mine");
     assert!(!shell.close_requested());
     h.frame(&mut shell).wait(300).frame(&mut shell);
-    h.click_on("Save").frame(&mut shell).wait(300).frame(&mut shell).frame(&mut shell);
+    h.click_on("Save").frame(&mut shell);
+    saved(&mut shell, &mut h);
     assert!(shell.desk.is_dirty() && !h.quit_requested());
     std::fs::remove_file(dir.join("song")).expect("temp");
-    h.key("cmd+s").frame(&mut shell).wait(300).frame(&mut shell).frame(&mut shell);
+    std::fs::create_dir(dir.join("song")).expect("temp");
+    h.key("cmd+s").frame(&mut shell);
+    saved(&mut shell, &mut h);
     assert!(!shell.desk.is_dirty() && !h.quit_requested());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Wait until nothing is being saved any more, and what comes after that.
+fn saved(shell: &mut Shell, h: &mut Headless) {
+    for _ in 0..1000 {
+        if shell.desk.saving().is_none() {
+            h.wait(300).frame(shell).wait(300).frame(shell);
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.frame(shell);
+    }
+    panic!("it takes too long");
+}
+
+/// A shell with a song that is saved in a folder of its own.
+fn kept(name: &str) -> (Shell, Headless, std::path::PathBuf) {
+    let (mut shell, mut h) = song(name);
+    let dir = std::env::temp_dir().join(format!("innards-kept-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    shell.desk.rename("Mine");
+    shell.desk.save(&dir.join("Mine.innards"));
+    saved(&mut shell, &mut h);
+    assert!(!shell.desk.is_dirty());
+    (shell, h, dir)
+}
+
+fn title_in(song: &std::path::Path) -> String {
+    innards_song::file::load(song, |_| None).expect("a song").name
+}
+
+#[test]
+fn quitting_waits_for_a_running_save() {
+    let (mut shell, mut h, dir) = kept("quit-save");
+    let song = dir.join("Mine.innards");
+    let gate = shell.desk.gate();
+    let slow = gate.lock().expect("gate");
+    shell.desk.rename("Second");
+    h.key("cmd+s").frame(&mut shell).frame(&mut shell);
+    assert!(shell.desk.saving().is_some());
+    // Nothing to ask: all there is is on its way.
+    assert!(!shell.close_requested());
+    h.frame(&mut shell).wait(300).frame(&mut shell);
+    assert!(!h.ui().any_popup_open() && !h.quit_requested());
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    h.frame(&mut shell).wait(300).frame(&mut shell);
+    picture(&mut h, "saving");
+    // Changed meanwhile: that is worth a question, and "Don't save" is only
+    // about that.
+    shell.desk.rename("Third");
+    h.key("cmd+q").frame(&mut shell).wait(300).frame(&mut shell);
+    assert!(h.ui().any_popup_open());
+    h.click_on("Don't save").frame(&mut shell).wait(300).frame(&mut shell).frame(&mut shell);
+    assert!(!h.quit_requested());
+    drop(slow);
+    saved(&mut shell, &mut h);
+    assert!(h.quit_requested());
+    assert_eq!(title_in(&song), "Second");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn what_is_changed_while_waiting_to_quit_is_asked_about() {
+    let (mut shell, mut h, dir) = kept("quit-edit");
+    let gate = shell.desk.gate();
+    let slow = gate.lock().expect("gate");
+    shell.desk.rename("Second");
+    assert!(!shell.close_requested());
+    h.frame(&mut shell).wait(300).frame(&mut shell);
+    h.click_on("Save").frame(&mut shell).wait(300).frame(&mut shell);
+    shell.desk.rename("Third");
+    drop(slow);
+    saved(&mut shell, &mut h);
+    assert!(!h.quit_requested() && h.ui().any_popup_open());
+    h.click_on("Save").frame(&mut shell);
+    saved(&mut shell, &mut h);
+    assert!(h.quit_requested());
+    assert_eq!(title_in(&dir.join("Mine.innards")), "Third");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_song_whose_folder_is_gone_asks_for_a_place() {
+    let (mut shell, mut h, dir) = kept("place");
+    let (old, new) = (dir.join("Mine.innards"), dir.join("Better.innards"));
+    std::fs::rename(&old, &new).expect("renamed");
+    shell.desk.rename("Second");
+    h.key("cmd+s").frame(&mut shell);
+    saved(&mut shell, &mut h);
+    assert!(h.ui().any_popup_open() && !old.exists() && shell.desk.is_dirty());
+    picture(&mut h, "gone");
+    h.click_on("Cancel").frame(&mut shell).wait(300).frame(&mut shell).wait(300).frame(&mut shell);
+    assert!(!h.ui().any_popup_open() && !old.exists());
+    // Also on the way out, which goes on once there is a place.
+    assert!(!shell.close_requested());
+    h.frame(&mut shell).wait(300).frame(&mut shell);
+    h.click_on("Save").frame(&mut shell);
+    saved(&mut shell, &mut h);
+    assert!(!h.quit_requested());
+    shell.dialogs.answers.push_back(new.clone());
+    h.click_on("Choose a place…").frame(&mut shell).frame(&mut shell);
+    saved(&mut shell, &mut h);
+    assert!(h.quit_requested() && !old.exists());
+    assert_eq!((title_in(&new).as_str(), &shell.desk.path), ("Better", &Some(new)));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_song_that_another_program_changed_is_only_replaced_if_wanted() {
+    let (mut shell, mut h, dir) = kept("other");
+    let song = dir.join("Mine.innards");
+    let theirs = |name: &str| innards_song::file::save(&Project::new(name, 90.0), &song).expect("saved");
+    theirs("Theirs");
+    shell.desk.rename("Second");
+    let ask = |shell: &mut Shell, h: &mut Headless| {
+        h.key("cmd+s").frame(shell);
+        saved(shell, h);
+        assert!(h.ui().any_popup_open() && shell.desk.is_dirty());
+        picture(h, "changed");
+    };
+    ask(&mut shell, &mut h);
+    assert_eq!(title_in(&song), "Theirs");
+    h.click_on("Cancel").frame(&mut shell).wait(300).frame(&mut shell).wait(300).frame(&mut shell);
+    // The question comes again; this time it goes beside the other one.
+    ask(&mut shell, &mut h);
+    shell.dialogs.answers.push_back(dir.join("Copy"));
+    h.click_on("Save as a new song…").frame(&mut shell).frame(&mut shell);
+    saved(&mut shell, &mut h);
+    assert_eq!((title_in(&song).as_str(), title_in(&dir.join("Copy.innards")).as_str()), ("Theirs", "Copy"));
+    assert!(!shell.desk.is_dirty());
+    shell.desk.open_file(&song);
+    arrive(&mut shell, &mut h);
+    theirs("Theirs again");
+    shell.desk.rename("Third");
+    ask(&mut shell, &mut h);
+    h.click_on("Replace it").frame(&mut shell);
+    saved(&mut shell, &mut h);
+    assert_eq!((title_in(&song).as_str(), shell.desk.is_dirty()), ("Third", false));
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -191,6 +334,13 @@ fn unsaved_work_of_a_crashed_run_is_offered() {
     arrive(&mut shell, &mut h);
     assert_eq!(shell.desk.p.name, "Almost lost");
     assert!(shell.desk.is_dirty());
+}
+
+/// For whoever wants to see it: write it to the folder `PICTURES`, if set.
+fn picture(h: &mut Headless, name: &str) {
+    if let Some(to) = std::env::var_os("PICTURES") {
+        h.screenshot(&std::path::Path::new(&to).join(format!("{name}.png"))).expect("written");
+    }
 }
 
 /// A shell with the fixture song open.
@@ -398,5 +548,34 @@ fn a_cat_on_the_keyboard_breaks_nothing() {
 fn many_cats() {
     for seed in 100..=130 {
         monkey(seed, 1500);
+    }
+}
+
+#[test]
+fn a_take_can_be_watched_as_it_grows() {
+    for looped in [false, true] {
+        let look = |level: f32| {
+            let (mut desk, track, dir) = crate::desk::tests::singing(&format!("watched-{looped}-{level}"), looped, level);
+            let blocks = desk.p.tracks.iter().map(|t| t.id).filter(|t| *t != track).take(4).collect::<Vec<_>>();
+            desk.edit("Tidy", |p| p.tracks.retain(|t| !blocks.contains(&t.id)));
+            let mut shell = Shell::new(desk);
+            let mut h = Headless::new(1440, 900, 1.0).expect("headless");
+            for _ in 0..4 {
+                h.wait(300).frame(&mut shell);
+            }
+            if level > 0.0 {
+                picture(&mut h, if looped { "take-loop" } else { "take" });
+            }
+            let pixels = h.pixels().expect("pixels");
+            shell.desk.farewell();
+            let _ = std::fs::remove_dir_all(dir);
+            pixels
+        };
+        let (silent, loud) = (look(0.0), look(1.0));
+        // Only on the track: the meters at the top have a life of their own.
+        let on_track = |i: &usize| (118..213).contains(&(i / 1440)) && i % 1440 > 300;
+        let differs = |i: &usize| silent[i * 4..i * 4 + 4] != loud[i * 4..i * 4 + 4];
+        let other = (0..silent.len() / 4).filter(on_track).filter(differs).count();
+        assert!(other > 500, "{other} pixels");
     }
 }

@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use innards_engine::file;
 use innards_song::Device;
+use innards_dsp::words::plain;
 use innards_song::file::write_text;
 
 const RECENT: usize = 12;
@@ -121,13 +122,13 @@ impl Library {
         let p = Arc::make_mut(&mut patch);
         p.name = new.name.clone();
         p.meta.voice = Some(d.voice);
-        std::fs::create_dir_all(self.devices_dir()).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(self.devices_dir()).map_err(|e| plain(&e))?;
         write_text(&new.path, &file::save(&patch))?;
         Ok(new)
     }
 
     pub fn load_device(&self, s: &Saved) -> Result<Arc<innards_engine::Patch>, String> {
-        file::load(&std::fs::read_to_string(&s.path).map_err(|e| e.to_string())?)
+        file::load(&std::fs::read_to_string(&s.path).map_err(|e| plain(&e))?)
     }
 
     /// A small text file of the library, empty if there is none.

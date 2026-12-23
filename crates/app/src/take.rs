@@ -1,14 +1,14 @@
 //! From what was played or sung during a recording to notes and clips.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, MutexGuard};
 
 use innards_dsp::Sample;
 use innards_engine::Event;
 use innards_song::*;
 
 use crate::audio::Microphone;
-use crate::tape::{Heard, Spot};
+use crate::tape::{Heard, Outline, Spot};
 
 /// A recording that is going on.
 pub struct Take {
@@ -33,6 +33,65 @@ impl Take {
     }
 }
 
+/// The sound of a take that is still going on, at its place in the song.
+pub struct Growing<'a> {
+    outline: MutexGuard<'a, Outline>,
+    sample_rate: f64,
+    tempo: TempoMap,
+    /// Seconds: into the sound where the take begins, and in the song.
+    into: f64,
+    begin: f64,
+    /// The loop it goes round in, in seconds.
+    looped: Option<(f64, f64)>,
+}
+
+impl<'a> Growing<'a> {
+    pub fn new(t: &'a Take, p: &Project) -> Option<Self> {
+        let tape = &t.mic.as_ref()?.tape;
+        // The count-in isn't part of it, nor known to be over at once.
+        if !t.begun || (t.count > 0.0 && t.heard_from.is_none()) {
+            return None;
+        }
+        let tempo = p.tempo_map();
+        let looped = loop_of(p).filter(|l| t.from < l.1).map(|(a, b)| (tempo.seconds(a as f64), tempo.seconds(b as f64)));
+        let (into, begin) = (into(tape.head.first(), t.spot(), &tempo), tempo.seconds(t.from as f64));
+        Some(Self { outline: tape.head.outline(), sample_rate: tape.sample_rate as f64, tempo, into, begin, looped })
+    }
+
+    /// Seconds of the song that were heard.
+    fn long(&self) -> f64 {
+        self.outline.frames() as f64 / self.sample_rate - self.into
+    }
+
+    /// The loop, once it has started over.
+    pub fn round(&self) -> Option<(f64, f64)> {
+        let (a, b) = self.looped.filter(|l| self.long() > l.1 - self.begin)?;
+        Some((self.tempo.tick(a), self.tempo.tick(b)))
+    }
+
+    /// Lowest and highest value between two song positions, of the last time
+    /// that they were heard.
+    pub fn between(&self, from: f64, to: f64) -> Option<[f32; 2]> {
+        let (from, to) = (self.tempo.seconds(from), self.tempo.seconds(to));
+        let mut at = from - self.begin;
+        if let Some((a, b)) = self.looped.filter(|_| self.round().is_some()) {
+            if from < a || from >= b {
+                return None;
+            }
+            // In the first round after the start, and then as often as there
+            // has been time for.
+            let again = b - self.begin + from - a;
+            let rounds = ((self.long() - again) / (b - a)).floor();
+            at = if rounds >= 0.0 { again + rounds * (b - a) } else { at };
+        }
+        if at < 0.0 {
+            return None;
+        }
+        let frame = |s: f64| (self.into + s) * self.sample_rate;
+        self.outline.span(frame(at), frame(at + to - from))
+    }
+}
+
 /// Where the sound of a take belongs.
 pub struct Placed {
     pub sample: Sample,
@@ -47,6 +106,16 @@ pub struct Placed {
 /// Clocks further apart than this can't be of the same recording.
 const MOST: f64 = 10.0;
 
+/// Seconds into the sound at which the player heard the song where the take
+/// begins; negative if the microphone woke up later than that.
+fn into(first: Option<f64>, spot: Spot, tempo: &TempoMap) -> f64 {
+    let into = match (first, spot.heard_from) {
+        (Some(first), Some(song)) => song + tempo.seconds(spot.from as f64) - first,
+        _ => 0.0,
+    };
+    if into.abs() < MOST + spot.count { into } else { 0.0 }
+}
+
 /// Line up what the microphone heard with what the player heard. The song's
 /// loop, if it was on: then the clip shows the last complete round, and the
 /// others are in the sample before it.
@@ -54,11 +123,7 @@ pub fn place(h: Heard, spot: Spot, tempo: &TempoMap, looped: Option<(Tick, Tick)
     let from = spot.from;
     let sr = h.sample_rate as f64;
     let begin = tempo.seconds(from as f64);
-    let into = match (h.first, spot.heard_from) {
-        (Some(first), Some(song)) => song + begin - first,
-        _ => 0.0,
-    };
-    let into = if into.abs() < MOST + spot.count { into } else { 0.0 };
+    let into = into(h.first, spot, tempo);
     let sample_rate = h.sample_rate;
     let mut channels = h.channels();
     if into < 0.0 {

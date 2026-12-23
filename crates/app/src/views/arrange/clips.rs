@@ -13,6 +13,7 @@ use super::layout::Time;
 use super::sound::{self, Handles};
 use crate::desk::id_of;
 use crate::parts::peaks::{PeakCache, Peaks};
+use crate::take::Growing;
 
 /// Where on a clip the pointer is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -373,6 +374,18 @@ fn grips(ui: &mut Ui, r: Rect, z: Zone) {
             ui.p.polyline(&wound, (1.25, theme::BONE));
         }
     }
+}
+
+/// Sound as it is recorded, between two places on the screen.
+pub fn growing(ui: &mut Ui, s: &Growing, time: &Time, body: Rect, (from, to): (f32, f32), hue: Hue) {
+    let k = ui.p.scale();
+    let left = (from.max(time.x) * k).floor() / k;
+    let right = to.min(time.right());
+    let step = 1.0 / k;
+    let at = |i: usize| time.tick(left + i as f32 * step);
+    let columns: Vec<_> = (0..((right - left) * k).max(0.0) as usize).map(|i| s.between(at(i), at(i + 1)).unwrap_or_default()).collect();
+    let r = Rect { x: left, w: columns.len() as f32 * step, ..picture(body) };
+    ui.p.with_glow(0.5, |p| p.wave(r, &columns, hue.base.alpha(0.78), hue.bright));
 }
 
 /// Notes as they are recorded, before there is a clip of them.

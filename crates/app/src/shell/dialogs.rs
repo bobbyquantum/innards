@@ -6,7 +6,7 @@ use std::pin::Pin;
 use std::sync::mpsc::{Receiver, channel};
 
 use innards_song::Project;
-use innards_song::file::EXTENSION;
+use innards_song::file::{EXTENSION, Refused};
 use innards_ui::theme;
 use innards_ui::widgets::{Button, Segmented, Switch, progress};
 use innards_ui::{Align, Key, Rect, Ui, Waker, rect, vec2};
@@ -48,8 +48,10 @@ pub struct Dialogs {
     guarded: Option<Ask>,
     /// Go ahead as soon as saving is done.
     after_save: Option<Ask>,
-    /// Decided, do it in the next frame.
+    /// Decided, do it in the next frame in which nothing is being saved.
     ready: Option<Ask>,
+    /// The song's place isn't what it was: where to save it?
+    refused: Option<Refused>,
     panel: Option<Panel>,
     /// What file panels say while there is nobody to ask (tests, pictures).
     pub answers: VecDeque<PathBuf>,
@@ -80,7 +82,9 @@ impl Dialogs {
         if matches!(ask, Ask::Quit) && desk.exporting().is_some() {
             return desk.complain("Still exporting: wait for it, or cancel it");
         }
-        if desk.is_dirty() {
+        if desk.is_being_saved() {
+            self.after_save = Some(ask);
+        } else if desk.is_dirty() {
             self.guarded = Some(ask);
         } else {
             self.ready = Some(ask);
@@ -90,7 +94,7 @@ impl Dialogs {
     /// The window or the program is about to be closed.
     pub fn may_close(&mut self, desk: &mut Desk) -> bool {
         self.guard(desk, Ask::Quit);
-        let now = matches!(self.ready, Some(Ask::Quit));
+        let now = matches!(self.ready, Some(Ask::Quit)) && desk.saving().is_none();
         if now {
             desk.farewell();
         }
@@ -98,23 +102,35 @@ impl Dialogs {
     }
 
     pub fn save(&mut self, desk: &mut Desk, waker: Waker) {
-        match desk.path.clone() {
-            Some(dir) => self.save_to(desk, &dir),
-            None => self.save_as(desk, waker),
-        }
+        if desk.has_place() { desk.save_again() } else { self.save_as(desk, waker) }
     }
 
-    fn save_to(&mut self, desk: &mut Desk, dir: &Path) {
-        desk.save(dir);
-        if desk.is_dirty() {
-            // It failed: what waited for it must not happen at some later save.
-            self.after_save = None;
+    /// Take in how saving went.
+    fn follow_save(&mut self, desk: &mut Desk) {
+        match desk.refusal() {
+            Some(Refused::Failed(_)) => {
+                // What waited for it must not happen at some later save.
+                self.after_save = None;
+                self.ready = None;
+            }
+            Some(r) => {
+                self.after_save = self.after_save.take().or(self.ready.take());
+                self.refused = Some(r);
+            }
+            None => {}
+        }
+        let asking = self.panel.is_some() || self.refused.is_some();
+        if desk.saving().is_none() && !asking {
+            // Changes since then are a new question.
+            let next = if desk.is_dirty() { &mut self.guarded } else { &mut self.ready };
+            *next = self.after_save.take().or(next.take());
         }
     }
 
     pub fn save_as(&mut self, desk: &Desk, waker: Waker) {
         self.ask(desk, waker, Purpose::SaveAs, || {
-            let d = rfd::AsyncFileDialog::new().set_title("Save song").set_directory(desk.library.songs_dir());
+            let beside = desk.path.as_deref().and_then(Path::parent).filter(|d| d.is_dir()).map(Path::to_path_buf);
+            let d = rfd::AsyncFileDialog::new().set_title("Save song").set_directory(beside.unwrap_or(desk.library.songs_dir()));
             Box::pin(d.set_file_name(format!("{}.{EXTENSION}", desk.p.name)).save_file())
         });
     }
@@ -153,7 +169,7 @@ impl Dialogs {
             Purpose::SaveAs => {
                 let path = song_folder(path);
                 desk.rename(&title_of(&path));
-                self.save_to(desk, &path);
+                desk.save(&path);
             }
             Purpose::Import => {
                 let (track, at) = (desk.sel.track, desk.cursor);
@@ -182,10 +198,8 @@ impl Shell {
         if let Some(w) = std::mem::take(&mut self.desk.wishes).pop() {
             self.dialogs.guard(&mut self.desk, Ask::Open(w));
         }
-        if self.dialogs.after_save.is_some() && !self.desk.is_dirty() {
-            self.dialogs.ready = self.dialogs.after_save.take();
-        }
-        match self.dialogs.ready.take() {
+        self.dialogs.follow_save(&mut self.desk);
+        match self.dialogs.ready.take_if(|_| self.desk.saving().is_none()) {
             Some(Ask::New) => self.desk.new_song(),
             Some(Ask::Open(w)) => match w {
                 Wish::New(title, build) => self.desk.open_new(title, build),
@@ -201,10 +215,13 @@ impl Shell {
         }
         self.leftovers(ui);
         self.unsaved(ui);
+        self.elsewhere(ui, Refused::Gone);
+        self.elsewhere(ui, Refused::Changed);
         self.export_dialog(ui);
         self.settings(ui);
         self.sheet(ui);
         self.exporting(ui);
+        self.saving(ui);
     }
 
     /// The program ended without being asked to, and there was unsaved work.
@@ -277,6 +294,80 @@ impl Shell {
         } else if cancel {
             self.dialogs.guarded = None;
         }
+    }
+
+    /// The song can't simply be saved where it was, if this is why.
+    fn elsewhere(&mut self, ui: &mut Ui, why: Refused) {
+        let mut open = self.dialogs.refused.as_ref() == Some(&why);
+        let was = open;
+        let name = self.desk.p.name.clone();
+        let gone = why == Refused::Gone;
+        let (title, text) = if gone {
+            let old = self.desk.path.as_deref().unwrap_or(Path::new(""));
+            let folder = old.file_name().map_or(String::new(), |n| n.to_string_lossy().to_string());
+            let above = old.parent().map_or(String::new(), short_path);
+            let text = format!(
+                "The song's folder “{folder}” isn't in {above} any more. It may have been renamed, moved or deleted, \
+                 or its disk isn't connected. Nothing has been saved yet: choose where “{name}” should go now."
+            );
+            ("Where should it go?", text)
+        } else {
+            let text = format!(
+                "Another program has saved this song since you opened or last saved it here. \
+                 If you replace that version with yours, what was done there is gone. \
+                 You can also keep both, and save “{name}” as a new song."
+            );
+            ("Replace the other version?", text)
+        };
+        let choice = ui.modal(title, vec2(460.0, 214.0), &mut open, |ui, mut r| {
+            let mut buttons = r.take_bottom(30.0);
+            r.take_bottom(16.0);
+            ui.p.paragraph(r, Align::Left, &text, &theme::body().color(theme::BONE_DIM));
+            let enter = ui.key_pressed(Key::Enter);
+            let (label, w) = if gone { ("Choose a place…", 138.0) } else { ("Save as a new song…", 164.0) };
+            let choose = Button::new(label).primary().show(ui, buttons.take_right(w)).clicked || enter;
+            buttons.take_right(8.0);
+            let cancel = Button::new("Cancel").id("cancel save").show(ui, buttons.take_right(88.0)).clicked;
+            let replace = !gone && Button::new("Replace it").ghost().show(ui, buttons.take_left(104.0)).clicked;
+            (choose, replace, cancel)
+        });
+        let (choose, replace, cancel) = choice.unwrap_or_default();
+        if choose {
+            self.dialogs.refused = None;
+            self.dialogs.save_as(&self.desk, ui.waker());
+        } else if replace {
+            self.dialogs.refused = None;
+            if let Some(dir) = self.desk.path.clone() {
+                self.desk.save(&dir);
+            }
+        } else if cancel || (was && !open) {
+            self.dialogs.refused = None;
+            self.dialogs.after_save = None;
+        }
+    }
+
+    /// Saving takes long enough to be noticed.
+    fn saving(&mut self, ui: &mut Ui) {
+        /// Seconds.
+        const LONG: f32 = 0.5;
+        if self.desk.saving().is_none_or(|s| s < LONG) {
+            return;
+        }
+        let text = match self.dialogs.after_save.as_ref().or(self.dialogs.ready.as_ref()) {
+            Some(Ask::Quit) => "Saving, then innards quits",
+            Some(_) => "Saving, then the other song opens",
+            None => "Saving",
+        };
+        let w = ui.window();
+        let up = if self.desk.exporting().is_some() { 66.0 } else { 0.0 };
+        let r = rect(w.right() - 316.0, w.bottom() - 62.0 - up, 300.0, 46.0);
+        ui.overlay(innards_ui::layer::POPUP, |ui| {
+            ui.p.frosted(r, theme::R_PLATE, theme::PLATE.alpha(0.86), theme::EDGE);
+            let mut inner = r.inset(12.0);
+            let bar = inner.take_bottom(4.0);
+            ui.p.text_in(inner, Align::Left, text, &theme::small());
+            progress(ui, bar, None, theme::NEUTRAL);
+        });
     }
 
     fn export_dialog(&mut self, ui: &mut Ui) {

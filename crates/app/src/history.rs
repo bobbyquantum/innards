@@ -3,6 +3,8 @@
 
 use innards_song::Project;
 
+use crate::versions;
+
 const LIMIT: usize = 500;
 
 struct Step {
@@ -33,6 +35,17 @@ impl History {
         self.undo.push(Step { name: name.into(), before: p.clone() });
         if self.undo.len() > LIMIT {
             self.undo.remove(0);
+        }
+    }
+
+    /// The last steps began with a sample in the pool that nothing played:
+    /// let them begin without it.
+    pub fn never_had(&mut self, sample: &str) {
+        for s in self.undo.iter_mut().rev() {
+            if s.before.samples.get(sample).is_none() || versions::uses(&s.before, sample) != (0, 0) {
+                return;
+            }
+            s.before.samples.remove(sample);
         }
     }
 

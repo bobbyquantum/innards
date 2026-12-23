@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use crate::words::plain_wav;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sample {
     pub name: String,
@@ -82,19 +84,19 @@ impl Sample {
     }
 
     pub fn load_wav(path: &Path) -> Result<Sample, String> {
-        let mut r = hound::WavReader::open(path).map_err(|e| e.to_string())?;
+        let mut r = hound::WavReader::open(path).map_err(plain_wav)?;
         let spec = r.spec();
         let data: Vec<f32> = match spec.sample_format {
             hound::SampleFormat::Float => r
                 .samples::<f32>()
                 .collect::<Result<_, _>>()
-                .map_err(|e| e.to_string())?,
+                .map_err(plain_wav)?,
             hound::SampleFormat::Int => {
                 let k = 1.0 / (1i64 << (spec.bits_per_sample - 1)) as f32;
                 r.samples::<i32>()
                     .map(|s| s.map(|v| v as f32 * k))
                     .collect::<Result<_, _>>()
-                    .map_err(|e| e.to_string())?
+                    .map_err(plain_wav)?
             }
         };
         if spec.sample_rate == 0 {
@@ -131,12 +133,12 @@ impl Sample {
             bits_per_sample: 32,
             sample_format: hound::SampleFormat::Float,
         };
-        let mut w = hound::WavWriter::create(path, spec).map_err(|e| e.to_string())?;
+        let mut w = hound::WavWriter::create(path, spec).map_err(plain_wav)?;
         for i in 0..self.len() {
             for c in &self.channels {
-                w.write_sample(c[i]).map_err(|e| e.to_string())?;
+                w.write_sample(c[i]).map_err(plain_wav)?;
             }
         }
-        w.finalize().map_err(|e| e.to_string())
+        w.finalize().map_err(plain_wav)
     }
 }

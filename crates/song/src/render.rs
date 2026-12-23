@@ -4,6 +4,8 @@ use std::fs::File;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
+use innards_dsp::words::{plain, plain_wav};
+
 use crate::model::{Project, Tick};
 use crate::studio::Studio;
 
@@ -256,7 +258,7 @@ impl Wav {
             bits_per_sample: 24,
             sample_format: hound::SampleFormat::Int,
         };
-        hound::WavWriter::create(path, spec).map(Self).map_err(|e| e.to_string())
+        hound::WavWriter::create(path, spec).map(Self).map_err(plain_wav)
     }
 
     fn write(&mut self, left: &[f32], right: &[f32]) -> Result<(), String> {
@@ -264,13 +266,13 @@ impl Wav {
             return Err("the song is too long for a WAV file, which can have 4 GB".into());
         }
         for x in left.iter().zip(right).flat_map(|(l, r)| [l, r]) {
-            self.0.write_sample((x.clamp(-1.0, 1.0) * 8_388_607.0) as i32).map_err(|e| e.to_string())?;
+            self.0.write_sample((x.clamp(-1.0, 1.0) * 8_388_607.0) as i32).map_err(plain_wav)?;
         }
         Ok(())
     }
 
     fn finish(self) -> Result<(), String> {
-        self.0.finalize().map_err(|e| e.to_string())
+        self.0.finalize().map_err(plain_wav)
     }
 }
 
@@ -298,7 +300,7 @@ impl Files {
         let mut f = Self { parts: Vec::new(), mix: both(mix), stems: stems.map(both), peak: 0.0 };
         f.parts.push((Part::Mix, Wav::create(&f.mix.0, sample_rate)?));
         if let Some((dir, _)) = &f.stems {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            std::fs::create_dir_all(dir).map_err(|e| plain(&e))?;
             for (i, t) in p.tracks.iter().enumerate() {
                 let mut name = t.name.replace(['/', ':', '\0'], "-");
                 name.truncate(name.floor_char_boundary(100));
@@ -336,7 +338,7 @@ impl Files {
             }
             put(&self.mix.0, &self.mix.1)
         };
-        all().map_err(|e: std::io::Error| e.to_string())
+        all().map_err(|e: std::io::Error| plain(&e))
     }
 }
 

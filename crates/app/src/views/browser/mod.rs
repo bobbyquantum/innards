@@ -654,10 +654,8 @@ impl Browser {
         if ui.dragged::<SamplePayload>().is_some() {
             return;
         }
-        if let Some(name) = self.guest.take()
-            && !desk.uses_sample(&name)
-        {
-            desk.p.samples.remove(&name);
+        if let Some(name) = self.guest.take() {
+            desk.settle_guest(&name);
         }
     }
 

@@ -26,6 +26,7 @@ pub mod space;
 pub mod spectral;
 pub mod testkit;
 pub mod time;
+pub mod words;
 
 pub use kernel::{
     BLOCK, Config, Kernel, KernelDef, KernelSpec, MAX_INPUTS, MAX_OUTPUTS, MakeCtx, PortDef, Rng,
