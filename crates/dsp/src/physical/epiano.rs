@@ -16,8 +16,20 @@ pub const DEF: KernelDef = KernelDef {
         port("velocity", 0.7, 0.0, 1.0, "louder, and much more overtones"),
         port("gate", 1.0, 0.0, 1.0, "below ½ the damper falls"),
         port("bark", 0.5, 0.0, 1.0, "how close the pickup is"),
-        port("align", 0.45, 0.0, 1.0, "tine against pickup: 0 centred (hollow, octave), 1 far off (round)"),
-        port("bell", 0.4, 0.0, 1.0, "ringing overtones of the tine's attack"),
+        port(
+            "align",
+            0.45,
+            0.0,
+            1.0,
+            "tine against pickup: 0 centred (hollow, octave), 1 far off (round)",
+        ),
+        port(
+            "bell",
+            0.4,
+            0.0,
+            1.0,
+            "ringing overtones of the tine's attack",
+        ),
         port("hardness", 0.5, 0.0, 1.0, "hammer tip"),
         port("decay", 7.0, 0.3, 20.0, "seconds to −60 dB for middle C"),
         port("release", 0.18, 0.02, 2.0, "seconds the damper takes"),
@@ -59,12 +71,24 @@ struct EPiano {
 /// Ratios of a clamped bar's modes; the tone bar pulls them a little.
 const TINE: [(f32, f32, f32); 8] = [
     // (ratio, share, decay relative to the fundamental)
-    (1.0, 1.0, 1.0), (1.0007, 0.25, 1.5), (6.27, 0.05, 0.075), (6.31, 0.03, 0.05),
-    (17.55, 0.018, 0.03), (3.02, 0.012, 0.12), (0.41, 0.05, 0.02), (11.2, 0.012, 0.03),
+    (1.0, 1.0, 1.0),
+    (1.0007, 0.25, 1.5),
+    (6.27, 0.05, 0.075),
+    (6.31, 0.03, 0.05),
+    (17.55, 0.018, 0.03),
+    (3.02, 0.012, 0.12),
+    (0.41, 0.05, 0.02),
+    (11.2, 0.012, 0.03),
 ];
 const REED: [(f32, f32, f32); 8] = [
-    (1.0, 1.0, 0.45), (1.0005, 0.2, 0.7), (6.1, 0.025, 0.05), (6.2, 0.02, 0.04),
-    (16.9, 0.01, 0.02), (2.0, 0.03, 0.2), (0.55, 0.04, 0.02), (9.8, 0.01, 0.03),
+    (1.0, 1.0, 0.45),
+    (1.0005, 0.2, 0.7),
+    (6.1, 0.025, 0.05),
+    (6.2, 0.02, 0.04),
+    (16.9, 0.01, 0.02),
+    (2.0, 0.03, 0.2),
+    (0.55, 0.04, 0.02),
+    (9.8, 0.01, 0.03),
 ];
 
 impl EPiano {
@@ -117,8 +141,15 @@ impl EPiano {
             self.hz = hz;
             self.m.tune(hz / self.base);
         }
-        self.keep = if inp[3][i] > 0.5 { 1.0 } else { fall(fin(inp[9][i], 0.005, 60.0), self.sr).exp2() };
-        let (off, near) = (0.02 + 0.98 * fin(inp[5][i], 0.0, 1.0), fin(inp[4][i], 0.0, 1.0));
+        self.keep = if inp[3][i] > 0.5 {
+            1.0
+        } else {
+            fall(fin(inp[9][i], 0.005, 60.0), self.sr).exp2()
+        };
+        let (off, near) = (
+            0.02 + 0.98 * fin(inp[5][i], 0.0, 1.0),
+            fin(inp[4][i], 0.0, 1.0),
+        );
         if self.goal[0] != off || self.goal[1] != near || self.goal[2] == 0.0 {
             // Full swing should be equally loud wherever the pickup sits.
             let power: f32 = (0..32)
@@ -193,11 +224,17 @@ impl Kernel for EPiano {
             let (im, re) = self.m.tick(self.strike.next(), self.keep);
             let x: f32 = im.iter().sum();
             // Speed relative to the fundamental's: overtones move faster.
-            let v = re[0] + re[1] + 2.5 * (re[2] + re[3]) + 4.0 * (re[4] + re[7]) + 2.0 * re[5] + 0.4 * re[6];
+            let v = re[0]
+                + re[1]
+                + 2.5 * (re[2] + re[3])
+                + 4.0 * (re[4] + re[7])
+                + 2.0 * re[5]
+                + 0.4 * re[6];
             self.x = x.clamp(-4.0, 4.0);
             self.lp += (self.rng.bipolar() * self.thump - self.lp) * 0.12;
             self.thump *= thump_k;
-            let y = self.sense(self.x, v, self.pickup[0], self.pickup[1]) * self.pickup[2] * self.level;
+            let y =
+                self.sense(self.x, v, self.pickup[0], self.pickup[1]) * self.pickup[2] * self.level;
             self.last = self.dc.next(y) + self.lp;
             out[0][i] = self.last + self.slip.next();
         }
@@ -234,7 +271,10 @@ mod tests {
     const SR: f32 = 48_000.0;
 
     fn tine(mode: u32, inputs: &[(&str, &[f32])], n: usize) -> Vec<f32> {
-        let cfg = Config { mode, ..Default::default() };
+        let cfg = Config {
+            mode,
+            ..Default::default()
+        };
         let mut k = make("epiano", &cfg, SR, &SamplePool::default());
         let mut t = vec![0.0; n];
         t[0] = 1.0;
@@ -252,7 +292,10 @@ mod tests {
                 let c = cents_off(&x[2000..60_000], hz, SR);
                 let l = db(rms(&x[..12_000]));
                 let a = alias_db(&x[16_000..], hz, SR);
-                println!("{mode} {note}: {c:.2} cents, {l:.1} dB, peak {:.2}, unrelated {a:.0} dB", peak(&x));
+                println!(
+                    "{mode} {note}: {c:.2} cents, {l:.1} dB, peak {:.2}, unrelated {a:.0} dB",
+                    peak(&x)
+                );
                 assert!(c.abs() < 2.0 && (-18.0..-9.0).contains(&l) && peak(&x) < 1.6);
             }
         }
@@ -263,10 +306,16 @@ mod tests {
         for mode in 0..2 {
             let ratio = |v: f32| {
                 let x = tine(mode, &[("velocity", &[v]), ("bell", &[0.0])], 24_000);
-                let h: f32 = (2..9).map(|n| tone(&x[2000..], 220.0 * n as f32, SR).powi(2)).sum();
+                let h: f32 = (2..9)
+                    .map(|n| tone(&x[2000..], 220.0 * n as f32, SR).powi(2))
+                    .sum();
                 db(h.sqrt() / tone(&x[2000..], 220.0, SR))
             };
-            println!("mode {mode}: harmonics soft {:.0}, hard {:.0} dB", ratio(0.2), ratio(1.0));
+            println!(
+                "mode {mode}: harmonics soft {:.0}, hard {:.0} dB",
+                ratio(0.2),
+                ratio(1.0)
+            );
             assert!(ratio(1.0) > ratio(0.2) + 6.0);
         }
     }
@@ -276,9 +325,17 @@ mod tests {
         let n = 30_000;
         let mut t = vec![0.0; n];
         (t[0], t[15_003]) = (1.0, 1.0);
-        let hz: Vec<f32> = (0..n).map(|i| if i < 15_003 { 110.0 } else { 146.8 }).collect();
+        let hz: Vec<f32> = (0..n)
+            .map(|i| if i < 15_003 { 110.0 } else { 146.8 })
+            .collect();
         let mut k = make("epiano", &Config::default(), SR, &SamplePool::default());
-        let x = run("epiano", k.as_mut(), &[("trig", &t), ("hz", &hz), ("bell", &[0.0])], n).remove(0);
+        let x = run(
+            "epiano",
+            k.as_mut(),
+            &[("trig", &t), ("hz", &hz), ("bell", &[0.0])],
+            n,
+        )
+        .remove(0);
         let (a, b) = (max_step(&x[..3000]), max_step(&x[14_990..18_000]));
         println!("steps {a:.4} {b:.4}");
         assert!(b < 2.0 * a);

@@ -13,12 +13,36 @@ pub const ADSR: KernelDef = KernelDef {
     doc: "Attack, decay, sustain, release with analog curves. Times are how long each stage takes. A new trigger starts from wherever the level is, so retriggering never clicks.",
     inputs: &[
         port("gate", 0.0, 0.0, 1.0, "held while above ½"),
-        port("trig", 0.0, 0.0, 1.0, "restarts the attack during a held gate"),
+        port(
+            "trig",
+            0.0,
+            0.0,
+            1.0,
+            "restarts the attack during a held gate",
+        ),
         port("attack", 0.005, 0.0, 10.0, "seconds to full level"),
-        port("decay", 0.3, 0.001, 20.0, "seconds from full level to sustain"),
+        port(
+            "decay",
+            0.3,
+            0.001,
+            20.0,
+            "seconds from full level to sustain",
+        ),
         port("sustain", 0.7, 0.0, 1.0, "level while held"),
-        port("release", 0.2, 0.001, 20.0, "seconds from full level to silence"),
-        port("curve", 0.7, 0.0, 1.0, "0 straight lines, 1 sharply exponential"),
+        port(
+            "release",
+            0.2,
+            0.001,
+            20.0,
+            "seconds from full level to silence",
+        ),
+        port(
+            "curve",
+            0.7,
+            0.0,
+            1.0,
+            "0 straight lines, 1 sharply exponential",
+        ),
     ],
     outputs: &["out"],
     telemetry: "level, stage (0 idle, 1 attack, 2 decay/sustain, 3 release)",
@@ -35,8 +59,20 @@ pub const AHD: KernelDef = KernelDef {
         port("attack", 0.001, 0.0, 5.0, "seconds to full level"),
         port("hold", 0.0, 0.0, 5.0, "seconds at full level"),
         port("decay", 0.3, 0.001, 20.0, "seconds to silence"),
-        port("curve", 0.7, 0.0, 1.0, "0 straight lines, 1 sharply exponential"),
-        port("level", 1.0, 0.0, 1.0, "peak, taken at the trigger; wire velocity here"),
+        port(
+            "curve",
+            0.7,
+            0.0,
+            1.0,
+            "0 straight lines, 1 sharply exponential",
+        ),
+        port(
+            "level",
+            1.0,
+            0.0,
+            1.0,
+            "peak, taken at the trigger; wire velocity here",
+        ),
     ],
     outputs: &["out"],
     telemetry: "level, stage (0 idle, 1 attack, 2 hold, 3 decay)",
@@ -49,11 +85,35 @@ pub const POINTS: KernelDef = KernelDef {
     group: "modulation",
     doc: "Envelope through the points in its config: (seconds, level), up to 64. Config mode n holds at the nth point while the gate is up (0 plays straight through); `loop` repeats the part before it.",
     inputs: &[
-        port("gate", 0.0, 0.0, 1.0, "starts on the way up, moves on from the held point on the way down"),
-        port("trig", 0.0, 0.0, 1.0, "restarts during a held gate, or starts without one"),
+        port(
+            "gate",
+            0.0,
+            0.0,
+            1.0,
+            "starts on the way up, moves on from the held point on the way down",
+        ),
+        port(
+            "trig",
+            0.0,
+            0.0,
+            1.0,
+            "restarts during a held gate, or starts without one",
+        ),
         port("time", 1.0, 0.1, 10.0, "stretches the whole envelope"),
-        port("curve", 0.0, -1.0, 1.0, "bends the segments: −1 slow start, 0 straight, 1 fast start"),
-        port("loop", 0.0, 0.0, 1.0, "above ½: repeat up to the held (or last) point while the gate is up"),
+        port(
+            "curve",
+            0.0,
+            -1.0,
+            1.0,
+            "bends the segments: −1 slow start, 0 straight, 1 fast start",
+        ),
+        port(
+            "loop",
+            0.0,
+            0.0,
+            1.0,
+            "above ½: repeat up to the held (or last) point while the gate is up",
+        ),
     ],
     outputs: &["out"],
     telemetry: "level, position in seconds",
@@ -80,7 +140,10 @@ struct Rate {
 }
 
 impl Rate {
-    const NEW: Self = Self { key: (f32::NAN, f64::NAN), k: 1.0 };
+    const NEW: Self = Self {
+        key: (f32::NAN, f64::NAN),
+        k: 1.0,
+    };
     #[inline(always)]
     fn get(&mut self, seconds: f32, o: f64, sr: f32) -> f64 {
         if self.key != (seconds, o) {
@@ -99,7 +162,10 @@ struct Curve {
 }
 
 impl Curve {
-    const NEW: Self = Self { key: f32::NAN, o: 1.0 };
+    const NEW: Self = Self {
+        key: f32::NAN,
+        o: 1.0,
+    };
     #[inline(always)]
     fn get(&mut self, curve: f32) -> f64 {
         if self.key != curve {
@@ -248,7 +314,11 @@ impl Kernel for Ahd {
                     let o = o.max(0.25);
                     let k = self.a.get(inp[1][i].max(MIN_ATTACK), o, self.sr);
                     // A softer hit than the level still ringing falls to it.
-                    let goal = if self.v <= top { top * (1.0 + o) + 1e-6 } else { top * (1.0 - o) - 1e-6 };
+                    let goal = if self.v <= top {
+                        top * (1.0 + o) + 1e-6
+                    } else {
+                        top * (1.0 - o) - 1e-6
+                    };
                     let below = self.v <= top;
                     self.v += (goal - self.v) * k;
                     if below == (self.v >= top) {
@@ -316,7 +386,9 @@ impl Drawn {
         }
         let t0 = pts[0][0];
         pts.iter_mut().for_each(|p| p[0] -= t0);
-        let hold = (cfg.mode as usize).checked_sub(1).map(|h| h.min(pts.len() - 1));
+        let hold = (cfg.mode as usize)
+            .checked_sub(1)
+            .map(|h| h.min(pts.len() - 1));
         Self {
             sr: c.sample_rate,
             pts,
@@ -345,7 +417,11 @@ impl Drawn {
 fn shape(x: f32, curve: f32) -> f32 {
     let k = fin(curve, -1.0, 1.0) * 0.95;
     // A rational curve: monotonic, exact at both ends, no transcendentals.
-    if k >= 0.0 { x * (1.0 + 4.0 * k) / (1.0 + 4.0 * k * x) } else { x / (1.0 - 4.0 * k * (1.0 - x)) }
+    if k >= 0.0 {
+        x * (1.0 + 4.0 * k) / (1.0 + 4.0 * k * x)
+    } else {
+        x / (1.0 - 4.0 * k * (1.0 - x))
+    }
 }
 
 impl Kernel for Drawn {
@@ -416,11 +492,23 @@ mod tests {
     fn stage_times_are_true() {
         for curve in [0.0, 0.5, 1.0] {
             let g = gate(100, 48_100, 96_000);
-            let x = env("adsr", &Config::default(), &[
-                ("gate", &g), ("attack", &[0.1]), ("decay", &[0.4]), ("sustain", &[0.5]), ("release", &[0.3]), ("curve", &[curve]),
-            ], 96_000);
+            let x = env(
+                "adsr",
+                &Config::default(),
+                &[
+                    ("gate", &g),
+                    ("attack", &[0.1]),
+                    ("decay", &[0.4]),
+                    ("sustain", &[0.5]),
+                    ("release", &[0.3]),
+                    ("curve", &[curve]),
+                ],
+                96_000,
+            );
             let top = x.iter().position(|v| *v >= 1.0).unwrap() as f32 / SR - 100.0 / SR;
-            let sus = x.iter().skip(5000).position(|v| *v <= 0.5).unwrap() as f32 / SR + 4900.0 / SR - 0.1;
+            let sus = x.iter().skip(5000).position(|v| *v <= 0.5).unwrap() as f32 / SR
+                + 4900.0 / SR
+                - 0.1;
             let end = x[48_100..].iter().position(|v| *v == 0.0).unwrap() as f32 / SR;
             println!("curve {curve}: attack {top:.3} decay {sus:.3} release {end:.3}");
             assert!((top - 0.1).abs() < 0.002 && (sus - 0.4).abs() < 0.002);
@@ -436,12 +524,29 @@ mod tests {
         for k in [0, 3000, 3100, 9000, 21_000] {
             t[k] = 1.0;
         }
-        let x = env("adsr", &Config::default(), &[("gate", &g), ("trig", &t), ("attack", &[0.0])], 30_000);
+        let x = env(
+            "adsr",
+            &Config::default(),
+            &[("gate", &g), ("trig", &t), ("attack", &[0.0])],
+            30_000,
+        );
         assert!(max_step(&x) < 0.12, "{}", max_step(&x));
         assert!(peak(&x) <= 1.0);
-        let v: Vec<f32> = (0..30_000).map(|i| if i < 5000 { 1.0 } else { 0.3 }).collect();
-        let x = env("ahd", &Config::default(), &[("trig", &t), ("level", &v), ("attack", &[0.0])], 30_000);
-        assert!(max_step(&x) < 0.12 && peak(&x) <= 1.0, "{} {}", max_step(&x), peak(&x));
+        let v: Vec<f32> = (0..30_000)
+            .map(|i| if i < 5000 { 1.0 } else { 0.3 })
+            .collect();
+        let x = env(
+            "ahd",
+            &Config::default(),
+            &[("trig", &t), ("level", &v), ("attack", &[0.0])],
+            30_000,
+        );
+        assert!(
+            max_step(&x) < 0.12 && peak(&x) <= 1.0,
+            "{} {}",
+            max_step(&x),
+            peak(&x)
+        );
         assert!(x[29_999] < 0.1);
     }
 
@@ -458,7 +563,12 @@ mod tests {
         assert!((x[48_000 + 7200] - 0.3).abs() < 0.01 && x[80_000] == 0.0);
         let x = env("env.points", &cfg(0), &[("gate", &g)], 96_000);
         assert_eq!(x[40_000], 0.0);
-        let x = env("env.points", &cfg(3), &[("gate", &g), ("loop", &[1.0])], 96_000);
+        let x = env(
+            "env.points",
+            &cfg(3),
+            &[("gate", &g), ("loop", &[1.0])],
+            96_000,
+        );
         assert!((x[4800 + 9600] - 1.0).abs() < 0.02 && (x[4800 + 19_200] - 1.0).abs() < 0.02);
         assert!(max_step(&x) < 0.02, "{}", max_step(&x));
     }

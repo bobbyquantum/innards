@@ -13,23 +13,77 @@ pub const DEF: KernelDef = KernelDef {
     group: "sampler",
     doc: "Up to 48 overlapping grains of the sample in its config. `speed` 1 plays through at normal pace whatever the pitch: time-stretching. Config mode 1 granulates the live inputs instead (last 4 seconds; position counts back from now).",
     inputs: &[
-        port("trig", 0.0, 0.0, 1.0, "returns to `position` and starts a grain"),
+        port(
+            "trig",
+            0.0,
+            0.0,
+            1.0,
+            "returns to `position` and starts a grain",
+        ),
         port("gate", 1.0, 0.0, 1.0, "grains are born while above ½"),
-        port("note", 60.0, 0.0, 127.0, "pitch, relative to the sample's root"),
+        port(
+            "note",
+            60.0,
+            0.0,
+            127.0,
+            "pitch, relative to the sample's root",
+        ),
         port("pitch", 0.0, -24.0, 24.0, "semitones on top"),
         port("position", 0.25, 0.0, 1.0, "place in the sample"),
-        port("speed", 0.0, -2.0, 2.0, "drift through the sample: 0 frozen, 1 normal pace"),
-        port("spray", 0.03, 0.0, 1.0, "random spread of the position, seconds"),
+        port(
+            "speed",
+            0.0,
+            -2.0,
+            2.0,
+            "drift through the sample: 0 frozen, 1 normal pace",
+        ),
+        port(
+            "spray",
+            0.03,
+            0.0,
+            1.0,
+            "random spread of the position, seconds",
+        ),
         port("size", 0.12, 0.005, 1.0, "length of a grain, seconds"),
         port("density", 25.0, 0.5, 200.0, "grains per second"),
-        port("jitter", 0.5, 0.0, 1.0, "0 grains in lockstep (a pitch at high density), 1 scattered"),
-        port("pitch spray", 0.0, 0.0, 12.0, "random detune per grain, semitones"),
-        port("reverse", 0.0, 0.0, 1.0, "share of grains that play backwards"),
+        port(
+            "jitter",
+            0.5,
+            0.0,
+            1.0,
+            "0 grains in lockstep (a pitch at high density), 1 scattered",
+        ),
+        port(
+            "pitch spray",
+            0.0,
+            0.0,
+            12.0,
+            "random detune per grain, semitones",
+        ),
+        port(
+            "reverse",
+            0.0,
+            0.0,
+            1.0,
+            "share of grains that play backwards",
+        ),
         port("spread", 0.6, 0.0, 1.0, "stereo scatter"),
-        port("shape", 0.5, 0.0, 1.0, "0 plucked, 0.5 smooth, 1 swelling backwards"),
+        port(
+            "shape",
+            0.5,
+            0.0,
+            1.0,
+            "0 plucked, 0.5 smooth, 1 swelling backwards",
+        ),
         port("in left", 0.0, -1.0, 1.0, "live input (mode 1)"),
         port("in right", 0.0, -1.0, 1.0, "live input (mode 1)"),
-        port("freeze", 0.0, 0.0, 1.0, "above ½ the live recording holds still"),
+        port(
+            "freeze",
+            0.0,
+            0.0,
+            1.0,
+            "above ½ the live recording holds still",
+        ),
     ],
     outputs: &["left", "right", "position"],
     telemetry: "playhead (0..1), then for each grain: position (0..1), pan (−1..1), age (0..1), level",
@@ -180,14 +234,26 @@ fn render(
         hermite(a, b, cc, d, (pos - k) as f32)
     };
     let read = |c: usize, pos: f64, half: f64| {
-        if twice { 0.5 * (point(c, pos) + point(c, pos + half)) } else { point(c, pos) }
+        if twice {
+            0.5 * (point(c, pos) + point(c, pos + half))
+        } else {
+            point(c, pos)
+        }
     };
     for i in 0..n {
-        let x = if g.age < g.rise { g.age * up } else { (1.0 - g.age) * down };
-        let x = x.max(0.0).min(1.0);
+        let x = if g.age < g.rise {
+            g.age * up
+        } else {
+            (1.0 - g.age) * down
+        };
+        let x = x.clamp(0.0, 1.0);
         let w = x * x * (3.0 - 2.0 * x);
         let a = read(0, g.pos, 0.5 * g.step);
-        let b = if stereo { read(1, g.pos, 0.5 * g.step) } else { a };
+        let b = if stereo {
+            read(1, g.pos, 0.5 * g.step)
+        } else {
+            a
+        };
         l[i] += a * w * g.gain[0];
         r[i] += b * w * g.gain[1];
         g.age += g.aging;
@@ -212,7 +278,11 @@ impl Kernel for Granular {
         let mut born = [(0usize, 0usize); 8];
         let mut births = 0;
         for i in 0..n {
-            if let Some(l) = self.live.as_mut().filter(|_| inp[16][i] <= 0.5 || inp[16][i].is_nan()) {
+            if let Some(l) = self
+                .live
+                .as_mut()
+                .filter(|_| inp[16][i] <= 0.5 || inp[16][i].is_nan())
+            {
                 let k = l.now as usize & (l.buf[0].len() - 1);
                 l.buf[0][k] = bi(inp[14][i], 16.0);
                 l.buf[1][k] = bi(inp[15][i], 16.0);
@@ -241,7 +311,10 @@ impl Kernel for Granular {
             self.wait = self.wait.max(0.0);
         }
         let first_frame = |slot: usize| {
-            born[..births].iter().find(|(s, _)| *s == slot).map_or(0, |(_, i)| *i)
+            born[..births]
+                .iter()
+                .find(|(s, _)| *s == slot)
+                .map_or(0, |(_, i)| *i)
         };
         for slot in 0..GRAINS {
             let g = &mut self.grains[slot];
@@ -263,7 +336,11 @@ impl Kernel for Granular {
                     match usize::try_from(k - 1).ok().and_then(|a| b.get(a..a + 4)) {
                         Some(w) => [w[0], w[1], w[2], w[3]],
                         None => std::array::from_fn(|j| {
-                            usize::try_from(k - 1 + j as i64).ok().and_then(|i| b.get(i)).copied().unwrap_or(0.0)
+                            usize::try_from(k - 1 + j as i64)
+                                .ok()
+                                .and_then(|i| b.get(i))
+                                .copied()
+                                .unwrap_or(0.0)
                         }),
                     }
                 });
@@ -297,9 +374,19 @@ impl Kernel for Granular {
         let len = self.material().map_or(1.0, |m| m.0);
         let now = self.live.as_ref().map(|l| l.now as f64);
         let mut n = 1;
-        for (g, o) in self.grains.iter().filter(|g| g.left > 0).zip(rest.chunks_exact_mut(4)) {
+        for (g, o) in self
+            .grains
+            .iter()
+            .filter(|g| g.left > 0)
+            .zip(rest.chunks_exact_mut(4))
+        {
             let at = now.map_or(g.pos, |now| now - g.pos) / len;
-            o.copy_from_slice(&[at.clamp(0.0, 1.0) as f32, g.pan, g.age, g.gain[0].max(g.gain[1])]);
+            o.copy_from_slice(&[
+                at.clamp(0.0, 1.0) as f32,
+                g.pan,
+                g.age,
+                g.gain[0].max(g.gain[1]),
+            ]);
             n += 4;
         }
         n
@@ -320,7 +407,10 @@ mod tests {
         p
     }
     fn cloud(p: &SamplePool, ins: &[(&str, &[f32])], n: usize) -> Vec<Vec<f32>> {
-        let cfg = Config { sample: Some("s".into()), ..Default::default() };
+        let cfg = Config {
+            sample: Some("s".into()),
+            ..Default::default()
+        };
         run("granular", make("granular", &cfg, SR, p).as_mut(), ins, n)
     }
 
@@ -328,10 +418,27 @@ mod tests {
     fn keeps_level_and_pitch() {
         let mut r = Rng::new(5);
         let p = pool((0..200_000).map(|_| r.bipolar() * 0.4).collect());
-        for (density, size) in [(10.0f32, 0.3f32), (25.0, 0.12), (100.0, 0.05), (150.0, 0.25)] {
-            let o = cloud(&p, &[("density", &[density]), ("size", &[size]), ("spread", &[0.0]), ("spray", &[1.0])], 96_000);
+        for (density, size) in [
+            (10.0f32, 0.3f32),
+            (25.0, 0.12),
+            (100.0, 0.05),
+            (150.0, 0.25),
+        ] {
+            let o = cloud(
+                &p,
+                &[
+                    ("density", &[density]),
+                    ("size", &[size]),
+                    ("spread", &[0.0]),
+                    ("spray", &[1.0]),
+                ],
+                96_000,
+            );
             let d = db(rms(&o[0][24_000..]) / (0.4 / 3f32.sqrt()));
-            println!("{density}/s x {size} s: {d:+.1} dB against the source, peak {:.2}", peak(&o[0]));
+            println!(
+                "{density}/s x {size} s: {d:+.1} dB against the source, peak {:.2}",
+                peak(&o[0])
+            );
             assert!(d.abs() < 2.5);
         }
         let p = pool(sine(440.0, 0.4, SR, 200_000));
@@ -339,7 +446,13 @@ mod tests {
             let o = cloud(&p, &[("pitch", &[semis]), ("size", &[0.3])], 96_000);
             let hz = 440.0 * (semis / 12.0).exp2();
             let (bin, a) = spectrum(&o[0][20_000..], SR);
-            let top = a.iter().enumerate().max_by(|p, q| p.1.total_cmp(q.1)).unwrap().0 as f32 * bin;
+            let top = a
+                .iter()
+                .enumerate()
+                .max_by(|p, q| p.1.total_cmp(q.1))
+                .unwrap()
+                .0 as f32
+                * bin;
             assert!((top - hz).abs() < 6.0, "{top} vs {hz}");
         }
     }
@@ -347,25 +460,58 @@ mod tests {
     #[test]
     fn grains_are_smooth_and_heads_move() {
         let p = pool(sine(100.0, 0.4, SR, 96_000));
-        let o = cloud(&p, &[("speed", &[1.0]), ("position", &[0.0]), ("density", &[30.0])], 48_000);
+        let o = cloud(
+            &p,
+            &[
+                ("speed", &[1.0]),
+                ("position", &[0.0]),
+                ("density", &[30.0]),
+            ],
+            48_000,
+        );
         assert!(max_step(&o[0]) < 0.04, "{}", max_step(&o[0]));
         assert!((o[2][47_999] - 0.5).abs() < 0.01);
-        let cfg = Config { sample: Some("s".into()), ..Default::default() };
+        let cfg = Config {
+            sample: Some("s".into()),
+            ..Default::default()
+        };
         let mut k = make("granular", &cfg, SR, &p);
-        run("granular", k.as_mut(), &[("density", &[200.0]), ("size", &[1.0])], 48_000);
+        run(
+            "granular",
+            k.as_mut(),
+            &[("density", &[200.0]), ("size", &[1.0])],
+            48_000,
+        );
         let mut t = [0.0; 256];
         // Two hundred grains a second of a second each: every slot is busy.
-        assert!(k.telemetry(&mut t) >= 1 + 45 * 4);
+        assert!(k.telemetry(&mut t) > 45 * 4);
     }
 
     #[test]
     fn granulates_live_sound_and_freezes() {
         let n = 96_000;
-        let x: Vec<f32> = sine(300.0, 0.4, SR, n).iter().enumerate().map(|(i, v)| if i < 48_000 { *v } else { 0.0 }).collect();
+        let x: Vec<f32> = sine(300.0, 0.4, SR, n)
+            .iter()
+            .enumerate()
+            .map(|(i, v)| if i < 48_000 { *v } else { 0.0 })
+            .collect();
         let freeze: Vec<f32> = (0..n).map(|i| (i >= 48_000) as u8 as f32).collect();
-        let cfg = Config { mode: 1, ..Default::default() };
+        let cfg = Config {
+            mode: 1,
+            ..Default::default()
+        };
         let mut k = make("granular", &cfg, SR, &SamplePool::default());
-        let o = run("granular", k.as_mut(), &[("in left", &x), ("in right", &x), ("freeze", &freeze), ("position", &[0.05])], n);
+        let o = run(
+            "granular",
+            k.as_mut(),
+            &[
+                ("in left", &x),
+                ("in right", &x),
+                ("freeze", &freeze),
+                ("position", &[0.05]),
+            ],
+            n,
+        );
         let l = db(rms(&o[0][60_000..]));
         println!("frozen cloud: {l:.1} dB");
         assert!(l > -20.0);

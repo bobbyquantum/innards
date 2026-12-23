@@ -16,14 +16,62 @@ pub const SAMPLER: KernelDef = KernelDef {
     doc: "Plays the zones in its config (or one sample across all keys): key and velocity ranges, layers, round robin, loops with crossfade, reverse, one-shots. Zones of a choke group cut each other within a voice; across voices the engine has to do it.",
     inputs: &[
         port("trig", 0.0, 0.0, 1.0, "starts a note"),
-        port("gate", 1.0, 0.0, 1.0, "below ½ the note ends over `release`, unless it is a one-shot"),
-        port("note", 60.0, 0.0, 127.0, "picks the zone at the trigger, and the pitch all along"),
-        port("velocity", 0.8, 0.0, 1.0, "picks the layer, and loudness through `dynamics`"),
-        port("pitch", 0.0, -24.0, 24.0, "semitones on top; modulate freely"),
-        port("start", 0.0, 0.0, 1.0, "skip into the sample, taken at the trigger"),
-        port("release", 0.15, 0.0, 5.0, "seconds to fade after the gate; long if an envelope follows"),
-        port("dynamics", 1.0, 0.0, 1.0, "0 every hit equally loud, 1 full range"),
-        port("loop fade", 0.02, 0.0, 0.5, "seconds of crossfade at the loop point, taken at the trigger"),
+        port(
+            "gate",
+            1.0,
+            0.0,
+            1.0,
+            "below ½ the note ends over `release`, unless it is a one-shot",
+        ),
+        port(
+            "note",
+            60.0,
+            0.0,
+            127.0,
+            "picks the zone at the trigger, and the pitch all along",
+        ),
+        port(
+            "velocity",
+            0.8,
+            0.0,
+            1.0,
+            "picks the layer, and loudness through `dynamics`",
+        ),
+        port(
+            "pitch",
+            0.0,
+            -24.0,
+            24.0,
+            "semitones on top; modulate freely",
+        ),
+        port(
+            "start",
+            0.0,
+            0.0,
+            1.0,
+            "skip into the sample, taken at the trigger",
+        ),
+        port(
+            "release",
+            0.15,
+            0.0,
+            5.0,
+            "seconds to fade after the gate; long if an envelope follows",
+        ),
+        port(
+            "dynamics",
+            1.0,
+            0.0,
+            1.0,
+            "0 every hit equally loud, 1 full range",
+        ),
+        port(
+            "loop fade",
+            0.02,
+            0.0,
+            0.5,
+            "seconds of crossfade at the loop point, taken at the trigger",
+        ),
     ],
     outputs: &["left", "right", "playing", "position"],
     telemetry: "for each sounding region: zone number, position in the sample (0..1), level",
@@ -39,13 +87,37 @@ pub const SLICER: KernelDef = KernelDef {
         port("trig", 0.0, 0.0, 1.0, "plays a slice"),
         port("gate", 1.0, 0.0, 1.0, "held; matters in modes 1 to 3"),
         port("note", 36.0, 0.0, 127.0, "key"),
-        port("base", 36.0, 0.0, 127.0, "key of the first slice; keys beyond the last start over"),
-        port("shift", 0.0, -32.0, 32.0, "added to the slice number: sequence or randomise it"),
+        port(
+            "base",
+            36.0,
+            0.0,
+            127.0,
+            "key of the first slice; keys beyond the last start over",
+        ),
+        port(
+            "shift",
+            0.0,
+            -32.0,
+            32.0,
+            "added to the slice number: sequence or randomise it",
+        ),
         port("velocity", 0.8, 0.0, 1.0, "loudness, through `dynamics`"),
-        port("pitch", 0.0, -24.0, 24.0, "semitones, like a turntable: speed changes too"),
+        port(
+            "pitch",
+            0.0,
+            -24.0,
+            24.0,
+            "semitones, like a turntable: speed changes too",
+        ),
         port("start", 0.0, 0.0, 1.0, "skip into the slice"),
         port("release", 0.01, 0.0, 2.0, "seconds to fade after the gate"),
-        port("dynamics", 1.0, 0.0, 1.0, "0 every hit equally loud, 1 full range"),
+        port(
+            "dynamics",
+            1.0,
+            0.0,
+            1.0,
+            "0 every hit equally loud, 1 full range",
+        ),
     ],
     outputs: &["left", "right", "playing", "position", "slice"],
     telemetry: "for each sounding region: slice number, position in the sample (0..1), level",
@@ -68,10 +140,13 @@ struct Region {
 impl Region {
     fn new(s: &Arc<Sample>, zone: Zone, sr: f32) -> Option<Self> {
         let n = s.len() as f64;
-        if s.is_empty() || !(s.sample_rate > 0.0) {
+        if s.is_empty() || s.sample_rate.is_nan() || s.sample_rate <= 0.0 {
             return None;
         }
-        let (a, b) = (fin(zone.start, 0.0, 1.0) as f64 * n, fin(zone.end, 0.0, 1.0) as f64 * n);
+        let (a, b) = (
+            fin(zone.start, 0.0, 1.0) as f64 * n,
+            fin(zone.end, 0.0, 1.0) as f64 * n,
+        );
         let (a, b) = (a.min(b), a.max(b));
         let flip = |v: f64| if zone.reverse { n - v } else { v };
         let (from, to) = (flip(a).min(flip(b)), flip(a).max(flip(b)));
@@ -81,14 +156,19 @@ impl Region {
         let looped = (zone.looped && !zone.one_shot).then(|| {
             let (x, y) = s.loop_points.map_or((a, b), |(x, y)| (x as f64, y as f64));
             let (x, y) = (flip(x).min(flip(y)).max(from), flip(x).max(flip(y)).min(to));
-            if y - x < 2.0 { (from, to, 0.0) } else { (x, y, (x - from).min(0.5 * (y - x))) }
+            if y - x < 2.0 {
+                (from, to, 0.0)
+            } else {
+                (x, y, (x - from).min(0.5 * (y - x)))
+            }
         });
         let pan = bi(zone.pan, 1.0);
         let g = db_to_gain(bi(zone.gain_db, 60.0));
         // Balance, not pan: a centred zone keeps its level.
         let gain = [g * (1.0 - pan.max(0.0)), g * (1.0 + pan.min(0.0))];
         Some(Self {
-            base: (s.sample_rate / sr).log2() + (bi(zone.tune, 120.0) - bi(zone.root, 240.0)) / 12.0,
+            base: (s.sample_rate / sr).log2()
+                + (bi(zone.tune, 120.0) - bi(zone.root, 240.0)) / 12.0,
             s: s.clone(),
             zone,
             gain,
@@ -190,7 +270,11 @@ impl Engine {
             .min_by(|a, b| {
                 let rank = |i: usize| {
                     let p = &self.players[i];
-                    if p.born == 0 { -1.0 } else { p.level * if p.fall > 0.0 { 0.5 } else { 1.0 } }
+                    if p.born == 0 {
+                        -1.0
+                    } else {
+                        p.level * if p.fall > 0.0 { 0.5 } else { 1.0 }
+                    }
                 };
                 rank(*a).total_cmp(&rank(*b))
             })
@@ -217,7 +301,11 @@ impl Engine {
 
     fn release(&mut self, seconds: f32) {
         let fall = 1.0 / (fin(seconds, 0.002, 1000.0) * self.sr);
-        for p in self.players.iter_mut().filter(|p| p.born != 0 && p.fall == 0.0) {
+        for p in self
+            .players
+            .iter_mut()
+            .filter(|p| p.born != 0 && p.fall == 0.0)
+        {
             if !self.regions[p.region].zone.one_shot {
                 p.fall = fall;
             }
@@ -234,7 +322,7 @@ impl Engine {
             if p.note.is_none() {
                 p.key = note;
             }
-            let octaves = (g.base + (p.note.unwrap_or(note) + pitch) / 12.0).max(-10.0).min(6.0);
+            let octaves = fin(g.base + (p.note.unwrap_or(note) + pitch) / 12.0, -10.0, 6.0);
             let step = exp2(octaves);
             let (a, b) = self.reader.read(&g.s, g.zone.reverse, p.pos, octaves, p.lp);
             let mut level = p.gain * p.level * p.fade_in;
@@ -245,7 +333,12 @@ impl Engine {
             l += a * level * g.gain[0];
             r += b * level * g.gain[1];
             p.fade_in = (p.fade_in + 1.0 / (0.001 * self.sr)).min(1.0);
-            p.level -= p.fall * if p.fall > 0.0 { 0.15 + 1.7 * p.level } else { 0.0 };
+            p.level -= p.fall
+                * if p.fall > 0.0 {
+                    0.15 + 1.7 * p.level
+                } else {
+                    0.0
+                };
             playing |= p.note.is_none();
             if p.born > newest {
                 newest = p.born;
@@ -253,11 +346,8 @@ impl Engine {
                 self.position = if g.zone.reverse { 1.0 - at } else { at };
             }
             p.pos += step as f64;
-            if let Some(lp) = p.lp {
-                if p.pos >= lp.to {
-                    let size = lp.to - lp.from;
-                    p.pos = lp.from + (p.pos - lp.from) % size;
-                }
+            if let Some(lp) = p.lp.filter(|lp| p.pos >= lp.to) {
+                p.pos = lp.from + (p.pos - lp.from) % (lp.to - lp.from);
             }
             if p.pos >= g.to || p.level <= 0.0 {
                 p.born = 0;
@@ -274,7 +364,12 @@ impl Engine {
 
     fn telemetry(&self, out: &mut [f32]) -> usize {
         let mut n = 0;
-        for (p, o) in self.players.iter().filter(|p| p.born != 0).zip(out.chunks_exact_mut(3)) {
+        for (p, o) in self
+            .players
+            .iter()
+            .filter(|p| p.born != 0)
+            .zip(out.chunks_exact_mut(3))
+        {
             let g = &self.regions[p.region];
             let at = (p.pos / g.s.len() as f64) as f32;
             o[0] = p.region as f32;
@@ -303,19 +398,19 @@ struct Sampler {
 impl Sampler {
     fn new(c: &MakeCtx, cfg: &Config) -> Self {
         let zone = |z: &Zone| {
-            c.samples.get(&z.sample).and_then(|s| Region::new(s, z.clone(), c.sample_rate))
+            c.samples
+                .get(&z.sample)
+                .and_then(|s| Region::new(s, z.clone(), c.sample_rate))
         };
         let mut regions: Vec<Region> = cfg.zones.iter().filter_map(zone).collect();
-        if cfg.zones.is_empty() {
-            if let Some((name, s)) = cfg.sample.as_ref().and_then(|n| Some((n, c.samples.get(n)?))) {
-                let z = Zone {
-                    sample: name.clone(),
-                    root: s.root,
-                    looped: s.loop_points.is_some(),
-                    ..Default::default()
-                };
-                regions.extend(zone(&z));
-            }
+        let whole = cfg.sample.as_ref().filter(|_| cfg.zones.is_empty());
+        if let Some((name, s)) = whole.and_then(|n| Some((n, c.samples.get(n)?))) {
+            regions.extend(zone(&Zone {
+                sample: name.clone(),
+                root: s.root,
+                looped: s.loop_points.is_some(),
+                ..Default::default()
+            }));
         }
         Self {
             e: Engine::new(c.sample_rate, regions),
@@ -329,7 +424,14 @@ impl Sampler {
         let note = fin(inp[2][i], 0.0, 127.0);
         let vel = fin(inp[3][i], 0.0, 1.0);
         let hits = |r: &Region| r.matches(note, vel);
-        let choke = self.e.regions.iter().filter(|r| hits(r)).map(|r| r.zone.choke).max().unwrap_or(0);
+        let choke = self
+            .e
+            .regions
+            .iter()
+            .filter(|r| hits(r))
+            .map(|r| r.zone.choke)
+            .max()
+            .unwrap_or(0);
         self.e.cut(note, choke);
         let mut advanced = [false; 256];
         for k in 0..self.e.regions.len() {
@@ -373,7 +475,9 @@ impl Kernel for Sampler {
                 self.e.release(inp[6][i]);
             }
             self.held = held;
-            let (l, r, playing) = self.e.tick(fin(inp[2][i], 0.0, 127.0), bi(inp[4][i], 120.0));
+            let (l, r, playing) = self
+                .e
+                .tick(fin(inp[2][i], 0.0, 127.0), bi(inp[4][i], 120.0));
             out[0][i] = l;
             out[1][i] = r;
             out[2][i] = playing as u8 as f32;
@@ -428,7 +532,11 @@ impl Slicer {
         marks.dedup();
         (0..marks.len())
             .filter_map(|k| {
-                let end = if mode == 3 { n } else { marks.get(k + 1).copied().unwrap_or(n) };
+                let end = if mode == 3 {
+                    n
+                } else {
+                    marks.get(k + 1).copied().unwrap_or(n)
+                };
                 let zone = Zone {
                     root: 0.0,
                     one_shot: mode == 0,
@@ -504,14 +612,23 @@ mod tests {
         p
     }
     fn zone(sample: &str) -> Zone {
-        Zone { sample: sample.into(), ..Default::default() }
+        Zone {
+            sample: sample.into(),
+            ..Default::default()
+        }
     }
     fn trig(at: &[usize], n: usize) -> Vec<f32> {
         let mut t = vec![0.0; n];
         at.iter().for_each(|k| t[*k] = 1.0);
         t
     }
-    fn play(kind: &str, cfg: &Config, p: &SamplePool, ins: &[(&str, &[f32])], n: usize) -> Vec<Vec<f32>> {
+    fn play(
+        kind: &str,
+        cfg: &Config,
+        p: &SamplePool,
+        ins: &[(&str, &[f32])],
+        n: usize,
+    ) -> Vec<Vec<f32>> {
         run(kind, make(kind, cfg, SR, p).as_mut(), ins, n)
     }
 
@@ -521,14 +638,30 @@ mod tests {
         let mut s = Sample::mono("a", 44_100.0, sine(440.0, 0.5, 44_100.0, 200_000));
         s.root = 69.0;
         let p = pool(vec![s]);
-        let cfg = Config { sample: Some("a".into()), ..Default::default() };
+        let cfg = Config {
+            sample: Some("a".into()),
+            ..Default::default()
+        };
         for note in [33.0f32, 57.0, 69.0, 70.0, 93.0] {
             let n = 40_000;
-            let o = play("sampler", &cfg, &p, &[("trig", &trig(&[777], n)), ("note", &[note]), ("velocity", &[1.0])], n);
+            let o = play(
+                "sampler",
+                &cfg,
+                &p,
+                &[
+                    ("trig", &trig(&[777], n)),
+                    ("note", &[note]),
+                    ("velocity", &[1.0]),
+                ],
+                n,
+            );
             assert!(o[0][..777].iter().all(|v| *v == 0.0) && o[2][776] == 0.0 && o[2][777] == 1.0);
             let hz = crate::math::note_to_hz(note);
             let c = cents_off(&o[0][1000..25_000], hz, SR);
-            println!("{note}: {c:.3} cents, {:.2} dB", db(rms(&o[0][1000..25_000]) / 0.35355));
+            println!(
+                "{note}: {c:.3} cents, {:.2} dB",
+                db(rms(&o[0][1000..25_000]) / 0.35355)
+            );
             assert!(c.abs() < 0.1 && db(rms(&o[0][1000..25_000]) / 0.35355).abs() < 0.2);
         }
     }
@@ -537,18 +670,47 @@ mod tests {
     fn loops_forever_without_a_seam() {
         for (fade, with_attack) in [(0.0f32, false), (0.02, true)] {
             // A loop of whole cycles, optionally after an attack.
-            let mut s = Sample::mono("l", SR, sine(480.0, 0.5, SR, if with_attack { 24_000 } else { 4000 }));
-            s.loop_points = Some(if with_attack { (12_000, 22_000) } else { (0, 4000) });
+            let mut s = Sample::mono(
+                "l",
+                SR,
+                sine(480.0, 0.5, SR, if with_attack { 24_000 } else { 4000 }),
+            );
+            s.loop_points = Some(if with_attack {
+                (12_000, 22_000)
+            } else {
+                (0, 4000)
+            });
             let p = pool(vec![s]);
             for reverse in [false, true] {
-                let z = Zone { looped: true, reverse, ..zone("l") };
-                let cfg = Config { zones: vec![z], ..Default::default() };
+                let z = Zone {
+                    looped: true,
+                    reverse,
+                    ..zone("l")
+                };
+                let cfg = Config {
+                    zones: vec![z],
+                    ..Default::default()
+                };
                 let n = 200_000;
-                let o = play("sampler", &cfg, &p, &[("trig", &trig(&[0], n)), ("note", &[67.0]), ("velocity", &[1.0]), ("loop fade", &[fade])], n);
+                let o = play(
+                    "sampler",
+                    &cfg,
+                    &p,
+                    &[
+                        ("trig", &trig(&[0], n)),
+                        ("note", &[67.0]),
+                        ("velocity", &[1.0]),
+                        ("loop fade", &[fade]),
+                    ],
+                    n,
+                );
                 let x = &o[0][30_000..];
                 let hz = 480.0 * (7.0f32 / 12.0).exp2();
                 let clean = (rms(x) / 0.35355, alias_db(&x[..131_072], hz, SR));
-                println!("fade {fade} reverse {reverse}: level {:.3}, junk {:.0} dB", clean.0, clean.1);
+                println!(
+                    "fade {fade} reverse {reverse}: level {:.3}, junk {:.0} dB",
+                    clean.0, clean.1
+                );
                 // An arbitrary splice of the sine isn't phase-true; the whole-cycle one is.
                 if !with_attack {
                     assert!((clean.0 - 1.0).abs() < 0.02 && clean.1 < -70.0);
@@ -561,21 +723,64 @@ mod tests {
     #[test]
     fn zones_layers_and_round_robin() {
         let tone_at = |hz: f32| Sample::mono(&format!("{hz}"), SR, sine(hz, 0.5, SR, 24_000));
-        let p = pool(vec![tone_at(300.0), tone_at(500.0), tone_at(700.0), tone_at(900.0)]);
+        let p = pool(vec![
+            tone_at(300.0),
+            tone_at(500.0),
+            tone_at(700.0),
+            tone_at(900.0),
+        ]);
         let cfg = Config {
             zones: vec![
-                Zone { lo: 0, hi: 59, vel_hi: 0.5, ..zone("300") },
-                Zone { lo: 0, hi: 59, vel_lo: 0.501, ..zone("500") },
-                Zone { lo: 60, round_robin: 1, ..zone("700") },
-                Zone { lo: 60, round_robin: 1, ..zone("900") },
+                Zone {
+                    lo: 0,
+                    hi: 59,
+                    vel_hi: 0.5,
+                    ..zone("300")
+                },
+                Zone {
+                    lo: 0,
+                    hi: 59,
+                    vel_lo: 0.501,
+                    ..zone("500")
+                },
+                Zone {
+                    lo: 60,
+                    round_robin: 1,
+                    ..zone("700")
+                },
+                Zone {
+                    lo: 60,
+                    round_robin: 1,
+                    ..zone("900")
+                },
             ],
             ..Default::default()
         };
         let heard = |x: &[f32], hz: f32| tone(x, hz, SR) > 0.03;
-        let o = play("sampler", &cfg, &p, &[("trig", &trig(&[0], 9600)), ("note", &[59.6]), ("velocity", &[0.3])], 9600);
+        let o = play(
+            "sampler",
+            &cfg,
+            &p,
+            &[
+                ("trig", &trig(&[0], 9600)),
+                ("note", &[59.6]),
+                ("velocity", &[0.3]),
+            ],
+            9600,
+        );
         assert!(heard(&o[0], 700.0 * exp2(-0.4 / 12.0)));
         for (v, hz) in [(0.3, 300.0f32), (0.9, 500.0)] {
-            let o = play("sampler", &cfg, &p, &[("trig", &trig(&[0], 9600)), ("note", &[59.0]), ("velocity", &[v])], 9600);
+            let o = play(
+                "sampler",
+                &cfg,
+                &p,
+                &[
+                    ("trig", &trig(&[0], 9600)),
+                    ("note", &[59.0]),
+                    ("velocity", &[v]),
+                ],
+                9600,
+            );
             assert!(heard(&o[0], hz * exp2(-1.0 / 12.0)), "{v}");
         }
         let t = trig(&[0, 9600, 19_200], 28_800);
@@ -589,23 +794,54 @@ mod tests {
     #[test]
     fn retrigger_gate_and_offsets_do_not_click() {
         let p = pool(vec![Sample::mono("s", SR, sine(100.0, 0.5, SR, 96_000))]);
-        let cfg = Config { sample: Some("s".into()), ..Default::default() };
+        let cfg = Config {
+            sample: Some("s".into()),
+            ..Default::default()
+        };
         let n = 48_000;
         let gate: Vec<f32> = (0..n).map(|i| (i < 30_000) as u8 as f32).collect();
         let hits = trig(&[0, 5123, 5200, 11_111, 20_000], n);
-        let note: Vec<f32> = (0..n).map(|i| if i < 11_111 { 60.0 } else { 55.0 }).collect();
+        let note: Vec<f32> = (0..n)
+            .map(|i| if i < 11_111 { 60.0 } else { 55.0 })
+            .collect();
         for start in [0.0f32, 0.3141] {
-            let o = play("sampler", &cfg, &p, &[("trig", &hits), ("gate", &gate), ("start", &[start]), ("note", &note), ("release", &[0.01])], n);
+            let o = play(
+                "sampler",
+                &cfg,
+                &p,
+                &[
+                    ("trig", &hits),
+                    ("gate", &gate),
+                    ("start", &[start]),
+                    ("note", &note),
+                    ("release", &[0.01]),
+                ],
+                n,
+            );
             println!("start {start}: largest step {:.4}", max_step(&o[0]));
             assert!(max_step(&o[0]) < 0.03, "{}", max_step(&o[0]));
             assert!(peak(&o[0][31_000..]) == 0.0);
         }
         // One-shots of different keys ring over each other unless choked.
         let ring = |choke: u8| {
-            let z = |lo: u8, hi: u8| Zone { lo, hi, choke, one_shot: true, ..zone("s") };
-            let cfg = Config { zones: vec![z(0, 57), z(58, 127)], ..Default::default() };
+            let z = |lo: u8, hi: u8| Zone {
+                lo,
+                hi,
+                choke,
+                one_shot: true,
+                ..zone("s")
+            };
+            let cfg = Config {
+                zones: vec![z(0, 57), z(58, 127)],
+                ..Default::default()
+            };
             let mut k = make("sampler", &cfg, SR, &p);
-            run("sampler", k.as_mut(), &[("trig", &hits), ("note", &note)], 13_000);
+            run(
+                "sampler",
+                k.as_mut(),
+                &[("trig", &hits), ("note", &note)],
+                13_000,
+            );
             let mut t = [0.0; 24];
             k.telemetry(&mut t) / 3
         };
@@ -620,7 +856,9 @@ mod tests {
             for i in 0..12_000.min(x.len() - m) {
                 let env = (-(i as f32) / 1500.0).exp();
                 let hz = 150.0 + 170.0 * k as f32;
-                x[m + i] += env * (0.5 * (i as f32 * hz * std::f32::consts::TAU / SR).sin() + 0.12 * r.bipolar());
+                x[m + i] += env
+                    * (0.5 * (i as f32 * hz * std::f32::consts::TAU / SR).sin()
+                        + 0.12 * r.bipolar());
             }
         }
         (Sample::mono("beat", SR, x), marks)
@@ -636,10 +874,20 @@ mod tests {
             assert!(a.abs_diff(*b) < 100, "{a} vs {b}");
         }
         let p = pool(vec![s]);
-        let cfg = |mode| Config { sample: Some("beat".into()), mode, ..Default::default() };
+        let cfg = |mode| Config {
+            sample: Some("beat".into()),
+            mode,
+            ..Default::default()
+        };
         let n = 30_000;
         for k in 0..5 {
-            let o = play("slicer", &cfg(0), &p, &[("trig", &trig(&[0], n)), ("note", &[36.0 + k as f32])], n);
+            let o = play(
+                "slicer",
+                &cfg(0),
+                &p,
+                &[("trig", &trig(&[0], n)), ("note", &[36.0 + k as f32])],
+                n,
+            );
             let hz = 150.0 + 170.0 * k as f32;
             assert!(tone(&o[0][..6000], hz, SR) > 0.05, "slice {k}");
             assert_eq!(o[4][100], k as f32);
@@ -647,7 +895,13 @@ mod tests {
         // Gated, repeating and running on.
         let gate: Vec<f32> = (0..n).map(|i| (i < 15_000) as u8 as f32).collect();
         let level = |mode, a: usize| {
-            let o = play("slicer", &cfg(mode), &p, &[("trig", &trig(&[0], n)), ("gate", &gate)], n);
+            let o = play(
+                "slicer",
+                &cfg(mode),
+                &p,
+                &[("trig", &trig(&[0], n)), ("gate", &gate)],
+                n,
+            );
             db(rms(&o[0][a..a + 1000]))
         };
         assert!(level(0, 9500) < -100.0 && level(2, 9500) > -20.0 && level(3, 9500) > -20.0);

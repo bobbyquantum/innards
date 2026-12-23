@@ -14,14 +14,50 @@ pub const DEF: KernelDef = KernelDef {
     group: "sampler",
     doc: "Loops the sample in its config at any speed, forwards and back, with a motor that takes time to follow. Hold `scrub` and move `place` to drag the tape by hand.",
     inputs: &[
-        port("speed", 1.0, -2.0, 2.0, "1 normal, 0 stopped, negative backwards"),
-        port("inertia", 0.15, 0.0, 3.0, "seconds the motor takes to change speed"),
-        port("scrub", 0.0, 0.0, 1.0, "above ½ the tape follows `place` instead of the motor"),
-        port("place", 0.0, 0.0, 1.0, "where to drag the tape, as part of the whole"),
-        port("trig", 0.0, 0.0, 1.0, "jumps to the start (or the end, if running backwards)"),
+        port(
+            "speed",
+            1.0,
+            -2.0,
+            2.0,
+            "1 normal, 0 stopped, negative backwards",
+        ),
+        port(
+            "inertia",
+            0.15,
+            0.0,
+            3.0,
+            "seconds the motor takes to change speed",
+        ),
+        port(
+            "scrub",
+            0.0,
+            0.0,
+            1.0,
+            "above ½ the tape follows `place` instead of the motor",
+        ),
+        port(
+            "place",
+            0.0,
+            0.0,
+            1.0,
+            "where to drag the tape, as part of the whole",
+        ),
+        port(
+            "trig",
+            0.0,
+            0.0,
+            1.0,
+            "jumps to the start (or the end, if running backwards)",
+        ),
         port("start", 0.0, 0.0, 1.0, "start of the loop"),
         port("end", 1.0, 0.0, 1.0, "end of the loop"),
-        port("loop fade", 0.01, 0.0, 0.5, "seconds of crossfade at the splice"),
+        port(
+            "loop fade",
+            0.01,
+            0.0,
+            0.5,
+            "seconds of crossfade at the splice",
+        ),
         port("wow", 0.0, 0.0, 1.0, "wobble of a worn machine"),
     ],
     outputs: &["left", "right", "position"],
@@ -71,7 +107,10 @@ impl Tape {
         let noise = |t: f64, salt: u64| {
             let k = t.floor();
             let x = (t - k) as f32;
-            let (a, b) = (hash(self.seed ^ salt, k as i64), hash(self.seed ^ salt, k as i64 + 1));
+            let (a, b) = (
+                hash(self.seed ^ salt, k as i64),
+                hash(self.seed ^ salt, k as i64 + 1),
+            );
             a + (b - a) * x * x * (3.0 - 2.0 * x)
         };
         1.0 + amount * (0.016 * noise(self.clock * 1.7, 1) + 0.004 * noise(self.clock * 17.0, 2))
@@ -109,7 +148,9 @@ impl Kernel for Tape {
                 self.pos = if self.speed < 0.0 { to - 1.0 } else { from };
             }
             let octaves = log2(step.abs().max(1e-3));
-            let fade = (v(7, 0.0, 10.0) as f64 * s.sample_rate as f64).min(from).min(0.5 * (to - from));
+            let fade = (v(7, 0.0, 10.0) as f64 * s.sample_rate as f64)
+                .min(from)
+                .min(0.5 * (to - from));
             let lp = (!hand).then_some(Loop { from, to, fade });
             let (mut l, mut r) = self.reader.read(&s, false, self.pos, octaves, lp);
             if self.fade > 0.0 {
@@ -167,8 +208,18 @@ mod tests {
 
     fn tape(ins: &[(&str, &[f32])], n: usize) -> Vec<Vec<f32>> {
         let mut p = SamplePool::default();
-        p.insert("s", Arc::new(Sample::mono("s", 44_100.0, sine(441.0, 0.5, 44_100.0, 44_100))));
-        let cfg = Config { sample: Some("s".into()), ..Default::default() };
+        p.insert(
+            "s",
+            Arc::new(Sample::mono(
+                "s",
+                44_100.0,
+                sine(441.0, 0.5, 44_100.0, 44_100),
+            )),
+        );
+        let cfg = Config {
+            sample: Some("s".into()),
+            ..Default::default()
+        };
         run("tapedeck", make("tapedeck", &cfg, SR, &p).as_mut(), ins, n)
     }
 
@@ -188,16 +239,30 @@ mod tests {
 
     #[test]
     fn scrubbing_follows_the_hand() {
-        let place: Vec<f32> = (0..96_000).map(|i| 0.5 + 0.3 * (i as f32 * 1e-4).sin()).collect();
+        let place: Vec<f32> = (0..96_000)
+            .map(|i| 0.5 + 0.3 * (i as f32 * 1e-4).sin())
+            .collect();
         let o = tape(&[("scrub", &[1.0]), ("place", &place)], 96_000);
         for i in (20_000..96_000).step_by(7000) {
-            assert!((o[2][i] - place[i]).abs() < 0.12, "{i}: {} vs {}", o[2][i], place[i]);
+            assert!(
+                (o[2][i] - place[i]).abs() < 0.12,
+                "{i}: {} vs {}",
+                o[2][i],
+                place[i]
+            );
         }
-        println!("scrub: rms {:.2}, step {:.3}", rms(&o[0]), max_step(&o[0][10_000..]));
+        println!(
+            "scrub: rms {:.2}, step {:.3}",
+            rms(&o[0]),
+            max_step(&o[0][10_000..])
+        );
         assert!(rms(&o[0]) > 0.1 && max_step(&o[0][10_000..]) < 0.1);
         let mut t = vec![0.0; 48_000];
         t[20_017] = 1.0;
-        let o = tape(&[("trig", &t), ("inertia", &[0.0]), ("start", &[0.25])], 48_000);
+        let o = tape(
+            &[("trig", &t), ("inertia", &[0.0]), ("start", &[0.25])],
+            48_000,
+        );
         assert!((o[2][20_100] - 0.25).abs() < 0.01 && max_step(&o[0]) < 0.05);
     }
 }

@@ -16,14 +16,56 @@ pub const DEF: KernelDef = KernelDef {
         port("hz", 220.0, 30.0, 2000.0, "pitch; bend it freely"),
         port("trig", 0.0, 0.0, 1.0, "plucks"),
         port("velocity", 0.8, 0.0, 1.0, "louder and brighter"),
-        port("gate", 1.0, 0.0, 1.0, "below ½ the string is muted over `release`"),
-        port("in", 0.0, -1.0, 1.0, "excites the string where it is plucked"),
-        port("position", 0.18, 0.02, 0.5, "plucking point: near 0 thin, 0.5 hollow"),
+        port(
+            "gate",
+            1.0,
+            0.0,
+            1.0,
+            "below ½ the string is muted over `release`",
+        ),
+        port(
+            "in",
+            0.0,
+            -1.0,
+            1.0,
+            "excites the string where it is plucked",
+        ),
+        port(
+            "position",
+            0.18,
+            0.02,
+            0.5,
+            "plucking point: near 0 thin, 0.5 hollow",
+        ),
         port("hardness", 0.55, 0.0, 1.0, "0 thumb, 0.5 fingertip, 1 pick"),
-        port("noise", 0.25, 0.0, 1.0, "irregularity of the pluck: every note a little different"),
-        port("decay", 4.0, 0.1, 20.0, "seconds to −60 dB at the fundamental"),
-        port("damping", 0.4, 0.0, 1.0, "how much sooner the highs die: 0 steel, 1 felt"),
-        port("stiffness", 0.1, 0.0, 1.0, "spreads the overtones: wire, bar, almost bell"),
+        port(
+            "noise",
+            0.25,
+            0.0,
+            1.0,
+            "irregularity of the pluck: every note a little different",
+        ),
+        port(
+            "decay",
+            4.0,
+            0.1,
+            20.0,
+            "seconds to −60 dB at the fundamental",
+        ),
+        port(
+            "damping",
+            0.4,
+            0.0,
+            1.0,
+            "how much sooner the highs die: 0 steel, 1 felt",
+        ),
+        port(
+            "stiffness",
+            0.1,
+            0.0,
+            1.0,
+            "spreads the overtones: wire, bar, almost bell",
+        ),
         port("release", 0.12, 0.01, 2.0, "seconds to −60 dB when muted"),
         port("body", 0.4, 0.0, 1.0, "resonance of the instrument's body"),
     ],
@@ -38,10 +80,46 @@ const STAGES: usize = 4;
 /// (Hz, T60 seconds, gain) of the resonances that make a body.
 type Body = [(f32, f32, f32); 8];
 const BODIES: [Body; 4] = [
-    [(98.0, 0.16, 1.0), (196.0, 0.12, 0.9), (248.0, 0.10, 0.5), (390.0, 0.08, 0.55), (560.0, 0.06, 0.4), (820.0, 0.045, 0.3), (1450.0, 0.03, 0.3), (2600.0, 0.02, 0.35)],
-    [(62.0, 0.12, 1.0), (105.0, 0.12, 0.9), (170.0, 0.09, 0.6), (310.0, 0.07, 0.4), (640.0, 0.04, 0.3), (980.0, 0.03, 0.25), (1700.0, 0.02, 0.2), (2400.0, 0.02, 0.15)],
-    [(280.0, 0.09, 0.9), (440.0, 0.08, 1.0), (560.0, 0.07, 0.6), (870.0, 0.05, 0.5), (1250.0, 0.04, 0.45), (2100.0, 0.03, 0.5), (3100.0, 0.02, 0.5), (4600.0, 0.015, 0.3)],
-    [(180.0, 0.30, 0.6), (410.0, 0.35, 0.8), (655.0, 0.35, 0.8), (980.0, 0.3, 0.7), (1510.0, 0.25, 0.7), (2230.0, 0.2, 0.6), (3390.0, 0.15, 0.5), (5100.0, 0.1, 0.4)],
+    [
+        (98.0, 0.16, 1.0),
+        (196.0, 0.12, 0.9),
+        (248.0, 0.10, 0.5),
+        (390.0, 0.08, 0.55),
+        (560.0, 0.06, 0.4),
+        (820.0, 0.045, 0.3),
+        (1450.0, 0.03, 0.3),
+        (2600.0, 0.02, 0.35),
+    ],
+    [
+        (62.0, 0.12, 1.0),
+        (105.0, 0.12, 0.9),
+        (170.0, 0.09, 0.6),
+        (310.0, 0.07, 0.4),
+        (640.0, 0.04, 0.3),
+        (980.0, 0.03, 0.25),
+        (1700.0, 0.02, 0.2),
+        (2400.0, 0.02, 0.15),
+    ],
+    [
+        (280.0, 0.09, 0.9),
+        (440.0, 0.08, 1.0),
+        (560.0, 0.07, 0.6),
+        (870.0, 0.05, 0.5),
+        (1250.0, 0.04, 0.45),
+        (2100.0, 0.03, 0.5),
+        (3100.0, 0.02, 0.5),
+        (4600.0, 0.015, 0.3),
+    ],
+    [
+        (180.0, 0.30, 0.6),
+        (410.0, 0.35, 0.8),
+        (655.0, 0.35, 0.8),
+        (980.0, 0.3, 0.7),
+        (1510.0, 0.25, 0.7),
+        (2230.0, 0.2, 0.6),
+        (3390.0, 0.15, 0.5),
+        (5100.0, 0.1, 0.4),
+    ],
 ];
 
 /// The fixed resonances an instrument adds to its strings.
@@ -144,7 +222,11 @@ impl PluckedString {
         let w = std::f32::consts::TAU * hz / sr;
         let open = inp[3][i] > 0.5;
         let decay = fin(inp[8][i], 0.02, 120.0);
-        let decay = if open { decay } else { decay.min(fin(inp[11][i], 0.005, 120.0)) };
+        let decay = if open {
+            decay
+        } else {
+            decay.min(fin(inp[11][i], 0.005, 120.0))
+        };
         let damping = fin(inp[9][i], 0.0, 1.0);
         // Highs are pinned at one frequency, so the brightness of the decay
         // is the same all over the keyboard.
@@ -191,7 +273,8 @@ impl PluckedString {
         let quick = (self.sr / period / 350.0).max(1.0).powf(0.4);
         let level = LEVEL * 1.45 * quick * vel.powf(1.4);
         let height = level / (0.75 * width / period).sqrt();
-        self.strike.hit(width, 0.5 * height * width * (1.0 - 0.75 * noise));
+        self.strike
+            .hit(width, 0.5 * height * width * (1.0 - 0.75 * noise));
         self.burst = period;
         self.burst_k = (1.0 - (-5.0 / width).exp()).clamp(0.02, 1.0);
         self.burst_gain = level * 1.3 * noise / self.burst_k.sqrt();
@@ -255,7 +338,7 @@ impl Kernel for PluckedString {
                 } else {
                     fin(inp[5][i], 0.0, 1.0)
                 };
-                self.line.add(1.0 + point.max(0.01).min(0.99) * d, -x);
+                self.line.add(1.0 + point.clamp(0.01, 0.99) * d, -x);
             }
             let v = self.dc.next(y);
             out[0][i] = self.body.next(v, fin(inp[12][i], 0.0, 1.0));
@@ -309,12 +392,21 @@ mod tests {
         for sr_note in (28..=96).step_by(4) {
             let hz = crate::math::note_to_hz(sr_note as f32);
             for (damping, stiffness) in [(0.4, 0.1), (0.0, 0.0), (0.8, 0.5)] {
-                let x = pluck(&[("hz", &[hz]), ("damping", &[damping]), ("stiffness", &[stiffness]), ("body", &[0.0])], 48_000);
+                let x = pluck(
+                    &[
+                        ("hz", &[hz]),
+                        ("damping", &[damping]),
+                        ("stiffness", &[stiffness]),
+                        ("body", &[0.0]),
+                    ],
+                    48_000,
+                );
                 let c = cents_off(&x[2400..40_000], hz, SR);
                 if stiffness == 0.1 {
                     println!(
                         "{sr_note}: {c:.2} cents, first 0.3 s {:.1} dB, peak {:.2}",
-                        db(rms(&x[..14_400])), peak(&x)
+                        db(rms(&x[..14_400])),
+                        peak(&x)
                     );
                 }
                 assert!(c.abs() < 2.0, "{sr_note} d{damping} s{stiffness}: {c}");
@@ -324,9 +416,20 @@ mod tests {
 
     #[test]
     fn decay_times_are_true() {
-        for (hz, t60) in [(110.0f32, 2.0f32), (440.0, 1.0), (440.0, 6.0), (1760.0, 1.5)] {
-            let x = pluck(&[("hz", &[hz]), ("decay", &[t60]), ("body", &[0.0])], 96_000);
-            let (a, b) = (tone(&x[9600..19_200], hz, SR), tone(&x[57_600..67_200], hz, SR));
+        for (hz, t60) in [
+            (110.0f32, 2.0f32),
+            (440.0, 1.0),
+            (440.0, 6.0),
+            (1760.0, 1.5),
+        ] {
+            let x = pluck(
+                &[("hz", &[hz]), ("decay", &[t60]), ("body", &[0.0])],
+                96_000,
+            );
+            let (a, b) = (
+                tone(&x[9600..19_200], hz, SR),
+                tone(&x[57_600..67_200], hz, SR),
+            );
             let got = 60.0 / (db(a) - db(b));
             println!("{hz} Hz, wanted {t60}: {got:.2} s");
             assert!((got / t60 - 1.0).abs() < 0.08, "{got} vs {t60}");
@@ -341,19 +444,36 @@ mod tests {
         let n = 48_000;
         let mut t = vec![0.0; n];
         (t[0], t[20_000]) = (1.0, 1.0);
-        let hz: Vec<f32> = (0..n).map(|i| if i < 20_000 { 110.0 } else { 185.0 }).collect();
-        let soft: [(&str, &[f32]); 4] = [("hardness", &[0.0]), ("noise", &[0.0]), ("stiffness", &[0.0]), ("damping", &[0.9])];
+        let hz: Vec<f32> = (0..n)
+            .map(|i| if i < 20_000 { 110.0 } else { 185.0 })
+            .collect();
+        let soft: [(&str, &[f32]); 4] = [
+            ("hardness", &[0.0]),
+            ("noise", &[0.0]),
+            ("stiffness", &[0.0]),
+            ("damping", &[0.9]),
+        ];
         let mut k = make("string", &Config::default(), SR, &SamplePool::default());
         let mut v: Vec<(&str, &[f32])> = vec![("trig", &t), ("hz", &hz)];
         v.extend_from_slice(&soft);
         let x = run("string", k.as_mut(), &v, n).remove(0);
-        println!("steps: first {:.4}, second {:.4}", max_step(&x[..2000]), max_step(&x[19_900..22_000]));
+        println!(
+            "steps: first {:.4}, second {:.4}",
+            max_step(&x[..2000]),
+            max_step(&x[19_900..22_000])
+        );
         assert!(max_step(&x[19_900..22_000]) < 1.6 * max_step(&x[..2000]));
         // Vibrato stays free of zipper noise.
-        let vib: Vec<f32> = (0..n).map(|i| 220.0 * (1.0 + 0.02 * (i as f32 * 0.0007).sin())).collect();
+        let vib: Vec<f32> = (0..n)
+            .map(|i| 220.0 * (1.0 + 0.02 * (i as f32 * 0.0007).sin()))
+            .collect();
         let x = pluck(&[("hz", &vib), ("damping", &[1.0])], n);
         let (bin, a) = spectrum(&x[14_000..], SR);
-        let hiss: f32 = a[(9000.0 / bin) as usize..].iter().map(|v| v * v).sum::<f32>().sqrt();
+        let hiss: f32 = a[(9000.0 / bin) as usize..]
+            .iter()
+            .map(|v| v * v)
+            .sum::<f32>()
+            .sqrt();
         println!("vibrato hiss {:.0} dB", db(hiss));
         assert!(db(hiss) < -75.0);
     }
@@ -361,7 +481,15 @@ mod tests {
     #[test]
     fn rings_forever_without_blowing_up() {
         for hz in [30.0f32, 800.0, 4000.0] {
-            let x = pluck(&[("hz", &[hz]), ("decay", &[120.0]), ("damping", &[0.0]), ("stiffness", &[1.0])], 480_000);
+            let x = pluck(
+                &[
+                    ("hz", &[hz]),
+                    ("decay", &[120.0]),
+                    ("damping", &[0.0]),
+                    ("stiffness", &[1.0]),
+                ],
+                480_000,
+            );
             assert!(peak(&x[400_000..]) <= peak(&x[..100_000]) * 1.001, "{hz}");
         }
     }

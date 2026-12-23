@@ -63,9 +63,19 @@ impl Reader {
     /// Left and right at position `pos` of `s` (backwards from the end if
     /// `rev`), for a speed of `octaves` above one frame per frame.
     #[inline]
-    pub fn read(&self, s: &Sample, rev: bool, pos: f64, octaves: f32, lp: Option<Loop>) -> (f32, f32) {
+    pub fn read(
+        &self,
+        s: &Sample,
+        rev: bool,
+        pos: f64,
+        octaves: f32,
+        lp: Option<Loop>,
+    ) -> (f32, f32) {
         // A little aliasing above 19 kHz buys a brighter top.
-        let k = (4.0 * octaves - 0.35).ceil().max(0.0).min((SETS - 1) as f32) as usize;
+        let k = (4.0 * octaves - 0.35)
+            .ceil()
+            .max(0.0)
+            .min((SETS - 1) as f32) as usize;
         let set = &self.sets[k];
         match lp {
             Some(l) if l.fade >= 1.0 && pos > l.to - l.fade => {
@@ -92,7 +102,8 @@ impl Reader {
         let (left, right) = (s.left(), s.right());
         let stereo = s.channels.len() > 1;
         let inside = first >= 0 && first + n as i64 <= len;
-        let clear = wrap.is_none_or(|l| ((first + n as i64) as f64) < l.to && first as f64 >= l.from);
+        let clear =
+            wrap.is_none_or(|l| ((first + n as i64) as f64) < l.to && first as f64 >= l.from);
         if inside && clear && !rev {
             let r = first as usize..first as usize + n;
             let l = dot(&left[r.clone()], a, b, f);
@@ -113,7 +124,11 @@ impl Reader {
         let mut t = [0.0f32; MAX_TAPS];
         let mut gather = |c: &[f32]| {
             for (i, t) in t[..n].iter_mut().enumerate() {
-                *t = usize::try_from(index(i)).ok().and_then(|i| c.get(i)).copied().unwrap_or(0.0);
+                *t = usize::try_from(index(i))
+                    .ok()
+                    .and_then(|i| c.get(i))
+                    .copied()
+                    .unwrap_or(0.0);
             }
             dot(&t[..n], a, b, f)
         };
@@ -126,7 +141,11 @@ impl Reader {
 #[inline(always)]
 fn dot(x: &[f32], a: &[f32], b: &[f32], f: f32) -> f32 {
     let mut acc = [0.0f32; 8];
-    for ((x, a), b) in x.chunks_exact(8).zip(a.chunks_exact(8)).zip(b.chunks_exact(8)) {
+    for ((x, a), b) in x
+        .chunks_exact(8)
+        .zip(a.chunks_exact(8))
+        .zip(b.chunks_exact(8))
+    {
         for j in 0..8 {
             acc[j] += x[j] * (a[j] + (b[j] - a[j]) * f);
         }
@@ -147,24 +166,41 @@ mod tests {
         let r = Reader::new();
         let step = octaves.exp2() as f64;
         let n = ((s.len() as f64 - 200.0) / step) as usize;
-        (0..n).map(|i| r.read(&s, false, 100.0 + i as f64 * step, octaves, None).0).collect()
+        (0..n)
+            .map(|i| r.read(&s, false, 100.0 + i as f64 * step, octaves, None).0)
+            .collect()
     }
 
     #[test]
     fn transposes_cleanly() {
-        for (semis, limit) in [(-12.0f32, -65.0f32), (-7.0, -65.0), (3.0, -65.0), (12.0, -65.0), (24.0, -65.0), (36.0, -60.0)] {
+        for (semis, limit) in [
+            (-12.0f32, -65.0f32),
+            (-7.0, -65.0),
+            (3.0, -65.0),
+            (12.0, -65.0),
+            (24.0, -65.0),
+            (36.0, -60.0),
+        ] {
             // Partials all the way up, so whatever aliases shows.
             let hz = 997.0f32;
             let mut x = vec![0.0f32; 400_000];
             // (Going down, the top kilohertzes meet their own images.)
             for h in 1..=if semis < 0.0 { 15 } else { 23 } {
-                sine(hz * h as f32, 0.04, SR, x.len()).iter().zip(&mut x).for_each(|(s, x)| *x += s);
+                sine(hz * h as f32, 0.04, SR, x.len())
+                    .iter()
+                    .zip(&mut x)
+                    .for_each(|(s, x)| *x += s);
             }
             let y = shifted(x, semis / 12.0);
             let f = hz * (semis / 12.0).exp2();
             let a = alias_db(&y[..y.len().min(65_536)], f, SR);
             let near = |hz: f32| db(tone(&y, f * (hz / f).round().max(1.0), SR) / 0.04);
-            println!("{semis:+}: aliases {a:.0} dB, response near 7k {:.1}, 12k {:.1}, 15k {:.1} dB", near(7000.0), near(12_000.0), near(15_000.0));
+            println!(
+                "{semis:+}: aliases {a:.0} dB, response near 7k {:.1}, 12k {:.1}, 15k {:.1} dB",
+                near(7000.0),
+                near(12_000.0),
+                near(15_000.0)
+            );
             assert!(a < limit, "{semis}: {a}");
         }
     }

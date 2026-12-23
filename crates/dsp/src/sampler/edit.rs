@@ -4,7 +4,11 @@ use crate::fft::{Fft, hann};
 use crate::sample::Sample;
 
 fn mono(s: &Sample) -> Vec<f32> {
-    s.left().iter().zip(s.right()).map(|(a, b)| 0.5 * (a + b)).collect()
+    s.left()
+        .iter()
+        .zip(s.right())
+        .map(|(a, b)| 0.5 * (a + b))
+        .collect()
 }
 
 /// Where the hits of a loop start, in frames, ascending. `sensitivity` 0
@@ -13,7 +17,9 @@ pub fn detect_slices(s: &Sample, sensitivity: f32) -> Vec<usize> {
     let x = mono(s);
     let sr = s.sample_rate.max(1.0);
     // About 21 ms windows, 5 ms apart, whatever the sample rate.
-    let size = ((sr * 0.0213) as usize).next_power_of_two().clamp(256, 8192);
+    let size = ((sr * 0.0213) as usize)
+        .next_power_of_two()
+        .clamp(256, 8192);
     let hop = size / 4;
     if x.len() < size {
         return if x.is_empty() { vec![] } else { vec![0] };
@@ -65,7 +71,11 @@ fn spectral_flux(x: &[f32], size: usize, hop: usize) -> Vec<f32> {
             let start = (f * hop) as isize - size as isize;
             for i in 0..size {
                 let k = start + i as isize;
-                re[i] = if k >= 0 { x.get(k as usize).copied().unwrap_or(0.0) * win[i] } else { 0.0 };
+                re[i] = if k >= 0 {
+                    x.get(k as usize).copied().unwrap_or(0.0) * win[i]
+                } else {
+                    0.0
+                };
             }
             im.fill(0.0);
             fft.forward(&mut re, &mut im);
@@ -101,13 +111,18 @@ fn refine(x: &[f32], from: usize, to: usize, sr: f32) -> usize {
         a += step;
     }
     let at = best.1;
-    let peak = x[at..(at + 4 * step).min(x.len())].iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    let peak = x[at..(at + 4 * step).min(x.len())]
+        .iter()
+        .fold(0.0f32, |m, v| m.max(v.abs()));
     let onset = (at.saturating_sub(step)..(at + 4 * step).min(x.len()))
         .find(|i| x[*i].abs() > 0.15 * peak)
         .unwrap_or(at);
     // Back to the last zero crossing within a millisecond.
     let back = onset.saturating_sub((sr * 0.001) as usize);
-    (back.max(1)..=onset).rev().find(|i| x[i - 1] * x[*i] <= 0.0).unwrap_or(onset)
+    (back.max(1)..=onset)
+        .rev()
+        .find(|i| x[i - 1] * x[*i] <= 0.0)
+        .unwrap_or(onset)
 }
 
 /// A loop region in the sustained part of a sample whose ends fit together.
@@ -123,7 +138,10 @@ pub fn find_loop(s: &Sample) -> Option<(usize, usize)> {
     let rising: Vec<usize> = (1..n).filter(|i| x[i - 1] <= 0.0 && x[*i] > 0.0).collect();
     let within = |a: f32, b: f32| {
         let (a, b) = ((a * n as f32) as usize, (b * n as f32) as usize);
-        rising.iter().copied().filter(move |i| *i >= a.max(win) && *i < b.min(n - win))
+        rising
+            .iter()
+            .copied()
+            .filter(move |i| *i >= a.max(win) && *i < b.min(n - win))
     };
     // Enough candidates to be thorough, few enough to be quick.
     let thin = |v: Vec<usize>, most: usize| {
@@ -163,7 +181,12 @@ pub fn trim(s: &mut Sample, from: usize, to: usize) {
         c.truncate(to);
         c.drain(..from);
     }
-    s.slices = s.slices.iter().filter(|m| (from..to).contains(m)).map(|m| m - from).collect();
+    s.slices = s
+        .slices
+        .iter()
+        .filter(|m| (from..to).contains(m))
+        .map(|m| m - from)
+        .collect();
     s.loop_points = s
         .loop_points
         .filter(|(a, b)| *a >= from && *b <= to)
@@ -192,9 +215,8 @@ pub fn normalize(s: &mut Sample, db: f32) {
 /// Smooth fades at the start and end, lengths in frames.
 pub fn fade(s: &mut Sample, fade_in: usize, fade_out: usize) {
     let n = s.len();
-    let curve = |i: usize, len: usize| {
-        0.5 - 0.5 * (std::f32::consts::PI * i as f32 / len as f32).cos()
-    };
+    let curve =
+        |i: usize, len: usize| 0.5 - 0.5 * (std::f32::consts::PI * i as f32 / len as f32).cos();
     for c in &mut s.channels {
         for i in 0..fade_in.min(n) {
             c[i] *= curve(i, fade_in);
@@ -211,8 +233,12 @@ pub fn reverse(s: &mut Sample) {
     s.channels.iter_mut().for_each(|c| c.reverse());
     s.loop_points = s.loop_points.map(|(a, b)| (n - b.min(n), n - a.min(n)));
     if !s.slices.is_empty() {
-        let mut m: Vec<usize> =
-            s.slices.iter().filter(|m| **m > 0 && **m < n).map(|m| n - m).collect();
+        let mut m: Vec<usize> = s
+            .slices
+            .iter()
+            .filter(|m| **m > 0 && **m < n)
+            .map(|m| n - m)
+            .collect();
         m.push(0);
         m.sort();
         s.slices = m;
@@ -231,7 +257,10 @@ mod tests {
         let x: Vec<f32> = (0..88_200)
             .map(|i| {
                 let t = i as f32 / sr;
-                (-0.2 * t).exp() * 0.4 * ((t * 1382.3).sin() + 0.5 * (t * 2790.0).sin()) * (t * 50.0).min(1.0)
+                (-0.2 * t).exp()
+                    * 0.4
+                    * ((t * 1382.3).sin() + 0.5 * (t * 2790.0).sin())
+                    * (t * 50.0).min(1.0)
             })
             .collect();
         let s = Sample::mono("x", sr, x);
@@ -254,16 +283,26 @@ mod tests {
         normalize(&mut s, 0.0);
         assert!((s.peak() - 1.0).abs() < 1e-3);
         trim(&mut s, 200, 900);
-        assert_eq!((s.len(), s.slices.clone(), s.loop_points), (700, vec![100, 500], Some((200, 600))));
+        assert_eq!(
+            (s.len(), s.slices.clone(), s.loop_points),
+            (700, vec![100, 500], Some((200, 600)))
+        );
         reverse(&mut s);
-        assert_eq!((s.slices.clone(), s.loop_points), (vec![0, 200, 600], Some((100, 500))));
+        assert_eq!(
+            (s.slices.clone(), s.loop_points),
+            (vec![0, 200, 600], Some((100, 500)))
+        );
         fade(&mut s, 50, 50);
         assert!(s.left()[0] == 0.0 && s.left()[699] == 0.0);
         let mut q = Sample::mono("q", 48_000.0, vec![0.0, 0.0, 0.5, 0.2, 0.0, 0.0, 0.0]);
         trim_silence(&mut q, -40.0);
         assert_eq!(q.left(), [0.5, 0.2]);
         let mut e = Sample::default();
-        (trim(&mut e, 0, 10), reverse(&mut e), fade(&mut e, 5, 5), normalize(&mut e, 0.0), trim_silence(&mut e, -60.0));
+        trim(&mut e, 0, 10);
+        reverse(&mut e);
+        fade(&mut e, 5, 5);
+        normalize(&mut e, 0.0);
+        trim_silence(&mut e, -60.0);
         assert!(detect_slices(&e, 0.5).is_empty() && find_loop(&e).is_none());
     }
 }

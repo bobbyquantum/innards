@@ -18,15 +18,57 @@ pub const DEF: KernelDef = KernelDef {
     doc: "Up to 64 sine partials shaped as a group: slope, odd/even balance, stretched tuning, and a comb that carves moving notches. Loudness stays constant.",
     inputs: &[
         port("hz", 220.0, 20.0, 4000.0, "frequency of the first partial"),
-        port("partials", 32.0, 1.0, 64.0, "how many partials; fractions fade the last one in"),
-        port("tilt", -6.0, -24.0, 3.0, "slope in dB per octave: −6 saw-like, −12 mellow"),
-        port("odd even", 0.0, -1.0, 1.0, "−1 only odd partials (hollow), 1 only even (octave up)"),
-        port("stretch", 0.0, -0.2, 1.0, "spreads the partials apart: 0 harmonic, 0.2 piano wire, 1 bell"),
+        port(
+            "partials",
+            32.0,
+            1.0,
+            64.0,
+            "how many partials; fractions fade the last one in",
+        ),
+        port(
+            "tilt",
+            -6.0,
+            -24.0,
+            3.0,
+            "slope in dB per octave: −6 saw-like, −12 mellow",
+        ),
+        port(
+            "odd even",
+            0.0,
+            -1.0,
+            1.0,
+            "−1 only odd partials (hollow), 1 only even (octave up)",
+        ),
+        port(
+            "stretch",
+            0.0,
+            -0.2,
+            1.0,
+            "spreads the partials apart: 0 harmonic, 0.2 piano wire, 1 bell",
+        ),
         port("comb", 0.0, 0.0, 1.0, "depth of the notches"),
         port("comb width", 5.0, 2.0, 24.0, "partials from notch to notch"),
-        port("comb phase", 0.0, 0.0, 1.0, "slides the notches; ramp it for a phaser-like sweep"),
-        port("shimmer", 0.0, 0.0, 1.0, "every partial breathes at its own pace"),
-        port("spread", 0.5, 0.0, 1.0, "stereo width: partials alternate sides"),
+        port(
+            "comb phase",
+            0.0,
+            0.0,
+            1.0,
+            "slides the notches; ramp it for a phaser-like sweep",
+        ),
+        port(
+            "shimmer",
+            0.0,
+            0.0,
+            1.0,
+            "every partial breathes at its own pace",
+        ),
+        port(
+            "spread",
+            0.5,
+            0.0,
+            1.0,
+            "stereo width: partials alternate sides",
+        ),
     ],
     outputs: &["left", "right"],
     telemetry: "amplitude of each partial",
@@ -130,9 +172,14 @@ impl Additive {
                 let notch = 1.0 - depth * x * x;
                 let breathe = 1.0 + shimmer * 0.9 * sine(self.slow[c][j]);
                 // Silent before Nyquist, faded over the last few kHz.
-                let room = ((0.47 - f0 * self.ratio[c][j]) * 12.0).max(0.0).min(1.0);
-                let whole = (count + 1.0 - h).max(0.0).min(1.0);
-                let a = exp2(self.log[c][j] * tilt) * whole * [odd, even][j % 2] * notch * breathe * room;
+                let room = ((0.47 - f0 * self.ratio[c][j]) * 12.0).clamp(0.0, 1.0);
+                let whole = (count + 1.0 - h).clamp(0.0, 1.0);
+                let a = exp2(self.log[c][j] * tilt)
+                    * whole
+                    * [odd, even][j % 2]
+                    * notch
+                    * breathe
+                    * room;
                 amp[c][j] = a;
                 power[j] += a * a;
             }
@@ -158,7 +205,12 @@ impl Additive {
             }
         }
         self.active = busy;
-        if live < busy && self.al[busy - 1].iter().chain(&self.ar[busy - 1]).all(|a| a.abs() < 1e-6) {
+        if live < busy
+            && self.al[busy - 1]
+                .iter()
+                .chain(&self.ar[busy - 1])
+                .all(|a| a.abs() < 1e-6)
+        {
             self.al[busy - 1] = [0.0; 8];
             self.ar[busy - 1] = [0.0; 8];
             self.active -= 1;
@@ -229,19 +281,43 @@ mod tests {
     fn spectrum_follows_the_ports() {
         let o = add(&[("hz", &[200.0]), ("spread", &[0.0])], 40_000);
         let t = |n: f32| db(tone(&o[0][1000..], 200.0 * n, SR));
-        assert!((t(1.0) - t(2.0) - 6.02).abs() < 0.2, "{} {}", t(1.0), t(2.0));
+        assert!(
+            (t(1.0) - t(2.0) - 6.02).abs() < 0.2,
+            "{} {}",
+            t(1.0),
+            t(2.0)
+        );
         assert!((t(1.0) - t(8.0) - 18.06).abs() < 0.2);
         assert!(alias_db(&o[0][1000..], 200.0, SR) < -85.0);
-        let o = add(&[("hz", &[200.0]), ("odd even", &[-1.0]), ("spread", &[0.0])], 40_000);
+        let o = add(
+            &[("hz", &[200.0]), ("odd even", &[-1.0]), ("spread", &[0.0])],
+            40_000,
+        );
         assert!(tone(&o[0][1000..], 400.0, SR) < 1e-4);
-        let o = add(&[("hz", &[200.0]), ("comb", &[1.0]), ("comb width", &[4.0])], 40_000);
+        let o = add(
+            &[("hz", &[200.0]), ("comb", &[1.0]), ("comb width", &[4.0])],
+            40_000,
+        );
         assert!(db(tone(&o[0][1000..], 800.0, SR)) < -70.0);
     }
 
     #[test]
     fn loud_enough_anywhere_and_never_past_nyquist() {
-        for (hz, tilt) in [(40.0f32, -3.0f32), (200.0, 0.0), (3000.0, -6.0), (200.0, -24.0)] {
-            let o = add(&[("hz", &[hz]), ("tilt", &[tilt]), ("partials", &[64.0]), ("spread", &[0.0])], 40_000);
+        for (hz, tilt) in [
+            (40.0f32, -3.0f32),
+            (200.0, 0.0),
+            (3000.0, -6.0),
+            (200.0, -24.0),
+        ] {
+            let o = add(
+                &[
+                    ("hz", &[hz]),
+                    ("tilt", &[tilt]),
+                    ("partials", &[64.0]),
+                    ("spread", &[0.0]),
+                ],
+                40_000,
+            );
             let l = db(rms(&o[0][1000..]));
             println!("{hz} {tilt}: {l:.1} dB peak {:.2}", peak(&o[0]));
             assert!((l + 12.0).abs() < 0.5);
@@ -251,7 +327,15 @@ mod tests {
         let n = 48_000;
         let s = sine(5.0, 1.0, SR, n);
         let part: Vec<f32> = s.iter().map(|x| 32.0 + 30.0 * x).collect();
-        let o = add(&[("hz", &[80.0]), ("partials", &part), ("odd even", &s), ("tilt", &[-12.0])], n);
+        let o = add(
+            &[
+                ("hz", &[80.0]),
+                ("partials", &part),
+                ("odd even", &s),
+                ("tilt", &[-12.0]),
+            ],
+            n,
+        );
         assert!(max_step(&o[0]) < 0.06, "{}", max_step(&o[0]));
     }
 }

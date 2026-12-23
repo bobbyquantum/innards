@@ -20,11 +20,35 @@ pub const DEF: KernelDef = KernelDef {
         port("hz", 261.63, 27.5, 4186.0, "pitch"),
         port("trig", 0.0, 0.0, 1.0, "hammer blow"),
         port("velocity", 0.7, 0.0, 1.0, "louder and brighter"),
-        port("gate", 1.0, 0.0, 1.0, "below ½ the damper falls, unless the pedal is down"),
+        port(
+            "gate",
+            1.0,
+            0.0,
+            1.0,
+            "below ½ the damper falls, unless the pedal is down",
+        ),
         port("pedal", 0.0, 0.0, 1.0, "above ½ holds the dampers up"),
-        port("hardness", 0.35, 0.0, 1.0, "0 thick felt, 0.6 grand, 1 tacks"),
-        port("decay", 9.0, 0.5, 30.0, "seconds to −60 dB for middle C; bass rings longer, treble shorter"),
-        port("detune", 0.2, 0.0, 1.0, "between the strings: 0 perfect, 0.2 tuned, 1 saloon"),
+        port(
+            "hardness",
+            0.35,
+            0.0,
+            1.0,
+            "0 thick felt, 0.6 grand, 1 tacks",
+        ),
+        port(
+            "decay",
+            9.0,
+            0.5,
+            30.0,
+            "seconds to −60 dB for middle C; bass rings longer, treble shorter",
+        ),
+        port(
+            "detune",
+            0.2,
+            0.0,
+            1.0,
+            "between the strings: 0 perfect, 0.2 tuned, 1 saloon",
+        ),
         port("stretch", 1.0, 0.0, 6.0, "stiffness of the wire, 1 = real"),
         port("release", 0.25, 0.02, 3.0, "seconds the dampers take"),
         port("knock", 0.35, 0.0, 1.0, "wood and mechanics"),
@@ -75,7 +99,8 @@ fn inharmonicity(hz: f32) -> f32 {
 fn soundboard(hz: f32) -> f32 {
     let low = hz * hz / (hz * hz + 75.0 * 75.0);
     let x = hz.max(20.0).ln();
-    let ripple = (x * 9.1).sin() * 0.16 + (x * 23.7 + 1.0).sin() * 0.14 + (x * 51.3 + 2.0).sin() * 0.1;
+    let ripple =
+        (x * 9.1).sin() * 0.16 + (x * 23.7 + 1.0).sin() * 0.14 + (x * 51.3 + 2.0).sin() * 0.1;
     low * (1.0 + ripple) / (1.0 + (hz / 5200.0).powi(2)).sqrt()
 }
 
@@ -85,8 +110,14 @@ impl Piano {
         let seed = lane_seed(c);
         let mut knock = Modes::<1>::new();
         const WOOD: [(f32, f32, f32); 8] = [
-            (72.0, 0.16, 1.0), (118.0, 0.14, 0.9), (173.0, 0.1, 0.7), (246.0, 0.08, 0.6),
-            (331.0, 0.07, 0.45), (472.0, 0.05, 0.35), (742.0, 0.035, 0.25), (1130.0, 0.025, 0.2),
+            (72.0, 0.16, 1.0),
+            (118.0, 0.14, 0.9),
+            (173.0, 0.1, 0.7),
+            (246.0, 0.08, 0.6),
+            (331.0, 0.07, 0.45),
+            (472.0, 0.05, 0.35),
+            (742.0, 0.035, 0.25),
+            (1130.0, 0.025, 0.2),
         ];
         for (k, (hz, t60, g)) in WOOD.into_iter().enumerate() {
             knock.freq[0][k] = hz / sr;
@@ -161,7 +192,11 @@ impl Piano {
             let shape = shape.abs().max(0.04).copysign(shape);
             self.m.freq[g][j] = f / self.sr;
             self.m.fall[g][j] = fall(t60, self.sr);
-            self.m.gain[g][j] = if f < top { share * shape * soundboard(f) } else { 0.0 };
+            self.m.gain[g][j] = if f < top {
+                share * shape * soundboard(f)
+            } else {
+                0.0
+            };
         }
         self.m.tune(1.0);
     }
@@ -173,7 +208,11 @@ impl Piano {
             self.m.tune(hz / self.base);
         }
         let held = inp[3][i] > 0.5 || inp[4][i] > 0.5 || self.hz > 1500.0;
-        self.keep = if held { 1.0 } else { fall(fin(inp[9][i], 0.005, 60.0), self.sr).exp2() };
+        self.keep = if held {
+            1.0
+        } else {
+            fall(fin(inp[9][i], 0.005, 60.0), self.sr).exp2()
+        };
         self.spread.set(fin(inp[11][i], 0.0, 1.0));
         self.idle = !self.strike.active()
             && self.noise < 1e-6
@@ -198,9 +237,15 @@ impl Piano {
         }
         // Contact time: about 4 ms in the bass, under 1 at the top; felt
         // stiffens as it is compressed, so hard blows are shorter.
-        let contact = 0.0046 * (hz / 55.0).max(0.5).powf(-0.36) * (0.17f32).powf(hard - 0.35) * (1.45 - 0.85 * vel);
+        let contact = 0.0046
+            * (hz / 55.0).max(0.5).powf(-0.36)
+            * (0.17f32).powf(hard - 0.35)
+            * (1.45 - 0.85 * vel);
         let width = (contact * self.sr).min(0.9 * self.sr / hz).max(2.0);
-        let level = LEVEL * [1.6, 1.35, 1.25][self.strings - 1] * (hz / 1000.0).max(1.0).powf(0.25) * vel.powf(1.5);
+        let level = LEVEL
+            * [1.6, 1.35, 1.25][self.strings - 1]
+            * (hz / 1000.0).max(1.0).powf(0.25)
+            * vel.powf(1.5);
         let force = self.m.loudness(1.0, |f| Strike::spectrum(f, width));
         self.strike.hit(width, level * force);
         self.knock_gain = fin(inp[10][i], 0.0, 1.0) * level * 0.5 / (level * force).max(1e-9);
@@ -287,7 +332,10 @@ mod tests {
     }
     fn centroid(x: &[f32]) -> f32 {
         let (bin, a) = spectrum(x, SR);
-        let (n, d) = a.iter().enumerate().fold((0.0, 0.0), |(n, d), (i, v)| (n + i as f32 * bin * v, d + v));
+        let (n, d) = a
+            .iter()
+            .enumerate()
+            .fold((0.0, 0.0), |(n, d), (i, v)| (n + i as f32 * bin * v, d + v));
         n / d
     }
 
@@ -295,7 +343,10 @@ mod tests {
     fn whole_keyboard_is_tuned_level_and_decays() {
         for note in (21..=108).step_by(3) {
             let hz = crate::math::note_to_hz(note as f32);
-            let o = piano(&[("hz", &[hz]), ("width", &[0.0]), ("knock", &[0.0])], 144_000);
+            let o = piano(
+                &[("hz", &[hz]), ("width", &[0.0]), ("knock", &[0.0])],
+                144_000,
+            );
             let x = &o[0];
             let c = cents_off(&x[2000..60_000], hz, SR);
             let l = db(rms(&x[..12_000]));
@@ -304,7 +355,10 @@ mod tests {
             };
             println!(
                 "{note}: {c:.2} cents, {l:.1} dB, peak {:.2}, centroid {:.0} Hz, falls {:.0} then {:.0} dB/s",
-                peak(x), centroid(&x[..32_768]), slope(2400, 24_000), slope(72_000, 139_000)
+                peak(x),
+                centroid(&x[..32_768]),
+                slope(2400, 24_000),
+                slope(72_000, 139_000)
             );
             assert!(c.abs() < 3.0, "{note}: {c}");
             assert!((-19.0..-10.0).contains(&l), "{note}: {l}");
@@ -314,8 +368,20 @@ mod tests {
 
     #[test]
     fn touch_changes_the_tone() {
-        let c = |v: f32, h: f32| centroid(&piano(&[("velocity", &[v]), ("hardness", &[h]), ("knock", &[0.0])], 32_768)[0]);
-        println!("centroid soft {:.0}, hard {:.0}, tacks {:.0}", c(0.2, 0.35), c(1.0, 0.35), c(1.0, 1.0));
+        let c = |v: f32, h: f32| {
+            centroid(
+                &piano(
+                    &[("velocity", &[v]), ("hardness", &[h]), ("knock", &[0.0])],
+                    32_768,
+                )[0],
+            )
+        };
+        println!(
+            "centroid soft {:.0}, hard {:.0}, tacks {:.0}",
+            c(0.2, 0.35),
+            c(1.0, 0.35),
+            c(1.0, 1.0)
+        );
         assert!(c(1.0, 0.35) > 1.3 * c(0.2, 0.35) && c(1.0, 1.0) > 1.3 * c(1.0, 0.35));
     }
 
@@ -329,9 +395,17 @@ mod tests {
         assert!(db(rms(&o[0][38_000..40_000])) > db(rms(&o[0][20_000..24_000])) - 12.0);
         let mut t = vec![0.0; n];
         (t[0], t[20_011]) = (1.0, 1.0);
-        let hz: Vec<f32> = (0..n).map(|i| if i < 20_011 { 110.0 } else { 164.8 }).collect();
+        let hz: Vec<f32> = (0..n)
+            .map(|i| if i < 20_011 { 110.0 } else { 164.8 })
+            .collect();
         let mut k = make("piano", &Config::default(), SR, &SamplePool::default());
-        let x = run("piano", k.as_mut(), &[("trig", &t), ("hz", &hz), ("hardness", &[0.0])], n).remove(0);
+        let x = run(
+            "piano",
+            k.as_mut(),
+            &[("trig", &t), ("hz", &hz), ("hardness", &[0.0])],
+            n,
+        )
+        .remove(0);
         let (a, b) = (max_step(&x[..3000]), max_step(&x[19_990..23_000]));
         println!("steps {a:.4} {b:.4}");
         assert!(b < 2.0 * a);

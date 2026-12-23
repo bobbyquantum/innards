@@ -57,7 +57,11 @@ impl System {
             }
             System::Lorenz => {
                 let rho = lorenz_rho(k);
-                [10.0 * (y - x) + force * 200.0, x * (rho - z) - y, x * y - 8.0 / 3.0 * z]
+                [
+                    10.0 * (y - x) + force * 200.0,
+                    x * (rho - z) - y,
+                    x * y - 8.0 / 3.0 * z,
+                ]
             }
             System::Duffing => {
                 let drive = (0.2 + 0.3 * k) * z.cos() + force * 0.6;
@@ -207,15 +211,33 @@ mod tests {
     fn order_to_chaos_at_steady_level() {
         for mode in 0..4 {
             for k in [0.0f32, 0.5, 1.0] {
-                let cfg = Config { mode, ..Default::default() };
+                let cfg = Config {
+                    mode,
+                    ..Default::default()
+                };
                 let mut c = make("chaos", &cfg, SR, &SamplePool::default());
-                let o = run("chaos", c.as_mut(), &[("chaos", &[k]), ("hz", &[220.0])], 192_000);
+                let o = run(
+                    "chaos",
+                    c.as_mut(),
+                    &[("chaos", &[k]), ("hz", &[220.0])],
+                    192_000,
+                );
                 let x = &o[0][96_000..];
                 let (bin, a) = spectrum(x, SR);
-                let top = a.iter().enumerate().skip(4).max_by(|p, q| p.1.total_cmp(q.1)).unwrap().0;
+                let top = a
+                    .iter()
+                    .enumerate()
+                    .skip(4)
+                    .max_by(|p, q| p.1.total_cmp(q.1))
+                    .unwrap()
+                    .0;
                 println!(
                     "mode {mode} chaos {k}: {:.1} / {:.1} dB, strongest {:.0} Hz, roughness {:.2}, peak {:.2}",
-                    db(rms(x)), db(rms(&o[1][96_000..])), top as f32 * bin, roughness(x), peak(x)
+                    db(rms(x)),
+                    db(rms(&o[1][96_000..])),
+                    top as f32 * bin,
+                    roughness(x),
+                    peak(x)
                 );
                 assert!((db(rms(x)) + 12.0).abs() < 1.5);
                 assert!(mean(x).abs() < 0.01);

@@ -75,7 +75,11 @@ impl Line {
     }
     #[inline(always)]
     pub fn push(&mut self, x: f32) {
-        self.at = if self.at == 0 { self.size - 1 } else { self.at - 1 };
+        self.at = if self.at == 0 {
+            self.size - 1
+        } else {
+            self.at - 1
+        };
         let x = if x.abs() > 1e-15 { x } else { 0.0 };
         self.buf[self.at] = x;
         self.buf[self.at + self.size] = x;
@@ -113,7 +117,10 @@ impl Loss {
         }
     }
     pub fn gain(self, w: f32) -> f32 {
-        (1.0 - self.a) / (1.0 - 2.0 * self.a * w.cos() + self.a * self.a).max(1e-9).sqrt()
+        (1.0 - self.a)
+            / (1.0 - 2.0 * self.a * w.cos() + self.a * self.a)
+                .max(1e-9)
+                .sqrt()
     }
     /// Phase delay in samples.
     pub fn delay(self, w: f32) -> f32 {
@@ -127,7 +134,11 @@ pub(crate) fn allpass_delay(c: f32, w: f32) -> f32 {
     let num = (-w.sin()).atan2(c + w.cos());
     let den = (-c * w.sin()).atan2(1.0 + c * w.cos());
     let ph = -(num - den);
-    (if ph < 0.0 { ph + std::f32::consts::TAU } else { ph }) / w
+    (if ph < 0.0 {
+        ph + std::f32::consts::TAU
+    } else {
+        ph
+    }) / w
 }
 
 /// Holds a self-oscillating model on pitch. The frequency such a loop settles
@@ -218,7 +229,10 @@ mod tests {
             for k in 1..40 {
                 let w = std::f64::consts::PI * k as f64 / 40.0;
                 let (re, im) = row.iter().enumerate().fold((0.0, 0.0), |(r, i), (n, c)| {
-                    (r + *c as f64 * (w * n as f64).cos(), i + *c as f64 * (w * n as f64).sin())
+                    (
+                        r + *c as f64 * (w * n as f64).cos(),
+                        i + *c as f64 * (w * n as f64).sin(),
+                    )
                 });
                 assert!(re.hypot(im) < 1.000_01);
             }

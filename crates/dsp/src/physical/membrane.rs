@@ -17,13 +17,55 @@ pub const DEF: KernelDef = KernelDef {
         port("velocity", 0.8, 0.0, 1.0, "louder, brighter, deeper bend"),
         port("in", 0.0, -1.0, 1.0, "external excitation"),
         port("position", 0.35, 0.0, 1.0, "0 centre (thud), 1 rim (ring)"),
-        port("hardness", 0.5, 0.0, 1.0, "0 felt beater, 0.5 hand, 1 stick"),
-        port("decay", 0.8, 0.05, 6.0, "seconds to −60 dB at the lowest mode"),
-        port("damping", 0.4, 0.0, 1.0, "how much sooner the overtones die"),
-        port("loaded", 0.0, 0.0, 1.0, "weight in the middle of the skin: 1 is a tabla"),
-        port("bend", 2.0, -12.0, 24.0, "semitones the pitch starts higher on a full hit"),
-        port("bend time", 0.06, 0.005, 1.0, "seconds for most of the bend"),
-        port("wires", 0.0, 0.0, 1.0, "snare wires rattling against the skin"),
+        port(
+            "hardness",
+            0.5,
+            0.0,
+            1.0,
+            "0 felt beater, 0.5 hand, 1 stick",
+        ),
+        port(
+            "decay",
+            0.8,
+            0.05,
+            6.0,
+            "seconds to −60 dB at the lowest mode",
+        ),
+        port(
+            "damping",
+            0.4,
+            0.0,
+            1.0,
+            "how much sooner the overtones die",
+        ),
+        port(
+            "loaded",
+            0.0,
+            0.0,
+            1.0,
+            "weight in the middle of the skin: 1 is a tabla",
+        ),
+        port(
+            "bend",
+            2.0,
+            -12.0,
+            24.0,
+            "semitones the pitch starts higher on a full hit",
+        ),
+        port(
+            "bend time",
+            0.06,
+            0.005,
+            1.0,
+            "seconds for most of the bend",
+        ),
+        port(
+            "wires",
+            0.0,
+            0.0,
+            1.0,
+            "snare wires rattling against the skin",
+        ),
         port("mute", 0.0, 0.0, 1.0, "a hand resting on the skin"),
         port("width", 0.4, 0.0, 1.0, "stereo width"),
     ],
@@ -36,12 +78,30 @@ const N: usize = 24;
 /// (diameters m, frequency ratio, harmonic it is pulled to when loaded).
 /// Ratios are zeros of Bessel functions over the first one, 2.4048.
 const HEAD: [(u32, f32, f32); N] = [
-    (0, 1.0, 1.0), (1, 1.593, 2.0), (2, 2.136, 3.0), (0, 2.296, 3.01),
-    (3, 2.653, 4.0), (1, 2.918, 4.02), (4, 3.156, 5.0), (2, 3.501, 5.02),
-    (0, 3.600, 5.05), (5, 3.652, 6.0), (3, 4.060, 6.03), (6, 4.154, 7.0),
-    (1, 4.231, 6.08), (4, 4.601, 7.05), (7, 4.651, 8.0), (2, 4.832, 7.1),
-    (0, 4.903, 7.15), (5, 5.131, 8.06), (8, 5.147, 9.0), (3, 5.412, 8.1),
-    (1, 5.541, 8.15), (6, 5.651, 9.05), (4, 5.977, 9.1), (2, 6.153, 9.2),
+    (0, 1.0, 1.0),
+    (1, 1.593, 2.0),
+    (2, 2.136, 3.0),
+    (0, 2.296, 3.01),
+    (3, 2.653, 4.0),
+    (1, 2.918, 4.02),
+    (4, 3.156, 5.0),
+    (2, 3.501, 5.02),
+    (0, 3.600, 5.05),
+    (5, 3.652, 6.0),
+    (3, 4.060, 6.03),
+    (6, 4.154, 7.0),
+    (1, 4.231, 6.08),
+    (4, 4.601, 7.05),
+    (7, 4.651, 8.0),
+    (2, 4.832, 7.1),
+    (0, 4.903, 7.15),
+    (5, 5.131, 8.06),
+    (8, 5.147, 9.0),
+    (3, 5.412, 8.1),
+    (1, 5.541, 8.15),
+    (6, 5.651, 9.05),
+    (4, 5.977, 9.1),
+    (2, 6.153, 9.2),
 ];
 
 /// Bessel function Jₘ(x) by its power series; plenty for x < 16.
@@ -152,7 +212,11 @@ impl Membrane {
             self.bend = 0.0;
         }
         let mute = v(12, 0.0, 1.0);
-        self.keep = if mute > 0.0 { fall(0.04 / (mute * mute), self.sr).exp2() } else { 1.0 };
+        self.keep = if mute > 0.0 {
+            fall(0.04 / (mute * mute), self.sr).exp2()
+        } else {
+            1.0
+        };
         self.spread.set(v(13, 0.0, 1.0));
         self.idle = !self.strike.active() && self.m.energy() < 1e-12 && self.rattle < 1e-6;
     }
@@ -164,7 +228,9 @@ impl Membrane {
         let bend = exp2(self.bend / 12.0);
         self.m.tune(bend);
         let contact = 0.007 * (0.045f32).powf(hard) * (1.3 - 0.5 * vel);
-        let width = (contact * self.sr).min(0.9 * self.sr / self.key[4]).max(2.0);
+        let width = (contact * self.sr)
+            .min(0.9 * self.sr / self.key[4])
+            .max(2.0);
         let force = self.m.loudness(bend, |f| Strike::spectrum(f, width));
         let level = LEVEL * 2.0 * vel.powf(1.5);
         self.strike.hit(width, level * force);
@@ -200,7 +266,12 @@ impl Kernel for Membrane {
             let noise = self.rng.bipolar();
             let wires = fin(inp[11][i], 0.0, 1.0);
             let shake = (l + r).abs() * 0.5;
-            self.rattle += (shake - self.rattle) * if shake > self.rattle { 6.0 * follow } else { 0.25 * follow };
+            self.rattle += (shake - self.rattle)
+                * if shake > self.rattle {
+                    6.0 * follow
+                } else {
+                    0.25 * follow
+                };
             let buzz = noise * (self.slap + wires * 2.2 * self.rattle);
             self.slap *= slap_k;
             self.hp[0] += (buzz - self.hp[0]) * hp_k;
@@ -266,13 +337,30 @@ mod tests {
     #[test]
     fn pitch_bend_and_level() {
         for hz in [60.0f32, 110.0, 220.0, 440.0] {
-            let o = drum(&[("hz", &[hz]), ("bend", &[0.0]), ("decay", &[3.0]), ("position", &[0.1])], 48_000);
+            let o = drum(
+                &[
+                    ("hz", &[hz]),
+                    ("bend", &[0.0]),
+                    ("decay", &[3.0]),
+                    ("position", &[0.1]),
+                ],
+                48_000,
+            );
             let c = cents_off(&o[0][..40_000], hz, SR);
             let l = db(rms(&o[0][..9600]));
             println!("{hz}: {c:.2} cents, {l:.1} dB, peak {:.2}", peak(&o[0]));
             assert!(c.abs() < 1.0 && (-18.0..-8.0).contains(&l) && peak(&o[0]) < 1.8);
         }
-        let o = drum(&[("bend", &[12.0]), ("velocity", &[1.0]), ("damping", &[1.0]), ("position", &[0.0]), ("decay", &[4.0])], 48_000);
+        let o = drum(
+            &[
+                ("bend", &[12.0]),
+                ("velocity", &[1.0]),
+                ("damping", &[1.0]),
+                ("position", &[0.0]),
+                ("decay", &[4.0]),
+            ],
+            48_000,
+        );
         let early = pitch(&o[0][100..2800], SR, 60.0, 400.0);
         let late = pitch(&o[0][20_000..], SR, 60.0, 400.0);
         println!("bends {early:.0} -> {late:.1}");
@@ -281,14 +369,31 @@ mod tests {
 
     #[test]
     fn tabla_is_harmonic_and_wires_rattle() {
-        let o = drum(&[("loaded", &[1.0]), ("bend", &[0.0]), ("position", &[0.6]), ("decay", &[3.0]), ("damping", &[0.0])], 32_768);
+        let o = drum(
+            &[
+                ("loaded", &[1.0]),
+                ("bend", &[0.0]),
+                ("position", &[0.6]),
+                ("decay", &[3.0]),
+                ("damping", &[0.0]),
+            ],
+            32_768,
+        );
         for h in [2.0, 3.0, 4.0] {
-            assert!(db(tone(&o[0], 110.0 * h, SR)) > -45.0, "{h}: {}", db(tone(&o[0], 110.0 * h, SR)));
+            assert!(
+                db(tone(&o[0], 110.0 * h, SR)) > -45.0,
+                "{h}: {}",
+                db(tone(&o[0], 110.0 * h, SR))
+            );
         }
         let highs = |w: f32| {
             let o = drum(&[("wires", &[w]), ("hz", &[180.0])], 8192);
             let (bin, a) = spectrum(&o[0], SR);
-            db(a[(3000.0 / bin) as usize..].iter().map(|v| v * v).sum::<f32>().sqrt())
+            db(a[(3000.0 / bin) as usize..]
+                .iter()
+                .map(|v| v * v)
+                .sum::<f32>()
+                .sqrt())
         };
         println!("highs dry {:.0}, wires {:.0}", highs(0.0), highs(1.0));
         assert!(highs(1.0) > highs(0.0) + 8.0);

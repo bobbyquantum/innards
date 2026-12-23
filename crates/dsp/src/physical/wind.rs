@@ -18,8 +18,20 @@ pub const BOW: KernelDef = KernelDef {
     inputs: &[
         port("hz", 220.0, 30.0, 2000.0, "pitch"),
         port("bow", 0.7, 0.0, 1.0, "bow speed: loudness"),
-        port("pressure", 0.5, 0.0, 1.0, "0 airy, 0.5 full, 1 pressed and rough"),
-        port("position", 0.4, 0.0, 1.0, "0 at the bridge (glassy), 1 over the fingerboard (soft)"),
+        port(
+            "pressure",
+            0.5,
+            0.0,
+            1.0,
+            "0 airy, 0.5 full, 1 pressed and rough",
+        ),
+        port(
+            "position",
+            0.4,
+            0.0,
+            1.0,
+            "0 at the bridge (glassy), 1 over the fingerboard (soft)",
+        ),
         port("damping", 0.4, 0.0, 1.0, "0 bright steel, 1 dull gut"),
         port("noise", 0.2, 0.0, 1.0, "rosin"),
         port("body", 0.5, 0.0, 1.0, "resonance of the instrument's body"),
@@ -37,7 +49,13 @@ pub const REED: KernelDef = KernelDef {
     inputs: &[
         port("hz", 220.0, 40.0, 1500.0, "pitch"),
         port("breath", 0.7, 0.0, 1.0, "loudness and edge"),
-        port("bore", 0.25, 0.0, 1.0, "0 conical: all overtones; 1 cylindrical: hollow, odd ones"),
+        port(
+            "bore",
+            0.25,
+            0.0,
+            1.0,
+            "0 conical: all overtones; 1 cylindrical: hollow, odd ones",
+        ),
         port("reed", 0.4, 0.0, 1.0, "0 soft and buzzy, 1 stiff and dark"),
         port("damping", 0.35, 0.0, 1.0, "0 brassy, 1 mellow"),
         port("noise", 0.15, 0.0, 1.0, "breath noise"),
@@ -56,7 +74,13 @@ pub const FLUTE: KernelDef = KernelDef {
     inputs: &[
         port("hz", 440.0, 80.0, 2500.0, "pitch"),
         port("breath", 0.6, 0.0, 1.0, "loudness and edge"),
-        port("jet", 0.4, 0.0, 1.0, "distance of the lips: 0 focused, 1 loose and breathy"),
+        port(
+            "jet",
+            0.4,
+            0.0,
+            1.0,
+            "distance of the lips: 0 focused, 1 loose and breathy",
+        ),
         port("damping", 0.4, 0.0, 1.0, "0 metal, 1 wood"),
         port("noise", 0.25, 0.0, 1.0, "breath noise"),
     ],
@@ -331,11 +355,14 @@ impl Kernel for Flute {
             let push = (breath * 20.0).min(1.0) * (0.86 + 0.19 * breath);
             let rough = fin(inp[4][i], 0.0, 1.0) * (0.25 + 0.5 * loose);
             let press = push * (1.0 + rough * self.noise);
-            let back = self.dc.next(self.damp.next(self.bore.read(total.max(MIN_DELAY))));
+            let back = self
+                .dc
+                .next(self.damp.next(self.bore.read(total.max(MIN_DELAY))));
             self.jet.push(press - 0.5 * back);
             let x = self.jet.read(jet).clamp(-1.6, 1.6);
             let flow = x * (x * x - 1.0);
-            self.bore.push((flow.clamp(-1.0, 1.0) + 0.5 * back).clamp(-4.0, 4.0));
+            self.bore
+                .push((flow.clamp(-1.0, 1.0) + 0.5 * back).clamp(-4.0, 4.0));
             self.p = back;
             self.tuner.next(back, f);
             out[0][i] = self.out_dc.next(back) * (0.1 + 0.9 * breath) * FLUTE_GAIN;
@@ -379,20 +406,47 @@ mod tests {
     fn speaks_in_tune_everywhere() {
         type Set<'a> = &'a [(&'a str, &'a [f32])];
         let sets: &[(&str, &[i32], &[Set])] = &[
-            ("reed", &[40, 60, 76, 88], &[
-                &[], &[("bore", &[0.0])], &[("bore", &[1.0])], &[("breath", &[0.15])],
-                &[("breath", &[1.0]), ("damping", &[0.0])], &[("reed", &[0.0])], &[("reed", &[1.0])],
-                &[("noise", &[1.0])],
-            ]),
-            ("flute", &[52, 64, 76, 88, 97], &[
-                &[], &[("breath", &[0.15])], &[("breath", &[1.0])], &[("jet", &[0.0])],
-                &[("jet", &[1.0])], &[("damping", &[0.0])], &[("damping", &[1.0])],
-            ]),
-            ("bow", &[28, 40, 60, 76, 91], &[
-                &[], &[("bow", &[0.15])], &[("bow", &[1.0])], &[("pressure", &[0.15])],
-                &[("pressure", &[1.0])], &[("position", &[0.1])], &[("position", &[1.0])],
-                &[("damping", &[0.0])],
-            ]),
+            (
+                "reed",
+                &[40, 60, 76, 88],
+                &[
+                    &[],
+                    &[("bore", &[0.0])],
+                    &[("bore", &[1.0])],
+                    &[("breath", &[0.15])],
+                    &[("breath", &[1.0]), ("damping", &[0.0])],
+                    &[("reed", &[0.0])],
+                    &[("reed", &[1.0])],
+                    &[("noise", &[1.0])],
+                ],
+            ),
+            (
+                "flute",
+                &[52, 64, 76, 88, 97],
+                &[
+                    &[],
+                    &[("breath", &[0.15])],
+                    &[("breath", &[1.0])],
+                    &[("jet", &[0.0])],
+                    &[("jet", &[1.0])],
+                    &[("damping", &[0.0])],
+                    &[("damping", &[1.0])],
+                ],
+            ),
+            (
+                "bow",
+                &[28, 40, 60, 76, 91],
+                &[
+                    &[],
+                    &[("bow", &[0.15])],
+                    &[("bow", &[1.0])],
+                    &[("pressure", &[0.15])],
+                    &[("pressure", &[1.0])],
+                    &[("position", &[0.1])],
+                    &[("position", &[1.0])],
+                    &[("damping", &[0.0])],
+                ],
+            ),
         ];
         let mut bad = 0;
         for (kind, notes, sets) in sets {
@@ -407,9 +461,13 @@ mod tests {
                     let end = &x[36_000..];
                     let (c, l) = (cents_off(end, hz, SR), db(rms(end)));
                     let ratio = pitch(end, SR, hz * 0.4, hz * 3.3) / hz;
-                    let ok = c.abs() < 3.0 && (ratio - 1.0).abs() < 0.02 && l > -30.0 && peak(&x) < 1.5;
+                    let ok =
+                        c.abs() < 3.0 && (ratio - 1.0).abs() < 0.02 && l > -30.0 && peak(&x) < 1.5;
                     bad += !ok as i32;
-                    print!("[{c:.1}c x{ratio:.2} trim {trim:.0} {l:.0} dB{}] ", if ok { "" } else { " BAD" });
+                    print!(
+                        "[{c:.1}c x{ratio:.2} trim {trim:.0} {l:.0} dB{}] ",
+                        if ok { "" } else { " BAD" }
+                    );
                 }
                 println!();
             }
@@ -421,7 +479,9 @@ mod tests {
     fn follows_bends_and_stays_level() {
         for kind in ["bow", "reed", "flute"] {
             let n = 96_000;
-            let hz: Vec<f32> = (0..n).map(|i| if i < 48_000 { 294.0 } else { 440.0 }).collect();
+            let hz: Vec<f32> = (0..n)
+                .map(|i| if i < 48_000 { 294.0 } else { 440.0 })
+                .collect();
             let (x, _) = play(kind, &[("hz", &hz)], n);
             let early = cents_off(&x[55_000..65_000], 440.0, SR);
             let (l, dc) = (db(rms(&x[60_000..])), mean(&x[60_000..]));
@@ -430,7 +490,9 @@ mod tests {
         }
         // Lets go when the player stops.
         for (kind, port) in [("bow", "bow"), ("reed", "breath"), ("flute", "breath")] {
-            let v: Vec<f32> = (0..96_000).map(|i| if i < 24_000 { 0.7 } else { 0.0 }).collect();
+            let v: Vec<f32> = (0..96_000)
+                .map(|i| if i < 24_000 { 0.7 } else { 0.0 })
+                .collect();
             let (x, _) = play(kind, &[(port, &v)], 96_000);
             println!("{kind} after stopping: {:.0} dB", db(rms(&x[90_000..])));
             assert!(db(rms(&x[90_000..])) < -45.0, "{kind}");
