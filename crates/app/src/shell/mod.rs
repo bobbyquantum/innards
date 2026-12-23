@@ -164,7 +164,7 @@ impl Shell {
         if b.show(ui, close).clicked {
             self.dock_open = false;
         }
-        ui.clip(r, 0.0, |ui| self.views.dock(ui, &mut self.desk, r, head));
+        ui.clip(r.union(head), 0.0, |ui| self.views.dock(ui, &mut self.desk, r, head));
     }
 
     fn rail(&mut self, ui: &mut Ui, r: Rect) {
