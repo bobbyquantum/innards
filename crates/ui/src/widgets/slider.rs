@@ -272,6 +272,7 @@ pub struct Fader<'a> {
     label: &'a str,
     hue: Hue,
     scale: bool,
+    tip: &'a str,
 }
 
 impl<'a> Fader<'a> {
@@ -281,6 +282,7 @@ impl<'a> Fader<'a> {
             label,
             hue: theme::NEUTRAL,
             scale: true,
+            tip: "Volume",
         }
     }
     pub fn id(self, id: impl Hash) -> Self {
@@ -291,6 +293,10 @@ impl<'a> Fader<'a> {
     }
     pub fn hue(self, hue: Hue) -> Self {
         Self { hue, ..self }
+    }
+    /// What it does, in one sentence, for the tooltip.
+    pub fn tip(self, tip: &'a str) -> Self {
+        Self { tip, ..self }
     }
     /// Without dB numbers (for narrow strips).
     pub fn no_scale(self) -> Self {
@@ -366,7 +372,7 @@ impl<'a> Fader<'a> {
             value_flag(ui, vec2(cx, cap_y - 14.0), &Unit::Db.format(*db));
         } else {
             let text = Unit::Db.format(*db);
-            ui.tooltip(&resp, || Tip::new(self.label).value(text).text("Volume"));
+            ui.tooltip(&resp, || Tip::new(self.label).value(text).text(self.tip));
         }
         ui.focus_ring(&resp, r, theme::R_CONTROL);
         resp

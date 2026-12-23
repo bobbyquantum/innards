@@ -186,7 +186,7 @@ impl Plate {
             // Most devices have no automation at all.
             if track.automation.is_empty() { None } else { track.lane(&target) }.filter(|l| !l.points.is_empty()).map(|l| {
                 let ends = l.points.iter().fold((f32::MAX, f32::MIN), |m, p| (m.0.min(p.value), m.1.max(p.value)));
-                let now = automated(l, s, now, playing);
+                let now = automated(l, s, now, playing).filter(|_| !desk.holds(track.id, &target));
                 Automation { now, lo: ends.0, hi: ends.1 }
             })
         });

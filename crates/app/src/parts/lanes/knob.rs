@@ -16,8 +16,9 @@ pub enum KnobAct {
 }
 
 /// Where automation has a control right now, if it is in charge.
-pub fn moved(t: &Track, target: &Target, tick: f64, playing: bool) -> Option<f32> {
-    let l = t.lane(target).filter(|l| !l.off)?;
+pub fn moved(desk: &Desk, t: &Track, target: &Target) -> Option<f32> {
+    let l = t.lane(target).filter(|l| !l.off && !desk.holds(t.id, target))?;
+    let (tick, playing) = (desk.now(), desk.playing());
     let first = l.points.first()?.value;
     let spec = spec(t, target)?;
     let moves = playing || l.points.iter().any(|q| q.value != first);

@@ -47,11 +47,11 @@ pub fn level(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, group: &[
     r.take_right(4.0);
     let mut gain = t.strip.gain_db;
     let label = format!("{} volume", t.name);
-    let f = Fader::new(&label).id("level").hue(hue);
+    let f = Fader::new(&label).id("level").hue(hue).tip(lanes::note(t.lane(&Target::Gain)));
     let f = if wide { f } else { f.no_scale() };
     let resp = f.show(ui, r, &mut gain);
     move_faders(desk, hand, t.id, group, gain, resp.edit);
-    if let Some(now) = lanes::moved(t, &Target::Gain, desk.now(), desk.playing()) {
+    if let Some(now) = lanes::moved(desk, t, &Target::Gain) {
         // Where automation has it, beside where it was left.
         let way = Fader::travel(r);
         let gutter = if wide { 18.0 } else { 0.0 };
@@ -110,7 +110,7 @@ pub fn move_faders(desk: &mut Desk, hand: &mut Hand, id: u64, group: &[u64], gai
 pub fn pan(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, r: Rect) {
     let mut v = t.strip.pan;
     let mut slider = Slider::new("Pan").id(("pan", t.id)).range(ValueRange::linear(-1.0, 1.0)).unit(Unit::Pan).default(0.0).hue(hue_of(t));
-    if let Some(now) = lanes::moved(t, &Target::Pan, desk.now(), desk.playing()) {
+    if let Some(now) = lanes::moved(desk, t, &Target::Pan) {
         slider = slider.modulated(now);
     }
     let resp = slider.tip(lanes::note(t.lane(&Target::Pan))).show(ui, r, &mut v);
@@ -295,7 +295,7 @@ fn send(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, i: usize, s: &
         });
     }
     let target = Target::Send(i);
-    if let Some(now) = lanes::moved(t, &target, desk.now(), desk.playing()) {
+    if let Some(now) = lanes::moved(desk, t, &target) {
         let x = r.x + r.w * range.position(now);
         ui.p.with_glow(1.2, |p| p.vline(x, r.y + 2.0, r.bottom() - 2.0, 1.5, hue.bright));
     }

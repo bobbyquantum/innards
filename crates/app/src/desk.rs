@@ -5,6 +5,8 @@
 //! step) or [`Desk::drag`] (one step per gesture). Both keep the engine in
 //! sync, so what you see is what plays.
 
+mod moves;
+
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -214,6 +216,8 @@ pub struct Desk {
     now: f64,
 
     recording: Option<Take>,
+    /// Controls in somebody's hand, and what a recording makes of that.
+    moves_held: moves::Moves,
     pub notices: Vec<Notice>,
     pub wishes: Vec<Wish>,
     jobs: Vec<Job>,
@@ -322,6 +326,7 @@ impl Desk {
             auditions: Vec::new(),
             now: 0.0,
             recording: None,
+            moves_held: moves::Moves::default(),
             notices: Vec::new(),
             wishes: Vec::new(),
             jobs: Vec::new(),
@@ -384,6 +389,7 @@ impl Desk {
         self.listen();
         self.end_auditions(dt);
         self.follow_recording();
+        self.follow_moves(dt);
         self.follow_microphone();
         self.follow_output(dt);
         self.follow_midi();
@@ -594,10 +600,9 @@ impl Desk {
 
     /// Bring the engine up to date with the project.
     fn sync(&mut self) {
-        match self.with_listening() {
-            Some(p) => self.studio.sync(&p),
-            None => self.studio.sync(&self.p),
-        }
+        let p = self.with_listening();
+        let p = self.moves_held.in_hand(p.as_ref().unwrap_or(&self.p)).or(p);
+        self.studio.sync(p.as_ref().unwrap_or(&self.p));
     }
 
     fn with_listening(&self) -> Option<Project> {
@@ -632,27 +637,34 @@ impl Desk {
     /// Change the project as part of a gesture: calls with the same `key`
     /// form one undo step until [`Self::seal`] (on release).
     pub fn drag<R>(&mut self, name: &str, key: u64, f: impl FnOnce(&mut Project) -> R) -> R {
-        self.history.record(name, Some(key), &self.p);
-        let r = f(&mut self.p);
+        let r = self.by_hand(name, key, f);
         self.sync();
         r
     }
 
     pub fn seal(&mut self) {
         self.history.seal();
+        self.open_hand();
     }
 
     /// Throw away the gesture in progress (Esc while dragging).
     pub fn abort(&mut self) {
-        self.undo();
+        if self.drop_moves() {
+            // What was recorded before stays.
+            self.sync();
+        } else {
+            self.undo();
+        }
     }
 
     pub fn undo(&mut self) {
+        self.forget_hands();
         if self.history.undo(&mut self.p).is_some() {
             self.after_time_travel();
         }
     }
     pub fn redo(&mut self) {
+        self.forget_hands();
         if self.history.redo(&mut self.p).is_some() {
             self.after_time_travel();
         }
@@ -890,6 +902,7 @@ impl Desk {
             self.recovery.keep(&self.p, self.path.as_deref(), self.stamp, true);
             m.tape.keep(self.recovery.safe());
         }
+        self.begin_moves();
         self.recording = Some(Take { from, notes: Vec::new(), live: Vec::new(), mic, track, heard_from, count, begun: lead == 0 });
         self.studio.recorded();
         self.studio.record(true);
@@ -935,10 +948,16 @@ impl Desk {
     pub fn stop_recording(&mut self) {
         let end = self.studio.position() as Tick;
         self.follow_recording();
+        self.hands_off();
         let Some(take) = self.recording.take() else { return };
         self.studio.record(false);
         self.studio.metronome(self.metronome);
         self.stop();
+        let (moves, step) = self.end_moves();
+        if let Some((last, others)) = moves.split_last() {
+            let names = if others.is_empty() { last.clone() } else { format!("{} and {last}", others.join(", ")) };
+            self.notice(format!("Recorded how you moved {names}"));
+        }
         let spot = take.spot();
         match take.mic {
             // Stopped while it was counted in: nothing was meant to be kept.
@@ -950,7 +969,13 @@ impl Desk {
                 }
                 self.settle_copy();
             }
-            None => self.keep_notes(take.track, take::notes(&take.notes, end, take::loop_of(&self.p)), take.from),
+            None => {
+                let notes = take::notes(&take.notes, end, take::loop_of(&self.p));
+                if notes.is_empty() && !moves.is_empty() {
+                    return;
+                }
+                self.keep_notes(take.track, notes, take.from, step);
+            }
         }
     }
 
@@ -961,13 +986,18 @@ impl Desk {
         if self.is_dirty() || taping { self.autosave_now() } else { self.recovery.clear() }
     }
 
-    fn keep_notes(&mut self, track: u64, notes: Vec<Note>, from: Tick) {
+    /// `on`: in the undo step just made, which has the moves of the take.
+    fn keep_notes(&mut self, track: u64, notes: Vec<Note>, from: Tick, on: bool) {
         if notes.is_empty() {
             return self.notice("No notes were played");
         }
         let (start, len, mut notes) = take::whole_bars(notes, from, self.p.bar());
         let hue = self.next_hue();
-        let (track, id) = self.edit("Record notes", |p| {
+        let key = id_of(&("record notes", self.history.top()));
+        if on {
+            self.history.go_on("Record notes and moves", key);
+        }
+        let (track, id) = self.drag("Record notes", key, |p| {
             let track = take::track_for(p, track, TrackKind::Instrument, hue);
             // An empty clip was made to be filled: the take becomes that clip.
             let blank = p.track(track).and_then(|t| take::blank(t, start, start + len));
@@ -983,6 +1013,7 @@ impl Desk {
             crate::views::arrange::put(p, track, clip, &BTreeSet::new());
             (track, id)
         });
+        self.seal();
         self.select_track(track);
         self.sel.clips = [id].into();
     }
@@ -1239,6 +1270,7 @@ impl Desk {
         self.studio.forget();
         self.levels.clear();
         self.p = p;
+        self.forget_hands();
         self.songs += 1;
         if let Some(dir) = &path {
             self.library.remember(dir);
@@ -1647,7 +1679,7 @@ pub mod tests {
             (t, p.add_notes(t, 4 * bar, 8 * bar, "Verse", vec![]))
         });
         let played = Note { start: 6 * bar + 10, len: 100, key: 60, ..Default::default() };
-        d.keep_notes(t, vec![played], 6 * bar);
+        d.keep_notes(t, vec![played], 6 * bar, false);
         let clips = &d.p.track(t).unwrap().clips;
         assert_eq!(clips.len(), 1);
         assert_eq!((clips[0].id, clips[0].start, clips[0].len), (clip, 4 * bar, 8 * bar));

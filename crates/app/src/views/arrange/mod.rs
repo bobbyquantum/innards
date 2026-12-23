@@ -551,6 +551,9 @@ impl Arrange {
         if desk.sel.track == Some(t.id) {
             ui.p.fill(row.all(), 0.0, hue.base.alpha(0.035));
         }
+        if row.lanes.is_empty() {
+            self.hint(ui, s, &t, row.body());
+        }
         let heard = !t.strip.mute && (!any_solo || t.strip.solo || row.class != Class::Track);
         if row.class != Class::Track {
             self.light.draw(ui, row, &s.time, hue, heard);
@@ -579,21 +582,28 @@ impl Arrange {
                 }
             }
         }
-        if row.lanes.is_empty() {
-            self.hint(ui, s, &t, row.body());
-        }
         for (i, r) in row.lanes.iter().enumerate() {
             self.draw_lane(ui, desk, s, &t, i, *r, heard);
         }
         ui.p.hline(row.main.x, row.main.right(), row.bottom() - hair, hair, theme::EDGE.alpha(0.8));
     }
 
-    /// Folded lanes shimmer through the track: something moves here.
+    /// Folded lanes shimmer behind the clips: something moves here. The two
+    /// that move the most have to do, more would be a thicket.
     fn hint(&self, ui: &mut Ui, s: &Scene, t: &innards_song::Track, r: Rect) {
-        for l in t.automation.iter().filter(|l| !l.off && l.points.len() > 1) {
+        let mut all: Vec<_> = Vec::new();
+        for l in t.automation.iter().filter(|l| !l.off) {
             let Some(spec) = lanes::spec(t, &l.target) else { continue };
-            let line = lanes::outline(&l.points, &spec, &s.time, r.inset_xy(0.0, 4.0));
-            ui.p.polyline(&line, (1.0, hue_of(t).bright.alpha(0.28)));
+            let units = l.points.iter().map(|q| spec.to_unit(q.value));
+            let (lo, hi) = units.fold((1.0f32, 0.0f32), |(a, b), u| (a.min(u), b.max(u)));
+            if hi - lo > 0.03 {
+                all.push((hi - lo, l, spec));
+            }
+        }
+        all.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (_, l, spec) in all.iter().take(2) {
+            let line = lanes::outline(&l.points, spec, &s.time, r.inset_xy(0.0, 4.0));
+            ui.p.polyline(&line, (1.0, hue_of(t).base.alpha(0.45)));
         }
     }
 

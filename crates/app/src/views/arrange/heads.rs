@@ -170,7 +170,9 @@ impl Arrange {
     /// Always there, so that one sees where something moves by itself.
     fn automation_button(&mut self, ui: &mut Ui, desk: &mut Desk, t: &Track, line: &mut Rect) {
         let n = t.automation.len();
-        let mut at = line.take_right(28.0).centered(28.0, line.h.min(19.0));
+        let count = line.take_right(13.0);
+        let at = line.take_right(20.0);
+        let at = at.centered(20.0, at.h.min(19.0));
         line.take_right(2.0);
         let hue = hue_of(t);
         let names: Vec<String> = t.automation.iter().take(4).map(|l| lanes::target_name(&desk.p, t, &l.target).0).collect();
@@ -185,11 +187,9 @@ impl Arrange {
         ui.name(&format!("automation {}", t.name), at);
         if n > 0 {
             let c = if t.show_automation { hue.bright } else { hue.base };
-            let count = at.take_right(11.0);
             ui.p.text_in(count, Align::Left, &n.to_string(), &theme::number().size(10.0).color(c));
             // Over the button's own, which is as grey as those without.
-            let center = vec2(count.x - 9.0, at.center().y);
-            ui.p.icon(Icon::Automation, center, 14.0, c);
+            ui.p.icon(Icon::Automation, at.center(), 14.0, c);
         }
         if clicked {
             desk.select_track(t.id);
@@ -217,7 +217,7 @@ impl Arrange {
         let range = ValueRange::linear(-1.0, 1.0);
         let k = Knob::new("").id((t.id, "pan")).range(range).unit(Unit::Pan).default(0.0).hue(hue);
         let k = k.tip(if t.lane(&Target::Pan).is_some() { "Pan, moved by automation" } else { "Pan. Right-click to automate it." });
-        let k = match lanes::moved(t, &Target::Pan, desk.now(), desk.playing()) {
+        let k = match lanes::moved(desk, t, &Target::Pan) {
             Some(now) => k.modulated(now),
             None => k,
         };
@@ -231,7 +231,7 @@ impl Arrange {
         let mut v = t.strip.gain_db;
         let s = Slider::new("").id((t.id, "gain")).range(ValueRange::FADER).unit(Unit::Db).default(0.0).hue(hue);
         let s = s.tip(if t.lane(&Target::Gain).is_some() { "Volume, moved by automation" } else { "Volume. Right-click to automate it." });
-        let s = match lanes::moved(t, &Target::Gain, desk.now(), desk.playing()) {
+        let s = match lanes::moved(desk, t, &Target::Gain) {
             Some(now) => s.modulated(now),
             None => s,
         };

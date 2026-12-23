@@ -285,14 +285,7 @@ pub fn apply(p: &mut Project, track: u64, lane: usize, edit: &PointEdit) {
             }
         }
         PointEdit::Free { drawn, .. } => {
-            let (Some((a, _)), Some((b, _))) = (drawn.first_key_value(), drawn.last_key_value()) else { return };
-            let around = around(&mut l.points, &spec, rest, drawn);
-            l.points.retain(|q| q.tick < *a || q.tick > *b);
-            l.points.extend(around);
-            let line: Vec<(Tick, f32)> = drawn.iter().map(|(t, v)| (*t, *v)).collect();
-            let new = simplify(&line).into_iter();
-            l.points.extend(new.map(|(tick, u)| Point { tick, value: spec.from_unit(u), bend: 0.0, hold: false }));
-            sort_points(&mut l.points);
+            draw_into(l, &spec, rest, drawn, false);
         }
         PointEdit::Scale { held, pivot, by, .. } => {
             for (_, q) in l.points.iter_mut().enumerate().filter(|(i, _)| held.contains(i)) {
@@ -305,6 +298,21 @@ pub fn apply(p: &mut Project, track: u64, lane: usize, edit: &PointEdit) {
         }
         PointEdit::Choose { .. } => {}
     }
+}
+
+/// Put a line drawn or played by hand into a lane, in place of what was
+/// there. Around it the curve stays as it was; if it is `lasting`, its end
+/// holds where nothing followed. `rest` is the knob's position without a lane.
+pub fn draw_into(l: &mut Lane, spec: &ParamSpec, rest: f32, drawn: &BTreeMap<Tick, f32>, lasting: bool) {
+    let (Some((&a, _)), Some((&b, _))) = (drawn.first_key_value(), drawn.last_key_value()) else { return };
+    let ends = lasting && l.points.last().is_none_or(|q| q.tick <= b);
+    let mut around = around(&mut l.points, spec, rest, drawn);
+    around.retain(|q| !ends || q.tick <= b);
+    l.points.retain(|q| q.tick < a || q.tick > b);
+    l.points.extend(around);
+    let line: Vec<(Tick, f32)> = drawn.iter().map(|(t, v)| (*t, *v)).collect();
+    l.points.extend(simplify(&line).into_iter().map(|(tick, u)| plain(tick, spec.from_unit(u))));
+    sort_points(&mut l.points);
 }
 
 /// Knob positions this close are the same.
