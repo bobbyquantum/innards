@@ -572,7 +572,10 @@ fn a_take_can_be_watched_as_it_grows() {
             pixels
         };
         let (silent, loud) = (look(0.0), look(1.0));
-        let other = silent.chunks(4).zip(loud.chunks(4)).filter(|(a, b)| a != b).count();
-        assert!(other > 200, "{other} pixels");
+        // Only on the track: the meters at the top have a life of their own.
+        let on_track = |i: &usize| (118..213).contains(&(i / 1440)) && i % 1440 > 300;
+        let differs = |i: &usize| silent[i * 4..i * 4 + 4] != loud[i * 4..i * 4 + 4];
+        let other = (0..silent.len() / 4).filter(on_track).filter(differs).count();
+        assert!(other > 500, "{other} pixels");
     }
 }
