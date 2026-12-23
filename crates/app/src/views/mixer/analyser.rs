@@ -260,7 +260,7 @@ impl Analyser {
         ui.p.with_glow(0.9, |p| p.circle(at, 3.0, color));
         let resp = ui.interact(ui.id("image"), r, Sense::HOVER);
         ui.tooltip(&resp, || {
-            Tip::new("Width").value(format!("{:+.2}", self.correlation).replace('-', "−")).text("Upright is mono, round is wide. The dot at the bottom left of the middle means parts vanish on one speaker.")
+            Tip::new("Width").value(format!("{:+.2}", self.correlation).replace('-', "−")).text("A line is mono, a cloud is wide. If the dot below moves left of the middle, parts of the sound vanish on a single speaker.")
         });
     }
 

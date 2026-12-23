@@ -7,6 +7,7 @@ pub mod looks;
 pub mod payload;
 pub mod peaks;
 pub mod plate;
+pub mod supply;
 pub mod thumb;
 
 use innards_song::TrackKind;

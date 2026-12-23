@@ -22,6 +22,7 @@ use crate::audio::{Microphone, Midi, Speakers};
 use crate::history::History;
 use crate::library::Library;
 use crate::parts::looks::Looks;
+use crate::parts::supply::Supply;
 
 /// A place you can dive to. The way there is [`Desk::depth`].
 #[derive(Clone, Debug, PartialEq)]
@@ -122,6 +123,8 @@ pub struct Desk {
     pub studio: Studio,
     /// What views look at inside devices.
     pub looks: Looks,
+    /// Makes the factory sounds the project mentions.
+    pub supply: Supply,
     sound: Sound,
     midi: Option<Midi>,
 
@@ -196,6 +199,7 @@ impl Desk {
             library,
             studio,
             looks: Looks::default(),
+            supply: Supply::default(),
             sound,
             midi: None,
             sel: Selection::default(),
@@ -246,6 +250,9 @@ impl Desk {
     pub fn tick(&mut self, dt: f32) {
         self.studio.collect();
         self.looks.apply(&mut self.studio);
+        if self.supply.tick(&mut self.p) {
+            self.studio.sync(&self.p);
+        }
         for t in self.p.all_tracks() {
             self.levels.insert(t.id, self.studio.meter(t.id));
         }

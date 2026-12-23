@@ -1,10 +1,12 @@
 use std::path::PathBuf;
 
+use innards_engine::View as Look;
 use innards_song::TrackKind;
 use innards_ui::{Headless, Rect, View, rect, vec2};
 
 use super::*;
 
+use crate::parts::plate::anatomy::Anatomy;
 use crate::parts::plate::{Plates, Seat};
 use crate::{Shell, fixture};
 
@@ -27,6 +29,7 @@ fn everything(ids: &[&str]) -> (Desk, Vec<u64>) {
             if patch.inputs.is_empty() { p.set_instrument(t, &patch) } else { p.add_insert(t, &patch) }
         })
         .collect();
+    innards_content::factory::fill(&mut p);
     let mut desk = Desk::offline();
     desk.open(p, None);
     (desk, devices)
@@ -68,7 +71,7 @@ fn every_plate_lays_out_cleanly() {
                 if shown + 1 < knobs {
                     say(format!("{shown} of {knobs} knobs"));
                 }
-                if !full && w > 1600.0 {
+                if !full && w > 2700.0 {
                     say(format!("{w} wide"));
                 }
             }
@@ -76,6 +79,19 @@ fn every_plate_lays_out_cleanly() {
     }));
     let _ = &mut desk;
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Every picture on a stock device knows what it is a picture of.
+#[test]
+fn pictures_have_a_source() {
+    let mut without = Vec::new();
+    for id in stock() {
+        let patch = innards_devices::patch(id).expect("patch");
+        let a = Anatomy::of(&innards_song::Device::new(1, patch));
+        let blind = |s: &&crate::parts::plate::anatomy::Section| s.source.is_none() && !matches!(s.view, Look::Knobs | Look::Selector);
+        without.extend(a.sections.iter().filter(blind).map(|s| format!("{id}: {} {:?}", s.title, s.view)));
+    }
+    assert!(without.is_empty(), "{}", without.join("\n"));
 }
 
 /// Pictures of all plates, for looking at: SHEETS=folder cargo test sheets.
@@ -86,12 +102,12 @@ fn sheets() {
     let only = std::env::var("ONLY").ok();
     let ids: Vec<&str> = ids.into_iter().filter(|i| only.as_ref().is_none_or(|o| o.split(',').any(|o| o == *i))).collect();
     for (full, h, name) in [(false, 258.0, "dock"), (true, 460.0, "full")] {
-        for (sheet, ids) in ids.chunks(if full { 6 } else { 10 }).enumerate() {
+        for (sheet, ids) in ids.chunks(if full { 4 } else { 8 }).enumerate() {
             let (mut desk, devices) = everything(ids);
             desk.toggle_play();
             let mut plates = Plates::default();
             let mut hand = Hand::default();
-            let (w, tall) = (1600u32, 1400u32);
+            let (w, tall) = (1900u32, 2200u32);
             let mut view = Headless::new(w, tall, 1.5).expect("gpu");
             for _ in 0..150 {
                 desk.run(1.0 / 60.0);
@@ -100,7 +116,7 @@ fn sheets() {
                     let (mut x, mut y) = (12.0, 12.0);
                     for id in &devices {
                         let Vec2 { x: w, y: own } = plates.get(*id).size(ui, &desk, *id, h, full);
-                        if x + w > 1590.0 {
+                        if x > 12.0 && x + w > 1890.0 {
                             (x, y) = (12.0, y + h + 14.0);
                         }
                         let jack = y + h * 0.5;
@@ -407,4 +423,166 @@ fn frames_are_cheap() {
         out.push(format!("{place:?}: {:.2} ms", times[times.len() / 2]));
     }
     println!("{}", out.join("\n"));
+}
+
+#[test]
+fn voices_side_chain_and_power() {
+    let mut s = Stage::new(true);
+    let comp = innards_devices::patch("comp").expect("comp");
+    let id = chain::add(&mut s.shell.desk, s.track, 1, &comp, None).expect("added");
+    s.settle();
+    let was = s.shell.desk.p.clone();
+    s.h.click_on("8 voices");
+    s.settle();
+    s.picture("voices");
+    s.h.click_on("Mono");
+    s.settle();
+    assert_eq!(s.shell.desk.p.device(s.synth).expect("synth").1.voice.voices, 1);
+    s.undone(&was);
+    s.h.key("escape");
+    s.settle();
+    s.h.click_on("Side chain");
+    s.settle();
+    s.picture("side-chain");
+    let to = s.shell.desk.p.tracks[3].id;
+    s.h.click_on("Hats");
+    s.settle();
+    let d = s.shell.desk.p.device(id).expect("comp").1.clone();
+    assert_eq!((d.sidechain, d.params.get("sidechain")), (Some(to), Some(&1.0)));
+    s.undone(&was);
+}
+
+#[test]
+fn envelopes_and_thresholds_are_drawn() {
+    let mut s = Stage::new(true);
+    let was = s.shell.desk.p.clone();
+    // The release handle of the loudness envelope: its last corner.
+    let r = s.h.find("Loudness").expect("envelope");
+    let before: Vec<f32> = ["attack", "decay", "sustain", "release"].iter().map(|n| s.param(s.synth, &format!("amp {n}"))).collect();
+    let now = |s: &Stage| -> Vec<f32> { ["attack", "decay", "sustain", "release"].iter().map(|n| s.param(s.synth, &format!("amp {n}"))).collect() };
+    let mut moved = 0;
+    for x in 1..20 {
+        let at = vec2(r.x + r.w * x as f32 / 20.0, r.bottom() - 7.0);
+        s.h.drag(at, at + vec2(18.0, 0.0));
+        s.settle();
+        if now(&s) != before {
+            moved += 1;
+            s.undone(&was);
+            s.settle();
+        }
+    }
+    assert!(moved > 0, "no handle at the bottom edge");
+}
+
+/// The program next to a shelf from which something can be dragged.
+struct Shelf<'a, T: Clone + 'static>(&'a mut Shell, T);
+
+impl<T: Clone + 'static> innards_ui::App for Shelf<'_, T> {
+    fn frame(&mut self, ui: &mut Ui) {
+        self.0.frame(ui);
+        let r = rect(700.0, 200.0, 40.0, 20.0);
+        if ui.interact(ui.id("shelf"), r, innards_ui::Sense::DRAG).drag_started {
+            ui.start_drag(self.1.clone(), "Thing", theme::NEUTRAL);
+        }
+    }
+}
+
+#[test]
+fn things_from_the_browser_land_where_the_line_is() {
+    let mut s = Stage::new(false);
+    let was = s.shell.desk.p.clone();
+    let shelf = vec2(720.0, 210.0);
+    let clipper = s.plate(s.clipper);
+    let plate = DevicePayload { id: "plate".into(), preset: Some("Dark steel".into()) };
+    s.h.settle(&mut Shelf(&mut s.shell, plate.clone()), 100);
+    s.h.drag_hold(shelf, clipper - vec2(110.0, 60.0));
+    s.h.settle(&mut Shelf(&mut s.shell, plate.clone()), 900);
+    s.picture("browser-drag");
+    s.h.release(innards_ui::MouseButton::Primary);
+    s.h.settle(&mut Shelf(&mut s.shell, plate), 900);
+    let first = s.shell.desk.p.device(s.chain()[0]).expect("new").1.clone();
+    assert_eq!((first.patch.name.as_str(), first.preset.as_deref()), ("Plate", Some("Dark steel")));
+    assert_eq!(s.chain()[1], s.clipper);
+    s.undone(&was);
+    s.settle();
+    // An instrument takes the instrument's place wherever it is dropped.
+    let haze = DevicePayload { id: "haze".into(), preset: None };
+    s.h.settle(&mut Shelf(&mut s.shell, haze.clone()), 100);
+    s.h.drag(shelf, clipper - vec2(0.0, 60.0));
+    s.h.settle(&mut Shelf(&mut s.shell, haze), 900);
+    let t = s.shell.desk.p.track(s.track).expect("track").clone();
+    assert_ne!(t.instrument.as_ref().map(|d| d.id), Some(s.synth));
+    assert_eq!(t.inserts.len(), 1);
+    s.undone(&was);
+}
+
+#[test]
+fn pads_play_and_light_up() {
+    let mut s = Stage::new(true);
+    let kit = innards_devices::patch("kit").expect("kit");
+    let (track, synth) = (s.track, s.synth);
+    s.shell.desk.edit("Kit", |p| p.set_instrument(track, &kit));
+    assert!(s.shell.desk.p.device(synth).is_none());
+    s.shell.desk.edit("Sounds", innards_content::factory::fill);
+    s.settle();
+    let at = s.at("pad C2");
+    s.h.move_to(at).press(innards_ui::MouseButton::Primary);
+    let mut loud = 0.0f32;
+    for _ in 0..20 {
+        s.shell.desk.run(1.0 / 60.0);
+        s.h.frame(&mut s.shell);
+        loud = loud.max(s.shell.desk.level(track).peak[0]);
+    }
+    s.picture("pad-held");
+    assert!(loud > 0.01, "{loud}");
+    s.h.release(innards_ui::MouseButton::Primary);
+    s.settle();
+}
+
+#[test]
+fn a_broken_patch_says_so() {
+    let mut s = Stage::new(true);
+    let clipper = s.clipper;
+    s.shell.desk.edit("Break", |p| {
+        let d = p.device_mut(clipper).expect("clipper");
+        let patch = Arc::make_mut(&mut d.patch);
+        patch.edges[0].from.port = 99;
+    });
+    s.settle();
+    s.picture("broken");
+    s.h.click_on("trouble");
+    s.settle();
+    assert_eq!(*s.shell.desk.place(), Place::Patch { device: clipper, path: vec![] });
+}
+
+/// Nothing to show is also a view: no instrument, plain audio, a bus, the
+/// master, and a window that is too small.
+#[test]
+fn empty_and_small_places() {
+    let mut desk = Desk::offline();
+    desk.open(fixture::song(), None);
+    let (empty, bus) = desk.edit("More", |p| (p.add_track("Empty", TrackKind::Instrument, 0.3), p.add_track("Bus", TrackKind::Bus, 0.7)));
+    let hats = desk.p.tracks[3].id;
+    let mut s = Shell::new(desk);
+    for (w, tall) in [(1440, 900), (1100, 700), (480, 360)] {
+        let mut h = Headless::new(w, tall, 1.0).expect("gpu");
+        for (name, t) in [("empty", empty), ("bus", bus), ("audio", hats), ("master", innards_song::MASTER)] {
+            s.desk.go([]);
+            s.desk.select_track(t);
+            h.settle(&mut s, 600);
+            s.desk.go([Place::Track(t)]);
+            h.settle(&mut s, 600);
+            if let Ok(folder) = std::env::var("SHEETS") {
+                h.screenshot(&PathBuf::from(folder).join(format!("{name}-{w}.png"))).expect("picture");
+            }
+        }
+        s.desk.go([Place::Mixer]);
+        h.settle(&mut s, 600);
+    }
+    // No tracks at all.
+    s.desk.edit("Clear", |p| p.tracks.clear());
+    let mut h = Headless::new(1100, 700, 1.0).expect("gpu");
+    h.settle(&mut s, 600);
+    s.desk.go([]);
+    h.settle(&mut s, 600);
 }

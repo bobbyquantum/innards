@@ -39,7 +39,8 @@ fn sample_name(c: &Config) -> Option<&str> {
 
 fn waveform<'a>(p: &Project, st: &'a mut State, name: &str, w: f32) -> &'a [[f32; 2]] {
     let columns = (w * 1.5) as u32;
-    if !st.peaks.as_ref().is_some_and(|(n, c, _)| n == name && *c == columns) {
+    // Nothing yet: the sound may still be on its way.
+    if !st.peaks.as_ref().is_some_and(|(n, c, p)| n == name && *c == columns && !p.is_empty()) {
         let peaks = p.samples.get(name).map_or(Vec::new(), |s| {
             s.overview(0, s.len(), columns as usize).into_iter().map(|(a, b)| [a, b]).collect()
         });
@@ -53,7 +54,18 @@ pub fn sample(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut S
     let resp = ui.interact(ui.id("sample"), r, Sense::CLICK);
     ui.name(&s.title, r);
     let view = rect(area.x, area.y + 12.0, area.w, area.h - 12.0);
-    let file = config(cx, s.source.as_ref()).and_then(sample_name).map(str::to_string);
+    let mut out = [0.0; 96];
+    let t = telemetry(desk, cx, s.source.as_ref(), &mut out);
+    let file = config(cx, s.source.as_ref()).and_then(|c| {
+        // Of an instrument with many recordings, the loudest one playing.
+        let zoned = !matches!(chip_kind(s), "tapedeck" | "granular");
+        let loud = t.chunks_exact(3).filter(|z| zoned && z[2] > 1e-3).max_by(|a, b| a[2].total_cmp(&b[2]));
+        if let Some(z) = loud {
+            st.key = Some(z[0] as u8);
+        }
+        let sounding = st.key.and_then(|z| c.zones.get(z as usize)).map(|z| z.sample.as_str());
+        sounding.or_else(|| sample_name(c)).map(str::to_string)
+    });
     let Some(file) = file else {
         drop_sample(ui, desk, cx, s, r);
         let line = rect(r.x, r.y, r.w, r.h);
@@ -65,6 +77,10 @@ pub fn sample(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut S
     ui.p.hline(view.x, view.right(), view.center().y, hair, theme::EDGE);
     let peaks = waveform(&desk.p, st, &file, view.w).to_vec();
     ui.p.wave(view, &peaks, cx.hue.base.alpha(0.35), cx.hue.base.alpha(0.9));
+    if peaks.is_empty() {
+        let text = if desk.supply.making(&file) { "Making the sound…" } else { "This sound is missing. Drop another one here." };
+        ui.p.text_in(view, Align::Center, text, &theme::small());
+    }
     let start = knob(cx, s, &["start"]).unwrap_or(0.0).clamp(0.0, 1.0);
     if start > 0.0 {
         ui.p.fill(rect(view.x, view.y, view.w * start, view.h), 0.0, theme::FILM.alpha(0.7));
@@ -76,12 +92,10 @@ pub fn sample(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut S
             ui.p.vline(view.x + view.w * *at as f32 / len, view.y, view.bottom(), hair, theme::BONE_DIM);
         }
     }
-    let mut out = [0.0; 96];
-    let t = telemetry(desk, cx, s.source.as_ref(), &mut out);
     let heads: Vec<(f32, f32)> = match chip_kind(s) {
         "tapedeck" => t.first().map(|p| (*p, 1.0)).into_iter().collect(),
         "granular" => t.first().map(|p| (*p, 1.0)).into_iter().collect(),
-        _ => t.chunks_exact(3).map(|z| (z[1], z[2])).collect(),
+        _ => t.chunks_exact(3).filter(|z| st.key.is_none_or(|k| k as f32 == z[0])).map(|z| (z[1], z[2])).collect(),
     };
     for (at, level) in heads.into_iter().filter(|h| h.1 > 1e-4) {
         let x = view.x + view.w * at.clamp(0.0, 1.0);
@@ -163,12 +177,14 @@ pub fn pads(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut Sta
         ui.p.with_glow(glow * 1.2, |p| {
             p.plate(c, 4.0, theme::PLATE_HI.mix(cx.hue.base, 0.12 + 0.75 * glow), hair.max(0.75), theme::BONE_FAINT.mix(cx.hue.bright, glow));
         });
-        let color = if glow > 0.5 { cx.hue.ink } else { theme::BONE };
+        let color = if glow > 0.5 { theme::FILM } else { theme::BONE };
         let text = c.inset_xy(5.0, 3.0);
         let small = theme::small().size(theme::T_TINY).color(color);
+        // Up to two lines, sitting on the bottom edge.
+        let h = ui.p.paragraph_height(text.w, label, &small).min(26.0);
         ui.p.with_clip(c, 0.0, |p| {
-            p.text_in(rect(text.x, text.bottom() - 12.0, text.w, 12.0), Align::Left, label, &small);
-            if c.h > 30.0 {
+            p.paragraph(rect(text.x, text.bottom() - h, text.w, h), Align::Left, label, &small);
+            if c.h > h + 18.0 {
                 p.text_in(rect(text.x, text.y, text.w, 12.0), Align::Right, &note_name(*key), &small.color(color.alpha(0.6)));
             }
         });

@@ -261,7 +261,7 @@ impl Plate {
     /// A patch that doesn't compile says so.
     fn trouble(&self, ui: &mut Ui, desk: &mut Desk, cx: &Cx, r: Rect) {
         let Some(e) = desk.studio.error(cx.id) else { return };
-        let text = format!("This wiring doesn't work: {e}. You hear the last version that did.");
+        let text = format!("{} You hear the last version that worked.", plainly(e));
         let st = theme::small().color(theme::BONE);
         let w = r.w - 60.0;
         let h = ui.p.paragraph_height(w, &text, &st) + 16.0;
@@ -279,6 +279,22 @@ impl Plate {
             crate::parts::dive(ui, desk, Place::Patch { device: cx.id, path: vec![] }, r);
         }
     }
+}
+
+/// What is wrong with a patch, without node paths and port numbers.
+fn plainly(e: &str) -> &'static str {
+    let known = [
+        ("feedback loop", "The signal runs in a circle: put a one-sample delay into the loop."),
+        ("polyphonic", "The voices need to be added together before the output."),
+        ("missing node", "A cable leads to a module that is gone."),
+        ("missing port", "A cable leads to a socket that is gone."),
+        ("more than one cable", "Two cables end in the same socket."),
+        ("no outputs", "The wiring has no way out for the sound."),
+        ("too many parameters", "The wiring has too many knobs."),
+        ("nesting too deep", "There are too many modules inside modules."),
+        ("busy", "The sound engine is busy; it will try again."),
+    ];
+    known.iter().find(|k| e.contains(k.0)).map_or("The wiring can't work like this.", |k| k.1)
 }
 
 /// The plates in use, by device.

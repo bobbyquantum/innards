@@ -36,7 +36,7 @@ pub fn scope(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut St
         }
         ("lfo" | "follow" | "tremolo", 1..) => slow(ui, desk, cx, s, st, view, &t),
         ("slew", _) => gate(ui, desk, cx, s, st, view),
-        _ => trace(ui, desk, cx, s, view),
+        _ => trace(ui, desk, cx, s, st, view),
     }
     name(ui, r, &s.title);
     let text = match chip_kind(s) {
@@ -55,7 +55,7 @@ pub fn scope(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut St
 }
 
 /// The signal itself, standing still.
-fn trace(ui: &mut Ui, desk: &mut Desk, cx: &Cx, s: &Section, r: Rect) {
+fn trace(ui: &mut Ui, desk: &mut Desk, cx: &Cx, s: &Section, st: &mut State, r: Rect) {
     let mut x = [0.0; 2048];
     let there = s.source.as_ref().and_then(|s| s.outs.first()).is_some_and(|o| desk.probe(cx.id, *o, &mut x));
     scope_grid(&mut ui.p, r);
@@ -65,12 +65,23 @@ fn trace(ui: &mut Ui, desk: &mut Desk, cx: &Cx, s: &Section, r: Rect) {
     let from = trigger(&x);
     let mut x = x[from..from + 1024].to_vec();
     let top = peak(&x);
+    if top < 1e-3 && !st.held.is_empty() {
+        // Between drum hits the last one stays on the tube, without light.
+        let step = r.w / (st.held.len() - 1) as f32;
+        let points: Vec<Vec2> = st.held.iter().enumerate().map(|(i, v)| vec2(r.x + step * i as f32, r.center().y - v.clamp(-1.0, 1.0) * r.h * 0.5)).collect();
+        ui.p.polyline(&points, (1.25, cx.hue.dim.alpha(0.6)));
+        return;
+    }
     if top > 1.0 {
         x.iter_mut().for_each(|v| *v /= top);
     } else if top > 0.0 {
         // Quiet things may still be seen, but look quieter.
         let k = 1.0 / (0.25 + 0.75 * top);
         x.iter_mut().for_each(|v| *v *= k);
+    }
+    if top >= 1e-3 {
+        st.held.clear();
+        st.held.extend(x.iter().step_by(4));
     }
     wave(&mut ui.p, r, &x, cx.hue);
 }

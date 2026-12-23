@@ -95,7 +95,7 @@ fn control(ui: &mut Ui, s: &ParamSpec, full: bool) -> (Control, f32, f32) {
             if n <= 4 && row <= 190.0 {
                 (Control::Segmented, row.max(label + 6.0), LABEL + 22.0)
             } else {
-                (Control::Dropdown, (widest + 40.0).clamp(84.0, 156.0).max(label + 6.0), LABEL + 22.0)
+                (Control::Dropdown, (widest + 54.0).clamp(84.0, 176.0).max(label + 6.0), LABEL + 22.0)
             }
         }
         _ => {
@@ -149,7 +149,7 @@ fn measure(ui: &mut Ui, a: &Anatomy, s: &Section, full: bool) -> Measured {
                 [columns as f32 * w, rows * if full { 34.0 } else { 28.0 } + TITLE]
             })
         }
-        View::Envelope => size(208.0, 76.0),
+        View::Envelope => size(240.0, 76.0),
         View::Filter => size(176.0, 84.0),
         View::Scope => size(150.0, 72.0),
         View::Spectrum => size(190.0, 80.0),
@@ -170,7 +170,7 @@ fn measure(ui: &mut Ui, a: &Anatomy, s: &Section, full: bool) -> Measured {
     if s.view == View::Envelope && !full {
         let mut number = |i: &usize| {
             let name = a.specs[*i].name.rsplit(' ').next().unwrap_or_default();
-            let w = (ui.p.text_width(name, &theme::engraved()) + 12.0).max(46.0);
+            let w = (ui.p.text_width(name, &theme::engraved()) + 12.0).max(60.0);
             Group { w, h: 30.0, items: vec![(*i, Control::Number, 0.0, 30.0)] }
         };
         g = params.iter().take(4).map(&mut number).collect();

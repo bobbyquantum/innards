@@ -142,9 +142,21 @@ impl Anatomy {
     }
 }
 
+/// The chip a section names. Often a knob next to it has the same name, and
+/// that isn't meant; and "glue" also finds the first of "glue left" and
+/// "glue right".
 fn source(root: &Patch, path: &str) -> Option<Source> {
-    let (path, node) = find_by_labels(root, path)?;
-    source_at(root, path, node)
+    let (above, last) = path.rsplit_once('/').unwrap_or(("", path));
+    let mut at = Vec::new();
+    if !above.is_empty() {
+        let (up, n) = find_by_labels(root, above)?;
+        at = up;
+        at.push(n);
+    }
+    let level = patch_at(root, &at)?;
+    let chips = || level.nodes.iter().filter(|n| !matches!(n.kind, NodeKind::Prim(Prim::Param(_))));
+    let n = chips().find(|n| n.label == last).or_else(|| chips().find(|n| n.label.starts_with(last)))?;
+    source_at(root, at, n.id)
 }
 
 fn source_at(root: &Patch, path: Vec<NodeId>, node: NodeId) -> Option<Source> {
@@ -194,6 +206,8 @@ fn guess(root: &Patch, specs: &[ParamSpec], s: &Section) -> Option<Source> {
         View::Steps => &["steps", "env.points"],
         View::Voice => &["singer"],
         View::Grains => &["granular", "cloud"],
+        View::Space => &["plate", "hall", "room", "spring", "shimmer", "convolve", "nonlin"],
+        View::Reduction => &["comp", "glue", "limiter", "clipper", "gate", "transient"],
         _ => &[],
     };
     let first = *s.params.first()?;

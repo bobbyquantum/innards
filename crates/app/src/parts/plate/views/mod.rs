@@ -37,6 +37,8 @@ pub struct State {
     grab: Option<usize>,
     /// Name, width and columns of a drawn sample.
     peaks: Option<(String, u32, Vec<[f32; 2]>)>,
+    /// The last thing a scope saw, for when it goes quiet.
+    held: Vec<f32>,
     /// Key held down by the mouse.
     key: Option<u8>,
 }
