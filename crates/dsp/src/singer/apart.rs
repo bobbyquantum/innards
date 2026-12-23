@@ -18,7 +18,7 @@ struct Apart {
 }
 
 impl Apart {
-    fn new(sr: f32, mode: u32) -> Box<dyn Kernel> {
+    fn kernel(sr: f32, mode: u32) -> Box<dyn Kernel> {
         let pool = SamplePool::default();
         let cfg = Config { mode, ..Config::default() };
         let words = make("words", &cfg, sr, &pool);
@@ -65,7 +65,7 @@ impl Kernel for Apart {
 }
 
 fn both(notes: &[(f64, f64, f32, &str)], who: &Preset, ports: &[(&str, f32)]) -> [Vec<f32>; 2] {
-    [sing_with(notes, who, SR, ports, 1), perform(Apart::new(SR, 1), notes, who, SR, ports)]
+    [sing_with(notes, who, SR, ports, 1), perform(Apart::kernel(SR, 1), notes, who, SR, ports)]
 }
 
 /// Thirds of octaves from 100 Hz to 10 kHz, in dB.
