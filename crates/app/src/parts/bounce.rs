@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use innards_dsp::Sample;
-use innards_song::{AudioClip, Clip, Content, Part, Project, RenderOptions, Strip, Target, Tick, Track, TrackKind, render_into};
+use innards_song::{AudioClip, Clip, Content, Part, Project, RenderOptions, Rendering, Strip, Target, Tick, Track, TrackKind};
 use innards_ui::widgets::{Button, progress};
 use innards_ui::{Align, Ui, layer, rect, theme};
 
@@ -79,33 +79,6 @@ impl Order {
         q
     }
 
-    /// `None` if it was stopped; a sample without length if there is nothing
-    /// to hear.
-    fn render(&self, p: &Project, sample_rate: f32, mut go_on: impl FnMut(f32) -> bool) -> Option<Sample> {
-        let mut out = [Vec::new(), Vec::new()];
-        let Some(range) = p.track(self.track).and_then(|t| self.range(t)) else {
-            return Some(Sample { channels: vec![Vec::new()], ..Sample::mono("", sample_rate, Vec::new()) });
-        };
-        let o = RenderOptions { sample_rate, range: Some(range), stems: true, tail: TAIL, helpers: 2 };
-        let done = render_into(&self.alone(p), &o, &mut go_on, |part, l, r| {
-            if part == Part::Stem(self.track) {
-                out[0].extend_from_slice(l);
-                out[1].extend_from_slice(r);
-            }
-            Ok(())
-        });
-        if done.ok()?.stopped {
-            return None;
-        }
-        let last = |x: &Vec<f32>| x.iter().rposition(|x| x.abs() > SILENCE).map_or(0, |i| i + 1);
-        let n = last(&out[0]).max(last(&out[1]));
-        out.iter_mut().for_each(|x| x.truncate(n));
-        let [l, r] = out;
-        // The same on both sides needs only one.
-        let channels = if l == r { vec![l] } else { vec![l, r] };
-        Some(Sample { channels, ..Sample::mono("", sample_rate, Vec::new()) })
-    }
-
     /// Put the result below the old track. Returns the new one.
     fn settle(&self, p: &mut Project, name: &str, s: Arc<Sample>) -> Option<u64> {
         let i = p.tracks.iter().position(|t| t.id == self.track)?;
@@ -152,6 +125,54 @@ impl Order {
             }
         }
         Some(id)
+    }
+}
+
+/// One order being rendered.
+struct Making {
+    track: u64,
+    /// Nothing to render if there are no clips.
+    song: Option<Rendering>,
+    out: [Vec<f32>; 2],
+    sample_rate: f32,
+}
+
+impl Making {
+    fn new(order: &Order, p: &Project, sample_rate: f32) -> Self {
+        let range = p.track(order.track).and_then(|t| order.range(t));
+        let song = range.map(|r| {
+            let o = RenderOptions { sample_rate, range: Some(r), stems: true, tail: TAIL, helpers: 2 };
+            Rendering::new(&order.alone(p), &o)
+        });
+        Self { track: order.track, song, out: Default::default(), sample_rate }
+    }
+
+    /// Do a little more. After the last piece there is a sample, without
+    /// length if there is nothing to hear, or `None` if it was stopped.
+    fn go_on(&mut self, progress: impl FnMut(f32) -> bool) -> Option<Option<Sample>> {
+        if let Some(song) = &mut self.song {
+            let (part, out) = (Part::Stem(self.track), &mut self.out);
+            let done = song.go_on(progress, |p, l, r| {
+                if p == part {
+                    out[0].extend_from_slice(l);
+                    out[1].extend_from_slice(r);
+                }
+                Ok(())
+            });
+            match done {
+                Ok(None) => return None,
+                Ok(Some(o)) if !o.stopped => {}
+                _ => return Some(None),
+            }
+        }
+        let mut out = std::mem::take(&mut self.out);
+        let last = |x: &Vec<f32>| x.iter().rposition(|x| x.abs() > SILENCE).map_or(0, |i| i + 1);
+        let n = last(&out[0]).max(last(&out[1]));
+        out.iter_mut().for_each(|x| x.truncate(n));
+        let [l, r] = out;
+        // The same on both sides needs only one.
+        let channels = if l == r { vec![l] } else { vec![l, r] };
+        Some(Some(Sample { channels, ..Sample::mono("", self.sample_rate, Vec::new()) }))
     }
 }
 
@@ -209,17 +230,24 @@ impl Bouncer {
         let (done, stop) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicBool::new(false)));
         let (d, s, mine) = (done.clone(), stop.clone(), orders.clone());
         let (mut p, rate) = (desk.p.clone(), desk.export_rate());
-        let job = Job::new(ui.waker(), ui.time(), move || {
-            // Some may still have been on their way.
-            innards_content::factory::fill(&mut p);
-            let n = mine.len() as f32;
-            let one = |(i, o): (usize, &Order)| {
-                o.render(&p, rate, |x| {
-                    d.store(((i as f32 + x) / n).to_bits(), Ordering::Relaxed);
-                    !s.load(Ordering::Relaxed)
-                })
-            };
-            mine.iter().enumerate().map(one).collect()
+        let (mut now, mut ready) = (None, Vec::new());
+        let job = Job::pieces(ui.waker(), ui.time(), move || {
+            let Some(order) = mine.get(ready.len()) else { return Some(Some(std::mem::take(&mut ready))) };
+            let making = now.get_or_insert_with(|| {
+                // Some sounds may still have been on their way.
+                innards_content::factory::fill(&mut p);
+                Making::new(order, &p, rate)
+            });
+            let made = making.go_on(|x| {
+                d.store(((ready.len() as f32 + x) / mine.len() as f32).to_bits(), Ordering::Relaxed);
+                !s.load(Ordering::Relaxed)
+            })?;
+            now = None;
+            match made {
+                Some(sound) => ready.push(sound),
+                None => return Some(None),
+            }
+            None
         });
         self.run = Some(Run { orders, song: desk.songs, job, done, stop });
     }
@@ -287,6 +315,11 @@ mod tests {
     use super::*;
     use innards_song::render;
 
+    fn made(o: &Order, p: &Project) -> Sample {
+        let mut m = Making::new(o, p, 48_000.0);
+        std::iter::repeat_with(|| m.go_on(|_| true)).flatten().next().flatten().expect("not stopped")
+    }
+
     fn mix(p: &Project) -> Vec<f32> {
         let o = RenderOptions { range: Some((0, 8 * innards_song::PPQ)), helpers: 0, tail: 0.0, ..Default::default() };
         render(p, &o, |_| true).left
@@ -303,7 +336,7 @@ mod tests {
         p.tracks.retain(|t| t.id == drums);
         let before = mix(&p);
         let order = Order { track: drums, clips: None };
-        let s = order.render(&p, 48_000.0, |_| true).expect("not stopped");
+        let s = made(&order, &p);
         assert!(!s.channels[0].is_empty());
         let new = order.settle(&mut p, "Drums audio", Arc::new(s)).expect("a track");
         assert!(p.track(drums).is_some_and(|t| t.strip.mute && t.resting));

@@ -1,0 +1,432 @@
+// The page around the program. It loads it, passes on what happens, and
+// shares out the time of the one thread there is: first sound, then
+// pictures, then everything else. See docs/WEB.md.
+//
+// `?silent` does everything but give sound to the speakers (for tests).
+
+import init, * as innards from './innards.js';
+import { Services } from './services.js';
+import { Sound } from './audio.js';
+import { Store } from './store.js';
+
+const $ = (id) => document.getElementById(id);
+const [film, typed, cover] = [$('film'), $('typed'), $('cover')];
+const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+const seconds = () => performance.now() / 1000;
+
+// ---- the cover ----
+
+function say(title, more, button, press) {
+  const strong = document.createElement('strong');
+  strong.textContent = title;
+  $('words').replaceChildren(strong, more ?? '');
+  if (button) {
+    const b = document.createElement('button');
+    b.textContent = button;
+    b.onclick = press;
+    cover.append(b);
+    b.focus();
+  }
+}
+
+function stop(title, more, button, press) {
+  cover.classList.remove('gone');
+  cover.classList.add('stuck');
+  say(title, more, button, press);
+}
+
+const progress = (x) => ($('signal').style.strokeDashoffset = 1 - x);
+
+// ---- what a browser has to have ----
+
+async function lacks() {
+  if (!isSecureContext) return 'Browsers allow what innards needs only on pages from https:// or from this computer.';
+  if (!('gpu' in navigator)) {
+    return 'innards draws with WebGPU, which this browser doesn’t have. The newest Chrome, Edge, Safari or Firefox do.';
+  }
+  if (!window.AudioWorkletNode || !window.OffscreenCanvas || !window.indexedDB) {
+    return 'This browser is too old for innards. The newest Chrome, Edge, Safari or Firefox will do.';
+  }
+  if (!(await navigator.gpu.requestAdapter().catch(() => null))) {
+    return 'This browser has WebGPU, but can’t use the graphics of this computer. “Hardware acceleration” may be switched off in its settings.';
+  }
+}
+
+// Two of them would write over each other's files. The lock lasts as long as
+// the page.
+function alone() {
+  if (!navigator.locks) return true;
+  return new Promise((ok) => {
+    navigator.locks.request('innards', { ifAvailable: true }, (lock) => {
+      ok(!!lock);
+      return lock && new Promise(() => {});
+    });
+  });
+}
+
+// The program, compiled while it comes in.
+async function load() {
+  const answer = await fetch('innards_bg.wasm');
+  if (!answer.ok) throw new Error(`innards_bg.wasm: ${answer.status}`);
+  const all = Number(document.querySelector('meta[name=size]')?.content) || 1e7;
+  let have = 0;
+  const count = new TransformStream({
+    transform(piece, out) {
+      have += piece.length;
+      progress(0.85 * Math.min(1, have / all));
+      out.enqueue(piece);
+    },
+  });
+  const type = { headers: { 'content-type': 'application/wasm' } };
+  return WebAssembly.compileStreaming(new Response(answer.body.pipeThrough(count), type));
+}
+
+// ---- the running program ----
+
+class Program {
+  // For tests: how long things took, in ms.
+  times = { frames: [], slowest: 0 };
+
+  async open(module, demos) {
+    this.sound = new Sound(new URLSearchParams(location.search).has('silent'));
+    this.services = new Services(module, () => this.soon());
+    this.store = await Store.open();
+    progress(0.95);
+    this.studio = await innards.Studio.open(
+      film, this.services, ...this.size(), this.sound.rate, mac, demos,
+    );
+    await this.sound.open(innards.fill);
+    this.sound.onneed = () => this.turn();
+    this.held = new Map();
+    this.next = 0; // when to draw again
+    this.shown = 0;
+    this.channel = new MessageChannel();
+    this.channel.port1.onmessage = () => {
+      this.queued = false;
+      this.turn();
+    };
+    this.listen();
+    setInterval(() => this.keep(), 1000);
+    this.soon();
+  }
+
+  size() {
+    const scale = devicePixelRatio || 1;
+    const [w, h] = this.exact ?? [Math.round(innerWidth * scale), Math.round(innerHeight * scale)];
+    if (film.width !== w || film.height !== h) [film.width, film.height] = [w, h];
+    return [w, h, scale];
+  }
+
+  // Draw soon: something has happened.
+  soon() {
+    this.next = 0;
+    this.ask();
+    this.go();
+  }
+
+  ask() {
+    this.asked ??= requestAnimationFrame(() => {
+      this.asked = undefined;
+      this.guard(() => this.frame());
+    });
+  }
+
+  // Have another turn at the work that waits.
+  go() {
+    if (!this.queued) {
+      this.queued = true;
+      this.channel.port2.postMessage(0);
+    }
+  }
+
+  // Sound comes first, then the work beside the interface: more of it the
+  // more sound is ready. Also goes on in tabs that nobody sees.
+  turn() {
+    this.guard(() => {
+      this.sound.pump();
+      const full = this.sound.full;
+      const busy = full < 0.5 || innards.work_on(full > 0.9 ? 8 : 3, full > 0.9);
+      this.store.fetch().then(() => this.busy || this.go());
+      if (this.studio.is_woken()) this.soon();
+      this.busy = busy;
+      if (busy && full >= 0.5) this.go();
+    });
+  }
+
+  // Say it once if a song needs more than one thread can do.
+  strain() {
+    if (this.sound.behind < 40 || this.strained) return;
+    this.strained = true;
+    this.studio.complain('This song is too much for the browser here. Mute some tracks to hear the rest without gaps');
+  }
+
+  frame() {
+    if (this.studio.is_dark()) return this.dark();
+    this.sound.pump();
+    this.strain();
+    const now = seconds();
+    // Pictures may take turns when the sound takes most of the time.
+    const rest = this.sound.full < 0.6 ? 0.03 : 0;
+    if (now + 0.004 < this.next || now < this.shown + rest) return this.later();
+    const start = performance.now();
+    this.studio.resize(...this.size());
+    const wait = this.studio.frame(now);
+    this.shown = now;
+    this.dress();
+    this.note(performance.now() - start);
+    this.next = wait === undefined ? Infinity : now + wait;
+    this.later();
+    this.go();
+  }
+
+  later() {
+    clearTimeout(this.alarm);
+    const wait = this.next - seconds();
+    if (wait < 0.02) this.ask();
+    else if (wait < 1e6) this.alarm = setTimeout(() => this.ask(), wait * 1000 - 8);
+  }
+
+  dress() {
+    film.style.cursor = this.studio.cursor();
+    const title = this.studio.title();
+    if (title !== undefined) document.title = title === 'innards' ? title : `${title} – innards`;
+    const at = this.studio.typing();
+    if (at) {
+      [typed.style.left, typed.style.top] = [`${at[0]}px`, `${at[1]}px`];
+      if (document.activeElement !== typed) typed.focus({ preventScroll: true });
+    } else if (document.activeElement === typed && !this.pasting) film.focus({ preventScroll: true });
+  }
+
+  note(ms) {
+    const t = this.times;
+    if (t.frames.push(ms) > 600) t.frames.shift();
+    t.slowest = Math.max(t.slowest, ms);
+  }
+
+  async keep() {
+    const trouble = await this.store.save();
+    if (trouble) {
+      const full = trouble.name === 'QuotaExceededError';
+      this.studio.complain(full ? 'This browser has no more room for your files' : `The browser can’t keep your files: ${trouble.message}`);
+      this.soon();
+    }
+  }
+
+  // The browser has taken the graphics away, as after trouble with a driver.
+  dark() {
+    this.studio.keep();
+    this.end('The picture is gone', 'This computer’s graphics were restarted. Your work is safe: it will be offered when innards starts again.');
+  }
+
+  end(title, more) {
+    this.broken = true;
+    this.sound.context.suspend();
+    this.store.save();
+    stop(title, more, 'Start again', () => location.reload());
+  }
+
+  // The program can't go on after a mistake of its own.
+  guard(f) {
+    if (this.broken) return;
+    try {
+      f();
+    } catch (e) {
+      console.error(e);
+      this.end('Something went wrong', 'innards has stopped. A copy of your work was made not long ago; it will be offered when you start again.');
+    }
+  }
+
+  // ---- what happens on the page ----
+
+  on(target, names, f, options) {
+    for (const n of names.split(' ')) {
+      target.addEventListener(n, (e) => this.guard(() => {
+        f(e);
+        this.soon();
+      }), options);
+    }
+  }
+
+  mods(e) {
+    this.studio.mods(e.shiftKey, e.ctrlKey, e.altKey, e.metaKey);
+  }
+
+  listen() {
+    const s = this.studio;
+    this.on(window, 'resize', () => {});
+    new ResizeObserver(([e]) => {
+      const box = e.devicePixelContentBoxSize?.[0];
+      this.exact = box && [box.inlineSize, box.blockSize];
+      this.soon();
+    }).observe(film);
+
+    const at = (e) => {
+      this.mods(e);
+      s.pointer(e.clientX, e.clientY);
+    };
+    this.on(film, 'pointermove', (e) => e.isPrimary && at(e));
+    this.on(film, 'pointerdown', (e) => {
+      if (!e.isPrimary) return;
+      e.preventDefault();
+      this.sound.start();
+      if (document.activeElement !== typed) film.focus({ preventScroll: true });
+      film.setPointerCapture(e.pointerId);
+      at(e);
+      s.button(e.button, true);
+    });
+    this.on(film, 'pointerup pointercancel', (e) => {
+      if (!e.isPrimary) return;
+      at(e);
+      s.button(Math.max(0, e.button), false);
+      if (e.pointerType === 'touch') s.pointer_left();
+    });
+    this.on(film, 'pointerleave', () => s.pointer_left());
+    this.on(film, 'contextmenu', (e) => e.preventDefault());
+    this.on(film, 'wheel', (e) => {
+      e.preventDefault();
+      // Pinching a trackpad arrives as a wheel with ctrl.
+      if (e.ctrlKey && !this.held.has('ControlLeft') && !this.held.has('ControlRight')) return s.pinch(Math.exp(-e.deltaY * 0.01));
+      at(e);
+      const lines = e.deltaMode === 1;
+      const k = lines ? 40 / 3 : e.deltaMode === 2 ? innerHeight : 1;
+      s.scroll(-e.deltaX * k, -e.deltaY * k, !lines);
+    }, { passive: false });
+    // Safari.
+    let size = 1;
+    this.on(film, 'gesturestart', (e) => (e.preventDefault(), (size = 1)));
+    this.on(film, 'gesturechange', (e) => {
+      e.preventDefault();
+      s.pinch(e.scale / size);
+      size = e.scale;
+    });
+
+    this.keys();
+    this.files();
+
+    this.on(window, 'blur', () => {
+      this.held.clear();
+      s.focus_lost();
+    });
+    this.on(document, 'visibilitychange', () => {
+      if (document.visibilityState === 'hidden') this.leave();
+    });
+    this.on(window, 'pagehide', () => this.leave());
+    window.addEventListener('beforeunload', (e) => {
+      if (!this.broken && s.is_dirty()) e.preventDefault();
+    });
+  }
+
+  leave() {
+    this.studio.keep();
+    this.store.save();
+  }
+
+  keys() {
+    const s = this.studio;
+    // The browser and the system need these: reload, close, hide, tools.
+    const theirs = (e, cmd) => {
+      const key = e.key.toLowerCase();
+      return /^f(5|11|12)$/.test(key) || (cmd && ('rwqh'.includes(key) || (key === 'm' && !e.shiftKey) || (e.altKey && /^Key[IJU]$/.test(e.code))));
+    };
+    this.on(window, 'keydown', (e) => {
+      this.sound.start();
+      this.mods(e);
+      if (e.isComposing || e.key === 'Process' || e.keyCode === 229) return;
+      const cmd = mac ? e.metaKey : e.ctrlKey;
+      if (theirs(e, cmd)) return;
+      if (cmd && e.key.toLowerCase() === 'v' && !e.altKey && !e.shiftKey) {
+        // The browser shows its clipboard only to a field that is pasted to.
+        this.pasting = true;
+        typed.focus({ preventScroll: true });
+        setTimeout(() => (this.pasting = false), 200);
+        return;
+      }
+      if (e.key === 'Dead' && document.activeElement === typed) return;
+      e.preventDefault();
+      s.key(e.key, e.code, true, e.repeat);
+      this.held.set(e.code, e.key);
+    });
+    this.on(window, 'keyup', (e) => {
+      this.mods(e);
+      if (this.held.delete(e.code)) s.key(e.key, e.code, false, false);
+      // A Mac doesn't tell when keys are let go while ⌘ is down.
+      if (e.key === 'Meta') {
+        for (const [code, key] of this.held) s.key(key, code, false, false);
+        this.held.clear();
+      }
+    });
+    this.on(window, 'paste', (e) => {
+      e.preventDefault();
+      this.pasting = false;
+      const files = [...(e.clipboardData?.files ?? [])];
+      if (files.length) return this.drop(files, innerWidth / 2, innerHeight / 2);
+      s.paste(e.clipboardData?.getData('text/plain') ?? '');
+    });
+    this.on(typed, 'compositionend', (e) => {
+      if (e.data) s.text(e.data);
+      typed.value = '';
+    });
+    // Emoji, dictation and keyboards on glass come without keys.
+    this.on(typed, 'input', (e) => {
+      if (e.isComposing) return;
+      if (e.inputType !== 'insertCompositionText' && e.data) s.text(e.data);
+      typed.value = '';
+    });
+  }
+
+  files() {
+    const s = this.studio;
+    const has = (e) => e.dataTransfer?.types.includes('Files');
+    this.on(window, 'dragover', (e) => {
+      if (!has(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      s.pointer(e.clientX, e.clientY);
+      s.files_hovering(true);
+    });
+    this.on(window, 'dragleave', (e) => e.relatedTarget || s.files_hovering(false));
+    this.on(window, 'drop', (e) => {
+      if (!has(e)) return;
+      e.preventDefault();
+      s.files_hovering(false);
+      // They are only there now, so all entries are taken at once.
+      const all = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry?.() ?? i.getAsFile()).filter(Boolean);
+      this.drop(all, e.clientX, e.clientY);
+    });
+  }
+
+  async drop(all, x, y) {
+    const paths = [];
+    for (const f of all) paths.push(await this.services.bring(f));
+    this.guard(() => this.studio.files_dropped(paths.filter(Boolean), x, y));
+    this.soon();
+  }
+}
+
+// ---- the start ----
+
+async function start() {
+  const began = performance.now();
+  const lacking = await lacks();
+  if (lacking) return stop('innards can’t run here', lacking);
+  if (!(await alone())) {
+    return stop('innards is open already', 'It runs in another tab or window of this browser. Two at once would write over each other’s songs.', 'Try again', () => location.reload());
+  }
+  say('innards', 'A music studio you can open all the way down.');
+  const [module, demos] = await Promise.all([load(), fetch('demos.txt').then((a) => (a.ok ? a.text() : ''))]);
+  await init({ module_or_path: module });
+  progress(0.9);
+  const program = new Program();
+  await program.open(module, demos);
+  progress(1);
+  requestAnimationFrame(() => cover.classList.add('gone'));
+  film.focus({ preventScroll: true });
+  program.times.start = performance.now() - began;
+  // For tests and the curious.
+  globalThis.innards = Object.assign(program, { api: innards });
+}
+
+start().catch((e) => {
+  console.error(e);
+  stop('innards couldn’t start', String(e.message ?? e), 'Try again', () => location.reload());
+});

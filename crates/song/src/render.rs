@@ -1,12 +1,14 @@
 //! Offline bounce through the same rig that plays live.
 
-use std::fs::File;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
 use innards_dsp::words::{plain, plain_wav};
+use innards_host::fs::{self, File};
+use innards_host::time::Instant;
 
 use crate::model::{Project, Tick};
+use crate::rig::AudioSide;
 use crate::studio::Studio;
 
 #[derive(Clone, Debug)]
@@ -140,78 +142,124 @@ pub fn render_into(
     mut progress: impl FnMut(f32) -> bool,
     mut sink: impl FnMut(Part, &[f32], &[f32]) -> Result<(), String>,
 ) -> Result<Outcome, String> {
-    let started = std::time::Instant::now();
-    let mut p = p.clone();
-    p.loop_on = false;
-    let (mut studio, mut audio) = Studio::new(o.sample_rate, o.helpers);
-    studio.sync(&p);
-    let errors = p
-        .all_tracks()
-        .flat_map(|t| t.devices())
-        .filter_map(|d| studio.error(d.id).map(|e| (d.id, e.to_string())))
-        .collect();
-    let mut done = Outcome { errors, ..Default::default() };
-
-    let (from, to) = o.range.unwrap_or((0, p.end()));
-    let map = p.tempo_map();
-    let sr = o.sample_rate as f64;
-    let body = ((map.seconds(to as f64) - map.seconds(from as f64)).max(0.0) * sr).ceil() as usize;
-    let tail = (o.tail.max(0.0) as f64 * sr) as usize;
-    let skip = studio.latency();
-    let total = body + tail + skip;
-    // If it sounds until the very end it fades out there. Nobody knows until
-    // then, so this much waits.
-    let fade = (((o.tail * 0.5).min(MOST_FADE) * o.sample_rate) as usize).min(total - skip);
-    let sure = total - skip - fade;
-
-    let lane = |part, late| Lane { part, late, wait: Default::default(), sent: 0 };
-    let mut lanes = vec![lane(Part::Mix, skip)];
-    if o.stems {
-        lanes.extend(p.tracks.iter().map(|t| lane(Part::Stem(t.id), studio.track_latency(t.id))));
+    let mut r = Rendering::new(p, o);
+    loop {
+        if let Some(done) = r.go_on(&mut progress, &mut sink)? {
+            return Ok(done);
+        }
     }
-    studio.seek(from);
-    studio.play();
-    const N: usize = 512;
-    let (mut l, mut r) = ([0.0f32; N], [0.0f32; N]);
-    let (mut at, mut quiet, mut stopped) = (0usize, 0usize, false);
-    while at < total {
+}
+
+/// Frames rendered in one go.
+const N: usize = 512;
+
+/// [`render_into`] in small steps, for whoever has other things to do in
+/// between.
+pub struct Rendering {
+    studio: Studio,
+    audio: AudioSide,
+    lanes: Vec<Lane>,
+    sample_rate: f64,
+    /// Frames of the song itself, of everything, and to be left out first.
+    body: usize,
+    total: usize,
+    skip: usize,
+    /// If it sounds until the very end it fades out there. Nobody knows until
+    /// then, so this much waits.
+    fade: usize,
+    at: usize,
+    quiet: usize,
+    stopped: bool,
+    done: Outcome,
+    started: Instant,
+}
+
+impl Rendering {
+    pub fn new(p: &Project, o: &RenderOptions) -> Self {
+        let started = Instant::now();
+        let mut p = p.clone();
+        p.loop_on = false;
+        let (mut studio, audio) = Studio::new(o.sample_rate, o.helpers);
+        studio.sync(&p);
+        let errors = p
+            .all_tracks()
+            .flat_map(|t| t.devices())
+            .filter_map(|d| studio.error(d.id).map(|e| (d.id, e.to_string())))
+            .collect();
+
+        let (from, to) = o.range.unwrap_or((0, p.end()));
+        let map = p.tempo_map();
+        let sr = o.sample_rate as f64;
+        let body = ((map.seconds(to as f64) - map.seconds(from as f64)).max(0.0) * sr).ceil() as usize;
+        let tail = (o.tail.max(0.0) as f64 * sr) as usize;
+        let skip = studio.latency();
+        let total = body + tail + skip;
+        let fade = (((o.tail * 0.5).min(MOST_FADE) * o.sample_rate) as usize).min(total - skip);
+
+        let lane = |part, late| Lane { part, late, wait: Default::default(), sent: 0 };
+        let mut lanes = vec![lane(Part::Mix, skip)];
+        if o.stems {
+            lanes.extend(p.tracks.iter().map(|t| lane(Part::Stem(t.id), studio.track_latency(t.id))));
+        }
+        studio.seek(from);
+        studio.play();
+        let done = Outcome { errors, ..Default::default() };
+        Self { studio, audio, lanes, sample_rate: sr, body, total, skip, fade, at: 0, quiet: 0, stopped: false, done, started }
+    }
+
+    /// Render the next piece. When there is none left, tells how it went.
+    pub fn go_on(
+        &mut self,
+        mut progress: impl FnMut(f32) -> bool,
+        mut sink: impl FnMut(Part, &[f32], &[f32]) -> Result<(), String>,
+    ) -> Result<Option<Outcome>, String> {
+        if self.at < self.total && self.piece(&mut progress, &mut sink)? {
+            return Ok(None);
+        }
+        self.done.frames = self.at.saturating_sub(self.skip);
+        for lane in &mut self.lanes {
+            if self.at >= self.total {
+                lane.fade(self.done.frames, self.fade);
+            }
+            lane.send(self.done.frames, &mut sink)?;
+        }
+        progress(1.0);
+        self.done.took = self.started.elapsed().as_secs_f32();
+        Ok(Some(std::mem::take(&mut self.done)))
+    }
+
+    /// Returns false if it was the last one.
+    fn piece(&mut self, progress: &mut impl FnMut(f32) -> bool, sink: &mut Sink) -> Result<bool, String> {
         // Stop the transport exactly at the end, so nothing after a partial
         // range plays into the tail.
-        if at >= body && !stopped {
-            studio.stop();
-            stopped = true;
+        if self.at >= self.body && !self.stopped {
+            self.studio.stop();
+            self.stopped = true;
         }
-        let n = if at < body { N.min(body - at) } else { N.min(total - at) };
-        audio.process(&mut l[..n], &mut r[..n]);
-        at += n;
-        for lane in &mut lanes {
+        let (mut l, mut r) = ([0.0f32; N], [0.0f32; N]);
+        let n = if self.at < self.body { N.min(self.body - self.at) } else { N.min(self.total - self.at) };
+        self.audio.process(&mut l[..n], &mut r[..n]);
+        self.at += n;
+        let sure = self.total - self.skip - self.fade;
+        for lane in &mut self.lanes {
             match lane.part {
                 Part::Mix => lane.push(Some([&l, &r]), n),
-                Part::Stem(id) => lane.push(audio.track_output(id), n),
+                Part::Stem(id) => lane.push(self.audio.track_output(id), n),
             }
-            lane.send(at.saturating_sub(skip).min(sure), &mut sink)?;
+            lane.send(self.at.saturating_sub(self.skip).min(sure), sink)?;
         }
         let loud = l[..n].iter().chain(&r[..n]).any(|x| x.abs() > 2e-5);
-        quiet = if loud { 0 } else { quiet + n };
-        if at > body + skip && quiet as f64 > 0.5 * sr {
-            break;
+        self.quiet = if loud { 0 } else { self.quiet + n };
+        if self.at > self.body + self.skip && self.quiet as f64 > 0.5 * self.sample_rate {
+            return Ok(false);
         }
-        if at.is_multiple_of(N * 64) && !progress(at as f32 / total as f32) {
-            done.stopped = true;
-            break;
+        if self.at.is_multiple_of(N * 64) && !progress(self.at as f32 / self.total as f32) {
+            self.done.stopped = true;
+            return Ok(false);
         }
-        studio.collect();
+        self.studio.collect();
+        Ok(true)
     }
-    done.frames = at.saturating_sub(skip);
-    for lane in &mut lanes {
-        if at >= total {
-            lane.fade(done.frames, fade);
-        }
-        lane.send(done.frames, &mut sink)?;
-    }
-    progress(1.0);
-    done.took = started.elapsed().as_secs_f32();
-    Ok(done)
 }
 
 impl Rendered {
@@ -258,7 +306,8 @@ impl Wav {
             bits_per_sample: 24,
             sample_format: hound::SampleFormat::Int,
         };
-        hound::WavWriter::create(path, spec).map(Self).map_err(plain_wav)
+        let file = File::create(path).map_err(|e| plain(&e))?;
+        hound::WavWriter::new(BufWriter::new(file), spec).map(Self).map_err(plain_wav)
     }
 
     fn write(&mut self, left: &[f32], right: &[f32]) -> Result<(), String> {
@@ -293,14 +342,14 @@ impl Files {
     pub fn create(p: &Project, sample_rate: f32, mix: &Path, stems: Option<&Path>) -> Result<Self, String> {
         let aside = |path: &Path| {
             let mut name = path.as_os_str().to_owned();
-            name.push(format!(".{}.tmp", std::process::id()));
+            name.push(format!(".{}.tmp", innards_host::process_id()));
             PathBuf::from(name)
         };
         let both = |path: &Path| (aside(path), path.to_path_buf());
         let mut f = Self { parts: Vec::new(), mix: both(mix), stems: stems.map(both), peak: 0.0 };
         f.parts.push((Part::Mix, Wav::create(&f.mix.0, sample_rate)?));
         if let Some((dir, _)) = &f.stems {
-            std::fs::create_dir_all(dir).map_err(|e| plain(&e))?;
+            fs::create_dir_all(dir).map_err(|e| plain(&e))?;
             for (i, t) in p.tracks.iter().enumerate() {
                 let mut name = t.name.replace(['/', ':', '\0'], "-");
                 name.truncate(name.floor_char_boundary(100));
@@ -327,11 +376,11 @@ impl Files {
         for (_, wav) in self.parts.drain(..) {
             wav.finish()?;
         }
-        let put = |from: &Path, to: &Path| File::open(from)?.sync_all().and_then(|_| std::fs::rename(from, to));
+        let put = |from: &Path, to: &Path| File::open(from)?.sync_all().and_then(|_| fs::rename(from, to));
         let all = || {
             if let Some((from, to)) = &self.stems {
-                std::fs::create_dir_all(to)?;
-                for file in std::fs::read_dir(from)? {
+                fs::create_dir_all(to)?;
+                for file in fs::read_dir(from)? {
                     let file = file?;
                     put(&file.path(), &to.join(file.file_name()))?;
                 }
@@ -345,9 +394,9 @@ impl Files {
 impl Drop for Files {
     fn drop(&mut self) {
         self.parts.clear();
-        let _ = std::fs::remove_file(&self.mix.0);
+        let _ = fs::remove_file(&self.mix.0);
         if let Some((dir, _)) = &self.stems {
-            let _ = std::fs::remove_dir_all(dir);
+            let _ = fs::remove_dir_all(dir);
         }
     }
 }

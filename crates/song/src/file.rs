@@ -11,6 +11,7 @@ use std::sync::Arc;
 use innards_dsp::Sample;
 use innards_dsp::words::plain;
 use innards_engine::Patch;
+use innards_host::fs;
 use innards_engine::file::{DeviceDef, LibraryReader, LibraryWriter};
 use serde::{Deserialize, Serialize};
 
@@ -169,7 +170,7 @@ pub struct Stamp(pub u64);
 impl Stamp {
     /// Of the project file in the folder `dir`, if there is one.
     pub fn of(dir: &Path) -> Option<Self> {
-        std::fs::read(dir.join(FILE)).ok().map(|b| Self::new(&b))
+        fs::read(dir.join(FILE)).ok().map(|b| Self::new(&b))
     }
 
     fn new(file: &[u8]) -> Self {
@@ -202,13 +203,13 @@ pub fn save(p: &Project, dir: &Path) -> Result<Stamp, String> {
 pub fn save_again(p: &Project, dir: &Path, known: Option<Stamp>) -> Result<Stamp, Refused> {
     let look = || match Stamp::of(dir) {
         // A folder on a disk that isn't connected must not be made anew.
-        None if !dir.exists() => Err(Refused::Gone),
+        None if !fs::is_there(dir) => Err(Refused::Gone),
         Some(now) if known.is_some_and(|k| k != now) => Err(Refused::Changed),
         _ => Ok(()),
     };
     look()?;
     // Long sounds take their time: look once more just before the end.
-    write(p, dir, None, look).map_err(|e| if dir.exists() { e } else { Refused::Gone })
+    write(p, dir, None, look).map_err(|e| if fs::is_there(dir) { e } else { Refused::Gone })
 }
 
 /// Save to `dir`, but leave out samples that the project folder `other` has.
@@ -234,10 +235,10 @@ fn write(p: &Project, dir: &Path, other: Option<&Path>, ready: impl FnOnce() -> 
 fn tidy(dir: &Path) {
     const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
     for d in [dir, &dir.join("samples")] {
-        for f in std::fs::read_dir(d).into_iter().flatten().flatten() {
+        for f in fs::read_dir(d).into_iter().flatten().flatten() {
             let old = || f.metadata().ok()?.modified().ok()?.elapsed().ok().map(|t| t > DAY);
             if f.file_name().to_string_lossy().ends_with(".tmp") && old() == Some(true) {
-                let _ = std::fs::remove_file(f.path());
+                let _ = fs::remove_file(f.path());
             }
         }
     }
@@ -245,12 +246,12 @@ fn tidy(dir: &Path) {
 
 fn write_samples(p: &Project, dir: &Path, other: Option<&Path>) -> Result<(), String> {
     let samples = dir.join("samples");
-    std::fs::create_dir_all(&samples).map_err(|e| plain(&e))?;
+    fs::create_dir_all(&samples).map_err(|e| plain(&e))?;
     for (name, s) in p.samples.iter().filter(|(n, _)| !n.starts_with(FACTORY)) {
         let file = file_name(name, s);
         // The name tells the contents; the size, whether they are complete.
         let bytes = (s.len() * s.channels.len() * 4) as u64;
-        let whole = |f: &Path| std::fs::metadata(f).is_ok_and(|m| m.len() >= bytes && m.len() < bytes + 256);
+        let whole = |f: &Path| fs::metadata(f).is_ok_and(|m| m.len() >= bytes && m.len() < bytes + 256);
         let path = samples.join(&file);
         if !whole(&path) && !other.is_some_and(|o| whole(&o.join("samples").join(&file))) {
             replace(&path, |tmp| s.save_wav(tmp))?;
@@ -262,22 +263,22 @@ fn write_samples(p: &Project, dir: &Path, other: Option<&Path>) -> Result<(), St
 /// Replace a text file at once: afterwards there is the old one or the new
 /// one, never half of it.
 pub fn write_text(path: &Path, text: &str) -> Result<(), String> {
-    replace(path, |tmp| std::fs::write(tmp, text).map_err(|e| plain(&e)))
+    replace(path, |tmp| fs::write(tmp, text).map_err(|e| plain(&e)))
 }
 
 /// Let `write` make a file beside `path`, then put it in its place.
 pub fn replace(path: &Path, write: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
     let mut tmp = path.as_os_str().to_owned();
     // Two programs may be at it at the same time.
-    tmp.push(format!(".{}.tmp", std::process::id()));
+    tmp.push(format!(".{}.tmp", innards_host::process_id()));
     let tmp = Path::new(&tmp);
     let done = write(tmp).and_then(|_| {
-        let put = || std::fs::File::open(tmp)?.sync_all().and_then(|_| std::fs::rename(tmp, path));
+        let put = || fs::File::open(tmp)?.sync_all().and_then(|_| fs::rename(tmp, path));
         put().map_err(|e: std::io::Error| plain(&e))
     });
     if done.is_err() {
         // On a full disk every bit counts.
-        let _ = std::fs::remove_file(tmp);
+        let _ = fs::remove_file(tmp);
     }
     done
 }
@@ -293,7 +294,7 @@ pub fn load_beside(
     other: Option<&Path>,
     mut factory: impl FnMut(&str) -> Option<Arc<Sample>>,
 ) -> Result<Project, String> {
-    let text = std::fs::read_to_string(dir.join(FILE)).map_err(|e| plain(&e))?;
+    let text = fs::read_to_string(dir.join(FILE)).map_err(|e| plain(&e))?;
     from_text(&text, |name, file| match file {
         // Only names, no paths: a project can't reach out of its folder.
         Some(f) if Path::new(f).file_name().is_some_and(|n| n == f) => {

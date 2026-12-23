@@ -1,10 +1,15 @@
 //! Running an [`App`]: in a window, or headless for tests and pictures. Both
 //! use the same driver, so what works in one works in the other.
 
+#[cfg(not(target_family = "wasm"))]
 mod headless;
+#[cfg(target_family = "wasm")]
+pub mod page;
 #[cfg(target_os = "macos")]
 #[doc(hidden)]
 pub mod quit;
+mod surface;
+#[cfg(not(target_family = "wasm"))]
 mod window;
 
 use std::collections::VecDeque;
@@ -13,7 +18,9 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 
+#[cfg(not(target_family = "wasm"))]
 pub use headless::Headless;
+#[cfg(not(target_family = "wasm"))]
 pub use window::{WindowOptions, run_window};
 
 use crate::geom::{Vec2, vec2};

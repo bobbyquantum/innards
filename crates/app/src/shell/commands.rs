@@ -15,7 +15,7 @@ impl Shell {
         self.transport_commands(ui);
         self.view_commands(ui);
         // Last: nobody who looks around in the palette should meet it early.
-        if ui.command(Command::new("Quit").category("App").shortcut("cmd+q").icon(Icon::Close)) {
+        if !innards_host::WEB && ui.command(Command::new("Quit").category("App").shortcut("cmd+q").icon(Icon::Close)) {
             self.dialogs.guard(&mut self.desk, Ask::Quit);
         }
     }
@@ -46,6 +46,9 @@ impl Shell {
         }
         if ui.command(file("About this song").icon(Icon::Info)) {
             self.about.open = true;
+        }
+        if innards_host::WEB && ui.command(file("Download song").icon(Icon::Export)) {
+            crate::handover::download_song(&mut self.desk);
         }
         if ui.command(file("Export audio…").shortcut("cmd+e").icon(Icon::Export)) {
             self.dialogs.export_open = true;

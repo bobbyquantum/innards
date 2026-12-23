@@ -1,0 +1,23 @@
+[package]
+name = "innards-web"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "innards in a web page; `cargo web` builds it"
+
+[lib]
+crate-type = ["cdylib"]
+# Nothing here for computers, not even tests.
+test = false
+doctest = false
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+innards = { path = "../app" }
+innards-content.workspace = true
+innards-host.workspace = true
+innards-ui.workspace = true
+js-sys = "0.3.107"
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4.80"
+web-sys = { version = "0.3.107", features = ["HtmlCanvasElement", "console"] }
+wgpu = { version = "30.0.2", default-features = false }

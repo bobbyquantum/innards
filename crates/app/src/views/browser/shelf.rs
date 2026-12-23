@@ -24,6 +24,9 @@ pub enum Section {
 
 impl Section {
     pub const ALL: [Self; 6] = [Self::Instruments, Self::Effects, Self::Mine, Self::Samples, Self::Files, Self::Demos];
+    /// Browsers show no folders: files come in through the page.
+    pub const SHOWN: &'static [Self] =
+        if innards_host::WEB { &[Self::Instruments, Self::Effects, Self::Mine, Self::Samples, Self::Demos] } else { &Self::ALL };
 
     pub fn name(self) -> &'static str {
         match self {

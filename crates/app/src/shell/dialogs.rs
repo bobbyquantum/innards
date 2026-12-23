@@ -2,9 +2,9 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
+use innards_host::fs;
 use innards_song::Project;
 use innards_song::file::{EXTENSION, Refused};
 use innards_ui::theme;
@@ -12,7 +12,10 @@ use innards_ui::widgets::{Button, Segmented, Switch, progress};
 use innards_ui::{Align, Command, Key, Rect, Ui, Waker, rect, vec2};
 
 use super::Shell;
+use super::kept::Kept;
+use super::panels::{self, Panel as Kind};
 use crate::desk::{Desk, Wish, title_of};
+use crate::handover;
 use crate::parts::miniature::duration;
 use crate::parts::thumb;
 
@@ -55,25 +58,22 @@ pub struct Dialogs {
     /// The song's place isn't what it was: where to save it?
     refused: Option<Refused>,
     panel: Option<Panel>,
+    /// The panels of a browser, which has none of its own.
+    pub(super) kept: Kept,
     /// What file panels say while there is nobody to ask (tests, pictures).
     pub answers: VecDeque<PathBuf>,
 }
 
-type Answer = Pin<Box<dyn Future<Output = Option<rfd::FileHandle>> + Send>>;
-
 impl Dialogs {
-    /// Open a file panel. Panels must be created on the main thread but may
-    /// be awaited anywhere.
-    fn ask(&mut self, desk: &Desk, waker: Waker, purpose: Purpose, panel: impl FnOnce() -> Answer) {
+    /// Open a file panel.
+    fn ask(&mut self, desk: &Desk, waker: Waker, purpose: Purpose, panel: Kind) {
         let (tx, answer) = channel();
-        if desk.is_live() {
-            let panel = panel();
-            std::thread::spawn(move || {
-                let _ = tx.send(pollster::block_on(panel).map(|f| f.path().to_path_buf()));
-                waker.wake();
-            });
-        } else {
+        if !desk.is_live() {
             let _ = tx.send(self.answers.pop_front());
+        } else if innards_host::WEB {
+            self.kept.ask(panel, tx);
+        } else {
+            panels::open(panel, tx, waker);
         }
         self.panel = Some(Panel { purpose, answer });
     }
@@ -130,50 +130,47 @@ impl Dialogs {
     }
 
     pub fn save_as(&mut self, desk: &Desk, waker: Waker) {
-        self.ask(desk, waker, Purpose::SaveAs, || {
-            let beside = desk.path.as_deref().and_then(Path::parent).filter(|d| d.is_dir()).map(Path::to_path_buf);
-            let d = rfd::AsyncFileDialog::new().set_title("Save song").set_directory(beside.unwrap_or(desk.library.songs_dir()));
-            Box::pin(d.set_file_name(format!("{}.{EXTENSION}", desk.p.name)).save_file())
-        });
+        let beside = desk.path.as_deref().and_then(Path::parent).filter(|d| fs::is_folder(d)).map(Path::to_path_buf);
+        let name = format!("{}.{EXTENSION}", desk.p.name);
+        self.ask(desk, waker, Purpose::SaveAs, Kind::SaveSong { dir: beside.unwrap_or(desk.library.songs_dir()), name });
     }
 
     fn open(&mut self, desk: &Desk, waker: Waker) {
-        self.ask(desk, waker, Purpose::Open, || {
-            let d = rfd::AsyncFileDialog::new().set_title("Open song").set_directory(desk.library.songs_dir());
-            Box::pin(d.pick_folder())
-        });
+        self.ask(desk, waker, Purpose::Open, Kind::OpenSong { dir: desk.library.songs_dir() });
     }
 
     pub fn import(&mut self, desk: &Desk, waker: Waker) {
-        self.ask(desk, waker, Purpose::Import, || {
-            Box::pin(rfd::AsyncFileDialog::new().set_title("Import audio").add_filter("WAV audio", &["wav"]).pick_file())
-        });
+        self.ask(desk, waker, Purpose::Import, Kind::OpenAudio);
     }
 
     fn sound(&mut self, desk: &Desk, waker: Waker, to: crate::parts::zones::Seat) {
-        self.ask(desk, waker, Purpose::Sound(to), || {
-            Box::pin(rfd::AsyncFileDialog::new().set_title("Choose a sound").add_filter("WAV audio", &["wav"]).pick_file())
-        });
+        self.ask(desk, waker, Purpose::Sound(to), Kind::OpenAudio);
     }
 
     fn export(&mut self, desk: &Desk, waker: Waker) {
         let range = self.only_loop.then_some(desk.p.loop_range);
-        self.ask(desk, waker, Purpose::Export { stems: self.stems, range }, || {
-            let d = rfd::AsyncFileDialog::new().set_title("Export audio").add_filter("WAV audio", &["wav"]);
-            Box::pin(d.set_file_name(format!("{}.wav", desk.p.name)).save_file())
-        });
+        let name = format!("{}.wav", desk.p.name);
+        self.ask(desk, waker, Purpose::Export { stems: self.stems, range }, Kind::SaveAudio { name });
     }
 
     /// Act on an answered file panel.
     fn collect(&mut self, desk: &mut Desk) {
-        let Some(Ok(answer)) = self.panel.as_ref().map(|p| p.answer.try_recv()) else { return };
+        let answer = match self.panel.as_ref().map(|p| p.answer.try_recv()) {
+            Some(Ok(a)) => a,
+            // Closed without a word.
+            Some(Err(TryRecvError::Disconnected)) => None,
+            Some(Err(TryRecvError::Empty)) | None => return,
+        };
         let Some(panel) = self.panel.take() else { return };
         let Some(path) = answer else {
             self.after_save = None;
             return;
         };
         match panel.purpose {
-            Purpose::Open => desk.open_file(&path),
+            Purpose::Open => match handover::come_in(&path) {
+                Ok(p) => desk.open_file(&p),
+                Err(e) => desk.complain(format!("Can't open {}: {e}", title_of(&path))),
+            },
             Purpose::SaveAs => {
                 let path = song_folder(path);
                 desk.rename(&title_of(&path));
@@ -198,7 +195,7 @@ fn song_folder(chosen: PathBuf) -> PathBuf {
     let mut full = chosen.clone().into_os_string();
     full.push(format!(".{EXTENSION}"));
     let full = PathBuf::from(full);
-    if full.exists() { chosen } else { full }
+    if fs::is_there(&full) { chosen } else { full }
 }
 
 impl Shell {
@@ -225,6 +222,7 @@ impl Shell {
             }
             None => {}
         }
+        self.kept(ui);
         self.leftovers(ui);
         self.unsaved(ui);
         self.elsewhere(ui, Refused::Gone);
@@ -404,7 +402,7 @@ impl Shell {
             });
             d.only_loop = which == 1;
             r.take_top(10.0);
-            Switch::new("Also one file per track").tip("In a folder beside it, for mixing elsewhere.").show(ui, r.take_top(28.0), &mut d.stems);
+            Switch::new("Also one file per track").tip(if innards_host::WEB { "All in one zip file, for mixing elsewhere." } else { "In a folder beside it, for mixing elsewhere." }).show(ui, r.take_top(28.0), &mut d.stems);
             r.take_top(6.0);
             let map = p.tempo_map();
             let (a, b) = part.unwrap_or((0, p.end()));
@@ -412,7 +410,7 @@ impl Shell {
             let text = format!("{} of audio, WAV, 24 bit, {} kHz.", duration(seconds as f32), self.desk.export_rate() / 1000.0);
             ui.p.text_in(r.take_top(18.0), Align::Left, &text, &theme::small().color(theme::BONE_DIM));
             let enter = ui.key_pressed(Key::Enter);
-            let go = Button::new("Choose file…").primary().show(ui, buttons.take_right(122.0)).clicked;
+            let go = Button::new(if innards_host::WEB { "Export" } else { "Choose file…" }).primary().show(ui, buttons.take_right(122.0)).clicked;
             buttons.take_right(8.0);
             cancel = Button::new("Cancel").show(ui, buttons.take_right(88.0)).clicked;
             go || enter
@@ -438,12 +436,14 @@ impl Shell {
                 n => format!("{:.1} ms, so that all tracks stay in time", ms(n)),
             };
             line(ui, &mut r, "Mix delay", &delay);
-            let midi = desk.midi_names().join(", ");
-            let mut row = r.take_top(28.0);
-            if Button::new("Look again").tip("Look for devices again", "After plugging something in.").show(ui, row.take_right(96.0)).clicked {
-                desk.reopen_audio();
+            if !innards_host::WEB {
+                let midi = desk.midi_names().join(", ");
+                let mut row = r.take_top(28.0);
+                if Button::new("Look again").tip("Look for devices again", "After plugging something in.").show(ui, row.take_right(96.0)).clicked {
+                    desk.reopen_audio();
+                }
+                line(ui, &mut row, "MIDI inputs", if midi.is_empty() { "none connected" } else { &midi });
             }
-            line(ui, &mut row, "MIDI inputs", if midi.is_empty() { "none connected" } else { &midi });
             r.take_top(14.0);
             heading(ui, &mut r, "Letter keys");
             let mut row = r.take_top(20.0);
@@ -456,13 +456,21 @@ impl Shell {
             heading(ui, &mut r, "Files");
             let mut row = r.take_top(28.0);
             let songs = desk.library.songs_dir();
-            if Button::new("Show").tip("Show in Finder", "").show(ui, row.take_right(96.0)).clicked {
-                // If that fails there is nothing useful to say.
-                if !desk.is_offline() {
-                    let _ = std::process::Command::new("open").arg(&songs).spawn();
+            if innards_host::WEB {
+                let b = Button::new("Download this one").enabled(desk.has_song()).tip("As a zip file", "Innards on a computer can open it, too.");
+                if b.show(ui, row.take_right(142.0)).clicked {
+                    handover::download_song(desk);
                 }
+                line(ui, &mut row, "Songs", "Kept by this browser only");
+            } else {
+                if Button::new("Show").tip("Show in Finder", "").show(ui, row.take_right(96.0)).clicked {
+                    // If that fails there is nothing useful to say.
+                    if !desk.is_offline() {
+                        let _ = std::process::Command::new("open").arg(&songs).spawn();
+                    }
+                }
+                line(ui, &mut row, "Songs folder", &short_path(&songs));
             }
-            line(ui, &mut row, "Songs folder", &short_path(&songs));
             let mut row = r.take_bottom(28.0);
             sheet = Button::new("Keyboard shortcuts").tip_key("Keyboard shortcuts", "", "?").show(ui, row.take_left(150.0)).clicked;
             row.take_left(8.0);
@@ -511,7 +519,7 @@ impl Shell {
     }
 }
 
-fn ago(d: std::time::Duration) -> String {
+pub(super) fn ago(d: std::time::Duration) -> String {
     let (n, unit) = match d.as_secs() / 60 {
         0 => return "just before".into(),
         m @ 1..60 => (m, "minute"),
@@ -523,8 +531,10 @@ fn ago(d: std::time::Duration) -> String {
 
 /// With `~` for the home folder.
 fn short_path(p: &Path) -> String {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    match home.and_then(|h| p.strip_prefix(h).ok().map(Path::to_path_buf)) {
+    if innards_host::WEB {
+        return "this browser".into();
+    }
+    match p.strip_prefix(innards_host::home()).ok().filter(|_| p.is_absolute()) {
         Some(rest) => format!("~/{}", rest.display()),
         None => p.display().to_string(),
     }

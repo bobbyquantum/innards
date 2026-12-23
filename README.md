@@ -14,7 +14,8 @@ cargo run --release
 ```
 
 The first build takes a few minutes. Written in Rust for macOS on Apple
-silicon; other systems have never been tried.
+silicon; other systems have never been tried. `cargo web serve` puts the studio
+on a web page, with some limits: see [docs/WEB.md](docs/WEB.md).
 
 ## Start here
 

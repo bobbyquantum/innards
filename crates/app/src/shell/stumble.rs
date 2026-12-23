@@ -1,7 +1,9 @@
 //! What happens when drawing the interface fails: a mistake in one picture
 //! must not take the music and the song with it.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use innards_host::time::Instant;
 
 use super::Shell;
 use crate::views::Views;

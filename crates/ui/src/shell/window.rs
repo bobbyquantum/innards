@@ -14,8 +14,7 @@ use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::{CursorIcon, Theme, Window, WindowId};
 
 use crate::geom::{Rect, Vec2, vec2};
-use crate::gfx::Renderer;
-use crate::gfx::renderer::open_device;
+use crate::shell::surface::Surface;
 use crate::shell::{App, Driver};
 use crate::ui::{Cursor, Event, Key, KeyEvent, Mods, MouseButton, SystemClipboard, Waker};
 
@@ -50,92 +49,12 @@ const DROP_PATIENCE: Duration = Duration::from_millis(120);
 /// Before the next try to draw when the system refused.
 const BREATH: Duration = Duration::from_millis(50);
 
-struct Surface {
-    instance: wgpu::Instance,
-    surface: wgpu::Surface<'static>,
-    config: wgpu::SurfaceConfiguration,
-    renderer: Renderer,
-}
-
-impl Surface {
-    fn new(window: Arc<Window>) -> Result<Self> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let surface = instance.create_surface(window.clone())?;
-        let (adapter, device, queue) = open_device(&instance, Some(&surface))?;
-        let caps = surface.get_capabilities(&adapter);
-        // Colours are already encoded: the target must not encode again.
-        let plain = caps.formats.iter().copied().find(|f| !f.is_srgb());
-        let format = plain.unwrap_or(caps.formats[0]);
-        // Tag the content as sRGB where possible, so that wide displays
-        // don't oversaturate it.
-        let srgb = wgpu::SurfaceColorSpaces::SRGB;
-        let color_space = if caps.color_spaces(format).contains(srgb) {
-            wgpu::SurfaceColorSpace::Srgb
-        } else {
-            wgpu::SurfaceColorSpace::Auto
-        };
-        let size = window.inner_size();
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            width: size.width.max(1),
-            height: size.height.max(1),
-            present_mode: wgpu::PresentMode::AutoVsync,
-            desired_maximum_frame_latency: 2,
-            alpha_mode: caps.alpha_modes[0],
-            view_formats: vec![],
-            color_space,
-        };
-        surface.configure(&device, &config);
-        Ok(Self {
-            instance,
-            surface,
-            config,
-            renderer: Renderer::new(device, queue, format),
-        })
-    }
-
-    fn resize(&mut self, w: u32, h: u32) {
-        (self.config.width, self.config.height) = (w.max(1), h.max(1));
-        self.surface.configure(&self.renderer.device, &self.config);
-    }
-
-    /// Returns false if there was nothing to draw on; try again then.
-    fn present(&mut self, driver: &mut Driver, window: &Arc<Window>) -> bool {
-        use wgpu::CurrentSurfaceTexture as T;
-        let frame = match self.surface.get_current_texture() {
-            T::Success(f) | T::Suboptimal(f) => f,
-            T::Outdated => {
-                self.surface.configure(&self.renderer.device, &self.config);
-                return false;
-            }
-            // Setting it up again is not enough then.
-            T::Lost => {
-                if let Ok(s) = self.instance.create_surface(window.clone()) {
-                    self.surface = s;
-                    self.surface.configure(&self.renderer.device, &self.config);
-                }
-                return false;
-            }
-            // Hidden: drawing resumes with the next event.
-            T::Occluded => return true,
-            _ => return false,
-        };
-        let view = frame.texture.create_view(&Default::default());
-        let size = (self.config.width, self.config.height);
-        self.renderer.render(&mut driver.ui.p, &view, size);
-        window.pre_present_notify();
-        self.renderer.queue.present(frame);
-        true
-    }
-}
-
 struct Shell<'a> {
     app: &'a mut dyn App,
     options: WindowOptions,
     driver: Driver,
     window: Option<Arc<Window>>,
-    surface: Option<Surface>,
+    surface: Option<Surface<Arc<Window>>>,
     start: Instant,
     mods: ModifiersState,
     wake_at: Option<Instant>,
@@ -201,7 +120,8 @@ impl Shell<'_> {
             self.driver.ui.set_titlebar(Rect::new(0.0, 0.0, 78.0, 28.0));
         }
         let window = Arc::new(el.create_window(attrs)?);
-        self.surface = Some(Surface::new(window.clone())?);
+        let px = window.inner_size();
+        self.surface = Some(pollster::block_on(Surface::open(window.clone(), (px.width, px.height)))?);
         window.request_redraw();
         self.window = Some(window);
         Ok(())
@@ -226,7 +146,7 @@ impl Shell<'_> {
         let size = vec2(px.width as f32 / scale, px.height as f32 / scale);
         let now = 1.0 + self.start.elapsed().as_secs_f64();
         self.driver.run(self.app, size, scale, now);
-        let drawn = self.surface.as_mut().is_none_or(|s| s.present(&mut self.driver, &window));
+        let drawn = self.surface.as_mut().is_none_or(|s| s.present(&mut self.driver, || window.pre_present_notify()));
         self.obey(el, &window, now);
         if !drawn {
             // Not at once: it may go on like this for a while.

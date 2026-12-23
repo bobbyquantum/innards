@@ -4,6 +4,11 @@
 for the look, `crates/ui/README.md` for the toolkit, `crates/app/src/desk.rs`
 for state.
 
+The same application runs in a browser ([WEB.md](WEB.md)), so nothing in it uses
+`std::fs`, `std::thread`, `Instant` or `SystemTime` directly: they come from
+`innards_host`. On a page everything happens on one thread, sound included. What
+isn't urgent goes through `innards_host::work`, in pieces of some milliseconds.
+
 ## Structure
 
 * `desk.rs` — `Desk`: project, undo, engine, selection, depth, transport,
@@ -45,7 +50,7 @@ for state.
   views (envelope, filter, scope…), waveform cache, note thumbnails, meters.
   `nodeface/layouts.rs` finds places for patches without any on a thread of its
   own, but only in the real window: tests and pictures wait for them.
-  `bounce.rs` turns a track or clips into audio on a thread, with what they
+  `bounce.rs` turns a track or clips into audio in the background, in pieces, with what they
   listen to, as one undo step. `zones.rs` knows which sound a sampler plays
   where; pads, pictures of samples and the zone view all put sounds in through
   it. `pick.rs` is the list behind "Replace sound…".

@@ -6,13 +6,14 @@
 //! tracks they hear, and [`crate::pool`] spreads the jobs over cores.
 
 use std::cell::UnsafeCell;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use crossbeam_queue::ArrayQueue;
 use innards_dsp::{BLOCK, Sample};
 use innards_dsp::math::{db_to_gain, hermite};
 use innards_engine::{Clock, Engine, Event, Timed};
+use innards_host::time::Instant;
 
 use crate::model::PPQ;
 use crate::pool::{Flush, Jobs, Pool};
@@ -372,17 +373,9 @@ impl Rig {
     }
 }
 
-/// The clock that costs are measured with by default. In a browser there is
-/// none to ask from here: everything seems to cost nothing.
-#[cfg(target_family = "wasm")]
-fn nanos() -> u64 {
-    0
-}
-
 /// The clock that costs are measured with by default.
-#[cfg(not(target_family = "wasm"))]
 fn nanos() -> u64 {
-    static START: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
+    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
     START.elapsed().as_nanos() as u64
 }
 

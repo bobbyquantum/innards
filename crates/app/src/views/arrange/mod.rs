@@ -763,6 +763,7 @@ impl Arrange {
         let text = match t.kind {
             TrackKind::Instrument if t.instrument.is_none() => "Choose an instrument below, or double-click to write notes",
             TrackKind::Instrument => "Double-click to write notes here, or press R to record",
+            TrackKind::Audio if innards_host::WEB => "Drop a sound here",
             TrackKind::Audio => "Drop a sound here, or press R to record",
             _ => return,
         };

@@ -4,7 +4,10 @@
 mod about;
 mod commands;
 mod dialogs;
+mod kept;
 mod keys;
+#[cfg_attr(target_family = "wasm", path = "panels_web.rs")]
+mod panels;
 mod sheet;
 mod steps;
 mod stumble;

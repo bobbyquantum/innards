@@ -5,8 +5,8 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::time::Instant;
 
+use innards_host::{time::Instant, work};
 use innards_song::Project;
 use innards_song::file::{self, Refused, Stamp};
 
@@ -77,7 +77,7 @@ impl Saver {
         let (tx, result) = channel();
         #[cfg(test)]
         let gate = self.gate.clone();
-        std::thread::spawn(move || {
+        work::spawn(move || {
             #[cfg(test)]
             let _open = gate.lock();
             let write = std::panic::AssertUnwindSafe(|| match known {

@@ -4,7 +4,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use innards_host::time::Instant;
 
 use innards_engine::{Edge, NodeId, NodeKind, Patch, Port, Prim};
 use innards_ui::theme::Hue;

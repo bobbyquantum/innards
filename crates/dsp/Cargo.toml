@@ -5,5 +5,6 @@ edition.workspace = true
 
 [dependencies]
 innards-circuit.workspace = true
+innards-host.workspace = true
 serde.workspace = true
 hound.workspace = true

@@ -1,0 +1,151 @@
+# innards in a browser
+
+The same program, compiled to WebAssembly, on a page that asks nothing of
+anybody: no server behind it, no external requests, no analytics. The user's
+songs stay in their browser.
+
+## Building and opening it
+
+```
+cargo web                      # builds dist/
+cargo web serve                # builds it and serves it at http://localhost:8123
+cargo web serve only [port]    # serves what was built before
+```
+
+Needed: the Rust target `wasm32-unknown-unknown`. Everything else comes through
+cargo; the `wasm-bindgen` tool is a library inside `crates/pack`. The page is
+compiled in `target/web`, or in `INNARDS_WASM_TARGET`.
+
+`dist/` is a static folder. Any server will do that sends `.wasm` as
+`application/wasm` and packs what it sends (gzip or brotli); browsers want
+https unless it is this computer.
+
+`?silent` in the address does everything but give sound to the speakers. All
+automatic checks use it.
+
+## What it needs
+
+WebGPU, AudioWorklet, IndexedDB, WebAssembly with SIMD: Chrome and Edge 113,
+Safari 26, Firefox 141 (on a Mac 145) or newer. Others get a sentence that says so.
+
+There is no WebGL2 version. All three shaders read their shapes, colours and
+clips from storage buffers, which WebGL2 doesn't have; they would have to come
+from textures instead, packed and unpacked by hand, and every change to a
+shader would have to be made and looked at twice.
+
+## How it is made
+
+| | |
+|---|---|
+| `crates/host` | what a computer gives a program and a browser doesn't: files, clocks, threads. On a computer these are those of `std`. |
+| `crates/web` | the module: passes on what happens on the page |
+| `crates/web/page` | the page: the loop, events, sound, storage |
+| `crates/pack` | `cargo web` |
+
+Beside that, single files have a second version for the web, named `…_web.rs`:
+the typeface, the clipboard, the audio output, the file panels.
+
+**One thread does everything.** `page/main.js` shares out its time: first
+sound, then pictures, then the work that would have threads on a computer
+(`innards_host::work`). That work waits in a queue, and between two frames the
+page does some of it, less when there is little sound ready. A piece of work
+can't be interrupted. Whatever takes longer than some ten milliseconds has to
+come in pieces (`work::repeat`), or the sound stops.
+
+**Sound** is made about 100 ms ahead in pieces of 512 frames and handed to
+`page/sound.js` on the audio thread. That counts what comes late
+(`innards.sound.late`). Whenever something did, the page works further ahead,
+300 ms at most. So a key is heard about a tenth of a second after it was
+pressed: enough for editing, not for playing in time.
+
+**Factory sounds** are most of the work of opening a song. Up to four helpers
+make them (`page/helper.js`): workers with a copy of the module of their own,
+which is why they need no shared memory. What a demo needs is found out when
+the page is built, together with its picture for the start screen
+(`demos.txt`).
+
+**Files.** The program works on a disk in memory (`crates/host/src/disk.rs`).
+Once a second and when the page is left, `page/store.js` copies what has changed
+to IndexedDB. Sound files over 256 KB are only read from there when somebody
+wants them (`fs::want`), and leave the memory again.
+
+| on that disk | |
+|---|---|
+| `/library` | settings, devices, recent songs, recovery: as in the user's library on a Mac |
+| `/songs` | songs, in the usual project folders |
+| `/in`, `/out` | on their way from and to the user's computer; not stored |
+
+Only one tab runs innards at a time (Web Locks): two would write over each
+other's files.
+
+**Text** is drawn by the browser with the fonts that are installed. Apple's
+fonts can't be passed on, so other systems show their own.
+
+## What is different from the Mac
+
+* “Save” keeps a song in the browser. “Download song” makes a zip file of its
+  project folder, which innards on a Mac opens once it is unpacked. “Open song” takes such a
+  zip, and so does dropping it, or the folder, on the page.
+* Exported audio is a download, with stems in one zip.
+* No microphone and no MIDI keyboards.
+* Finding the melody in a recording can't be done in pieces: the sound stops
+  meanwhile.
+* After a mistake of the program the page starts again, with a copy of the work;
+  WebAssembly can't get up after a panic.
+* Some shortcuts belong to the browser and never reach a page in a tab: ⌘N, ⌘T,
+  ⌘W, ⌘Q. What they do is also in the palette, ⌘K. Installed as an app (Chrome:
+  “Install innards”, Safari: “Add to Dock”) the page has a window of its own, and
+  ⌘N and ⌘T work.
+* Somebody who clears the browser's data clears their songs. Browsers may also do
+  that by themselves when the disk is full; the page asks them not to.
+
+## Numbers
+
+Measured on 23 December 2026 on an Apple silicon Mac with 8 GB that was busy
+compiling other things, in Chromium 156, from a local server.
+
+| | |
+|---|---|
+| program | 12.5 MB, 4.2 MB with gzip; everything else 0.35 MB with gzip |
+| until the start screen shows | 0.2–0.5 s when little else is going on |
+| from pressing a demo to its sound | 1.3–2.2 s |
+| memory with a song open | up to about 340 MB |
+| a frame while a song plays | 2 ms at the median, 3 ms at the 95th percentile |
+| longest pause while a song opens | 70–230 ms |
+
+Playing in real time, after the song was open: “Shoes in Hand” for two and a
+half minutes and “Ceiling Rain” to its end, both without a late buffer. While a
+song opens, or a device is added, one or two come late.
+
+What the engine alone needs of the time there is, in the busiest bars and on
+the busy machine: 30 to 50 % for most songs, 65 % for “Ceiling Rain”, 80 % for
+“Someone Left the Light On”. “Miles of Humming Wire” needs 140 to 200 %: its
+guitar amplifiers are circuits, solved many times per sample. Its loud parts have
+gaps in a browser. The page says so once, and the interface stays usable.
+
+## Several threads
+
+They would take:
+
+* pages with the headers `Cross-Origin-Opener-Policy: same-origin` and
+  `Cross-Origin-Embedder-Policy: require-corp`, or there is no shared memory;
+* a standard library built with atomics: `-Z build-std`, so nightly Rust and the
+  `rust-src` component. Stable Rust has none for this target;
+* an instance of the module in the AudioWorklet, on the same memory as the page,
+  with its stack and thread-local storage set up by hand, and one more for each
+  helper of the engine;
+* an audio side that never waits. The main thread of a page may not block
+  on a lock, and the memory allocator has one. The engine doesn't allocate
+  while it plays, but what it hands back has to be freed elsewhere, as it is now.
+
+They would bring:
+
+* sound that doesn't depend on what the page does, with some 20 ms instead of
+  100 between a key and its sound;
+* songs that need more than one core (see the numbers above);
+* the queue in `innards_host::work` as real threads again.
+
+Halfway there, without any of this: the whole engine in a worker of its own that posts
+blocks to the worklet. That frees the sound from the pictures, but
+`Studio` and `AudioSide` share memory today, so meters, signals on
+the cables and edits would all need messages.

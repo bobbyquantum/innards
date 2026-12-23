@@ -123,7 +123,8 @@ fn head(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut State, 
     }
     let level = (super::peak(&x) * 4.0).min(1.0);
     let wide = area.w > area.h * 1.45;
-    let place = if wide { rect(area.x + 4.0, area.y, area.h, area.h) } else { area };
+    // Beside its label, not under it.
+    let place = if wide { rect(area.x + 38.0, area.y, area.h, area.h) } else { area };
 
     let mut to = Pose::read(&t, level).unwrap_or_default();
     let find = |name: &str| s.params.iter().copied().find(|i| cx.a.specs[*i].name == name);

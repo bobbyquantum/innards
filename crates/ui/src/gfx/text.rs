@@ -7,9 +7,16 @@
 use std::collections::HashMap;
 
 use anyhow::{Result, bail};
-use fontdue::{Font, FontSettings};
-
 use crate::color::Color;
+
+#[cfg(not(target_family = "wasm"))]
+#[path = "typeface.rs"]
+mod typeface;
+#[cfg(target_family = "wasm")]
+#[path = "typeface_web.rs"]
+mod typeface;
+
+use typeface::{FALLBACKS, SOURCES, Source, Typeface};
 
 /// Side of the (square, single-channel) glyph atlas in texels.
 pub(crate) const ATLAS: u32 = 2048;
@@ -70,67 +77,6 @@ impl TextStyle {
     }
 }
 
-type Source = (&'static str, u32);
-
-const SUPPLEMENTAL_DIN: &str = "/System/Library/Fonts/Supplemental/DIN Alternate Bold.ttf";
-const AVENIR: &str = "/System/Library/Fonts/Avenir Next.ttc";
-const HELVETICA: &str = "/System/Library/Fonts/HelveticaNeue.ttc";
-const DEJAVU: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
-const DEJAVU_BOLD: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf";
-const DEJAVU_MONO: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf";
-
-/// Candidates for each [`Face`], best first.
-const SOURCES: [&[Source]; FACES] = [
-    &[
-        (AVENIR, 7),
-        (HELVETICA, 0),
-        (DEJAVU, 0),
-        ("C:\\Windows\\Fonts\\segoeui.ttf", 0),
-    ],
-    &[
-        (AVENIR, 5),
-        (HELVETICA, 10),
-        (DEJAVU, 0),
-        ("C:\\Windows\\Fonts\\segoeui.ttf", 0),
-    ],
-    &[
-        (AVENIR, 2),
-        (HELVETICA, 1),
-        (DEJAVU_BOLD, 0),
-        ("C:\\Windows\\Fonts\\seguisb.ttf", 0),
-    ],
-    &[
-        (SUPPLEMENTAL_DIN, 0),
-        (HELVETICA, 1),
-        (DEJAVU_BOLD, 0),
-        ("C:\\Windows\\Fonts\\bahnschrift.ttf", 0),
-    ],
-    &[
-        ("/System/Library/Fonts/Menlo.ttc", 0),
-        ("/System/Library/Fonts/Monaco.ttf", 0),
-        (DEJAVU_MONO, 0),
-        ("C:\\Windows\\Fonts\\consola.ttf", 0),
-    ],
-];
-
-/// Tried in order for characters that no face has; loaded when first needed.
-const FALLBACKS: &[Source] = &[
-    ("/System/Library/Fonts/LucidaGrande.ttc", 0),
-    ("/System/Library/Fonts/Apple Symbols.ttf", 0),
-    ("/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0),
-    (DEJAVU, 0),
-];
-
-fn load((path, collection_index): Source) -> Option<Font> {
-    let data = std::fs::read(path).ok()?;
-    let settings = FontSettings {
-        collection_index,
-        scale: 34.0,
-        load_substitutions: false,
-    };
-    Font::from_bytes(data, settings).ok()
-}
-
 /// Where a glyph sits in the atlas (texels) and relative to the pen
 /// (physical pixels, y up from the baseline to the bitmap's top).
 #[derive(Clone, Copy, Debug)]
@@ -149,9 +95,19 @@ struct Shelf {
     x: u32,
 }
 
+/// A character as coverage of pixels, `left` and `top` of it relative to the
+/// pen (y up).
+struct Bitmap {
+    w: usize,
+    h: usize,
+    left: i32,
+    top: i32,
+    data: Vec<u8>,
+}
+
 /// Loaded fonts plus the glyph atlas.
 pub struct Fonts {
-    fonts: Vec<Font>,
+    fonts: Vec<Typeface>,
     pending_fallbacks: &'static [Source],
     /// Which font draws a character, and its advance in em.
     chars: HashMap<(u8, char), (u8, f32)>,
@@ -170,15 +126,12 @@ impl Fonts {
     pub fn new() -> Result<Self> {
         let mut fonts = Vec::new();
         for list in SOURCES {
-            match list.iter().copied().find_map(load) {
+            match list.iter().copied().find_map(Typeface::load) {
                 Some(f) => fonts.push(f),
                 None => bail!("no usable system font (tried {})", list[0].0),
             }
         }
-        let cap_height = std::array::from_fn(|i| {
-            let m = fonts[i].metrics('H', 100.0);
-            (m.bounds.ymin + m.bounds.height) / 100.0
-        });
+        let cap_height = std::array::from_fn(|i| fonts[i].cap_height());
         let mut me = Self {
             fonts,
             pending_fallbacks: FALLBACKS,
@@ -203,7 +156,7 @@ impl Fonts {
     }
 
     fn resolve(&mut self, face: u8, ch: char) -> (u8, f32) {
-        let has = |f: &Font| f.lookup_glyph_index(ch) != 0;
+        let has = |f: &Typeface| f.has(ch);
         // The face itself, its nearest sibling, then anything. The key symbols
         // of the monospaced face are too small to go with text.
         let symbol = ('\u{2190}'..'\u{2c00}').contains(&ch);
@@ -224,7 +177,7 @@ impl Fonts {
                 .map(|i| i as u8);
             while let (None, Some((first, rest))) = (found, self.pending_fallbacks.split_first()) {
                 self.pending_fallbacks = rest;
-                if let Some(f) = load(*first) {
+                if let Some(f) = Typeface::load(*first) {
                     if has(&f) {
                         found = Some(self.fonts.len() as u8);
                     }
@@ -233,7 +186,7 @@ impl Fonts {
             }
         }
         let idx = found.unwrap_or(face);
-        let adv = self.fonts[idx as usize].metrics(ch, 1000.0).advance_width / 1000.0;
+        let adv = self.fonts[idx as usize].advance(ch);
         (idx, adv)
     }
 
@@ -269,7 +222,7 @@ impl Fonts {
             let (font, adv) = me.lookup(style.face, ch);
             if let Some((p, pf)) = prev
                 && pf == font
-                && let Some(k) = me.fonts[font as usize].horizontal_kern(p, ch, 1.0)
+                && let Some(k) = me.fonts[font as usize].kern(p, ch)
             {
                 x += k * style.size;
             }
@@ -310,29 +263,28 @@ impl Fonts {
             return (g.w > 0.0).then_some(*g);
         }
         let px = quarter_px as f32 * 0.25;
-        let (m, sub) = self.fonts[font as usize].rasterize_subpixel(ch, px);
         let shift = phase as f32 / PHASES as f32;
-        let bitmap = resample(&m, &sub, shift);
+        let bitmap = self.fonts[font as usize].draw(ch, px, shift);
         let mut g = Glyph {
             u: 0.0,
             v: 0.0,
             w: bitmap.w as f32,
-            h: m.height as f32,
+            h: bitmap.h as f32,
             left: bitmap.left as f32,
-            top: (m.ymin + m.height as i32) as f32,
+            top: bitmap.top as f32,
         };
         if g.w > 0.0 && g.h > 0.0 {
-            let Some((x, y)) = self.allocate(bitmap.w as u32 + 1, m.height as u32 + 1) else {
+            let Some((x, y)) = self.allocate(bitmap.w as u32 + 1, bitmap.h as u32 + 1) else {
                 self.overflow = true;
                 return None;
             };
-            for row in 0..m.height {
+            for row in 0..bitmap.h {
                 let dst = (y as usize + row) * ATLAS as usize + x as usize;
                 self.atlas[dst..dst + bitmap.w]
                     .copy_from_slice(&bitmap.data[row * bitmap.w..(row + 1) * bitmap.w]);
             }
             let (lo, hi) = self.dirty.unwrap_or((y, y));
-            self.dirty = Some((lo.min(y), hi.max(y + m.height as u32)));
+            self.dirty = Some((lo.min(y), hi.max(y + bitmap.h as u32)));
             g.u = x as f32;
             g.v = y as f32;
         } else {
@@ -378,48 +330,6 @@ impl Fonts {
     }
 }
 
-struct Bitmap {
-    w: usize,
-    left: i32,
-    data: Vec<u8>,
-}
-
-/// Box-filter fontdue's 3× wide coverage to pixels at a sub-pixel phase.
-fn resample(m: &fontdue::Metrics, sub: &[u8], shift: f32) -> Bitmap {
-    if m.width == 0 || m.height == 0 {
-        return Bitmap {
-            w: 0,
-            left: 0,
-            data: Vec::new(),
-        };
-    }
-    let sw = m.width * 3;
-    // fontdue puts the outline's left edge at `fract(xmin)` *sub*pixels.
-    let sub_left = m.bounds.xmin - m.bounds.xmin.floor();
-    let x_min = m.bounds.xmin + shift;
-    let left = x_min.floor() as i32;
-    let w = ((x_min + m.bounds.width).ceil() as i32 - left).max(1) as usize;
-    let mut data = vec![0u8; w * m.height];
-    let mut sums = vec![0.0f32; sw + 1];
-    for row in 0..m.height {
-        let src = &sub[row * sw..(row + 1) * sw];
-        for (i, v) in src.iter().enumerate() {
-            sums[i + 1] = sums[i] + *v as f32;
-        }
-        let integral = |x: f32| {
-            let x = x.clamp(0.0, sw as f32);
-            let i = (x as usize).min(sw - 1);
-            sums[i] + (x - i as f32) * (sums[i + 1] - sums[i])
-        };
-        let at = |col: usize| ((left + col as i32) as f32 - x_min) * 3.0 + sub_left;
-        for col in 0..w {
-            let v = (integral(at(col + 1)) - integral(at(col))) / 3.0;
-            data[row * w + col] = v.round().clamp(0.0, 255.0) as u8;
-        }
-    }
-    Bitmap { w, left, data }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -433,8 +343,7 @@ mod tests {
         assert!((b - 2.0 * a).abs() < 0.01);
         let ink: Vec<u32> = (0..PHASES)
             .map(|p| {
-                let (m, sub) = f.fonts[0].rasterize_subpixel('e', 13.0);
-                let b = resample(&m, &sub, p as f32 / PHASES as f32);
+                let b = f.fonts[0].draw('e', 13.0, p as f32 / PHASES as f32);
                 b.data.iter().map(|v| *v as u32).sum()
             })
             .collect();
@@ -448,7 +357,7 @@ mod tests {
         let mut f = Fonts::new().unwrap();
         for ch in ['⌘', '⇧', '⌥', '♯', '♭', '→', '·', '−', '∞'] {
             let (font, _) = f.lookup(Face::Regular, ch);
-            assert_ne!(f.fonts[font as usize].lookup_glyph_index(ch), 0, "{ch}");
+            assert!(f.fonts[font as usize].has(ch), "{ch}");
         }
     }
 }

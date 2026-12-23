@@ -4,63 +4,46 @@
 //! and on anything with many small steps. The hot kernels therefore say what
 //! they mean with [`F4`]. Every operation gives exactly what the scalar one
 //! gives, lane by lane, so a kernel can be moved over without changing a bit
-//! of its output. Architectures other than AArch64 get plain arrays, which
-//! compile to something decent.
+//! of its output. Each architecture says in its own file what the operations
+//! are; those without one get plain arrays, which compile to something decent.
 
-use std::ops::{Add, AddAssign, Mul, Neg, Sub, SubAssign};
+use std::ops::{Add, AddAssign, BitAnd, Mul, Neg, Sub, SubAssign};
 
-#[cfg(target_arch = "aarch64")]
-use std::arch::aarch64::*;
+#[cfg_attr(target_arch = "aarch64", path = "simd/neon.rs")]
+#[cfg_attr(all(target_arch = "wasm32", target_feature = "simd128"), path = "simd/wasm.rs")]
+#[cfg_attr(not(any(target_arch = "aarch64", all(target_arch = "wasm32", target_feature = "simd128"))), path = "simd/plain.rs")]
+mod raw;
 
-#[cfg(target_arch = "aarch64")]
 #[derive(Clone, Copy)]
-pub struct F4(float32x4_t);
-#[cfg(not(target_arch = "aarch64"))]
-#[derive(Clone, Copy)]
-pub struct F4([f32; 4]);
+pub struct F4(raw::Floats);
 
 /// The outcome of a comparison, per lane.
-#[cfg(target_arch = "aarch64")]
 #[derive(Clone, Copy)]
-pub struct Mask(uint32x4_t);
-#[cfg(not(target_arch = "aarch64"))]
-#[derive(Clone, Copy)]
-pub struct Mask([bool; 4]);
+pub struct Mask(raw::Lanes);
 
-// SAFETY, for every intrinsic below: NEON is part of the architecture, and
-// loads and stores go through references to arrays of the right size.
 macro_rules! two {
-    ($name:ident, $neon:ident, $scalar:expr) => {
+    ($($name:ident)*) => {$(
         #[inline(always)]
         pub fn $name(self, o: Self) -> Self {
-            #[cfg(target_arch = "aarch64")]
-            return F4(unsafe { $neon(self.0, o.0) });
-            #[cfg(not(target_arch = "aarch64"))]
-            return F4(std::array::from_fn(|i| $scalar(self.0[i], o.0[i])));
+            F4(raw::$name(self.0, o.0))
         }
-    };
+    )*};
 }
 macro_rules! one {
-    ($name:ident, $neon:ident, $scalar:expr) => {
+    ($($name:ident)*) => {$(
         #[inline(always)]
         pub fn $name(self) -> Self {
-            #[cfg(target_arch = "aarch64")]
-            return F4(unsafe { $neon(self.0) });
-            #[cfg(not(target_arch = "aarch64"))]
-            return F4(std::array::from_fn(|i| $scalar(self.0[i])));
+            F4(raw::$name(self.0))
         }
-    };
+    )*};
 }
 macro_rules! compare {
-    ($name:ident, $neon:ident, $scalar:expr) => {
+    ($($name:ident)*) => {$(
         #[inline(always)]
         pub fn $name(self, o: Self) -> Mask {
-            #[cfg(target_arch = "aarch64")]
-            return Mask(unsafe { $neon(self.0, o.0) });
-            #[cfg(not(target_arch = "aarch64"))]
-            return Mask(std::array::from_fn(|i| $scalar(&self.0[i], &o.0[i])));
+            Mask(raw::$name(self.0, o.0))
         }
-    };
+    )*};
 }
 
 impl F4 {
@@ -68,25 +51,15 @@ impl F4 {
 
     #[inline(always)]
     pub const fn new(x: [f32; 4]) -> Self {
-        // SAFETY: both are 16 bytes of floats in the same order.
-        #[cfg(target_arch = "aarch64")]
-        return F4(unsafe { std::mem::transmute::<[f32; 4], float32x4_t>(x) });
-        #[cfg(not(target_arch = "aarch64"))]
-        return F4(x);
+        F4(raw::new(x))
     }
     #[inline(always)]
     pub fn splat(x: f32) -> Self {
-        #[cfg(target_arch = "aarch64")]
-        return F4(unsafe { vdupq_n_f32(x) });
-        #[cfg(not(target_arch = "aarch64"))]
-        return F4([x; 4]);
+        F4(raw::splat(x))
     }
     #[inline(always)]
     pub fn array(self) -> [f32; 4] {
-        #[cfg(target_arch = "aarch64")]
-        return unsafe { std::mem::transmute::<float32x4_t, [f32; 4]>(self.0) };
-        #[cfg(not(target_arch = "aarch64"))]
-        return self.0;
+        raw::array(self.0)
     }
     /// The first four of a slice.
     #[inline(always)]
@@ -100,17 +73,11 @@ impl F4 {
         x[..4].copy_from_slice(&self.array());
     }
 
-    two!(div, vdivq_f32, |a: f32, b: f32| a / b);
+    two!(div);
     // Like `f32::max` and `min`: a NaN loses against a number.
-    two!(max, vmaxnmq_f32, f32::max);
-    two!(min, vminnmq_f32, f32::min);
-    one!(abs, vabsq_f32, f32::abs);
-    one!(sqrt, vsqrtq_f32, f32::sqrt);
-    one!(floor, vrndmq_f32, f32::floor);
-    one!(trunc, vrndq_f32, f32::trunc);
-    compare!(gt, vcgtq_f32, f32::gt);
-    compare!(lt, vcltq_f32, f32::lt);
-    compare!(ge, vcgeq_f32, f32::ge);
+    two!(max min);
+    one!(abs sqrt floor trunc);
+    compare!(gt lt ge);
 
     /// `lim` of the filters: NaN becomes `lo`.
     #[inline(always)]
@@ -149,10 +116,7 @@ impl Mask {
     /// `a` where true, else `b`.
     #[inline(always)]
     pub fn pick(self, a: F4, b: F4) -> F4 {
-        #[cfg(target_arch = "aarch64")]
-        return F4(unsafe { vbslq_f32(self.0, a.0, b.0) });
-        #[cfg(not(target_arch = "aarch64"))]
-        return F4(std::array::from_fn(|i| if self.0[i] { a.0[i] } else { b.0[i] }));
+        F4(raw::pick(self.0, a.0, b.0))
     }
     /// `x` where true, else 0.
     #[inline(always)]
@@ -161,57 +125,42 @@ impl Mask {
     }
     #[inline(always)]
     pub fn any(self) -> bool {
-        #[cfg(target_arch = "aarch64")]
-        return unsafe { vmaxvq_u32(self.0) } != 0;
-        #[cfg(not(target_arch = "aarch64"))]
-        return self.0.iter().any(|x| *x);
+        raw::any(self.0)
     }
     #[inline(always)]
     pub fn all(self) -> bool {
-        #[cfg(target_arch = "aarch64")]
-        return unsafe { vminvq_u32(self.0) } != 0;
-        #[cfg(not(target_arch = "aarch64"))]
-        return self.0.iter().all(|x| *x);
+        raw::all(self.0)
     }
 }
 
-impl std::ops::BitAnd for Mask {
+impl BitAnd for Mask {
     type Output = Mask;
     #[inline(always)]
     fn bitand(self, o: Mask) -> Mask {
-        #[cfg(target_arch = "aarch64")]
-        return Mask(unsafe { vandq_u32(self.0, o.0) });
-        #[cfg(not(target_arch = "aarch64"))]
-        return Mask(std::array::from_fn(|i| self.0[i] && o.0[i]));
+        Mask(raw::and(self.0, o.0))
     }
 }
 
 macro_rules! operator {
-    ($op:ident, $f:ident, $neon:ident, $e:expr) => {
+    ($op:ident, $f:ident) => {
         impl $op for F4 {
             type Output = F4;
             #[inline(always)]
             fn $f(self, o: F4) -> F4 {
-                #[cfg(target_arch = "aarch64")]
-                return F4(unsafe { $neon(self.0, o.0) });
-                #[cfg(not(target_arch = "aarch64"))]
-                return F4(std::array::from_fn(|i| $e(self.0[i], o.0[i])));
+                F4(raw::$f(self.0, o.0))
             }
         }
     };
 }
-operator!(Add, add, vaddq_f32, |a, b| a + b);
-operator!(Sub, sub, vsubq_f32, |a, b| a - b);
-operator!(Mul, mul, vmulq_f32, |a, b| a * b);
+operator!(Add, add);
+operator!(Sub, sub);
+operator!(Mul, mul);
 
 impl Neg for F4 {
     type Output = F4;
     #[inline(always)]
     fn neg(self) -> F4 {
-        #[cfg(target_arch = "aarch64")]
-        return F4(unsafe { vnegq_f32(self.0) });
-        #[cfg(not(target_arch = "aarch64"))]
-        return F4(self.0.map(|x| -x));
+        F4(raw::neg(self.0))
     }
 }
 impl AddAssign for F4 {
@@ -230,15 +179,7 @@ impl SubAssign for F4 {
 /// Swap rows and columns.
 #[inline(always)]
 pub fn turn(x: [F4; 4]) -> [F4; 4] {
-    #[cfg(target_arch = "aarch64")]
-    unsafe {
-        let (p, q) = (vtrnq_f32(x[0].0, x[1].0), vtrnq_f32(x[2].0, x[3].0));
-        let lo = |a, b| F4(vreinterpretq_f32_f64(vtrn1q_f64(vreinterpretq_f64_f32(a), vreinterpretq_f64_f32(b))));
-        let hi = |a, b| F4(vreinterpretq_f32_f64(vtrn2q_f64(vreinterpretq_f64_f32(a), vreinterpretq_f64_f32(b))));
-        [lo(p.0, q.0), lo(p.1, q.1), hi(p.0, q.0), hi(p.1, q.1)]
-    }
-    #[cfg(not(target_arch = "aarch64"))]
-    std::array::from_fn(|r| F4(std::array::from_fn(|c| x[c].0[r])))
+    raw::turn(x.map(|x| x.0)).map(F4)
 }
 
 #[cfg(test)]

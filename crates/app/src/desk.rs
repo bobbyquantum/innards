@@ -12,17 +12,22 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
-use std::time::Instant;
+use std::time::Duration;
 
 use innards_content::{factory, songs};
 use innards_dsp::Sample;
 use innards_dsp::pitch::notes::Singing;
+use innards_host::fs;
+use innards_host::time::Instant;
+use innards_host::work::{self, Next};
 use innards_engine::{Event, Fragment, NodeId, Patch, Port, Signal, listen_at, node_key, patch_at, patch_at_mut};
 use innards_song::file::{Refused, Stamp};
 use innards_song::*;
 use innards_ui::Rect;
 
 use crate::audio::{self, Microphone, Midi, News, Speakers};
+use crate::early;
+use crate::handover;
 use crate::history::History;
 use crate::library::Library;
 use crate::recovery::{Leftover, Recovery};
@@ -1093,7 +1098,7 @@ impl Desk {
         let s = match Sample::load_wav(file) {
             Ok(s) => s,
             Err(e) => {
-                self.complain(format!("Can't read {}: {e}", file.display()));
+                self.complain(format!("Can't read {}: {e}", shown(file)));
                 return None;
             }
         };
@@ -1329,7 +1334,7 @@ impl Desk {
 
     /// Build a new song in the background, then show it.
     pub fn open_new(&mut self, title: &str, build: fn() -> Project) {
-        self.open_later(title.into(), None, false, move || Ok((build(), None)));
+        self.open_later(title.into(), None, false, || early::for_song(title), move || Ok((build(), None)));
     }
 
     /// A song has been opened or made since the program started.
@@ -1340,7 +1345,7 @@ impl Desk {
     /// Build a demo song in the background, then show it.
     pub fn open_demo(&mut self, song: &'static songs::Song, play: bool) {
         let build = song.build;
-        self.open_later(song.title.into(), None, play, move || Ok((build(), None)));
+        self.open_later(song.title.into(), None, play, || early::for_song(song.title), move || Ok((build(), None)));
         if let Some(Job::Open(o)) = self.jobs.last_mut() {
             o.demo = true;
         }
@@ -1352,8 +1357,9 @@ impl Desk {
 
     pub fn open_file(&mut self, dir: &Path) {
         let d = dir.to_path_buf();
+        fs::want(dir);
         let title = title_of(dir);
-        self.open_later(title, Some(d.clone()), false, move || {
+        self.open_later(title, Some(d.clone()), false, || early::for_file(dir), move || {
             // First, so that whatever is written from now on is noticed.
             let stamp = Stamp::of(&d);
             Ok((file::load(&d, factory::get)?, stamp))
@@ -1365,10 +1371,11 @@ impl Desk {
         title: String,
         path: Option<PathBuf>,
         play: bool,
+        sounds: impl FnOnce() -> Vec<String>,
         f: impl FnOnce() -> Result<(Project, Option<Stamp>), String> + std::marker::Send + 'static,
     ) {
         let (tx, result) = channel();
-        std::thread::spawn(move || {
+        work::spawn_after(sounds, move || {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
             let _ = tx.send(r.unwrap_or_else(|_| Err("something went wrong while building it".into())));
         });
@@ -1380,7 +1387,8 @@ impl Desk {
     /// Bring back the unsaved work of an earlier run.
     pub fn recover(&mut self, l: Leftover) {
         let from = l.clone();
-        self.open_later("the unsaved song".into(), l.origin.clone(), false, move || Ok((from.load()?, from.stamp)));
+        from.want();
+        self.open_later("the unsaved song".into(), l.origin.clone(), false, || l.sounds(), move || Ok((from.load()?, from.stamp)));
         if let Some(Job::Open(o)) = self.jobs.last_mut() {
             o.leftover = Some(l);
         }
@@ -1398,7 +1406,7 @@ impl Desk {
     pub fn finish_jobs(&mut self) {
         while !self.jobs.is_empty() || self.saver.is_busy() {
             self.poll_jobs();
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            work::rest(Duration::from_millis(5));
         }
     }
 
@@ -1416,11 +1424,17 @@ impl Desk {
                 },
                 Job::Export { to, result, progress, cancel } => match result.try_recv() {
                     Err(std::sync::mpsc::TryRecvError::Empty) => self.jobs.push(Job::Export { to, result, progress, cancel }),
-                    Ok(Ok(Some(over))) if over > 0.05 => self.complain(format!(
-                        "Exported {}, but it is up to {over:.1} dB too loud and distorts there: turn the master down",
-                        to.display()
-                    )),
-                    Ok(Ok(Some(_))) => self.notice(format!("Exported {}", to.display())),
+                    Ok(Ok(Some(over))) if over > 0.05 => {
+                        handover::deliver(&to);
+                        self.complain(format!(
+                            "Exported {}, but it is up to {over:.1} dB too loud and distorts there: turn the master down",
+                            shown(&to)
+                        ));
+                    }
+                    Ok(Ok(Some(_))) => {
+                        handover::deliver(&to);
+                        self.notice(format!("Exported {}", shown(&to)));
+                    }
                     Ok(Ok(None)) => self.notice("Export cancelled"),
                     Ok(Err(e)) => self.complain(format!("Export failed: {e}")),
                     Err(_) => self.complain("Export failed"),
@@ -1522,7 +1536,7 @@ impl Desk {
         match done.result {
             Ok(stamp) => {
                 self.library.remember(&o.to);
-                self.notice(format!("Saved {}", o.to.display()));
+                self.notice(format!("Saved {}", shown(&o.to)));
                 if o.song == self.songs {
                     self.path = Some(o.to);
                     self.stamp = Some(stamp);
@@ -1576,7 +1590,7 @@ impl Desk {
     pub fn farewell(&mut self) {
         while self.saver.is_busy() {
             self.poll_saves();
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            work::rest(Duration::from_millis(5));
         }
         self.recovery.clear();
         self.recovery.finish();
@@ -1598,15 +1612,33 @@ impl Desk {
         let progress = Arc::new(AtomicU32::new(0));
         let cancel = Arc::new(AtomicBool::new(false));
         let (pr, ca, file) = (progress.clone(), cancel.clone(), to.clone());
-        std::thread::spawn(move || {
-            // Some may still have been on their way.
-            factory::fill(&mut p);
-            let o = RenderOptions { sample_rate, range, stems, helpers: 2, tail: LONGEST_TAIL };
-            let done = write_files(&p, &o, &file, |x| {
-                pr.store(x.to_bits(), Ordering::Relaxed);
-                !ca.load(Ordering::Relaxed)
-            });
+        let mut writing = None;
+        work::repeat(move || {
+            let mut go_on = || {
+                let w = match &mut writing {
+                    Some(w) => w,
+                    None => {
+                        // Some may still have been on their way.
+                        factory::fill(&mut p);
+                        let o = RenderOptions { sample_rate, range, stems, helpers: 2, tail: LONGEST_TAIL };
+                        writing.insert(Writing::new(&p, &o, &file)?)
+                    }
+                };
+                w.go_on(|x| {
+                    pr.store(x.to_bits(), Ordering::Relaxed);
+                    !ca.load(Ordering::Relaxed)
+                })
+            };
+            let done = match go_on() {
+                Ok(None) => return Next::Now,
+                Ok(Some(Outcome { stopped: true, .. })) => Ok(None),
+                Ok(Some(_)) => writing.take().map_or(Ok(None), |w| w.finish().map(Some)),
+                Err(e) => Err(e),
+            };
+            // What isn't finished is removed before anybody hears of it.
+            writing = None;
             let _ = tx.send(done);
+            Next::Never
         });
         self.jobs.push(Job::Export { to, result, progress, cancel });
     }
@@ -1626,7 +1658,7 @@ impl Desk {
         self.stop_hearing();
         let (p, from) = (self.p.clone(), of.clone());
         let (tx, result) = channel();
-        std::thread::spawn(move || {
+        work::spawn(move || {
             let _ = tx.send(from.hear(&p));
         });
         self.jobs.push(Job::Hear { of, wanted, song: self.songs, result });
@@ -1673,16 +1705,35 @@ impl Desk {
     }
 }
 
-/// Render into a WAV file, with the stems in a folder beside it. Tells how
-/// many dB too loud it is; `None` if it was cancelled.
-fn write_files(p: &Project, o: &RenderOptions, to: &Path, progress: impl FnMut(f32) -> bool) -> Result<Option<f32>, String> {
-    let stems = o.stems.then(|| to.with_extension("stems"));
-    let mut files = Files::create(p, o.sample_rate, to, stems.as_deref())?;
-    if render_into(p, o, progress, |part, l, r| files.add(part, l, r))?.stopped {
-        return Ok(None);
+/// A WAV file being rendered, with the stems in a folder beside it.
+struct Writing {
+    song: Rendering,
+    files: Files,
+}
+
+impl Writing {
+    fn new(p: &Project, o: &RenderOptions, to: &Path) -> Result<Self, String> {
+        let stems = o.stems.then(|| to.with_extension("stems"));
+        let files = Files::create(p, o.sample_rate, to, stems.as_deref())?;
+        Ok(Self { files, song: Rendering::new(p, o) })
     }
-    let over = 20.0 * files.peak.max(1.0).log10();
-    files.finish().map(|_| Some(over))
+
+    /// The next piece; the outcome after the last one.
+    fn go_on(&mut self, progress: impl FnMut(f32) -> bool) -> Result<Option<Outcome>, String> {
+        self.song.go_on(progress, |part, l, r| self.files.add(part, l, r))
+    }
+
+    /// Tells how many dB it is too loud.
+    fn finish(self) -> Result<f32, String> {
+        let over = 20.0 * self.files.peak.max(1.0).log10();
+        self.files.finish().map(|_| over)
+    }
+}
+
+/// How messages call a file. In a browser it has no place that would mean
+/// something to anybody.
+pub fn shown(p: &Path) -> String {
+    if innards_host::WEB { title_of(p) } else { p.display().to_string() }
 }
 
 /// What a project folder is called. Points in its name are part of it.
@@ -2244,7 +2295,7 @@ pub mod tests {
         let gate = d.gate();
         let slow = gate.lock().unwrap();
         d.save(&song);
-        d.open_later("Slow".into(), None, false, || Ok((Project::new("Slow", 120.0), None)));
+        d.open_later("Slow".into(), None, false, Vec::new, || Ok((Project::new("Slow", 120.0), None)));
         std::thread::sleep(std::time::Duration::from_millis(100));
         d.tick(0.01);
         assert_eq!((d.p.name.as_str(), d.opening()), ("First", Some("Slow")));
@@ -2255,7 +2306,7 @@ pub mod tests {
         d.rename("Mine");
         std::fs::write(dir.join("file"), "").unwrap();
         d.save(&dir.join("file/Song"));
-        d.open_later("Slow".into(), None, false, || Ok((Project::new("Slow", 120.0), None)));
+        d.open_later("Slow".into(), None, false, Vec::new, || Ok((Project::new("Slow", 120.0), None)));
         d.finish_jobs();
         assert_eq!((d.p.name.as_str(), d.is_dirty()), ("Mine", true));
         assert!(d.notices.last().is_some_and(|n| n.bad && n.text.starts_with("Couldn't save “Mine”: ")), "{:?}", d.notices);
@@ -2513,7 +2564,7 @@ pub mod tests {
     fn a_take_begun_while_a_song_was_loading_is_kept() {
         let mut d = Desk::offline();
         d.open(crate::fixture::song(), None);
-        d.open_later("Slow".into(), None, false, || Ok((Project::new("Slow", 120.0), None)));
+        d.open_later("Slow".into(), None, false, Vec::new, || Ok((Project::new("Slow", 120.0), None)));
         let t = d.p.tracks[0].id;
         d.edit("Clear", |p| p.track_mut(t).map(|t| t.clips.clear()));
         d.jobs.iter_mut().for_each(|j| if let Job::Open(o) = j { o.revision = d.history.revision });
@@ -2600,7 +2651,7 @@ pub mod tests {
     fn opening_waits_for_nobody_to_have_worked_meanwhile() {
         let mut d = Desk::offline();
         d.new_song();
-        d.open_later("Slow".into(), None, false, || Ok((crate::fixture::song(), None)));
+        d.open_later("Slow".into(), None, false, Vec::new, || Ok((crate::fixture::song(), None)));
         d.rename("Edited");
         d.finish_jobs();
         assert_eq!(d.p.name, "Edited");
