@@ -8,6 +8,7 @@
 
 mod glottis;
 mod kernel;
+pub mod mouth;
 mod offline;
 pub mod phone;
 pub mod presets;
