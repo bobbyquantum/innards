@@ -117,6 +117,23 @@ pub fn beat(key: u8, bars: usize, pattern: &str, last: Option<&str>) -> Notes {
     all.cut(0.0, end).with(last.map(|l| grid(l, key, 0.25).at(end)).unwrap_or_default())
 }
 
+/// Voices that follow a tune at a fixed distance now and then come to rest a
+/// semitone from the chord. Notes of a beat or more move onto it; `at` is the
+/// beat of the progression on which the notes begin.
+pub fn settle(notes: Notes, c: Changes, at: f64) -> Notes {
+    let mut notes = notes;
+    for n in notes.iter_mut().filter(|n| n.len >= innards_song::beats(1.0)) {
+        let beat = at + n.start as f64 / innards_song::PPQ as f64;
+        let Some((name, ..)) = starts(c).find(|(_, from, len)| (*from..from + len).contains(&beat)) else { continue };
+        let tones = chord(name).1;
+        let far = |k: u8| tones.iter().map(|t| (*t as i32 - k as i32).rem_euclid(12)).map(|d| if d > 6 { d - 12 } else { d }).min_by_key(|d| d.abs());
+        if let Some(d) = far(n.key).filter(|d| d.abs() == 1) {
+            n.key = (n.key as i32 + d) as u8;
+        }
+    }
+    notes
+}
+
 /// The hook, for chopped voices: eight beats that ask, eight that answer.
 pub fn hook() -> Notes {
     mel("c#5:.75 e5:.75! c#5:.5 b4:.75 g#4:.25? b4:.75 .:.25 \
