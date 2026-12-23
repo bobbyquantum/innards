@@ -104,18 +104,8 @@ pub const TRACK_HUES: [f32; 12] = [
     0.915, // fuchsia
 ];
 pub const TRACK_HUE_NAMES: [&str; 12] = [
-    "Ice",
-    "Amber",
-    "Orchid",
-    "Jade",
-    "Rose",
-    "Azure",
-    "Citron",
-    "Iris",
-    "Lagoon",
-    "Apricot",
-    "Leaf",
-    "Fuchsia",
+    "Ice", "Amber", "Orchid", "Jade", "Rose", "Azure", "Citron", "Iris", "Lagoon", "Apricot",
+    "Leaf", "Fuchsia",
 ];
 
 /// Default hue of the `i`-th track.

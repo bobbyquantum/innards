@@ -49,7 +49,13 @@ pub fn columns(kind: Kind, n: usize, beats: f32, seed: u32) -> Vec<[f32; 2]> {
                     kick.max(snare).max(hat).max(ghost)
                 }
                 Kind::Bass => {
-                    let n = [(0.0, 0.75), (0.75, 0.5), (1.5, 0.4), (2.0, 1.0), (3.25, 0.7)];
+                    let n = [
+                        (0.0, 0.75),
+                        (0.75, 0.5),
+                        (1.5, 0.4),
+                        (2.0, 1.0),
+                        (3.25, 0.7),
+                    ];
                     let t = beat % 4.0;
                     n.iter()
                         .filter(|(s, l)| t >= *s && t < s + l)
@@ -103,7 +109,12 @@ pub fn spectrum(seed: u32) -> Vec<f32> {
             let hz = i as f32 * 24_000.0 / 2048.0;
             let oct = (hz.max(20.0) / 60.0).log2();
             let mut db = -14.0 - 4.2 * oct.max(0.0) - 22.0 * (-oct).max(0.0);
-            for (f, gain, q) in [(82.0, 9.0, 0.22), (330.0, 7.0, 0.1), (660.0, 6.0, 0.07), (1980.0, 8.0, 0.09)] {
+            for (f, gain, q) in [
+                (82.0, 9.0, 0.22),
+                (330.0, 7.0, 0.1),
+                (660.0, 6.0, 0.07),
+                (1980.0, 8.0, 0.09),
+            ] {
                 let d = (hz.max(1.0) / f as f32).log2() / q;
                 db += gain * (-d * d).exp();
             }

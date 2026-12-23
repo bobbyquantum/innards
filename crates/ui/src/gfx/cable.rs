@@ -215,7 +215,7 @@ impl<'a> Cable<'a> {
             colors.push(color);
         }
         let w = self.width * width * if self.lit { 1.25 } else { 1.0 };
-        let glow = if self.lit { 0.7 } else { 0.35 } + peak * 1.1;
+        let glow = if self.lit { 0.55 } else { 0.35 } + peak * 0.75;
         p.with_glow(glow, |p| p.polyline_colored(&points, &colors, w));
     }
 }

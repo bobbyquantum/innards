@@ -48,12 +48,40 @@ impl Default for State {
             canvas: Canvas::default(),
             nodes: vec![
                 node("Note", Icon::Piano, 0.0, 190.0, &["Glide"], None),
-                node("Mallet", Icon::Noise, 230.0, 40.0, &["Hard", "Noise"], Some((9.0, 0.8))),
+                node(
+                    "Mallet",
+                    Icon::Noise,
+                    230.0,
+                    40.0,
+                    &["Hard", "Noise"],
+                    Some((9.0, 0.8)),
+                ),
                 node("Pitch", Icon::Sine, 230.0, 300.0, &["Tune", "Drift"], None),
-                node("Glass modes", Icon::Synth, 500.0, 130.0, &["Size", "Bright", "Decay"], Some((3.0, 0.62))),
+                node(
+                    "Glass modes",
+                    Icon::Synth,
+                    500.0,
+                    130.0,
+                    &["Size", "Bright", "Decay"],
+                    Some((3.0, 0.62)),
+                ),
                 node("Damage", Icon::Knob, 230.0, 460.0, &["Damage"], None),
-                node("Cracks", Icon::Diode, 800.0, 20.0, &["Drive", "Bias"], Some((5.0, 0.75))),
-                node("Rattle", Icon::Steps, 800.0, 310.0, &["Loose", "Rate"], Some((7.0, 0.5))),
+                node(
+                    "Cracks",
+                    Icon::Diode,
+                    800.0,
+                    20.0,
+                    &["Drive", "Bias"],
+                    Some((5.0, 0.75)),
+                ),
+                node(
+                    "Rattle",
+                    Icon::Steps,
+                    800.0,
+                    310.0,
+                    &["Loose", "Rate"],
+                    Some((7.0, 0.5)),
+                ),
                 node("Out", Icon::Speaker, 1080.0, 180.0, &["Spread"], None),
             ],
             selected: 3,
@@ -81,7 +109,11 @@ pub fn view(ui: &mut Ui, r: Rect, s: &mut State) {
     let h = theme::track_hue(1);
     let world = s.nodes.iter().map(Node::rect).reduce(|a, b| a.union(b));
     s.canvas.fit_once(r, world.unwrap_or(r), 64.0);
-    let State { canvas, nodes, selected } = s;
+    let State {
+        canvas,
+        nodes,
+        selected,
+    } = s;
     let zoom = canvas.zoom;
     canvas.show(ui, "patch", r, |ui, _| {
         grid(ui, zoom);
@@ -133,16 +165,31 @@ fn grid(ui: &mut Ui, zoom: f32) {
 fn node(ui: &mut Ui, n: &mut Node, i: usize, selected: bool) {
     let h = theme::track_hue(1);
     let r = n.rect();
-    let edge = if selected { theme::DYE } else { theme::BONE_FAINT };
+    let edge = if selected {
+        theme::DYE
+    } else {
+        theme::BONE_FAINT
+    };
     ui.p.plate(r, theme::R_PLATE, theme::PLATE.alpha(0.94), 1.0, edge);
     let mut inner = r;
     let head = inner.take_top(34.0).inset_xy(16.0, 0.0);
-    ui.p.icon(n.icon, vec2(head.x + 7.0, head.center().y), 15.0, theme::BONE_DIM);
+    ui.p.icon(
+        n.icon,
+        vec2(head.x + 7.0, head.center().y),
+        15.0,
+        theme::BONE_DIM,
+    );
     let name = rect(head.x + 24.0, head.y, head.w - 24.0, head.h);
     ui.p.text_in(name, Align::Left, n.name, &theme::strong());
     if let Some((cycles, bright)) = n.scope {
         let view = inner.take_top(72.0).inset_xy(16.0, 4.0);
-        ui.p.plate(view, theme::R_CONTROL, theme::FILM, ui.p.hair(), theme::EDGE);
+        ui.p.plate(
+            view,
+            theme::R_CONTROL,
+            theme::FILM,
+            ui.p.hair(),
+            theme::EDGE,
+        );
         let s = view.inset(6.0);
         let sig = fake::tone(700, cycles, bright, ui.time() as f32 * 0.7);
         ui.clip(view, theme::R_CONTROL, |ui| scope(&mut ui.p, s, &sig, h));

@@ -118,6 +118,8 @@ struct Hit {
 }
 
 const ROW: f32 = 34.0;
+/// The column of shortcuts.
+const KEYS_W: f32 = 56.0;
 
 impl Palette {
     fn id() -> Id {
@@ -264,7 +266,7 @@ fn draw_hit(ui: &mut Ui, r: Rect, h: &Hit, current: bool, all: &[Hit], i: usize)
         let mark = rect(r.x, r.y + 9.0, 2.0, r.h - 18.0);
         ui.p.fill(mark, 1.0, theme::DYE);
     }
-    let mut x = r.inset_xy(12.0, 0.0);
+    let mut x = r.inset_xy(14.0, 0.0);
     let lead = x.take_left(26.0);
     let dim = if current {
         theme::BONE
@@ -274,26 +276,26 @@ fn draw_hit(ui: &mut Ui, r: Rect, h: &Hit, current: bool, all: &[Hit], i: usize)
     if let Some(icon) = h.icon {
         ui.p.icon(icon, vec2(lead.x + 8.0, lead.center().y), 16.0, dim);
     }
-    if !h.keys.is_empty() {
-        let w =
-            ui.p.text_in(x, Align::Right, &h.keys, &theme::small().color(dim));
-        x.take_right(w + 14.0);
-    }
+    let keys = x.take_right(KEYS_W);
+    ui.p.text_in(keys, Align::Right, &h.keys, &theme::small().color(dim));
     // The category only where it changes, like headings.
     if i == 0 || all[i - 1].category != h.category || current {
         let w =
             ui.p.text_in(x, Align::Right, &h.category, &theme::engraved());
         x.take_right(w + 14.0);
     }
-    marked_text(ui, x, &h.name, &h.marks, &theme::body());
+    if h.marks.is_empty() {
+        // Found by its category.
+        let quiet = h.score != 0 && !current;
+        let c = theme::BONE.alpha(if quiet { 0.72 } else { 1.0 });
+        ui.p.text_in(x, Align::Left, &h.name, &theme::body().color(c));
+    } else {
+        marked_text(ui, x, &h.name, &h.marks, &theme::body());
+    }
 }
 
 /// Text with the matched characters set off.
 fn marked_text(ui: &mut Ui, r: Rect, text: &str, marks: &[usize], style: &TextStyle) {
-    if marks.is_empty() {
-        ui.p.text_in(r, Align::Left, text, style);
-        return;
-    }
     let xs = ui.p.caret_positions(text, style);
     let y = ui.p.baseline_in(r, style);
     let rest = style.color(theme::BONE.alpha(0.72));

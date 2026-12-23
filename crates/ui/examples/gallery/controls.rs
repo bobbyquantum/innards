@@ -29,10 +29,14 @@ pub struct State {
 
 impl Default for State {
     fn default() -> Self {
-        let steps = [0.9, 0.0, 0.35, 0.5, 0.75, 0.2, 0.0, 0.6, 1.0, 0.0, 0.42, 0.3, 0.66, 0.0, 0.8, 0.25];
+        let steps = [
+            0.9, 0.0, 0.35, 0.5, 0.75, 0.2, 0.0, 0.6, 1.0, 0.0, 0.42, 0.3, 0.66, 0.0, 0.8, 0.25,
+        ];
         let pan = [0.0, 0.4, -0.3, 0.8, 0.2, -0.7, 0.0, 0.5];
         Self {
-            knobs: [1240.0, 0.42, 6.0, -0.35, 0.62, 3.0, 0.5, 0.2, 0.8, 0.35, 0.66, 0.5],
+            knobs: [
+                1240.0, 0.42, 6.0, -0.35, 0.62, 3.0, 0.5, 0.2, 0.8, 0.35, 0.66, 0.5,
+            ],
             faders: [-3.2, -8.5, 0.0, -14.0, -1.5],
             sliders: [0.62, 0.28, -0.3, 420.0],
             range: (0.22, 0.71),
@@ -68,7 +72,13 @@ impl Default for State {
 }
 
 pub fn sheet(ui: &mut Ui, w: Rect, s: &mut State) {
-    let r = page(ui, w, "3", "Controls", "Every one with cursor, tooltip, keyboard and undo gesture");
+    let r = page(
+        ui,
+        w,
+        "3",
+        "Controls",
+        "Every one with cursor, tooltip, keyboard and undo gesture",
+    );
     let gap = 40.0;
     let a = r.col(0, 3, gap);
     let b = r.col(1, 3, gap);
@@ -104,18 +114,43 @@ fn left(ui: &mut Ui, r: Rect, s: &mut State) {
     );
     knob(ui, Knob::new("Reso").hue(h).tip("Rings at the cutoff."), k1);
     let db = ValueRange::linear(0.0, 24.0);
-    knob(ui, Knob::new("Drive").range(db).unit(Unit::Db).hue(h).show_value(), k2);
-    knob(ui, Knob::new("Pan").range(ValueRange::BIPOLAR).unit(Unit::Pan).hue(h), k3);
+    knob(
+        ui,
+        Knob::new("Drive")
+            .range(db)
+            .unit(Unit::Db)
+            .hue(h)
+            .show_value(),
+        k2,
+    );
+    knob(
+        ui,
+        Knob::new("Pan")
+            .range(ValueRange::BIPOLAR)
+            .unit(Unit::Pan)
+            .hue(h),
+        k3,
+    );
     knob(ui, Knob::new("Mix").hue(theme::track_hue(1)), k4);
     let voices = ValueRange::stepped(1.0, 8.0, 1.0);
-    knob(ui, Knob::new("Voices").range(voices).unit(Unit::None).hue(theme::NEUTRAL), k5);
+    knob(
+        ui,
+        Knob::new("Voices")
+            .range(voices)
+            .unit(Unit::None)
+            .hue(theme::NEUTRAL),
+        k5,
+    );
     let mut k = k;
     k.take_top(84.0);
     let sizes = [96.0, 64.0, 40.0, 32.0, 28.0, 24.0];
     let mut x = k.x + 4.0;
     for (i, (v, d)) in rest.iter_mut().zip(sizes).enumerate() {
         let r = rect(x, k.y + (92.0 - d) * 0.5, d, d);
-        Knob::new("").id(("size", i)).hue(theme::track_hue(i)).show(ui, r, v);
+        Knob::new("")
+            .id(("size", i))
+            .hue(theme::track_hue(i))
+            .show(ui, r, v);
         x += d + 14.0;
     }
 
@@ -134,9 +169,15 @@ fn left(ui: &mut Ui, r: Rect, s: &mut State) {
     k.take_top(12.0);
     let line = k.take_top(28.0);
     let mut row = line.flow_x(4.0);
-    for (i, icon) in [Icon::Rewind, Icon::Play, Icon::Record, Icon::Loop, Icon::Metronome]
-        .into_iter()
-        .enumerate()
+    for (i, icon) in [
+        Icon::Rewind,
+        Icon::Play,
+        Icon::Record,
+        Icon::Loop,
+        Icon::Metronome,
+    ]
+    .into_iter()
+    .enumerate()
     {
         let on = i == 2 || i == 3;
         let mut b = Button::icon(icon).id(("transport", i)).on(on);
@@ -189,7 +230,10 @@ fn left(ui: &mut Ui, r: Rect, s: &mut State) {
         &["Sine", "Sawtooth", "Pulse", "Noise"],
     );
     let bpm = ValueRange::linear(20.0, 300.0);
-    NumberField::new("Tempo").range(bpm).unit(Unit::Bpm).show(ui, row.next(76.0), &mut s.tempo);
+    NumberField::new("Tempo")
+        .range(bpm)
+        .unit(Unit::Bpm)
+        .show(ui, row.next(76.0), &mut s.tempo);
     let semis = ValueRange::stepped(-24.0, 24.0, 1.0);
     NumberField::new("Transpose")
         .range(semis)
@@ -197,7 +241,10 @@ fn left(ui: &mut Ui, r: Rect, s: &mut State) {
         .show(ui, row.next(64.0), &mut s.transpose);
     k.take_top(12.0);
     let mut row = k.take_top(CHIP_H).flow_x(6.0);
-    for (i, t) in ["warm", "analog", "slow attack", "wide"].into_iter().enumerate() {
+    for (i, t) in ["warm", "analog", "slow attack", "wide"]
+        .into_iter()
+        .enumerate()
+    {
         let mut c = Chip::new(t).selected(i == 1);
         if i == 3 {
             c = c.removable();
@@ -217,7 +264,11 @@ fn middle(ui: &mut Ui, r: Rect, s: &mut State) {
     for (i, v) in s.faders.iter_mut().enumerate() {
         let mut c = row.next(cell);
         let master = i == 4;
-        let h = if master { theme::NEUTRAL } else { theme::track_hue(i) };
+        let h = if master {
+            theme::NEUTRAL
+        } else {
+            theme::track_hue(i)
+        };
         let name = ["Drums", "Bass", "Choir", "Dust", "Master"][i];
         let st = theme::small().color(if master { theme::BONE } else { h.base });
         let label = c.take_bottom(16.0);
@@ -228,8 +279,14 @@ fn middle(ui: &mut Ui, r: Rect, s: &mut State) {
         let t = Fader::travel(f);
         let level = [0.78, 0.42, 0.55, 0.11, 0.92][i];
         let m = rect(c.x + 54.0, t.y, 9.0, t.h);
-        let l = Level { peak: level, rms: level * 0.55 };
-        let r2 = Level { peak: level * 0.86, rms: level * 0.5 };
+        let l = Level {
+            peak: level,
+            rms: level * 0.55,
+        };
+        let r2 = Level {
+            peak: level * 0.86,
+            rms: level * 0.5,
+        };
         let mut meter = Meter::new(name).hue(h);
         if master {
             meter = meter.graded();
@@ -241,12 +298,21 @@ fn middle(ui: &mut Ui, r: Rect, s: &mut State) {
     let k = block(ui, r.take_top(196.0), "Plane and lines");
     let (pad, lines) = k.split_x(0.42, 24.0);
     let (x, y) = &mut s.xy;
-    XyPad::new("Air", "Body").hue(theme::track_hue(2)).show(ui, pad.centered(pad.w, pad.w.min(pad.h)), x, y);
+    XyPad::new("Air", "Body").hue(theme::track_hue(2)).show(
+        ui,
+        pad.centered(pad.w, pad.w.min(pad.h)),
+        x,
+        y,
+    );
     let mut l = lines;
     let [a, b, c, _] = &mut s.sliders;
-    Slider::new("Width").hue(theme::track_hue(0)).show(ui, l.take_top(34.0), a);
+    Slider::new("Width")
+        .hue(theme::track_hue(0))
+        .show(ui, l.take_top(34.0), a);
     l.take_top(4.0);
-    Slider::new("Tape age").hue(theme::track_hue(0)).show(ui, l.take_top(34.0), b);
+    Slider::new("Tape age")
+        .hue(theme::track_hue(0))
+        .show(ui, l.take_top(34.0), b);
     l.take_top(4.0);
     Slider::new("Tilt")
         .range(ValueRange::BIPOLAR)
@@ -254,11 +320,18 @@ fn middle(ui: &mut Ui, r: Rect, s: &mut State) {
         .show(ui, l.take_top(34.0), c);
     l.take_top(4.0);
     let (lo, hi) = &mut s.range;
-    RangeSlider::new("Velocity").hue(theme::track_hue(4)).show(ui, l.take_top(34.0), lo, hi);
+    RangeSlider::new("Velocity")
+        .hue(theme::track_hue(4))
+        .show(ui, l.take_top(34.0), lo, hi);
 
     r.take_top(28.0);
     let mut k = block(ui, r, "Tree");
-    Tabs::new("tabs").show(ui, k.take_top(28.0), &mut s.tab, &["Library", "Project", "Splices"]);
+    Tabs::new("tabs").show(
+        ui,
+        k.take_top(28.0),
+        &mut s.tab,
+        &["Library", "Project", "Splices"],
+    );
     k.take_top(8.0);
     let rows: [(&str, usize, Option<usize>, Icon, &str); 6] = [
         ("Instruments", 0, Some(0), Icon::Folder, "24"),
@@ -269,7 +342,11 @@ fn middle(ui: &mut Ui, r: Rect, s: &mut State) {
         ("Voices", 1, None, Icon::Folder, "11"),
     ];
     for (i, (name, depth, open, icon, detail)) in rows.into_iter().enumerate() {
-        let mut row = ListRow::new(name).depth(depth).icon(icon).detail(detail).selected(i == s.row);
+        let mut row = ListRow::new(name)
+            .depth(depth)
+            .icon(icon)
+            .detail(detail)
+            .selected(i == s.row);
         if let Some(o) = open {
             row = row.expanded(s.open[o]);
         }
@@ -286,7 +363,10 @@ fn right(ui: &mut Ui, r: Rect, s: &mut State) {
     let mut r = r;
     let mut k = block(ui, r.take_top(300.0), "Shapes");
     let env = k.take_top(122.0);
-    AdsrEditor::new("env").hue(theme::track_hue(0)).level(Some(0.55)).show(ui, env, &mut s.env);
+    AdsrEditor::new("env")
+        .hue(theme::track_hue(0))
+        .level(Some(0.55))
+        .show(ui, env, &mut s.env);
     k.take_top(12.0);
     CurveEditor::new("curve")
         .hue(theme::track_hue(3))

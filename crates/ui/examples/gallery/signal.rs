@@ -18,7 +18,10 @@ impl State {
         if !self.waves.is_empty() {
             return;
         }
-        for (i, k) in [Kind::Drums, Kind::Bass, Kind::Voice, Kind::Pad].into_iter().enumerate() {
+        for (i, k) in [Kind::Drums, Kind::Bass, Kind::Voice, Kind::Pad]
+            .into_iter()
+            .enumerate()
+        {
             let n = if i == 0 { 2688 } else { 860 };
             self.waves.push(fake::columns(k, n, 16.0, i as u32));
         }
@@ -33,7 +36,13 @@ impl State {
 fn spectrogram() -> Vec<u8> {
     let (w, h) = HEAT;
     let mut noise = Noise::new(5);
-    let notes = [(0.0, 0.16, 24.0), (0.14, 0.2, 31.0), (0.3, 0.26, 28.0), (0.52, 0.12, 36.0), (0.62, 0.36, 21.0)];
+    let notes = [
+        (0.0, 0.16, 24.0),
+        (0.14, 0.2, 31.0),
+        (0.3, 0.26, 28.0),
+        (0.52, 0.12, 36.0),
+        (0.62, 0.36, 21.0),
+    ];
     let mut out = Vec::with_capacity((w * h) as usize);
     for y in 0..h {
         let f = (h - y) as f32;
@@ -63,7 +72,13 @@ fn spectrogram() -> Vec<u8> {
 
 pub fn sheet(ui: &mut Ui, w: Rect, s: &mut State) {
     s.prepare(ui);
-    let mut r = page(ui, w, "4", "Signal", "Only what is alive has colour, and it glows");
+    let mut r = page(
+        ui,
+        w,
+        "4",
+        "Signal",
+        "Only what is alive has colour, and it glows",
+    );
     big_wave(ui, r.take_top(196.0), s);
     r.take_top(26.0);
     let (left, right) = r.take_top(240.0).split_x(0.5, 48.0);
@@ -74,7 +89,14 @@ pub fn sheet(ui: &mut Ui, w: Rect, s: &mut State) {
     let sp = block(ui, left, "Spectrum");
     let view = SpectrumView::default();
     view.grid(&mut ui.p, sp);
-    spectrum(&mut ui.p, sp, &s.spectrum, 24_000.0, &view, theme::track_hue(2));
+    spectrum(
+        &mut ui.p,
+        sp,
+        &s.spectrum,
+        24_000.0,
+        &view,
+        theme::track_hue(2),
+    );
     let sg = block(ui, right, "Spectrogram");
     if let Some(id) = s.heat {
         let h = theme::track_hue(1);
@@ -89,8 +111,7 @@ pub fn sheet(ui: &mut Ui, w: Rect, s: &mut State) {
 fn wave(ui: &mut Ui, r: Rect, columns: &[[f32; 2]], h: theme::Hue) {
     let hair = ui.p.hair();
     ui.p.hline(r.x, r.right(), r.center().y, hair, h.dim);
-    ui.p
-        .with_glow(0.55, |p| p.wave(r, columns, h.base.alpha(0.8), h.bright));
+    ui.p.with_glow(0.55, |p| p.wave(r, columns, h.base.alpha(0.8), h.bright));
 }
 
 fn big_wave(ui: &mut Ui, r: Rect, s: &State) {
@@ -134,15 +155,22 @@ fn cables(ui: &mut Ui, r: Rect) {
         let level = if i < 2 { 0.6 } else { 0.0 };
         jack(&mut ui.p, a, 6.0, h, i < 3, level);
         jack(&mut ui.p, b, 6.0, h, i < 3, level);
-        ui.p
-            .text_in(rect(row.x, y - 14.0, 110.0, 16.0), Align::Left, name, &theme::strong());
+        ui.p.text_in(
+            rect(row.x, y - 14.0, 110.0, 16.0),
+            Align::Left,
+            name,
+            &theme::strong(),
+        );
     }
 }
 
 fn scopes(ui: &mut Ui, r: Rect) {
     let r = block(ui, r, "Scope");
     let t = ui.time() as f32;
-    for (i, (name, cycles, bright)) in [("Bowed", 3.0, 0.62), ("Struck", 2.0, 0.3)].into_iter().enumerate() {
+    for (i, (name, cycles, bright)) in [("Bowed", 3.0, 0.62), ("Struck", 2.0, 0.3)]
+        .into_iter()
+        .enumerate()
+    {
         let c = r.col(i, 2, 16.0);
         panel(&mut ui.p, c);
         let mut s = c.inset(12.0);

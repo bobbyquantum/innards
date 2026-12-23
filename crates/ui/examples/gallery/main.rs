@@ -59,7 +59,11 @@ impl App for Gallery {
         ui.p.film(w);
         let at = SHEETS.iter().position(|s| *s == self.sheet).unwrap_or(0);
         for (key, step) in [("cmd+left", SHEETS.len() - 1), ("cmd+right", 1)] {
-            let name = if step == 1 { "Next sheet" } else { "Previous sheet" };
+            let name = if step == 1 {
+                "Next sheet"
+            } else {
+                "Previous sheet"
+            };
             if ui.command(Command::new(name).category("Gallery").shortcut(key)) {
                 self.sheet = SHEETS[(at + step) % SHEETS.len()];
             }
@@ -82,8 +86,12 @@ pub fn page(ui: &mut Ui, r: Rect, number: &str, title: &str, note: &str) -> Rect
     let w = ui.p.text_in(head, Align::Left, number, &n);
     head.take_left(w + 14.0);
     ui.p.text_in(head, Align::Left, title, &theme::large());
-    ui.p
-        .text_in(head, Align::Right, note, &theme::body().color(theme::BONE_DIM));
+    ui.p.text_in(
+        head,
+        Align::Right,
+        note,
+        &theme::body().color(theme::BONE_DIM),
+    );
     inner.take_top(28.0);
     inner
 }
@@ -110,7 +118,11 @@ impl Shots {
         scale: f32,
         script: impl FnOnce(&mut Headless, &mut Gallery),
     ) -> anyhow::Result<()> {
-        if self.only.as_ref().is_some_and(|o| !name.contains(o.as_str())) {
+        if self
+            .only
+            .as_ref()
+            .is_some_and(|o| !name.contains(o.as_str()))
+        {
             return Ok(());
         }
         let mut app = Gallery::new(sheet);
@@ -169,7 +181,12 @@ fn main() -> anyhow::Result<()> {
         h.key("cmd+e").wait(500);
         h.frame(app);
     })?;
-    for (name, ms) in [("10-dive-a", 40), ("10-dive-b", 90), ("10-dive-c", 160), ("11-inside", 900)] {
+    for (name, ms) in [
+        ("10-dive-a", 40),
+        ("10-dive-b", 90),
+        ("10-dive-c", 160),
+        ("11-inside", 900),
+    ] {
         shots.take(name, Sheet::Studio, 2.0, |h, app| {
             h.wait(600).double_click((300.0, 575.0)).wait(ms);
             h.frame(app);

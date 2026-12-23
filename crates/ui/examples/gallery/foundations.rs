@@ -38,8 +38,7 @@ fn materials(ui: &mut Ui, r: Rect) {
     for (i, (name, _, code)) in tokens.iter().enumerate() {
         let st = theme::small().color(theme::BONE);
         ui.p.text_in(names.col(i, 8, 0.0), Align::Left, name, &st);
-        ui.p
-            .text_in(codes.col(i, 8, 0.0), Align::Left, code, &theme::mono());
+        ui.p.text_in(codes.col(i, 8, 0.0), Align::Left, code, &theme::mono());
     }
 }
 
@@ -66,11 +65,9 @@ fn hues(ui: &mut Ui, r: Rect) {
                 vec2(c.center().x + a * 11.0 * (t * 19.0 + i as f32).sin(), y)
             })
             .collect();
-        ui.p
-            .with_glow(0.8, |p| p.polyline(&pts, (1.75, h.base)));
+        ui.p.with_glow(0.8, |p| p.polyline(&pts, (1.75, h.base)));
         let st = theme::small().size(theme::T_TINY).color(h.base);
-        ui.p
-            .text_in(label, Align::Center, theme::TRACK_HUE_NAMES[i], &st);
+        ui.p.text_in(label, Align::Center, theme::TRACK_HUE_NAMES[i], &st);
     }
 }
 
@@ -86,8 +83,7 @@ fn light(ui: &mut Ui, r: Rect) {
         });
         let st = theme::number().size(theme::T_TINY).color(theme::BONE_DIM);
         let under = Rect::from_center(c + vec2(0.0, 32.0), 40.0, 12.0);
-        ui.p
-            .text_in(under, Align::Center, &format!("{g:.2}"), &st);
+        ui.p.text_in(under, Align::Center, &format!("{g:.2}"), &st);
     }
 }
 
@@ -102,13 +98,30 @@ fn type_specimen(ui: &mut Ui, r: Rect) {
         let w = ui.p.text_width(note, &small);
         ui.p.text(n.right() - w, y, note, &small);
         let hair = ui.p.hair();
-        ui.p
-            .hline(r.x, r.right(), r.y, hair, theme::EDGE.alpha(0.7));
+        ui.p.hline(r.x, r.right(), r.y, hair, theme::EDGE.alpha(0.7));
     };
-    line(ui, 62.0, "See inside the sound", theme::huge(), "Huge, 34 medium");
-    line(ui, 48.0, "Warm bass, slightly broken", theme::large(), "Large, 22 demi");
+    line(
+        ui,
+        62.0,
+        "See inside the sound",
+        theme::huge(),
+        "Huge, 34 medium",
+    );
+    line(
+        ui,
+        48.0,
+        "Warm bass, slightly broken",
+        theme::large(),
+        "Large, 22 demi",
+    );
     line(ui, 42.0, "Resonator bank", theme::title(), "Title, 16 demi");
-    line(ui, 38.0, "Double-click anything to go deeper", theme::strong(), "Strong, 13 medium");
+    line(
+        ui,
+        38.0,
+        "Double-click anything to go deeper",
+        theme::strong(),
+        "Strong, 13 medium",
+    );
     line(
         ui,
         38.0,
@@ -123,9 +136,27 @@ fn type_specimen(ui: &mut Ui, r: Rect) {
         theme::small(),
         "Small, 11.5 medium",
     );
-    line(ui, 36.0, "Brightness  Resonance  Drive  Decay", theme::engraved(), "Engraved, 10 DIN");
-    line(ui, 38.0, "1.24 kHz   −18.0 dB   128.00   3|2|240", theme::number(), "Number, 11.5 DIN");
-    line(ui, 38.0, "y = tanh(x * drive) + dc", theme::mono(), "Mono, 10.5 Menlo");
+    line(
+        ui,
+        36.0,
+        "Brightness  Resonance  Drive  Decay",
+        theme::engraved(),
+        "Engraved, 10 DIN",
+    );
+    line(
+        ui,
+        38.0,
+        "1.24 kHz   −18.0 dB   128.00   3|2|240",
+        theme::number(),
+        "Number, 11.5 DIN",
+    );
+    line(
+        ui,
+        38.0,
+        "y = tanh(x * drive) + dc",
+        theme::mono(),
+        "Mono, 10.5 Menlo",
+    );
     r.take_top(24.0);
     let mut big = r.take_top(96.0);
     let st = theme::number().size(84.0).color(theme::BONE);
@@ -139,8 +170,7 @@ fn type_specimen(ui: &mut Ui, r: Rect) {
                 numbers, knob names, section titles. Labels say what you control, not how it \
                 is built, and nothing on screen is ever smaller than ten points.";
     let st = theme::body().color(theme::BONE_DIM);
-    ui.p
-        .paragraph(rect(r.x, r.y, 420.0, 80.0), Align::Left, text, &st);
+    ui.p.paragraph(rect(r.x, r.y, 420.0, 80.0), Align::Left, text, &st);
 }
 
 pub fn icons(ui: &mut Ui, w: Rect) {
