@@ -130,7 +130,9 @@ impl Gesture {
             }
             Gesture::Tempo { index, tick, .. } if *index < p.tempo.len() => {
                 let q = p.tempo.remove(*index);
-                ops::set_tempo(p, *tick, q.bpm);
+                p.tempo.retain(|o| o.tick != *tick);
+                p.tempo.push(innards_song::TempoPoint { tick: *tick, ..q });
+                p.tempo.sort_by_key(|q| q.tick);
             }
             Gesture::Reorder { track, to } => ops::reorder(p, *track, *to),
             Gesture::Height { track, h, .. } => {

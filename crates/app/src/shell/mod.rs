@@ -1,6 +1,7 @@
 //! The frame around the views: top bar, depth rail, stage with the dive
 //! transition, dock, browser drawer, dialogs.
 
+mod about;
 mod commands;
 mod dialogs;
 mod keys;
@@ -30,9 +31,16 @@ pub struct Shell {
     ear: Ear,
     keys: keys::Keys,
     dialogs: dialogs::Dialogs,
+    about: about::About,
+    /// The field of the tempo, to type into.
+    tempo_id: Option<innards_ui::Id>,
+    picker: crate::parts::pick::Picker,
+    pub(crate) bouncer: crate::parts::bounce::Bouncer,
     pub dock_open: bool,
     /// Once the user chose one; until then it goes by the window.
     dock_h: Option<f32>,
+    /// Where it begins, as last drawn.
+    dock_at: Option<f32>,
     pub browser_open: bool,
     pub browser_w: f32,
     travel: Travel,
@@ -121,8 +129,13 @@ impl Shell {
             ear: Ear::default(),
             keys: keys::Keys::default(),
             dialogs: dialogs::Dialogs::default(),
+            about: about::About::default(),
+            tempo_id: None,
+            picker: Default::default(),
+            bouncer: Default::default(),
             dock_open: true,
             dock_h: None,
+            dock_at: None,
             browser_open: false,
             browser_w: 300.0,
             travel: Travel::default(),
@@ -202,6 +215,12 @@ impl Shell {
         });
     }
 
+    /// The part of the stage above the dock.
+    fn song_room(&self, r: Rect) -> Rect {
+        let h = if self.dock_open { self.dock_at.map_or(r.h, |y| y - r.y) } else { r.h };
+        Rect { h, ..r }
+    }
+
     /// Arrangement and dock.
     fn song(&mut self, ui: &mut Ui, mut r: Rect) {
         if self.dock_open {
@@ -215,6 +234,7 @@ impl Shell {
             if h != before {
                 self.dock_h = Some(h);
             }
+            self.dock_at = Some(gap.y);
             // Messages stay off its knobs.
             ui.toast_floor(gap.y);
             self.dock(ui, dock);
@@ -315,9 +335,16 @@ impl App for Shell {
         self.stage(ui, r);
         self.rail(ui, rail);
         self.top(ui, top);
+        self.picker.show(ui, &mut self.desk);
+        let up = if self.desk.exporting().is_some() { 66.0 } else { 0.0 };
+        self.bouncer.show(ui, &mut self.desk, up);
         self.dialogs(ui);
         self.palette(ui);
-        self.first_steps(ui, r);
+        self.about(ui);
+        // One thing at a time.
+        if !self.story(ui, self.song_room(r)) {
+            self.first_steps(ui, r);
+        }
         if let Some(at) = self.piano_at.filter(|_| self.desk.has_song()) {
             self.keys.lesson(ui, &self.desk, at);
         }

@@ -28,6 +28,8 @@ enum Purpose {
     Open,
     SaveAs,
     Import,
+    /// A sound for a sampler.
+    Sound(crate::parts::zones::Seat),
     Export { stems: bool, range: Option<(i64, i64)> },
 }
 
@@ -148,6 +150,12 @@ impl Dialogs {
         });
     }
 
+    fn sound(&mut self, desk: &Desk, waker: Waker, to: crate::parts::zones::Seat) {
+        self.ask(desk, waker, Purpose::Sound(to), || {
+            Box::pin(rfd::AsyncFileDialog::new().set_title("Choose a sound").add_filter("WAV audio", &["wav"]).pick_file())
+        });
+    }
+
     fn export(&mut self, desk: &Desk, waker: Waker) {
         let range = self.only_loop.then_some(desk.p.loop_range);
         self.ask(desk, waker, Purpose::Export { stems: self.stems, range }, || {
@@ -175,6 +183,7 @@ impl Dialogs {
                 let (track, at) = (desk.sel.track, desk.cursor);
                 desk.import(&path, track, at);
             }
+            Purpose::Sound(to) => crate::parts::zones::put_files(desk, &to, &[path]),
             Purpose::Export { stems, range } => desk.export(path, range, stems),
         }
     }
@@ -194,6 +203,9 @@ fn song_folder(chosen: PathBuf) -> PathBuf {
 
 impl Shell {
     pub(super) fn dialogs(&mut self, ui: &mut Ui) {
+        if let Some(to) = self.desk.wants_file.take() {
+            self.dialogs.sound(&self.desk, ui.waker(), to);
+        }
         self.dialogs.collect(&mut self.desk);
         if let Some(w) = std::mem::take(&mut self.desk.wishes).pop() {
             self.dialogs.guard(&mut self.desk, Ask::Open(w));
@@ -359,7 +371,8 @@ impl Shell {
             None => "Saving",
         };
         let w = ui.window();
-        let up = if self.desk.exporting().is_some() { 66.0 } else { 0.0 };
+        let cards = self.desk.exporting().is_some() as u8 + self.bouncer.is_on() as u8;
+        let up = 66.0 * cards as f32;
         let r = rect(w.right() - 316.0, w.bottom() - 62.0 - up, 300.0, 46.0);
         ui.overlay(innards_ui::layer::POPUP, |ui| {
             ui.p.frosted(r, theme::R_PLATE, theme::PLATE.alpha(0.86), theme::EDGE);

@@ -37,6 +37,7 @@ use input::Hit;
 use lanes::Chosen;
 use layout::{Class, Layout, Row, Time};
 pub use ops::{add_sample, put};
+pub(crate) use ruler::add_tempo;
 
 /// Pixels per quarter note.
 const ZOOM: std::ops::RangeInclusive<f64> = 0.15..=900.0;
@@ -566,6 +567,11 @@ impl Arrange {
                     if cfg!(test) {
                         ui.name(&format!("clip {}", c.id), r);
                     }
+                }
+            }
+            for (a, b) in ops::overlaps(&t) {
+                if s.time.sees(b.start, a.end()) {
+                    clips::crossing(ui, &mut self.pics, s, (a, b), body, hue, heard);
                 }
             }
         }

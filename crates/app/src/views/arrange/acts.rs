@@ -14,6 +14,7 @@ use super::lanes::{self, Grab};
 use super::layout::Layout;
 use super::{Arrange, Named, ops, song_end};
 use crate::desk::{Clipboard, Desk, Place, id_of};
+use crate::parts::bounce::Order;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
@@ -41,6 +42,8 @@ pub enum Act {
     StepTrack(i32),
     RenameTrack,
     DuplicateTrack,
+    TrackToAudio,
+    ClipsToAudio,
     DeleteTrack,
     AddMarker,
     StepMarker(i32),
@@ -97,6 +100,7 @@ const ACTS: &[Row] = &[
     (Act::Transpose(-1), "Transpose down", "Clip", "alt+down", Icon::Note, true),
     (Act::Transpose(12), "Transpose an octave up", "Clip", "alt+shift+up", Icon::Note, true),
     (Act::Transpose(-12), "Transpose an octave down", "Clip", "alt+shift+down", Icon::Note, true),
+    (Act::ClipsToAudio, "Turn clips into audio", "Clip", "", Icon::Waveform, false),
     (Act::LoopSelection, "Loop the selection", "Transport", "cmd+l", Icon::Loop, false),
     (Act::InsertTime, "Insert time", "Song", "cmd+alt+i", Icon::Clock, false),
     (Act::DeleteTime, "Delete time", "Song", "cmd+shift+backspace", Icon::Clock, false),
@@ -107,6 +111,7 @@ const ACTS: &[Row] = &[
     (Act::StepTrack(1), "Next track", "Track", "down", Icon::ChevronDown, true),
     (Act::RenameTrack, "Rename track", "Track", "", Icon::Pencil, false),
     (Act::DuplicateTrack, "Duplicate track", "Track", "cmd+shift+d", Icon::Duplicate, false),
+    (Act::TrackToAudio, "Turn track into audio", "Track", "", Icon::Waveform, false),
     (Act::DeleteTrack, "Delete track", "Track", "cmd+backspace", Icon::Trash, false),
     (Act::AddMarker, "Add marker", "Song", "n", Icon::Marker, false),
     (Act::StepMarker(-1), "Previous marker", "Transport", "[", Icon::ChevronLeft, true),
@@ -147,7 +152,8 @@ impl Arrange {
         let clips = !desk.sel.clips.is_empty();
         let track = desk.sel.track.and_then(|t| desk.p.track(t));
         match act {
-            Act::Cut | Act::Copy | Act::Duplicate | Act::MuteClips | Act::RenameClip | Act::LoopClips | Act::Nudge(..) | Act::Transpose(_) => clips,
+            Act::Cut | Act::Copy | Act::Duplicate | Act::MuteClips | Act::RenameClip | Act::LoopClips | Act::Nudge(..) | Act::Transpose(_) | Act::ClipsToAudio => clips,
+            Act::TrackToAudio => track.is_some_and(|t| !t.clips.is_empty()),
             Act::Join => desk.sel.clips.len() > 1,
             Act::Delete => clips || !self.chosen.ticks.is_empty(),
             Act::Paste | Act::PasteAt(_) => matches!(desk.clipboard, Clipboard::Clips(_)),
@@ -210,7 +216,7 @@ impl Arrange {
         match act {
             Act::Cut => {
                 copy(desk);
-                desk.edit("Cut clips", |p| ops::remove(p, &ids));
+                desk.edit("Cut clips", |p| ops::delete(p, &ids));
                 desk.sel.clips.clear();
             }
             Act::Copy => copy(desk),
@@ -249,6 +255,8 @@ impl Arrange {
                 desk.edit("Repeat content", |p| if looped { ops::unloop(p, &ids) } else { ops::make_loop(p, &ids) });
             }
             Act::Reverse => desk.edit("Reverse", |p| reverse(p, &ids)),
+            Act::ClipsToAudio => desk.wants_audio = Order::clips(&desk.p, &ids),
+            Act::TrackToAudio => desk.wants_audio = vec![Order { track, clips: None }],
             Act::Nudge(n, bar) => {
                 let grid = self.grid(desk);
                 let step = if bar { desk.p.bar() } else if grid.on { grid.step } else { PPQ / 16 };
@@ -430,7 +438,7 @@ impl Arrange {
 
     fn delete(&mut self, desk: &mut Desk, ids: &BTreeSet<u64>) {
         if self.chosen.ticks.is_empty() {
-            desk.edit("Delete clips", |p| ops::remove(p, ids));
+            desk.edit("Delete clips", |p| ops::delete(p, ids));
             desk.sel.clips.clear();
             return;
         }
@@ -563,6 +571,7 @@ impl Arrange {
                 }
             });
         }
+        row(m, out, Act::ClipsToAudio, "Turn into audio", true);
         m.separator();
         row(m, out, Act::LoopSelection, "Loop this part", true);
         row(m, out, Act::ZoomSelection, "Zoom to selection", true);
@@ -619,6 +628,9 @@ impl Arrange {
             row(m, out, Act::RenameTrack, "Rename", true);
             colour = m.row(MenuRow { text: "Colour…", hue: Some(theme::hue(t.hue)), ..Default::default() });
             row(m, out, Act::DuplicateTrack, "Duplicate", true);
+            if t.kind != TrackKind::Bus {
+                row(m, out, Act::TrackToAudio, "Turn into audio", !t.clips.is_empty());
+            }
             row(m, out, Act::DeleteTrack, "Delete", true);
         }
         m.separator();

@@ -623,3 +623,114 @@ fn a_take_can_be_watched_as_it_grows() {
         assert!(other > 500, "{other} pixels");
     }
 }
+
+/// A demo that has something to say.
+static TALKER: innards_content::songs::Song = innards_content::songs::Song {
+    id: "talker",
+    title: "Talker",
+    style: "",
+    blurb: "",
+    hue: 0.0,
+    build: || Project { name: "Talker".into(), notes: "Open the lid.\n\nThen look inside.".into(), ..fixture::song() },
+};
+
+#[test]
+fn a_demo_shows_its_notes_once() {
+    let (mut shell, mut h) = home("story", 0);
+    shell.desk.open_demo(&TALKER, false);
+    arrive(&mut shell, &mut h);
+    h.wait(900).frame(&mut shell).wait(300).frame(&mut shell);
+    assert!(h.find("song story").is_some());
+    // Playing goes on under it.
+    assert!(!h.ui().any_popup_open());
+    h.click_on("Close").frame(&mut shell).frame(&mut shell);
+    assert!(h.find("song story").is_none());
+    // Not again, and not for songs of one's own.
+    shell.desk.open_demo(&TALKER, false);
+    arrive(&mut shell, &mut h);
+    h.wait(1500).frame(&mut shell);
+    assert!(h.find("song story").is_none());
+    shell.desk.open((TALKER.build)(), None);
+    h.wait(1500).frame(&mut shell).wait(1500).frame(&mut shell);
+    assert!(h.find("song story").is_none());
+}
+
+#[test]
+fn the_songs_name_opens_what_there_is_to_say_about_it() {
+    let (mut shell, mut h) = home("about", 0);
+    shell.desk.open((TALKER.build)(), None);
+    h.wait(600).frame(&mut shell);
+    h.click_on("song name").wait(300).frame(&mut shell).wait(300).frame(&mut shell);
+    h.click_on("song name").wait(100).frame(&mut shell);
+    h.click_on("song artist").frame(&mut shell).type_text("Me and").type_text(" you").frame(&mut shell);
+    h.click_on("song notes").frame(&mut shell);
+    h.key("cmd+down").key("enter").type_text("Bring a torch.").frame(&mut shell);
+    assert_eq!((shell.desk.p.name.as_str(), shell.desk.p.artist.as_str()), ("Talker", "Me and you"));
+    assert_eq!(shell.desk.p.notes, "Open the lid.\n\nThen look inside.\nBring a torch.");
+    h.click_on("Close").wait(300).frame(&mut shell).frame(&mut shell);
+    assert!(h.find("song artist").is_none());
+    shell.desk.undo();
+    assert_eq!((shell.desk.p.artist.as_str(), shell.desk.p.notes.len()), ("Me and you", 32));
+    shell.desk.undo();
+    assert_eq!(shell.desk.p.artist, "");
+}
+
+#[test]
+fn the_tempo_changes_where_the_playhead_is() {
+    let mut desk = Desk::offline();
+    desk.open(crate::fixture::song(), None);
+    let (mut shell, mut h) = (Shell::new(desk), Headless::new(1300, 800, 1.0).expect("headless"));
+    h.settle(&mut shell, 800);
+    let bar = shell.desk.p.bar();
+    shell.desk.locate(bar * 2);
+    h.settle(&mut shell, 300);
+    let at = h.find("Tempo").expect("the field").center();
+    h.right_click(at);
+    h.settle(&mut shell, 300);
+    h.click_on("Change tempo here");
+    h.settle(&mut shell, 300);
+    assert_eq!(shell.desk.p.tempo.len(), 2);
+    assert_eq!(shell.desk.p.tempo[1].tick, bar * 2);
+    // What is typed now is the new tempo.
+    h.type_text("77");
+    h.settle(&mut shell, 300);
+    h.key("enter");
+    h.settle(&mut shell, 300);
+    assert_eq!(shell.desk.p.tempo[1].bpm, 77.0);
+    assert_ne!(shell.desk.p.tempo[0].bpm, 77.0);
+}
+
+#[test]
+fn a_track_and_a_clip_become_audio() {
+    let mut desk = Desk::offline();
+    desk.open(crate::fixture::groove(), None);
+    let (mut shell, mut h) = (Shell::new(desk), Headless::new(1300, 800, 1.0).expect("headless"));
+    h.settle(&mut shell, 800);
+    let was = shell.desk.p.clone();
+    let drums = was.tracks.iter().find(|t| t.name == "Drums").expect("drums").clone();
+    shell.desk.select_track(drums.id);
+    let id = |h: &mut Headless, shell: &mut Shell, name: &str| {
+        h.key("cmd+k");
+        h.settle(shell, 300);
+        h.type_text(name);
+        h.settle(shell, 300);
+        h.key("enter");
+        h.settle(shell, 600);
+    };
+    id(&mut h, &mut shell, "Turn track into audio");
+    let p = shell.desk.p.clone();
+    assert_eq!(p.tracks.len(), was.tracks.len() + 1);
+    let new = p.track(shell.desk.sel.track.expect("chosen")).expect("new").clone();
+    assert_eq!((new.name.as_str(), new.kind, new.clips.len()), ("Drums audio", innards_song::TrackKind::Audio, 1));
+    assert!(p.track(drums.id).expect("old").strip.mute);
+    shell.desk.undo();
+    assert_eq!(shell.desk.p.tracks.len(), was.tracks.len(), "one step");
+    assert!(!shell.desk.p.track(drums.id).expect("old").strip.mute);
+    // One clip: only that falls silent.
+    let clip = drums.clips[0].id;
+    shell.desk.sel.clips = [clip].into();
+    id(&mut h, &mut shell, "Turn clips into audio");
+    assert_eq!(shell.desk.p.tracks.len(), was.tracks.len() + 1);
+    assert!(shell.desk.p.clip(clip).expect("clip").1.muted);
+    assert!(!shell.desk.p.track(drums.id).expect("old").strip.mute);
+}

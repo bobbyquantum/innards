@@ -60,7 +60,17 @@ impl Shell {
         let left = r.x;
         let room = (r.w * 0.15).max(60.0);
         let shown = ui.p.ellipsize(&name, &theme::strong(), room);
-        let w = ui.p.text_in(r, Align::Left, &shown, &theme::strong());
+        let w = ui.p.text_width(&shown, &theme::strong());
+        let at = rect(r.x - 6.0, r.center().y - 14.0, w + 12.0, 28.0);
+        let resp = ui.interact(ui.id("song name"), at, Sense::CLICK | Sense::TAB);
+        ui.name("song name", at);
+        let hover = ui.animate_bool(resp.id.with("hover"), resp.hovered);
+        ui.p.fill(at, theme::R_CONTROL, theme::BONE.alpha(0.07 * hover));
+        ui.p.text_in(r, Align::Left, &shown, &theme::strong());
+        ui.focus_ring(&resp, at, theme::R_CONTROL);
+        ui.tooltip(&resp, || Tip::new(name.clone()).text("Click for its name, artist and notes."));
+        self.about.name_at = Some(at);
+        self.about.open |= resp.clicked || (resp.focused && ui.key_pressed(innards_ui::Key::Enter));
         if self.desk.is_dirty() {
             let dot = rect(r.x + w + 3.0, r.y, 12.0, r.h);
             ui.p.circle(dot.center(), 2.2, theme::BONE_DIM);
@@ -233,17 +243,48 @@ impl Shell {
         let now = self.desk.now();
         self.desk.drag("Tempo", 1, |p| {
             let i = p.tempo.iter().rposition(|t| t.tick as f64 <= now).unwrap_or(0);
+            let next = p.tempo.get(i + 1).copied();
             if let Some(t) = p.tempo.get_mut(i) {
-                t.bpm = bpm;
+                // In a glide it already goes faster or slower than it began.
+                let u = next.filter(|n| t.glide && n.tick > t.tick).map_or(0.0, |n| (now - t.tick as f64) / (n.tick - t.tick) as f64);
+                let run = next.map_or(0.0, |n| (n.bpm - t.bpm) * u);
+                t.bpm = (bpm - run).clamp(30.0, 300.0);
             }
         });
+    }
+
+    /// Another tempo from the playhead on; the field is ready for its number.
+    pub(super) fn change_tempo_here(&mut self, ui: &mut Ui) {
+        let bar = self.desk.p.bar();
+        let at = if self.desk.playing() { (self.desk.now() / bar as f64).round() as i64 * bar } else { self.desk.cursor };
+        if at <= 0 {
+            return self.desk.notice("Put the playhead where the tempo is to change");
+        }
+        crate::views::arrange::add_tempo(&mut self.desk, at);
+        if let Some(id) = self.tempo_id.filter(|_| !self.desk.playing()) {
+            ui.set_focus(id);
+        }
+        let n = at / bar + 1;
+        self.desk.notice(format!("Another tempo from bar {n} on. Type it, or drag the number."));
     }
 
     fn tempo(&mut self, ui: &mut Ui, mut r: Rect) {
         let mut bpm = self.desk.p.tempo_map().bpm_at(self.desk.now()) as f32;
         let tap = r.take_right(30.0);
         let field = NumberField::new("Tempo").unit(Unit::Tenths).range(ValueRange::stepped(30.0, 300.0, 0.1)).travel(1600.0);
-        let resp = field.tip("Beats per minute. Drag, or double-click to type.").show(ui, r, &mut bpm);
+        let resp = field.tip("Beats per minute. Drag, or point at it and type. Right-click to change it from the playhead on.").show(ui, r, &mut bpm);
+        self.tempo_id = Some(resp.id);
+        let (mut here, mut tap_it) = (false, false);
+        ui.context_menu(&resp, |m| {
+            here = m.item_with(Icon::Tempo, "Change tempo here", "");
+            tap_it = m.item_with(Icon::Metronome, "Tap the tempo", "shift+t");
+        });
+        if here {
+            self.change_tempo_here(ui);
+        }
+        if tap_it {
+            self.tap(ui.time());
+        }
         if resp.changed() {
             self.set_tempo(bpm as f64);
         }
@@ -419,7 +460,7 @@ impl Shell {
         ui.name("load", r);
         let hover = ui.interact(ui.id("load"), r, Sense::HOVER);
         let what = match load {
-            l if l > 0.95 => "Too much to do: it will crackle. Freeze or mute a track.",
+            l if l > 0.95 => "Too much to do: it will crackle. Right-click a busy track and turn it into audio.",
             l if l > 0.7 => "Getting busy. Above 100% it crackles.",
             _ => "The share of its time the sound engine needs. Plenty left.",
         };

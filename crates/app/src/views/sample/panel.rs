@@ -194,7 +194,7 @@ impl SampleView {
         let (l, r) = halves(&mut row);
         let gain = NumberField::new("Level").range(ValueRange::linear(-36.0, 24.0)).unit(Unit::Db).default(0.0).tip("Loudness of the clip.");
         field(ui, l, "Level", "Clip level", gain, a.gain_db, |a, v| a.gain_db = v);
-        let speed = NumberField::new("Speed").range(ValueRange::linear(-24.0, 24.0)).unit(Unit::Semitones).default(0.0);
+        let speed = NumberField::new("Speed").range(ValueRange::linear(-36.0, 36.0)).unit(Unit::Semitones).default(0.0);
         let speed = speed.tip("Speed and pitch together, like a tape. The clip keeps its length in the song.");
         field(ui, r, "Speed", "Clip speed", speed, (a.rate.max(1e-3).log2() * 12.0) as f32, |a, v| a.rate = (v as f64 / 12.0).exp2());
 

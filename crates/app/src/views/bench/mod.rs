@@ -19,8 +19,8 @@ use std::sync::Arc;
 use innards_circuit::{Circuit, PartKind};
 use innards_engine::NodeId;
 use innards_ui::theme::{self, Hue};
-use innards_ui::widgets::{Button, Canvas, Segmented, splitter};
-use innards_ui::{Align, Command, Icon, Rect, Sense, Tip, Ui, rect};
+use innards_ui::widgets::{Button, Canvas, Segmented, TextArea, TextField, splitter};
+use innards_ui::{Align, Command, Cursor, Icon, Placement, Rect, Sense, Tip, Ui, rect, vec2};
 
 use crate::desk::Desk;
 use crate::parts::schematic::{self, Board, tidy::tidy};
@@ -93,6 +93,8 @@ pub struct Bench {
     gallery: gallery::Gallery,
     clipboard: Option<Circuit>,
     wish: Option<Wish>,
+    /// Name and text of the circuit while they are written.
+    label: Option<(String, String)>,
 }
 
 impl Default for Bench {
@@ -108,6 +110,7 @@ impl Default for Bench {
             gallery: gallery::Gallery::default(),
             clipboard: None,
             wish: None,
+            label: None,
         }
     }
 }
@@ -428,12 +431,48 @@ impl Bench {
             ui.p.text_in(middle, Align::Left, &blurb, &theme::small());
             // The whole of it, for as long as one cares to read.
             let about = rect(left.x, left.y, right.right() - left.x, left.h);
-            let resp = ui.interact(ui.id("about"), about, Sense::HOVER);
+            let resp = ui.interact(ui.id("about"), about, Sense::CLICK);
             ui.name("about the circuit", about);
-            if blurb != o.circuit.blurb {
-                ui.tooltip(&resp, || Tip::new(&name).text(&o.circuit.blurb));
+            if resp.hovered {
+                ui.set_cursor(Cursor::Pointer);
             }
+            ui.tooltip(&resp, || Tip::new(&name).text(if blurb == o.circuit.blurb { "Click to change its name and what it says." } else { &o.circuit.blurb }));
+            if resp.clicked {
+                self.label = Some((o.circuit.name.clone(), o.circuit.blurb.clone()));
+                ui.open_popup(ui.id("circuit label"), rect(left.x, left.y, w.min(180.0), left.h));
+            }
+            self.write_label(ui, desk, o);
         }
+    }
+
+    /// Name and text of the circuit, over the place where they stand.
+    fn write_label(&mut self, ui: &mut Ui, desk: &mut Desk, o: &mut Open) {
+        let id = ui.id("circuit label");
+        let Some((name, text)) = &mut self.label else { return };
+        let mut done = !ui.is_open(id);
+        ui.popover(id, vec2(320.0, 188.0), Placement::Below, |ui, r| {
+            let mut r = r;
+            let mut head = r.take_top(28.0);
+            done |= Button::icon(Icon::Close).id("close label").ghost().tip_key("Close", "", "esc").show(ui, head.take_right(26.0)).clicked;
+            head.take_right(6.0);
+            ui.name("circuit name", head);
+            done |= TextField::new("circuit name").placeholder("Name of the circuit").show(ui, head, name).submitted();
+            r.take_top(8.0);
+            ui.name("circuit text", r);
+            TextArea::new("circuit text").placeholder("What it is and what it does").show(ui, r, text);
+        });
+        if !done {
+            return;
+        }
+        ui.close_popup(id);
+        let (name, text) = (name.trim().to_string(), text.trim().to_string());
+        self.label = None;
+        if name.is_empty() || (name == o.circuit.name && text == o.circuit.blurb) {
+            return;
+        }
+        let mut new = (*o.circuit).clone();
+        (new.name, new.blurb) = (name, text);
+        self.change(desk, o, "Rename circuit", new);
     }
 
     fn overlays(&mut self, ui: &mut Ui, desk: &mut Desk, o: &mut Open, r: Rect) {

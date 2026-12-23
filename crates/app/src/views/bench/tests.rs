@@ -458,3 +458,23 @@ fn bench_pictures() {
         t.picture(&format!("bench-{}", s.key));
     }
 }
+
+#[test]
+fn a_circuit_is_named_where_its_name_stands() {
+    let mut t = Table::new(1440, 900, 1.0);
+    let was = t.circuit();
+    t.h.click_on("about the circuit");
+    t.run(20);
+    t.h.click_on("circuit name");
+    t.h.key("cmd+a").type_text("Warm fuzz");
+    t.run(5);
+    t.h.click_on("circuit text");
+    t.h.key("cmd+a").type_text("Two diodes and a hope.");
+    t.run(5);
+    t.h.click_on("Close");
+    t.run(20);
+    assert_eq!((t.circuit().name.as_str(), t.circuit().blurb.as_str()), ("Warm fuzz", "Two diodes and a hope."));
+    assert_eq!(t.circuit().parts, was.parts);
+    t.shell.desk.undo();
+    assert_eq!(t.circuit().name, was.name);
+}

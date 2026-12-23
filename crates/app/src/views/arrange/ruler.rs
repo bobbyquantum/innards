@@ -3,7 +3,7 @@
 
 use innards_song::{PPQ, Project, Tick};
 use innards_ui::theme;
-use innards_ui::widgets::{Button, NumberField, Unit, ValueRange, value_flag};
+use innards_ui::widgets::{Button, MenuRow, NumberField, Unit, ValueRange, value_flag};
 use innards_ui::{Align, Cursor, Icon, Rect, Sense, Stroke, Tip, Ui, rect, vec2};
 
 use super::acts::{self, Act};
@@ -337,9 +337,17 @@ impl Arrange {
         ui.name("tempo", r);
         let hair = ui.p.hair();
         ui.p.hline(r.x, r.right(), r.y, hair, theme::EDGE.alpha(0.6));
+        let here = self.grid(desk).snap(time.tick(lane.pointer.x) as Tick).max(0);
         if lane.double_clicked {
-            let at = self.grid(desk).snap(time.tick(lane.pointer.x) as Tick).max(0);
-            add_tempo(desk, at);
+            add_tempo(desk, here);
+        }
+        if lane.secondary_clicked {
+            self.menu_on.1 = here;
+        }
+        let mut add = false;
+        ui.context_menu(&lane, |m| add = m.item_with(Icon::Tempo, "Change tempo here", ""));
+        if add {
+            add_tempo(desk, self.menu_on.1);
         }
         // How fast it goes is how high the line runs.
         let (low, high) = p.tempo.iter().fold((f64::MAX, f64::MIN), |(l, h), q| (l.min(q.bpm), h.max(q.bpm)));
@@ -351,12 +359,14 @@ impl Arrange {
         for (i, q) in p.tempo.iter().enumerate() {
             let (a, b) = (time.px(q.tick), p.tempo.get(i + 1).map_or(r.right(), |n| time.px(n.tick)));
             if b >= r.x && a <= r.right() {
-                let y = y(q.bpm);
-                line.extend([vec2(a.max(r.x - 2.0), y), vec2(b.min(r.right() + 2.0), y)]);
+                let end = p.tempo.get(i + 1).filter(|_| q.glide).map_or(q.bpm, |n| n.bpm);
+                let at = |x: f32| y(q.bpm + (end - q.bpm) * ((x - a) / (b - a).max(1.0)) as f64);
+                let (left, right) = (a.max(r.x - 2.0), b.min(r.right() + 2.0));
+                line.extend([vec2(left, at(left)), vec2(right, at(right))]);
             }
         }
         ui.p.polyline(&line, (1.0, theme::BONE_DIM));
-        let mut gone = None;
+        let (mut gone, mut glide) = (None, None);
         let mut before = f32::MIN;
         for (i, q) in p.tempo.iter().enumerate() {
             let next = p.tempo.get(i + 1).map_or(r.right(), |n| time.px(n.tick)).min(r.right());
@@ -386,12 +396,29 @@ impl Arrange {
             if resp.drag_started && i > 0 && self.gesture.is_none() {
                 self.gesture = Some(Gesture::Tempo { index: i, from: time.tick(resp.drag_origin().x), tick: q.tick });
             }
+            ui.name(&format!("tempo point {i}"), grip);
+            ui.tooltip(&resp, || {
+                let to = p.tempo.get(i + 1).filter(|_| q.glide).map(|n| format!(" → {}", Unit::Bpm.format(n.bpm as f32)));
+                let tip = Tip::new("Tempo").value(format!("{}{}", Unit::Bpm.format(q.bpm as f32), to.unwrap_or_default()));
+                tip.text(if i > 0 { "Drag to move it, right-click to let it glide or to delete it." } else { "Right-click to let it glide to the next one." })
+            });
+            let last = i + 1 == p.tempo.len();
             ui.context_menu(&resp, |m| {
-                if m.item_with(Icon::Trash, "Delete tempo change", "") {
+                if m.row(MenuRow { text: "Glide to the next", checked: Some(q.glide && !last), disabled: last, ..Default::default() }) {
+                    glide = Some(i);
+                }
+                if m.row(MenuRow { text: "Delete tempo change", icon: Some(Icon::Trash), disabled: i == 0, ..Default::default() }) {
                     gone = Some(i);
                 }
             });
             self.bpm(ui, desk, i, q.bpm, rect(left + 7.0, y(q.bpm).clamp(r.y + 8.0, r.bottom() - 8.0) - 7.0, next - left - 12.0, 14.0));
+        }
+        if let Some(i) = glide {
+            desk.edit("Glide tempo", |p| {
+                if let Some(q) = p.tempo.get_mut(i) {
+                    q.glide = !q.glide;
+                }
+            });
         }
         if let Some(i) = gone.filter(|i| *i > 0) {
             desk.edit("Delete tempo change", |p| {
@@ -478,7 +505,7 @@ impl Arrange {
             if m.item_with(Icon::Marker, "Add marker here", "") {
                 act = Some(Act::MarkerAt(at));
             }
-            tempo = m.item_with(Icon::Tempo, "Add tempo change here", "");
+            tempo = m.item_with(Icon::Tempo, "Change tempo here", "");
             m.separator();
             if m.check("Loop", desk.p.loop_on) {
                 act = Some(Act::Shell("Loop on / off"));
@@ -521,11 +548,11 @@ fn follow_glyph(ui: &mut Ui, r: Rect, c: innards_ui::Color) {
     ui.p.polyline(&[m + vec2(3.0, -3.0), m + vec2(6.0, 0.0), m + vec2(3.0, 3.0)], (1.5, c));
 }
 
-fn add_tempo(desk: &mut Desk, at: Tick) {
+pub(crate) fn add_tempo(desk: &mut Desk, at: Tick) {
     let bpm = desk.p.tempo_map().bpm_at(at as f64);
     // Tempo starts at the beginning; so does the first change after it.
     let at = if at == 0 { desk.p.bar() } else { at };
-    desk.edit("Add tempo change", |p| set_tempo(p, at, bpm));
+    desk.edit("Change tempo", |p| set_tempo(p, at, bpm));
 }
 
 fn loop_part(p: &Project, time: &Time, strip: Rect, x: f32, y: f32) -> Part {

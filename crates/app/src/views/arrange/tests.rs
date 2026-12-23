@@ -430,7 +430,7 @@ fn tempo_changes() {
     let at = vec2(t.at(0, 4.0).x + 1.0, bars.bottom() - 5.0);
     t.h.right_click(at);
     t.go();
-    t.h.click_on("Add tempo change here");
+    t.h.click_on("Change tempo here");
     t.go();
     assert_eq!(t.p().tempo.len(), 2);
     let lane = t.rect("tempo");
@@ -440,6 +440,21 @@ fn tempo_changes() {
     let number = grip + vec2(t.bars(1.0) + 20.0, 0.0);
     t.drag(number, number + vec2(0.0, -30.0));
     assert!(t.p().tempo[1].bpm > 112.0);
+    // Get there gradually.
+    let first = t.rect("tempo point 0");
+    let first = vec2(first.x.max(lane.x) + 3.0, first.center().y);
+    t.h.right_click(first);
+    t.go();
+    t.h.click_on("Glide to the next");
+    t.go();
+    assert!(t.p().tempo[0].glide && !t.p().tempo[1].glide);
+    let map = t.p().tempo_map();
+    let (a, b) = (t.p().tempo[0].bpm, t.p().tempo[1].bpm);
+    assert!((map.bpm_at((bar * 5) as f64 / 2.0) - (a + b) / 2.0).abs() < 0.1);
+    // Moving the other point keeps it.
+    let grip = vec2(t.at(0, 5.0).x, lane.center().y);
+    t.drag(grip, grip + vec2(t.bars(1.0), 0.0));
+    assert_eq!((t.p().tempo[1].tick, t.p().tempo[0].glide), (bar * 6, true));
 }
 
 #[test]
@@ -817,8 +832,8 @@ fn dense() -> Project {
     let hue = |i: usize| innards_ui::theme::TRACK_HUES[i % 12];
     let parts = [(0, "Intro"), (8, "Verse"), (24, "Chorus"), (32, "Verse 2"), (48, "Bridge"), (56, "Chorus 2"), (68, "Outro")];
     p.markers = parts.iter().map(|(b, n)| Marker { tick: bar * b, name: n.to_string() }).collect();
-    p.tempo.push(TempoPoint { tick: bar * 48, bpm: 118.0 });
-    p.tempo.push(TempoPoint { tick: bar * 56, bpm: 126.0 });
+    p.tempo.push(TempoPoint::new(bar * 48, 118.0));
+    p.tempo.push(TempoPoint::new(bar * 56, 126.0));
 
     let names = [
         "Kick", "Snare", "Kit", "Percussion", "Sub", "Bass", "Bass growl", "Rhodes", "Piano", "Pad low", "Pad high", "Strings", "Arp", "Arp 2",

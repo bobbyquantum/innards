@@ -44,6 +44,9 @@ impl Shell {
         if ui.command(file("Save as…").shortcut("cmd+shift+s").icon(Icon::Save)) {
             self.dialogs.save_as(&self.desk, ui.waker());
         }
+        if ui.command(file("About this song").icon(Icon::Info)) {
+            self.about.open = true;
+        }
         if ui.command(file("Export audio…").shortcut("cmd+e").icon(Icon::Export)) {
             self.dialogs.export_open = true;
         }
@@ -127,6 +130,9 @@ impl Shell {
         }
         if ui.command(t("Tap tempo").shortcut("shift+t").icon(Icon::Tempo)) {
             self.tap(ui.time());
+        }
+        if ui.command(t("Change tempo here").icon(Icon::Tempo)) {
+            self.change_tempo_here(ui);
         }
         if ui.command(t("Follow playhead").shortcut("f").icon(Icon::Automation)) {
             self.desk.follow = !self.desk.follow;

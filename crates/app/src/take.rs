@@ -322,7 +322,7 @@ mod tests {
 
     #[test]
     fn sound_lands_where_it_was_made() {
-        let tempo = TempoMap::new(&[TempoPoint { tick: 0, bpm: 120.0 }]);
+        let tempo = TempoMap::new(&[TempoPoint::new(0, 120.0)]);
         for early in [0.3, 0.0, -0.2] {
             let (h, song) = click_at(3.0, early, 2.0, 4.0);
             let p = place(h.clone(), at(4 * PPQ, Some(song)), &tempo, None);
@@ -344,7 +344,7 @@ mod tests {
     fn a_loop_keeps_the_last_whole_round() {
         // Two seconds around, from the middle of the loop: one second, two
         // whole rounds, and half of another.
-        let tempo = TempoMap::new(&[TempoPoint { tick: 0, bpm: 120.0 }]);
+        let tempo = TempoMap::new(&[TempoPoint::new(0, 120.0)]);
         let round = (0, 4 * PPQ);
         let (h, song) = click_at(4.5, 0.1, 1.0, 6.1);
         let p = place(h.clone(), at(2 * PPQ, Some(song)), &tempo, Some(round));
