@@ -590,18 +590,29 @@ pub fn spectrogram(x: &[f32], sr: f32, cols: usize, rows: usize) -> Vec<f32> {
         for row in 0..rows {
             let (hi, lo) = (hz(row as f32), hz(row as f32 + 1.0));
             let mid = (hi * lo).sqrt();
-            let which = if mid < 400.0 { 0 } else if mid < 3000.0 { 1 } else { 2 };
-            let (m, w) = (&mags[which], sr / SIZES[which] as f32);
-            // Highest bin in the row, or in between two when rows are finer.
-            let (a, b) = ((lo / w).ceil() as usize, (hi / w) as usize);
-            let v = if b >= a && b < m.len() {
-                m[a..=b].iter().fold(0.0f32, |p, v| p.max(*v))
-            } else {
-                let p = mid / w;
-                let k = (p as usize).min(m.len() - 2);
-                m[k] + (m[k + 1] - m[k]) * (p - k as f32).clamp(0.0, 1.0)
+            let level = |which: usize| {
+                let (m, w) = (&mags[which], sr / SIZES[which] as f32);
+                // Highest bin in the row, or in between two when rows are finer.
+                let (a, b) = ((lo / w).ceil() as usize, (hi / w) as usize);
+                let v = if b >= a && b < m.len() {
+                    m[a..=b].iter().fold(0.0f32, |p, v| p.max(*v))
+                } else {
+                    let p = mid / w;
+                    let k = (p as usize).min(m.len() - 2);
+                    m[k] + (m[k + 1] - m[k]) * (p - k as f32).clamp(0.0, 1.0)
+                };
+                20.0 * v.max(1e-9).log10()
             };
-            out[row * cols + c] = 20.0 * v.max(1e-9).log10() + 3.0 * (mid / 1000.0).log2();
+            // An octave around each split belongs to both windows, so that no
+            // seam shows.
+            let past = |split: f32| ((mid / split).log2() + 0.5).clamp(0.0, 1.0);
+            let (low, t) = if mid < 1100.0 { (0, past(400.0)) } else { (1, past(3000.0)) };
+            let db = match t {
+                0.0 => level(low),
+                1.0 => level(low + 1),
+                _ => level(low) * (1.0 - t) + level(low + 1) * t,
+            };
+            out[row * cols + c] = db + 3.0 * (mid / 1000.0).log2();
         }
     }
     let loudest = out.iter().copied().fold(f32::MIN, f32::max);

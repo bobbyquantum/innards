@@ -83,9 +83,16 @@ impl Views {
     /// The current view has something to let go of before Esc goes up.
     pub fn wants_escape(&self, desk: &Desk) -> bool {
         match desk.place() {
-            Place::Clip(_) => self.roll.wants_escape(),
+            Place::Clip(id) => match desk.p.clip(*id).map(|c| &c.1.content) {
+                Some(Content::Audio(_)) => self.sample.wants_escape(),
+                _ => self.roll.wants_escape(),
+            },
+            Place::Sample(_) => self.sample.wants_escape(),
             Place::Patch { .. } => self.patch.wants_escape(),
             Place::Circuit { .. } => self.bench.wants_escape(),
+            Place::Track(_) => self.rack.wants_escape(),
+            Place::Mixer => self.mixer.wants_escape(),
+            Place::Song => self.rack.wants_escape() || self.mixer.busy(),
             _ => false,
         }
     }

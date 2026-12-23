@@ -54,7 +54,7 @@ macro_rules! wires {
         vec![$(($port.to_string(), $crate::effects::parts::Wire::from($what))),*]
     };
 }
-pub(super) use wires;
+pub(crate) use wires;
 
 /// Knobs that carry the name of the port they turn.
 pub fn direct(knobs: impl IntoIterator<Item = ParamSpec>) -> Wires {

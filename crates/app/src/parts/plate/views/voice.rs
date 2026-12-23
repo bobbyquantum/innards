@@ -1,0 +1,196 @@
+//! Voices: pitch against the scale, and the mouth that sings.
+
+use innards_dsp::singer::phone::{Manner, Phone};
+use innards_song::note_name;
+use innards_ui::theme;
+use innards_ui::{Align, Rect, Ui, Vec2, rect, vec2};
+
+use super::super::Cx;
+use super::super::anatomy::Section;
+use super::{State, chip_kind, knob, name, number, screen, telemetry};
+use crate::desk::Desk;
+
+const HISTORY: usize = 300;
+
+/// Pitch over the last seconds on rows of notes; those of the scale are lit.
+pub fn pitch(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut State, r: Rect) {
+    let area = screen(ui, r);
+    let mut out = [0.0; 8];
+    let t = telemetry(desk, cx, s.source.as_ref(), &mut out).to_vec();
+    // Row: sung (0 = nothing), target, corrected.
+    let row = match (chip_kind(s), &t[..]) {
+        ("harmony", [lead, voiced, a, b, c]) if *voiced > 0.5 => [*lead, *a, *b, *c],
+        ("autotune", [d, target, fixed, sure, voiced]) if *voiced > 0.5 && *sure > 0.2 => [*d, *target, *fixed, 0.0],
+        _ => [0.0; 4],
+    };
+    if st.push(&row, HISTORY) && desk.playing() {
+        ui.request_redraw();
+    }
+    let view = rect(area.x, area.y + 12.0, area.w, area.h - 12.0);
+    // Follow the voice: an octave and a bit around where it sings.
+    let heard: Vec<f32> = st.trace.iter().flat_map(|t| t[..4].iter().copied()).filter(|v| *v > 0.0).collect();
+    // A slip of the tracker mustn't squeeze the rest.
+    let mut heard = heard;
+    heard.sort_by(f32::total_cmp);
+    let at = |k: f32| heard.get((k * heard.len() as f32) as usize).copied();
+    let (lo, hi) = (at(0.05).unwrap_or(56.0), at(0.95).unwrap_or(68.0));
+    let mid = (lo + hi) * 0.5;
+    let half = ((hi - lo) * 0.5 + 2.0).max(5.0);
+    if st.smooth.len() < 2 {
+        st.smooth = vec![mid, half];
+    }
+    for (v, to) in st.smooth.iter_mut().zip([mid, half]) {
+        *v += (to - *v) * (1.0 - (-4.0 * ui.dt()).exp());
+    }
+    let (mid, half) = (st.smooth[0], st.smooth[1]);
+    let y = |n: f32| view.y + view.h * (0.5 - (n - mid) / (2.0 * half));
+    let row_h = view.h / (2.0 * half);
+    let key = knob(cx, s, &["key"]).unwrap_or(desk.p.key.root as f32) as i32;
+    let scale = s.params.iter().find(|i| cx.a.specs[**i].name == "scale").and_then(|i| {
+        let spec = &cx.a.specs[*i];
+        let name = spec.choices.get((cx.values[*i] - spec.min) as usize)?;
+        innards_song::SCALES.iter().find(|s| s.0 == name)
+    });
+    let scale = scale.map_or(innards_song::SCALES[0].1, |s| s.1);
+    ui.clip(r.inset(1.0), theme::R_CONTROL, |ui| {
+        for n in (mid - half).floor() as i32..=(mid + half).ceil() as i32 {
+            let step = (n - key).rem_euclid(12) as u8;
+            let row = rect(r.x, y(n as f32) - row_h * 0.5, r.w, row_h);
+            if scale.contains(&step) {
+                ui.p.fill(row.inset_xy(0.0, 0.5), 0.0, theme::BONE.alpha(if step == 0 { 0.09 } else { 0.045 }));
+                if row_h > 9.0 || step == 0 {
+                    let text = note_name(n.clamp(0, 127) as u8);
+                    ui.p.text_in(rect(r.x + 5.0, row.center().y - 6.0, 30.0, 12.0), Align::Left, &text, &theme::number().size(theme::T_TINY).color(theme::BONE_DIM));
+                }
+            }
+        }
+        let lines = if chip_kind(s) == "harmony" { 4 } else { 3 };
+        for k in (0..lines).rev() {
+            for piece in pieces(st, view, k, &y) {
+                match (chip_kind(s), k) {
+                    // What was sung, faint; what comes out, bright.
+                    (_, 0) => ui.p.polyline(&piece, (1.0, theme::BONE_DIM)),
+                    ("autotune", 1) => ui.p.polyline(&piece, (row_h.clamp(2.0, 7.0), cx.hue.base.alpha(0.16))),
+                    _ => ui.p.with_glow(0.8, |p| p.polyline(&piece, (1.75, cx.hue.base))),
+                }
+            }
+        }
+    });
+    name(ui, r, &s.title);
+    if row[0] > 0.0 {
+        let to = if chip_kind(s) == "autotune" { row[1] } else { row[0] };
+        let cents = (row[0] - to) * 100.0;
+        let note = note_name(to.round().clamp(0.0, 127.0) as u8);
+        let text = if cents.abs() < 1.0 { note } else { format!("{note} {cents:+.0}").replace('-', "−") };
+        number(ui, r, &text);
+    }
+}
+
+/// The trace broken where nothing is sung or the note leaps.
+fn pieces(st: &State, r: Rect, k: usize, y: &impl Fn(f32) -> f32) -> Vec<Vec<Vec2>> {
+    let n = st.trace.len();
+    let step = r.w / (HISTORY - 1) as f32;
+    let mut out: Vec<Vec<Vec2>> = Vec::new();
+    let mut last = 0.0f32;
+    for (i, t) in st.trace.iter().enumerate() {
+        let v = t[k];
+        if v > 0.0 {
+            if last <= 0.0 || (v - last).abs() > 3.0 {
+                out.push(Vec::new());
+            }
+            if let Some(p) = out.last_mut() {
+                p.push(vec2(r.right() - step * (n - 1 - i) as f32, y(v)));
+            }
+        }
+        last = v;
+    }
+    out.retain(|p| p.len() > 1);
+    out
+}
+
+/// A mouth from the front: jaw from the first formant, lips from the second.
+pub fn mouth(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut State, r: Rect) {
+    let area = screen(ui, r);
+    let mut out = [0.0; 16];
+    let t = telemetry(desk, cx, s.source.as_ref(), &mut out).to_vec();
+    let mut level = 0.0;
+    let (mut open, mut wide, mut teeth, mut air) = (0.12, 0.5, false, 0.0);
+    let mut label = String::new();
+    if chip_kind(s) == "singer" && t.len() > 10 {
+        let phone = Phone::from_index(t[0].max(0.0) as usize);
+        if t[10] > 0.5 {
+            level = t[7].clamp(0.0, 1.0).max(0.3);
+            open = ((t[2] - 250.0) / 600.0).clamp(0.05, 1.0);
+            wide = ((t[3] - 700.0) / 1700.0).clamp(0.0, 1.0);
+            air = (t[8] + t[9]).clamp(0.0, 1.0);
+            label = phone.name().to_lowercase();
+            match phone.manner() {
+                Manner::Fricative | Manner::Affricate => (open, teeth) = (0.15, true),
+                Manner::Nasal | Manner::Stop => open = 0.02,
+                _ => {}
+            }
+        }
+        if t[10] > 0.5 || desk.playing() {
+            ui.request_redraw();
+        }
+    } else if let Some(o) = s.source.as_ref().and_then(|s| s.outs.first()) {
+        // No singer inside: open with the sound.
+        let mut x = [0.0; 1024];
+        desk.probe(cx.id, *o, &mut x);
+        level = (super::peak(&x) * 1.6).clamp(0.0, 1.0);
+        open = 0.05 + 0.8 * level;
+        let throat = knob(cx, s, &["throat", "formant"]).unwrap_or(0.0);
+        wide = (0.5 + throat / 24.0).clamp(0.1, 0.95);
+        if desk.playing() {
+            ui.request_redraw();
+        }
+    }
+    let k = 1.0 - (-18.0 * ui.dt()).exp();
+    if st.smooth.len() < 3 {
+        st.smooth = vec![open, wide, level];
+    }
+    for (v, to) in st.smooth.iter_mut().zip([open, wide, level]) {
+        *v += (to - *v) * k;
+    }
+    let (open, wide, level) = (st.smooth[0], st.smooth[1], st.smooth[2]);
+    let c = vec2(area.center().x, area.center().y + 5.0);
+    let size = (area.h * 0.5).min(area.w * 0.26);
+    let (w, h) = (size * (0.75 + 0.65 * wide), size * (0.04 + 0.62 * open));
+    let lip = size * 0.2;
+    let outline = |w: f32, up: f32, down: f32| -> Vec<Vec2> {
+        let side = |sign: f32, h: f32, bow: f32| {
+            (0..=24).map(move |i| {
+                let u = i as f32 / 12.0 - 1.0;
+                let cupid = bow * (-(u * 5.0).powi(2)).exp();
+                vec2(c.x + sign * u * w, c.y - sign * (h * (1.0 - u * u).max(0.0).powf(0.7) - cupid))
+            })
+        };
+        side(1.0, up, lip * 0.35).chain(side(-1.0, down, 0.0)).collect()
+    };
+    let glow = 0.25 + level;
+    // Seen through, like everything here: outlines, and light inside them.
+    let outer = outline(w + lip, h + lip * 1.1, h + lip * 1.35);
+    ui.p.polygon(&outer, cx.hue.base.alpha(0.08 + 0.14 * level));
+    let mut rim = outer;
+    rim.extend(rim.first().copied());
+    ui.p.with_glow(glow * 0.5, |p| p.polyline(&rim, (1.25, cx.hue.base.alpha(0.8))));
+    let inner = outline(w, h, h);
+    ui.p.polygon(&inner, theme::FILM);
+    if teeth {
+        ui.p.line(vec2(c.x - w * 0.6, c.y), vec2(c.x + w * 0.6, c.y), innards_ui::Stroke::new(1.0, theme::BONE));
+    }
+    let mut edge = inner;
+    edge.extend(edge.first().copied());
+    ui.p.with_glow(glow, |p| p.polyline(&edge, (1.25, cx.hue.bright)));
+    // Breath and hiss leave the mouth as fine lines.
+    for i in 0..5 {
+        let y = c.y + (i as f32 - 2.0) * size * 0.16;
+        let x = c.x + w + lip + 8.0 + (i % 2) as f32 * 4.0;
+        ui.p.line(vec2(x, y), vec2(x + 16.0 * air, y), innards_ui::Stroke::new(1.0, theme::BONE.alpha(air)));
+    }
+    name(ui, r, &s.title);
+    if !label.is_empty() {
+        let line = rect(r.x + 8.0, r.bottom() - 20.0, r.w - 16.0, 14.0);
+        ui.p.text_in(line, Align::Left, &label, &theme::strong());
+    }
+}

@@ -2,7 +2,13 @@
 
 use innards_song::Project;
 
+mod ambient;
+mod cinema;
+mod funk;
+mod jungle;
 mod lofi;
+mod synthwave;
+mod techno;
 
 #[derive(Clone, Copy)]
 pub struct Song {
@@ -17,7 +23,15 @@ pub struct Song {
 }
 
 /// In start screen order.
-pub const SONGS: &[Song] = &[lofi::SONG];
+pub const SONGS: &[Song] = &[
+    synthwave::SONG,
+    funk::SONG,
+    lofi::SONG,
+    ambient::SONG,
+    techno::SONG,
+    cinema::SONG,
+    jungle::SONG,
+];
 
 pub fn find(id: &str) -> Option<&'static Song> {
     SONGS.iter().find(|s| s.id == id)

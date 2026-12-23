@@ -68,11 +68,15 @@ impl Scene {
             items.push(Item { id: n.id, face: Face::new(p, n, &rest), at: Vec2::ZERO });
         }
         let index: HashMap<NodeId, usize> = items.iter().enumerate().map(|(i, x)| (x.id, i)).collect();
-        let wires: Vec<Wire> = p
-            .edges
-            .iter()
-            .filter_map(|e| Some(Wire { edge: *e, from: *index.get(&e.from.node)?, to: *index.get(&e.to.node)? }))
-            .collect();
+        // A broken patch may name sockets that do not exist: nothing to draw
+        // there, and the problem bar tells.
+        let wire = |e: &Edge| {
+            let (from, to) = (*index.get(&e.from.node)?, *index.get(&e.to.node)?);
+            items[from].face.outputs.get(e.from.port)?;
+            items[to].face.inputs.get(e.to.port)?;
+            Some(Wire { edge: *e, from, to })
+        };
+        let wires: Vec<Wire> = p.edges.iter().filter_map(wire).collect();
         let into = wires.iter().enumerate().map(|(i, w)| (w.edge.to, i)).collect();
         let mut s = Scene { items, index, docked, wires, into };
         s.settle(p, places);

@@ -33,7 +33,10 @@ pub struct VoiceMode {
     pub detune: f32,
     /// Portamento time in seconds; 0 = off.
     pub glide: f32,
-    /// Mono only: overlapping notes change pitch without retriggering.
+    /// Mono: overlapping notes change pitch without retriggering. Poly: a
+    /// note struck at the very moment another one ends takes over its voices
+    /// (the nearest key first), with a trigger but without a gap in the gate,
+    /// like the parts of a choir from chord to chord.
     pub legato: bool,
 }
 
@@ -65,6 +68,8 @@ impl VoiceMode {
 struct Voice {
     key: u8,
     gate: bool,
+    /// Released just now, at this very frame.
+    let_go: bool,
     velocity: f32,
     trigger: bool,
     /// Sounding (computed) at all.
@@ -213,6 +218,10 @@ impl VoiceAllocator {
             return;
         }
 
+        if !mono && self.mode.legato && self.take_over(key, vel, syllable, glide) {
+            return;
+        }
+
         let unison = self.mode.unison.max(1) as usize;
         let lanes = self.mode.lanes();
         for u in 0..unison.min(lanes) {
@@ -222,6 +231,7 @@ impl VoiceAllocator {
             let mut v = Voice {
                 key,
                 gate: true,
+                let_go: false,
                 velocity: vel,
                 trigger: true,
                 active: true,
@@ -252,6 +262,32 @@ impl VoiceAllocator {
                 self.focus = i;
             }
         }
+    }
+
+    /// Go on with the voices of the nearest key that was let go just now.
+    fn take_over(&mut self, key: u8, vel: f32, syllable: u32, glide: f32) -> bool {
+        let free = |v: &&Voice| v.let_go && !v.gate && v.active && !v.fading;
+        let Some(old) = self.voices.iter().filter(free).min_by_key(|v| v.key.abs_diff(key)).map(|v| v.key) else {
+            return false;
+        };
+        for (i, v) in self.voices.iter_mut().enumerate() {
+            if v.key == old && free(&&*v) {
+                *v = Voice {
+                    key,
+                    gate: true,
+                    let_go: false,
+                    velocity: vel,
+                    trigger: true,
+                    syllable: syllable as f32,
+                    stamp: self.clock,
+                    silent: 0,
+                    ..*v
+                };
+                glide_to(v, key as f32, glide, self.sr);
+                self.focus = i;
+            }
+        }
+        true
     }
 
     fn latest_gated(&self) -> u64 {
@@ -311,6 +347,7 @@ impl VoiceAllocator {
         for v in self.voices.iter_mut().chain(self.waiting.iter_mut().flatten()) {
             if v.gate && v.key == key {
                 v.gate = false;
+                v.let_go = true;
                 v.stamp = self.clock;
             }
         }
@@ -381,6 +418,7 @@ impl VoiceAllocator {
                 p.lanes.count += 1;
             }
             v.trigger = false;
+            v.let_go = false;
         }
         self.bend += bend_step * (to - from) as f32;
     }

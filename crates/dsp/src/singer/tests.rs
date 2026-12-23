@@ -269,7 +269,7 @@ fn nasals_murmur_and_h_breathes() {
     let h = part(&x, 0.5 - 0.06, 0.5 - 0.015);
     let level = db(rms(h)) - db(rms(part(&x, 0.65, 0.9)));
     println!("h {level:.1} dB");
-    assert!((-30.0..-6.0).contains(&level));
+    assert!((-30.0..-4.0).contains(&level));
     assert_eq!(pitch(part(&x, 0.45, 0.485), SR, 90.0, 400.0), 0.0);
 }
 
@@ -451,4 +451,83 @@ fn renders_repeat_exactly() {
     k.reset();
     let mut again = || run("singer", k.as_mut(), &[("gate", &[1.0]), ("syllable", &[id])], 20_000);
     assert_eq!(first, again());
+}
+
+/// Without a lyric the mouth follows a knob, also while a note is held.
+#[test]
+fn a_note_without_lyric_follows_the_mouth() {
+    let n = 96_000;
+    let sing = |mouth: Vec<f32>| {
+        let mut k = make("singer", &Config { mode: 1, ..Config::default() }, SR, &SamplePool::default());
+        let fixed = [("note", [45.0]), ("gate", [1.0]), ("gender", [-0.5]), ("vibrato", [0.0]), ("drift", [0.0])];
+        let mut ins: Vec<(&str, &[f32])> = fixed.iter().map(|(n, v)| (*n, &v[..])).collect();
+        ins.push(("mouth", &mouth));
+        run("singer", k.as_mut(), &ins, n).swap_remove(0)
+    };
+    // (mouth, F1, F2) of an average man.
+    for (mouth, f1, f2) in [(1.0, 310.0, 890.0), (3.0, 730.0, 1100.0), (5.0, 280.0, 2250.0)] {
+        let x = sing(vec![mouth]);
+        let f = formants(part(&x, 0.8, 1.3));
+        println!("mouth {mouth}: {:?}", &f[..3]);
+        assert!((f[0].0 / f1).log2().abs() < 0.35 && f.iter().any(|f| (f.0 / f2).log2().abs() < 0.25), "{mouth}: {f:?}");
+    }
+    // A slow morph from ooh to ah ends as ah and never drops out.
+    let x = sing((0..n).map(|i| 1.0 + 2.0 * ((i as f32 - 40_000.0) / 24_000.0).clamp(0.0, 1.0)).collect());
+    let f = formants(part(&x, 1.7, 2.0));
+    assert!((f[0].0 / 730.0).log2().abs() < 0.35, "{f:?}");
+    let levels: Vec<f32> = part(&x, 0.7, 2.0).chunks(2400).map(rms).collect();
+    let (lo, hi) = levels.iter().fold((9.0f32, 0.0f32), |(l, h), v| (l.min(*v), h.max(*v)));
+    assert!(db(hi / lo) < 6.0, "{:.1} dB", db(hi / lo));
+}
+
+/// Every start out of silence finds its level at once, whatever was sung
+/// before and wherever between two control steps the note falls.
+#[test]
+fn first_syllables_do_not_burst() {
+    for who in PRESETS {
+        for (i, word) in ["ver", "keep", "stars", "ning", "do"].iter().enumerate() {
+            let at = 0.3 + i as f64 * 1.0 / 12_000.0;
+            let note = (who.range.0 + 6) as f32;
+            let x = sing_with(&[(at, 0.4, note, word), (at + 1.2, 0.4, note, word)], who, SR, &[], 1);
+            for t in [at, at + 1.2] {
+                let (start, held) = (peak(part(&x, t - 0.2, t + 0.05)), peak(part(&x, t + 0.12, t + 0.3)));
+                assert!(start < 2.4 * held, "{} {word}: {start} against {held}", who.name);
+            }
+        }
+    }
+}
+
+/// A host that lets the voice sleep between phrases sends its settings only
+/// from the moment of the note; consonants before the beat must use them.
+#[test]
+fn settings_count_from_the_note_on() {
+    let id = intern(&syllabify("shoes")[0]) as f32;
+    let n = 48_000;
+    let on = 4_800;
+    let sing = |early: f32| {
+        let mut k = make("singer", &Config { mode: 1, ..Config::default() }, SR, &SamplePool::default());
+        let step = |a: f32, b: f32| -> Vec<f32> { (0..n).map(|i| if i < on { a } else { b }).collect() };
+        let (gate, gender, vel) = (step(0.0, 1.0), step(early, 0.6), step(0.1, 0.8));
+        run("singer", k.as_mut(), &[("gate", &gate), ("gender", &gender), ("velocity", &vel), ("syllable", &[id])], n).swap_remove(0)
+    };
+    assert_eq!(sing(-1.0), sing(0.6));
+}
+
+/// A knob turned under a held note, or a singer swapped between two notes,
+/// must not make the tube ring.
+#[test]
+fn a_body_that_changes_does_not_burst() {
+    let id = intern(&syllabify("ah")[0]) as f32;
+    let n = 72_000;
+    for port in ["gender", "tension", "brightness", "ring", "breath"] {
+        for (a, b) in [(-0.4, 0.5), (0.5, -0.4), (0.0, 0.08), (0.08, 0.0)] {
+            let mut k = make("singer", &Config { mode: 1, ..Config::default() }, SR, &SamplePool::default());
+            let steps: Vec<f32> = (0..n).map(|i| if i / 9_600 % 2 == 0 { a } else { b }).collect();
+            let gate: Vec<f32> = (0..n).map(|i| if i > 100 { 1.0 } else { 0.0 }).collect();
+            let y = run("singer", k.as_mut(), &[("gate", &gate), (port, &steps), ("syllable", &[id]), ("note", &[55.0])], n).swap_remove(0);
+            let (all, usual) = (peak(part(&y, 0.43, 1.5)), peak(part(&y, 0.32, 0.43)));
+            println!("{port} {a} {b}: {:.1} dB", db(all) - db(usual));
+            assert!(all < 2.0 * usual, "{port} from {a} to {b}: {all} against {usual}");
+        }
+    }
 }

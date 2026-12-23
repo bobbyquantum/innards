@@ -21,6 +21,9 @@ use innards_ui::Rect;
 use crate::audio::{Microphone, Midi, Speakers};
 use crate::history::History;
 use crate::library::Library;
+use crate::versions::{self, Versions};
+use crate::parts::looks::Looks;
+use crate::parts::supply::Supply;
 
 /// A place you can dive to. The way there is [`Desk::depth`].
 #[derive(Clone, Debug, PartialEq)]
@@ -142,6 +145,10 @@ pub struct Desk {
 
     pub library: Library,
     pub studio: Studio,
+    /// What views look at inside devices.
+    pub looks: Looks,
+    /// Makes the factory sounds the project mentions.
+    pub supply: Supply,
     sound: Sound,
     midi: Option<Midi>,
 
@@ -173,6 +180,7 @@ pub struct Desk {
     pub wishes: Vec<Wish>,
     jobs: Vec<Job>,
     autosaved: (Instant, u64),
+    versions: Versions,
 }
 
 /// A note played by the interface, with the seconds it still has.
@@ -217,6 +225,8 @@ impl Desk {
             path: None,
             library,
             studio,
+            looks: Looks::default(),
+            supply: Supply::default(),
             sound,
             midi: None,
             sel: Selection::default(),
@@ -240,6 +250,7 @@ impl Desk {
             wishes: Vec::new(),
             jobs: Vec::new(),
             autosaved: (Instant::now(), 0),
+            versions: Versions::default(),
         }
     }
 
@@ -253,6 +264,12 @@ impl Desk {
                 a.process(&mut l[..n], &mut r[..n]);
             }
         }
+    }
+
+    /// Time stands still between calls of [`Self::run`]: background work
+    /// may be waited for, so that pictures and tests don't depend on luck.
+    pub fn is_offline(&self) -> bool {
+        matches!(self.sound, Sound::Offline(_))
     }
 
     /// With a person in front of it, not a test or a picture.
@@ -273,6 +290,10 @@ impl Desk {
     /// Call once per frame with the seconds since the last one.
     pub fn tick(&mut self, dt: f32) {
         self.studio.collect();
+        self.looks.apply(&mut self.studio);
+        if self.supply.tick(&mut self.p) {
+            self.studio.sync(&self.p);
+        }
         for t in self.p.all_tracks() {
             self.levels.insert(t.id, self.studio.meter(t.id));
         }
@@ -296,6 +317,19 @@ impl Desk {
     /// Level of a track's channel since the last frame.
     pub fn level(&self, track: u64) -> Meter {
         self.levels.get(&track).copied().unwrap_or_default()
+    }
+
+    /// Recent samples of a signal inside a device (node key, output port),
+    /// oldest first. Ask every frame while it is shown: recording starts
+    /// with the first call, and `false` means there is nothing to see (yet).
+    pub fn probe(&mut self, device: u64, signal: (u64, usize), out: &mut [f32]) -> bool {
+        self.looks.probe(&self.studio, device, signal, out)
+    }
+
+    /// Latest telemetry of a chip inside a device, by node key; returns how
+    /// many values there are. Ask every frame, as with [`Self::probe`].
+    pub fn watch(&mut self, device: u64, chip: u64, out: &mut [f32]) -> usize {
+        self.looks.watch(&self.studio, device, chip, out)
     }
 
     /// The playhead, in ticks.
@@ -488,6 +522,11 @@ impl Desk {
 
     fn after_time_travel(&mut self) {
         self.sync();
+        if let Some(Place::Sample(name)) = self.depth.last_mut()
+            && let Some(other) = self.versions.follow(name, |n| self.p.samples.get(n).is_some())
+        {
+            *name = other;
+        }
         self.sel.clips.retain(|c| self.p.clip(*c).is_some());
         self.sel.track = self.sel.track.filter(|t| self.p.track(*t).is_some());
         self.sel.device = self.sel.device.filter(|d| self.p.device(*d).is_some());
@@ -698,7 +737,35 @@ impl Desk {
     }
 
     pub fn fresh_sample_name(&self, stem: &str) -> String {
-        (1..).map(|i| format!("{stem} {i}")).find(|n| self.p.samples.get(n).is_none()).unwrap_or_default()
+        let saved = |n: &str| self.path.as_ref().is_some_and(|d| innards_song::file::has_sample_file(d, n));
+        let free = |n: &String| self.p.samples.get(n).is_none() && !self.versions.is_made(n) && !saved(n);
+        (1..).map(|i| format!("{stem} {i}")).find(free).unwrap_or_default()
+    }
+
+    /// Put an edited version of the sample `from` into the pool, for one clip
+    /// or for everything that plays it, and change more with it in the same
+    /// undo step. Returns the new name.
+    pub fn edit_sample(&mut self, what: &str, from: &str, clip: Option<u64>, new: Sample, more: impl FnOnce(&mut Project, &str)) -> String {
+        let name = self.fresh_sample_name(&format!("{} edit", versions::stem(from)));
+        let between = self.versions.is_made(from);
+        self.edit(what, |p| {
+            p.samples.insert(name.clone(), Arc::new(Sample { name: name.clone(), ..new }));
+            match clip.and_then(|c| p.clip_mut(c)).map(|c| &mut c.content) {
+                Some(Content::Audio(a)) => a.sample = name.clone(),
+                _ => versions::repoint(p, from, &name),
+            }
+            more(p, &name);
+            if between && versions::uses(p, from) == (0, 0) {
+                p.samples.remove(from);
+            }
+        });
+        self.versions.add(from, &name);
+        for place in &mut self.depth {
+            if *place == Place::Sample(from.into()) {
+                *place = Place::Sample(name.clone());
+            }
+        }
+        name
     }
 
     /// Add a sample to the pool and a clip playing it.
@@ -849,6 +916,7 @@ impl Desk {
             self.library.remember(dir);
         }
         self.path = path;
+        self.versions = Versions::default();
         self.history.clear();
         self.history.revision += 1;
         self.saved = self.history.revision;

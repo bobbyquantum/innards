@@ -398,3 +398,32 @@ fn latent_effects_stay_in_time_with_the_rest() {
     assert!(at[0].abs_diff(BEAT) < 40, "{at:?}");
     assert!((r.left[BEAT + 40] - 0.5).abs() < 0.03, "{}", r.left[BEAT + 40]);
 }
+
+#[test]
+fn chords_sing_one_line_together() {
+    let chord = |at: f64, keys: &[u8], l: &str| -> Vec<Note> {
+        keys.iter().map(|k| Note::new(at, 1.0, *k, 0.8).lyric(l)).collect()
+    };
+    let sung = |notes: Vec<Note>| -> Vec<u32> {
+        let (p, _) = song(notes);
+        let s = score::Score::build(&p, &|_, _| None);
+        s.tracks[0].held.iter().map(|(_, _, e)| match e {
+            Event::NoteOn { syllable, .. } => *syllable,
+            _ => 0,
+        }).collect()
+    };
+    let word = innards_dsp::syllable_ids(&["hel-", "lo", "you"]);
+    // Every note has the words, or only one of them has; the second chord is
+    // rolled a little.
+    let mut notes = [chord(0.0, &[60, 64, 67], "hel-"), chord(1.0, &[60, 65], "lo")].concat();
+    notes[4].start += 20;
+    assert_eq!(sung(notes), [word[0], word[0], word[0], word[1], word[1]]);
+    let mut notes = [chord(0.0, &[60, 64], ""), chord(1.0, &[60, 65], "")].concat();
+    (notes[1].lyric, notes[2].lyric) = ("hel-".into(), "lo".into());
+    assert_eq!(sung(notes.clone()), [word[0], word[0], word[1], word[1]]);
+    // One part with its own words.
+    (notes[1].lyric, notes[2].lyric) = ("we".into(), "lo".into());
+    notes[3].lyric = "you".into();
+    assert_eq!(sung(notes)[3], word[2]);
+    assert_eq!(sung(chord(0.0, &[60, 64], "")), [0, 0]);
+}

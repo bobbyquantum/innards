@@ -176,6 +176,12 @@ pub fn load(dir: &Path, mut factory: impl FnMut(&str) -> Option<Arc<Sample>>) ->
 }
 
 /// A safe, unique file name for a sample.
+/// Something was saved under this sample name in a project folder. Names of
+/// new samples should avoid it: files are taken to be up to date.
+pub fn has_sample_file(dir: &Path, name: &str) -> bool {
+    dir.join("samples").join(file_name(name)).exists()
+}
+
 fn file_name(name: &str) -> String {
     let clean: String = name
         .chars()

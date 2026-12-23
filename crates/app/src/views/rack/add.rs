@@ -1,0 +1,197 @@
+//! The list behind every "+": all devices and presets, by typing.
+
+use std::sync::Arc;
+
+use innards_devices::Preset;
+use innards_engine::Patch;
+use innards_ui::theme;
+use innards_ui::widgets::*;
+use innards_ui::{Align, Icon, Id, Key, Placement, Rect, Ui, vec2};
+
+use super::chain::{self, Spot};
+use crate::desk::Desk;
+use crate::library::Saved;
+use crate::parts::category_icon;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Purpose {
+    Add { track: u64, spot: Spot },
+    Replace { device: u64 },
+}
+
+#[derive(Default)]
+pub struct Adder {
+    purpose: Option<Purpose>,
+    /// Of the popup. It is opened from deep inside a view and shown at the
+    /// end of it, so it can't be derived from where we are.
+    id: Option<Id>,
+    query: String,
+    row: usize,
+    stock: Vec<Stock>,
+    saved: Vec<Saved>,
+}
+
+struct Stock {
+    patch: Arc<Patch>,
+    presets: Vec<Preset>,
+}
+
+#[derive(Clone)]
+enum Line {
+    Heading(String),
+    Device(usize),
+    Preset(usize, usize),
+    Own(usize),
+}
+
+impl Adder {
+    fn field(id: Id) -> TextField<'static> {
+        TextField::with_id(id.with("search")).icon(Icon::Search).keep_focus()
+    }
+
+    pub fn open(&mut self, ui: &mut Ui, desk: &Desk, purpose: Purpose, anchor: Rect) {
+        if self.stock.is_empty() {
+            let stock = |d: &innards_devices::DeviceDef| Some(Stock { patch: innards_devices::patch(d.id)?, presets: (d.presets)() });
+            self.stock = innards_devices::devices().filter_map(stock).collect();
+        }
+        self.saved = desk.library.devices();
+        self.purpose = Some(purpose);
+        self.query.clear();
+        self.row = 0;
+        let id = ui.id("add device");
+        self.id = Some(id);
+        ui.open_popup(id, anchor);
+        ui.set_focus(Self::field(id).id(ui));
+    }
+
+    fn lines(&self, instruments: bool) -> Vec<Line> {
+        let fits = |s: &Stock| s.patch.inputs.is_empty() == instruments;
+        let mut out = Vec::new();
+        if self.query.is_empty() {
+            if !self.saved.is_empty() {
+                out.push(Line::Heading("my own".into()));
+                out.extend((0..self.saved.len()).map(Line::Own));
+            }
+            let mut last = "";
+            for (i, s) in self.stock.iter().enumerate().filter(|s| fits(s.1)) {
+                if s.patch.meta.category != last {
+                    last = &s.patch.meta.category;
+                    out.push(Line::Heading(last.into()));
+                }
+                out.push(Line::Device(i));
+            }
+            return out;
+        }
+        let mut found: Vec<(i32, Line)> = Vec::new();
+        let mut look = |text: &str, bonus: i32, line: Line| {
+            if let Some((score, _)) = fuzzy(&self.query, text) {
+                found.push((score + bonus, line));
+            }
+        };
+        for (i, s) in self.saved.iter().enumerate() {
+            look(&s.name, 6, Line::Own(i));
+        }
+        for (i, s) in self.stock.iter().enumerate().filter(|s| fits(s.1)) {
+            look(&s.patch.name, 6, Line::Device(i));
+            for (k, p) in s.presets.iter().enumerate() {
+                look(p.name, 0, Line::Preset(i, k));
+            }
+        }
+        found.sort_by_key(|f| -f.0);
+        out.extend(found.into_iter().take(60).map(|f| f.1));
+        out
+    }
+
+    /// Call every frame.
+    pub fn show(&mut self, ui: &mut Ui, desk: &mut Desk) {
+        let Some(id) = self.id else { return };
+        let Some(purpose) = self.purpose.filter(|_| ui.is_open(id)) else {
+            self.purpose = None;
+            return;
+        };
+        let instruments = match purpose {
+            Purpose::Add { spot, .. } => spot == Spot::Instrument,
+            Purpose::Replace { device } => desk.p.device(device).is_some_and(|d| d.1.patch.inputs.is_empty()),
+        };
+        let mut pick = None;
+        ui.popup(id, vec2(320.0, 400.0), Placement::Below, |ui, r| {
+            let mut r = r.inset(10.0);
+            let hint = if instruments { "Search instruments" } else { "Search effects and presets" };
+            let t = Self::field(id).placeholder(hint).show(ui, r.take_top(28.0), &mut self.query);
+            if t.changed() {
+                self.row = 0;
+            }
+            r.take_top(8.0);
+            let lines = self.lines(instruments);
+            let real: Vec<usize> = (0..lines.len()).filter(|i| !matches!(lines[*i], Line::Heading(_))).collect();
+            let step = ui.key_pressed(Key::Down) as i32 - ui.key_pressed(Key::Up) as i32;
+            ui.consume_key(Key::Down);
+            ui.consume_key(Key::Up);
+            if real.is_empty() {
+                let text = if instruments && self.query.is_empty() { "No instruments here yet." } else { "Nothing called that." };
+                ui.p.text_in(r.take_top(32.0), Align::Left, text, &theme::small());
+                return;
+            }
+            self.row = (self.row as i32 + step).rem_euclid(real.len() as i32) as usize;
+            let current = real[self.row.min(real.len() - 1)];
+            if t.submitted() {
+                pick = Some(lines[current].clone());
+            }
+            const ROW: f32 = 26.0;
+            let to = innards_ui::rect(0.0, current as f32 * ROW, 1.0, ROW);
+            let area = ScrollArea::new("devices").scroll_to((step != 0).then_some(to));
+            list(ui, area, r, lines.len(), ROW, |ui, i, row| {
+                let line = &lines[i];
+                let (name, detail, icon) = match line {
+                    Line::Heading(h) => {
+                        ui.p.text_in(row.inset_xy(8.0, 0.0).translate(vec2(0.0, 3.0)), Align::Left, h, &theme::engraved());
+                        return;
+                    }
+                    Line::Device(k) => {
+                        let m = &self.stock[*k].patch;
+                        (m.name.clone(), if self.query.is_empty() { String::new() } else { m.meta.category.clone() }, category_icon(&m.meta.category))
+                    }
+                    Line::Preset(k, q) => (self.stock[*k].presets[*q].name.into(), self.stock[*k].patch.name.clone(), Icon::Tag),
+                    Line::Own(k) => (self.saved[*k].name.clone(), "my own".into(), Icon::Star),
+                };
+                let resp = ListRow::new(&name).id(("line", i)).detail(&detail).icon(icon).selected(i == current).show(ui, row).response;
+                if let Line::Device(k) = line {
+                    let blurb = &self.stock[*k].patch.meta.blurb;
+                    ui.tooltip(&resp, || innards_ui::Tip::new(name.clone()).text(blurb.clone()));
+                }
+                if resp.clicked {
+                    pick = Some(line.clone());
+                }
+            });
+        });
+        if let Some(line) = pick {
+            self.take(desk, purpose, &line);
+            ui.close_popup(id);
+            self.purpose = None;
+        }
+    }
+
+    fn take(&self, desk: &mut Desk, purpose: Purpose, line: &Line) {
+        let (patch, preset) = match line {
+            Line::Heading(_) => return,
+            Line::Device(i) => (self.stock[*i].patch.clone(), None),
+            Line::Preset(i, k) => (self.stock[*i].patch.clone(), Some(&self.stock[*i].presets[*k])),
+            Line::Own(i) => match desk.library.load_device(&self.saved[*i]) {
+                Ok(p) => (p, None),
+                Err(e) => return desk.complain(format!("Can't open {}: {e}", self.saved[*i].name)),
+            },
+        };
+        match purpose {
+            Purpose::Replace { device } => crate::parts::plate::replace(desk, device, &patch, preset),
+            Purpose::Add { track, spot } => {
+                let at = match spot {
+                    Spot::Insert(i) => i,
+                    Spot::Instrument => 0,
+                };
+                if chain::add(desk, track, at, &patch, preset).is_none() {
+                    desk.complain("An instrument needs an instrument track.");
+                }
+            }
+        }
+    }
+}

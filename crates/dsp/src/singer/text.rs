@@ -62,7 +62,7 @@ pub struct Syllable {
 }
 
 impl Syllable {
-    /// "ah", what syllable number 0 sings.
+    /// A plain "ah".
     pub const AH: Syllable = Syllable {
         onset: Phones::EMPTY,
         vowel: AA,

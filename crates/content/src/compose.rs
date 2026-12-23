@@ -133,7 +133,7 @@ impl Composer {
         id
     }
 
-    /// Put a sample on an audio track, `bars` long.
+    /// Put a factory sample (`"factory/fx/whoosh"`) on an audio track, `bars` long.
     pub fn sample(&mut self, track: u64, bar: f64, bars: f64, sample: &str, gain_db: f32) -> u64 {
         let id = self.p.fresh_id();
         let b = self.p.bar() as f64;
@@ -170,9 +170,15 @@ impl Composer {
         }
     }
 
-    /// Supply factory samples and hand over the finished project.
+    /// Supply factory samples and hand over the finished project. Panics if
+    /// an audio clip names a sample that doesn't exist.
     pub fn finish(mut self) -> Project {
         crate::factory::fill(&mut self.p);
+        for c in self.p.tracks.iter().flat_map(|t| &t.clips) {
+            if let Content::Audio(a) = &c.content {
+                assert!(self.p.samples.get(&a.sample).is_some(), "no sample `{}`; factory names start with `factory/`", a.sample);
+            }
+        }
         self.p
     }
 }
@@ -601,6 +607,15 @@ mod tests {
         let got: Vec<_> = m.iter().map(|n| (n.start, n.len, n.key)).collect();
         assert_eq!(got, [(0, 480, 60), (960, 2880, 64), (960, 2880, 67), (3840, 1920, 69)]);
         assert!(m[3].slide && m[3].lyric == "oh" && m[0].vel == 1.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "no sample `fx/rain`")]
+    fn unknown_samples_are_reported() {
+        let mut s = Composer::new("x", 120.0, "C", "major");
+        let t = s.audio("Rain", 0.5);
+        s.sample(t, 0.0, 1.0, "fx/rain", 0.0);
+        s.finish();
     }
 
     #[test]
