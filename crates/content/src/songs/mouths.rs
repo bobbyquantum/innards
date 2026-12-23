@@ -222,16 +222,19 @@ fn build() -> Project {
     let choir = s.synth("Doo wah", "choral", "four round a microphone", 0.62);
     let wide = s.synth("Everybody", "choral", "clap along", 0.68);
     let bass_ = s.synth("Doom", "anatomy", "taken apart, still singing", 0.75);
-    s.tweak(bass_, &[("voice", 3.0), ("size", 0.25), ("reed", 0.3), ("vibrato", 0.0), ("slide", -0.2), ("looseness", -0.4), ("compress", 0.7), ("room", 0.0), ("body", 3.0), ("diction", -0.4)]);
+    s.tweak(bass_, &[("voice", 3.0), ("size", 0.25), ("reed", 0.3), ("vibrato", 0.0), ("slide", -0.2), ("looseness", -0.4), ("compress", 0.7), ("room", 0.0), ("body", 3.0), ("diction", -0.4), ("phrasing", 0.0), ("breaths", 0.0)]);
     let flute = s.synth("Tongue flute", "anatomy", "grass between the teeth", 0.36);
+    s.tweak(flute, &[("phrasing", 0.0), ("breaths", 0.0)]);
     let engine = s.synth("Motor", "anatomy", "yoi yoi yoi", 0.14);
+    s.tweak(engine, &[("phrasing", 0.0), ("breaths", 0.0)]);
     let trumpet = s.synth("Lip trumpet", "anatomy", "taken apart, still singing", 0.12);
-    s.tweak(trumpet, &[("voice", 1.0), ("size", -0.25), ("effort", 1.0), ("growl", 0.25), ("reed", 0.35), ("tongue", 0.35), ("lips", -0.8), ("vibrato", 1.6), ("presence", 4.0)]);
+    s.tweak(trumpet, &[("voice", 1.0), ("size", -0.25), ("effort", 1.0), ("growl", 0.25), ("reed", 0.35), ("tongue", 0.35), ("lips", -0.8), ("vibrato", 1.6), ("presence", 4.0), ("phrasing", 0.0), ("breaths", 0.0)]);
     let machine = s.synth("The machine", "anatomy", "a word with the machine", 0.52);
     let mouse = s.synth("The mouse", "anatomy", "mouse in the choir", 0.2);
     let cellar = s.synth("Under the stairs", "anatomy", "under the stairs", 0.0);
 
-    let person: &[(&str, f32)] = &[("vibrato", 0.0), ("looseness", -0.6), ("room", 0.0), ("compress", 0.2), ("diction", -1.0)];
+    // Drums, basses and flutes take no breath between two hits.
+    let person: &[(&str, f32)] = &[("phrasing", 0.0), ("breaths", 0.0), ("vibrato", 0.0), ("looseness", -0.6), ("room", 0.0), ("compress", 0.2), ("diction", -1.0)];
     let kick = s.synth("Buh", "anatomy", "taken apart, still singing", 0.03);
     s.tweak(kick, person);
     s.tweak(kick, &[("voice", 3.0), ("size", 0.6), ("lips", -0.6), ("breath", 0.2), ("slide", -1.0)]);

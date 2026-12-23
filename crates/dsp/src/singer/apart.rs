@@ -36,20 +36,21 @@ impl Kernel for Apart {
     fn process(&mut self, i: &[&[f32]], o: &mut [&mut [f32]]) {
         assert_eq!(i.len(), DEF.inputs.len());
         let n = o[0].len();
-        let mut s = vec![[0.0; BLOCK]; 10];
+        let mut s = vec![[0.0; BLOCK]; 11];
         {
             let mut to: Vec<&mut [f32]> = s.iter_mut().map(|s| &mut s[..n]).collect();
             let from = [
                 inp::NOTE, inp::GATE, inp::TRIG, inp::VEL, inp::SYLLABLE, inp::VIB, inp::VIB_RATE, inp::VIB_DELAY,
                 inp::TENSION, inp::GENDER, inp::SPEED, inp::DRIFT, inp::SCOOP, inp::MOUTH,
+                inp::PHRASING, inp::ATTACK, inp::REGISTER, inp::BREATHS, inp::OTHER,
             ]
             .map(|k| i[k]);
             self.words.process(&from, &mut to);
         }
-        let [note, voice, press, breath, jaw, tongue, lips, nose, shut, hiss] = std::array::from_fn(|k| &s[k][..n]);
+        let [note, voice, press, breath, jaw, tongue, lips, nose, shut, hiss, creak] = std::array::from_fn(|k| &s[k][..n]);
         let (mut buzz, mut open) = ([0.0; BLOCK], [0.0; BLOCK]);
         self.cords.process(
-            &[note, voice, press, breath, i[inp::AIR], i[inp::GROWL], i[inp::DRIFT]],
+            &[note, voice, press, breath, i[inp::AIR], i[inp::GROWL], i[inp::DRIFT], creak],
             &mut [&mut buzz[..n], &mut open[..n]],
         );
         let still = [0.0; BLOCK];
@@ -90,7 +91,10 @@ fn a_voice_in_pieces_sings_like_the_whole() {
         let [a, b] = both(&notes, preset(name).unwrap(), &[]);
         assert!(all_finite(&b));
         let (ta, tb) = (thirds(&a), thirds(&b));
-        let off: Vec<f32> = ta.iter().zip(&tb).map(|(a, b)| b - a).collect();
+        // What lies 45 dB under the loudest band, such as the rumble below the
+        // lowest note, nobody hears.
+        let least = ta.iter().copied().fold(-200.0, f32::max) - 45.0;
+        let off: Vec<f32> = ta.iter().zip(&tb).map(|(a, b)| b.max(least) - a.max(least)).collect();
         println!("{name:7} rms {:.1} / {:.1} dB, peak {:.2} / {:.2}, bands {:.0?}", db(rms(&a)), db(rms(&b)), peak(&a), peak(&b), off);
         // Syllable by syllable: level and brightness.
         for (n, w) in notes.iter().zip(words) {

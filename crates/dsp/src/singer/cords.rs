@@ -21,6 +21,7 @@ pub const DEF: KernelDef = KernelDef {
         port("airy", 0.15, 0.0, 1.0, "breathiness of the voice: air that comes in puffs with every swing"),
         port("growl", 0.0, 0.0, 1.0, "every other swing falls short, and all of them stumble"),
         port("unrest", 0.1, 0.0, 1.0, "tiny differences from swing to swing; 0 is a machine"),
+        port("creak", 0.0, 0.0, 1.0, "slow, uneven swings, from `words`: the start of an \"ah!\", the end of a tired line"),
     ],
     outputs: &["out", "open"],
     telemetry: "0 MIDI note, 1 voice, 2 press, 3 breath, 4 phase of the swing",
@@ -42,6 +43,7 @@ struct Cords {
     rate: f32,
     growl: f32,
     unrest: f32,
+    creak: f32,
     wait: usize,
     air_low: f32,
     air_k: f32,
@@ -68,6 +70,7 @@ impl Cords {
             rate: 1.0,
             growl: 0.0,
             unrest: 0.0,
+            creak: 0.0,
             wait: 0,
             air_low: 0.0,
             air_k: smooth_coef(1.0 / (std::f32::consts::TAU * 900.0), sr),
@@ -78,9 +81,9 @@ impl Cords {
 
     fn new_swing(&mut self) {
         self.odd = !self.odd;
-        let short = if self.odd { self.growl * (0.42 + 0.2 * self.rng.bipolar()) } else { 0.0 };
-        self.amp = (1.0 + (0.12 * self.unrest + 0.12 * self.growl) * self.rng.bipolar() - short).max(0.0);
-        self.rate = 1.0 + (0.01 * self.unrest + 0.035 * self.growl) * self.rng.bipolar();
+        let short = if self.odd { self.growl.max(self.creak) * (0.42 + 0.2 * self.rng.bipolar()) } else { 0.0 };
+        self.amp = (1.0 + (0.12 * self.unrest + 0.12 * self.growl + 0.15 * self.creak) * self.rng.bipolar() - short).max(0.0);
+        self.rate = 1.0 + (0.01 * self.unrest + 0.035 * self.growl + 0.06 * self.creak) * self.rng.bipolar();
     }
 }
 
@@ -106,6 +109,7 @@ impl Kernel for Cords {
                 let press = read(2, i).clamp(-0.5, 1.5);
                 self.growl = read(5, i).clamp(0.0, 1.0);
                 self.unrest = read(6, i).clamp(0.0, 1.0);
+                self.creak = read(7, i).clamp(0.0, 1.0);
                 self.tone = Glottis::tone(rd(press) + 0.75 * airy, hz, self.sr);
                 self.seen = [note, voice, press, breath];
             }

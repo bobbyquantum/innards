@@ -11,6 +11,7 @@ use crate::kernel::{BLOCK, Kernel, KernelDef, MakeCtx, Rng, port};
 use crate::math::{clean, db_to_gain, exp2, log2, note_to_hz, sin2pi, smooth_coef};
 
 use super::glottis::{Glottis, LEVELS, Tone};
+use super::perform::{Performer, View};
 use super::phone::Phone;
 use super::score::{Plan, Seg, Tracks, held, par::*};
 use super::table;
@@ -46,6 +47,11 @@ pub const DEF: KernelDef = KernelDef {
         port("ring", 0.3, 0.0, 1.0, "singer's formant: gathers F3–F5 so the voice carries over a band"),
         port("scoop", 0.35, 0.0, 1.0, "slides into notes, overshoot on jumps; 0 for hard-tuned vocals"),
         port("mouth", 3.0, 0.0, 5.0, "vowel of notes without a lyric: 0 mm, 1 ooh, 2 oh, 3 ah, 4 eh, 5 ee; moves smoothly in between"),
+        port("phrasing", 0.0, 0.0, 1.0, "what a singer does unasked: lines that swell and sink, small words in passing, held notes that open up and let go; 0 sings what is written"),
+        port("attack", 0.0, 0.0, 1.0, "how firmly the cords set off words that begin with a vowel"),
+        port("register", 0.0, 0.0, 1.0, "how much the voice lightens into the head above its bridge; 0 keeps the chest all the way up"),
+        port("breaths", 0.0, 0.0, 1.0, "breath drawn before a line, where there is time for it; mode 1 only"),
+        port("other", 0.0, 0.0, 1.0, "somebody else of the same kind: other mouth, other habits. A different one for every lane and seed"),
     ],
     outputs: &["out", "pitch"],
     telemetry: "0 phone index, 1 sung MIDI note, 2–6 F1–F5 in Hz, 7 voicing, 8 breath noise, 9 hiss, \
@@ -73,7 +79,12 @@ pub(super) mod inp {
     pub const RING: usize = 15;
     pub const SCOOP: usize = 16;
     pub const MOUTH: usize = 17;
-    pub const COUNT: usize = 18;
+    pub const PHRASING: usize = 18;
+    pub const ATTACK: usize = 19;
+    pub const REGISTER: usize = 20;
+    pub const BREATHS: usize = 21;
+    pub const OTHER: usize = 22;
+    pub const COUNT: usize = 23;
 }
 
 /// Input values at one control tick.
@@ -187,6 +198,20 @@ impl Ramp {
     }
 }
 
+/// Ways in which one person differs from the next: three formants, the rest
+/// of the throat, cords, vibrato speed, depth and patience, tuning, size.
+const TRAITS: usize = 10;
+mod who {
+    pub const FORMANT: usize = 0;
+    pub const THROAT: usize = 3;
+    pub const CORDS: usize = 4;
+    pub const VIB_RATE: usize = 5;
+    pub const VIB_DEPTH: usize = 6;
+    pub const VIB_DELAY: usize = 7;
+    pub const TUNING: usize = 8;
+    pub const SIZE: usize = 9;
+}
+
 /// Seconds a mouth that has gone silent is still computed.
 const RING_OUT: f32 = 0.05;
 
@@ -208,8 +233,10 @@ pub(super) struct Wish {
     pub nose: f32,
     /// Shape of the pulses as the glottis counts it, without breathiness.
     pub rd: f32,
-    /// log2 Hz of F1–F3 as the words want them, whatever the pitch.
+    /// log2 Hz of F1–F3 as the words want them.
     pub formants: [f32; 3],
+    /// Slow, uneven swings of the cords, 0..1.
+    pub creak: f32,
 }
 
 pub(super) struct Singer {
@@ -271,13 +298,25 @@ pub(super) struct Singer {
     formants: [f32; FORMANTS],
     /// The mouth never stands quite still either: log2 of F1 and F2.
     sway: [f32; 2],
+    performer: Performer,
     /// Fixed part of this singer's lateness, 0..1.
     lag: f32,
     swell: f32,
+    /// What sets this person apart from others of the same kind, −1..1.
+    person: [f32; TRAITS],
+    /// Seconds of silence so far, and whether a breath was drawn in it.
+    pause: f32,
+    inhaled: bool,
+    /// How much of the voice is in the head, 0..1.
+    head: f32,
+    /// Creak that comes in as the last sound of a line dies.
+    tired: f32,
     /// Seconds since the last sound was let go.
     quiet: f32,
     /// Starts out of silence in this step.
     sets_in: bool,
+    /// Nothing follows what is being let go.
+    ends: bool,
 
     glottis: &'static Glottis,
     tone: Tone,
@@ -389,10 +428,17 @@ impl Singer {
             sung: 60.0,
             formants: [0.0; FORMANTS],
             sway: [0.0; 2],
+            performer: Performer::new(),
             lag: 0.0,
             swell: 1.0,
+            person: [0.0; TRAITS],
+            pause: 1.0,
+            inhaled: false,
+            head: 0.0,
+            tired: 0.0,
             quiet: 0.0,
             sets_in: true,
+            ends: false,
             glottis: Glottis::shared(),
             tone: Tone::default(),
             phase: 0.0,
@@ -437,6 +483,7 @@ impl Singer {
         self.lag = self.rng.unit();
         self.vib_phase = self.rng.unit();
         self.phase = self.rng.unit();
+        self.person = std::array::from_fn(|_| self.rng.bipolar());
         for r in &mut self.ring {
             *r = [0.0; inp::COUNT];
             for (v, p) in r.iter_mut().zip(DEF.inputs) {
@@ -500,17 +547,31 @@ impl Singer {
         };
         let mut now = *seen(self.look);
         let soon = seen(self.look - self.lead.min(self.look))[inp::NOTE];
+        let later = seen(self.look - (3 * self.lead).min(self.look))[inp::NOTE];
         // Nobody changes size at once; the tract would ring.
         let k = if self.stage == Stage::Silent { 1.0 } else { smooth_coef(0.04, 1.0 / self.dt) };
         self.body += k * (now[inp::GENDER] - self.body);
         now[inp::GENDER] = self.body;
+        let other = now[inp::OTHER];
+        if other > 0.0 {
+            let is = |k: usize, by: f32| 1.0 + other * by * self.person[k];
+            now[inp::GENDER] += 0.2 * other * self.person[who::SIZE];
+            now[inp::VIB_RATE] *= is(who::VIB_RATE, 0.09);
+            now[inp::VIB] *= is(who::VIB_DEPTH, 0.5);
+            now[inp::VIB_DELAY] *= is(who::VIB_DELAY, 0.5);
+        }
+        if self.stage == Stage::Silent {
+            self.pause += self.dt;
+        } else if !self.inhaling() {
+            (self.pause, self.inhaled) = (0.0, false);
+        }
         self.schedule(&now);
         self.advance();
         self.shape_mouth(now[inp::MOUTH]);
         self.tracks.step(self.dt);
         let awake = !self.resting();
         if awake {
-            self.sing(&now, soon);
+            self.sing(&now, soon, later);
         }
         awake
     }
@@ -550,6 +611,11 @@ impl Singer {
         }
     }
 
+    /// Whether what sounds right now is a breath in.
+    fn inhaling(&self) -> bool {
+        self.stage == Stage::Coda && self.plan.get(0).is_some_and(|s| s.phone == Phone::BR)
+    }
+
     fn secs(&self, ticks: i64) -> f32 {
         ticks as f32 * self.dt
     }
@@ -578,7 +644,7 @@ impl Singer {
             wait -= (0.55 * own).min(0.13);
             if let Some(next) = after {
                 self.next.clear();
-                self.next.onset(next.syllable, None);
+                self.next.onset(next.syllable, None, 0.0);
                 wait = wait.min(self.secs(next.at - self.tick) - self.next.lead() / speed - own);
             }
         }
@@ -588,6 +654,10 @@ impl Singer {
         self.plan.clear();
         self.plan.coda(self.syl, None);
         self.plan.stretch(1.0 / speed);
+        // The end of a line that was not pressed may well creak.
+        let soft = (0.75 - self.effort).max(0.0) * c[inp::PHRASING];
+        self.tired = if after.is_none() { 1.6 * soft * self.rng.unit() } else { 0.0 };
+        self.ends = after.is_none();
         self.begin(Stage::Coda);
         true
     }
@@ -602,6 +672,7 @@ impl Singer {
             self.syl = e.syllable;
             self.vel = e.vel;
             self.vowel_since = self.tick;
+            self.performer.syllable(e.syllable.stress, true, &mut self.rng);
             return true;
         }
         // Finish what is being said first; `advance` hurries meanwhile.
@@ -610,7 +681,7 @@ impl Singer {
         }
         let legato = self.stage == Stage::Vowel;
         if self.need.is_none() {
-            self.compose(&e, legato);
+            self.compose(&e, legato, c[inp::ATTACK]);
             self.need = Some(self.next.lead() / c[inp::SPEED]);
         }
         let need = self.need.unwrap_or(0.0);
@@ -619,9 +690,18 @@ impl Singer {
             start = start.max(self.fair(e.at));
         }
         if start > 0.0 {
+            let room = start - 0.02;
+            let first = self.stage == Stage::Silent && !self.inhaled && self.pause > 0.12;
+            if first && c[inp::BREATHS] > 0.0 && room > 0.06 {
+                self.inhaled = true;
+                self.plan.clear();
+                self.plan.inhale(e.syllable, room, c[inp::BREATHS]);
+                self.begin(Stage::Coda);
+            }
             return false;
         }
-        self.compose(&e, legato);
+        let fresh = self.stage == Stage::Silent || self.inhaling() || self.tracks.silent();
+        self.compose(&e, legato, c[inp::ATTACK]);
         std::mem::swap(&mut self.plan, &mut self.next);
         let k = if self.look > 0 {
             (wait / need.max(1e-3)).clamp(0.45, 1.0)
@@ -630,8 +710,11 @@ impl Singer {
             (0.15 / need.max(1e-3)).clamp(0.45, 0.8)
         };
         self.plan.stretch(k / c[inp::SPEED]);
-        if self.stage == Stage::Silent || self.tracks.silent() {
-            self.pitch = e.note - 1.1 * c[inp::SCOOP];
+        if fresh {
+            // Never quite the same way twice.
+            let slip = 1.0 + 0.6 * c[inp::PHRASING] * self.rng.bipolar();
+            self.pitch = e.note - 1.1 * c[inp::SCOOP] * slip;
+            self.performer.breathe(e.note);
             self.pitch_speed = 0.0;
             self.vib_age = 0.0;
             self.vib_fade = 0.0;
@@ -647,6 +730,7 @@ impl Singer {
         self.mouth = MOUTHS.iter().position(|m| m == e.syllable).unwrap_or(3) as f32;
         self.held = held(e.syllable);
         self.vel = e.vel;
+        self.performer.syllable(e.syllable.stress, false, &mut self.rng);
         self.begin(Stage::Onset);
         true
     }
@@ -663,14 +747,14 @@ impl Singer {
         self.tracks.aim(&Seg {
             phone: self.syl.vowel,
             dur: f32::INFINITY,
-            move_: [0.07, 0.07, -1.0],
+            move_: [0.07, 0.07, -1.0, 0.07],
             to: self.held,
             fixed: true,
         });
     }
 
     /// Put what must be sung to get to a new note into `next`.
-    fn compose(&mut self, e: &Event, legato: bool) {
+    fn compose(&mut self, e: &Event, legato: bool, attack: f32) {
         self.next.clear();
         let mut prev = None;
         if legato {
@@ -678,7 +762,7 @@ impl Singer {
             self.next.coda(self.syl, Some(first));
             prev = self.syl.coda.last().copied().or(Some(self.syl.vowel));
         }
-        self.next.onset(e.syllable, prev);
+        self.next.onset(e.syllable, prev, attack);
     }
 
     fn begin(&mut self, stage: Stage) {
@@ -720,8 +804,15 @@ impl Singer {
         }
     }
 
+    /// Seconds until the voice falls silent, if that is in sight.
+    fn ending(&self) -> Option<f32> {
+        let off = self.queue.get(0).filter(|e| e.what == What::Off)?;
+        let next = self.queue.get(1);
+        next.is_none_or(|n| n.at > off.at + (0.05 / self.dt) as i64).then(|| self.secs(off.at - self.tick).max(0.0))
+    }
+
     /// Everything that changes slowly: pitch, voice quality, formants.
-    fn sing(&mut self, c: &Ctl, soon: f32) {
+    fn sing(&mut self, c: &Ctl, soon: f32, later: f32) {
         let dt = self.dt;
         let drift = c[inp::DRIFT];
         let hum: [f32; 6] = {
@@ -733,15 +824,27 @@ impl Singer {
         let t = &self.tracks;
         let av = t.get(VOICE).max(0.0);
 
+        let moment = self.performer.step(
+            View {
+                note: if self.tick < self.pinned.1 { self.pinned.0 } else { soon },
+                later: if self.tick < self.pinned.1 { self.pinned.0 } else { later },
+                end: self.ending(),
+                singing: self.stage != Stage::Silent,
+            },
+            c[inp::PHRASING],
+            dt,
+        );
         // Effort: loud singing is pressed and bright, soft singing breathy.
-        let effort = (0.55 * self.vel + 0.75 * c[inp::TENSION] - 0.1).clamp(0.0, 1.0);
+        let effort = (0.55 * self.vel + 0.75 * c[inp::TENSION] - 0.1 + 0.03 * moment.db).clamp(0.0, 1.0);
         let k = if self.sets_in { 1.0 } else { smooth_coef(0.03, 1.0 / dt) };
         self.effort += k * (effort - self.effort);
 
         // Pitch: a damped spring gives natural slides and overshoot.
-        let note = if self.tick < self.pinned.1 { self.pinned.0 } else { soon };
+        let note = if self.tick < self.pinned.1 { self.pinned.0 } else { soon } + moment.bend;
         let scoop = c[inp::SCOOP];
-        let w = 38.0 * exp2(2.2 * (1.0 - scoop));
+        // People take 60 to 100 ms from note to note, machines nothing.
+        let ease = 1.6 * c[inp::PHRASING] * (scoop * 3.0).min(1.0);
+        let w = 38.0 * exp2(2.2 * (1.0 - scoop) - ease);
         let damp = 1.0 - 0.42 * scoop;
         let a = w * w * (note - self.pitch) - 2.0 * damp * w * self.pitch_speed;
         self.pitch_speed += a * dt;
@@ -753,14 +856,23 @@ impl Singer {
         }
         let open = self.vib_age > c[inp::VIB_DELAY];
         self.vib_fade += smooth_coef(0.22, 1.0 / dt) * (open as u8 as f32 - self.vib_fade);
-        self.vib_phase += c[inp::VIB_RATE] * (1.0 + 0.08 * drift * hum[2]) * dt;
+        self.vib_phase += c[inp::VIB_RATE] * moment.vibrato[1] * (1.0 + 0.08 * drift * hum[2]) * dt;
         self.vib_phase -= self.vib_phase.floor();
-        let vib = c[inp::VIB] * self.vib_fade * sin2pi(self.vib_phase) * (1.0 + 0.25 * drift * hum[3]);
+        let vib = c[inp::VIB] * moment.vibrato[0] * self.vib_fade * sin2pi(self.vib_phase) * (1.0 + 0.25 * drift * hum[3]);
 
         // Constrictions load the glottis and pull the pitch down a little.
         let dip = -0.35 * t.get(SHUT) - 0.12 * (t.get(HISS) > 0.05) as u8 as f32;
-        let human = drift * (0.16 * hum[0] + 0.05 * hum[1]);
-        self.sung = (self.pitch + vib + human + dip * (0.3 + 0.7 * scoop)).clamp(0.0, 125.0);
+        let human = self.own(c, who::TUNING, 0.08) + drift * (0.16 * hum[0] + 0.05 * hum[1]);
+        // How far the last sound of a line has died away.
+        let gone = if self.stage == Stage::Coda { (1.0 - t.get(VOICE)).clamp(0.0, 1.0) } else { 0.0 };
+        let creak = (t.get(CREAK) + gone * self.tired).clamp(0.0, 1.0);
+        let fall = if self.ends { gone * c[inp::PHRASING] * scoop * 1.5 } else { 0.0 };
+        self.sung = (self.pitch + vib + human + dip * (0.3 + 0.7 * scoop) - 3.0 * creak - fall).clamp(0.0, 125.0);
+        // Above the bridge the cords lengthen and touch only lightly. Whoever
+        // pushes takes the chest further up.
+        let bridge = 63.5 + 4.2 * (c[inp::GENDER] + 0.5) + 4.0 * (self.effort - 0.5);
+        let up = ((self.sung - bridge + 3.0) / 9.0).clamp(0.0, 1.0);
+        self.head = c[inp::REGISTER] * up * up * (3.0 - 2.0 * up);
         let hz = note_to_hz(self.sung);
         let n = self.inner as f32;
         self.inc.to(hz / self.sr, n);
@@ -768,11 +880,11 @@ impl Singer {
 
         // Voice quality.
         let breath = c[inp::AIR];
-        let rd = 2.15 - 1.65 * self.effort + 0.75 * breath + t.get(RD) * 0.8 + 0.08 * drift * hum[1];
+        let rd = 2.15 - 1.65 * self.effort + 0.75 * breath + t.get(RD) * 0.8 + 0.08 * drift * hum[1] + 0.9 * self.head + self.own(c, who::CORDS, 0.3);
         self.tone = Glottis::tone(rd, hz, self.sr);
-        self.jitter = 0.004 * drift + 0.035 * c[inp::GROWL];
-        self.shimmer = 0.05 * drift + 0.12 * c[inp::GROWL];
-        self.growl = c[inp::GROWL];
+        self.jitter = 0.01 * drift + 0.035 * c[inp::GROWL] + 0.06 * creak;
+        self.shimmer = 0.05 * drift + 0.12 * c[inp::GROWL] + 0.15 * creak;
+        self.growl = c[inp::GROWL].max(creak);
 
         // Formants move slowly enough for every other step, but a voice that
         // sets in needs its own at once.
@@ -796,10 +908,10 @@ impl Singer {
 
         let loud = 0.10 + 0.90 * self.vel.powf(1.4);
         let t = &self.tracks;
-        let gain = FULL * loud * self.swell * exp2(self.level) * db_to_gain(0.9 * drift * hum[3]);
+        let gain = FULL * loud * self.swell * exp2(self.level) * db_to_gain(0.9 * drift * hum[3] + moment.db);
         // Pushing air costs a little voice.
         self.voice.to(av * gain * (1.0 - 0.35 * breath), n);
-        self.breath.to(av * gain * (0.012 + 0.75 * breath * breath + 0.1 * breath) * 0.55, n);
+        self.breath.to(av * gain * (0.06 + 0.75 * breath * breath + 0.1 * breath) * 0.55, n);
         self.air.to(t.get(BREATH).max(0.0) * gain, n);
         self.hiss.to(t.get(HISS).max(0.0) * 0.5 * (0.35 + 0.65 * loud), n);
         self.shut.to(t.get(SHUT).clamp(0.0, 1.0), n);
@@ -809,19 +921,25 @@ impl Singer {
             breath: t.get(BREATH).max(0.0) * gain / FULL,
             shut: t.get(SHUT).clamp(0.0, 1.0),
             nose: t.get(NASAL),
+            creak,
             rd: rd - 0.75 * breath,
             formants: [
-                t.get(F1) + g * t.get(R1) + self.sway[0],
-                t.get(F2) + g * t.get(R2) + self.sway[1],
-                t.get(F3) + g * t.get(R3),
+                open_up(t.get(F1) + g * t.get(R1), hz, g) + self.sway[0] + self.own(c, who::FORMANT, 0.08),
+                t.get(F2) + g * t.get(R2) + self.sway[1] + self.own(c, who::FORMANT + 1, 0.06),
+                t.get(F3) + g * t.get(R3) + self.own(c, who::FORMANT + 2, 0.06),
             ],
         };
         // Three more dB of highs than the plain model help words to be understood.
-        let bright = 3.0 + c[inp::BRIGHT] * 9.0 + 3.0 * (self.effort - 0.5);
+        let bright = 3.0 + c[inp::BRIGHT] * 9.0 + 5.0 * (self.effort - 0.5) - 2.0 * self.head;
         self.shelf_gain.to(db_to_gain(bright) - 1.0, n);
         if self.tick % 64 == 0 {
             self.tract.check();
         }
+    }
+
+    /// How far this person is from the average in trait `k`, at most `by`.
+    fn own(&self, c: &Ctl, k: usize, by: f32) -> f32 {
+        c[inp::OTHER] * by * self.person[k]
     }
 
     /// Formants of this moment for this singer.
@@ -832,15 +950,15 @@ impl Singer {
         // Formant tuning: sopranos open the mouth so that F1 stays above the
         // sung pitch.
         let above = |x: f32, floor: f32, width: f32| floor + width * log2(1.0 + exp2((x - floor) / width));
-        let f1 = above(t.get(F1) + g * t.get(R1) + self.sway[0], l0, 0.10);
-        let f2 = above(t.get(F2) + g * t.get(R2) + self.sway[1], f1 + 0.42, 0.08);
-        let f3 = above(t.get(F3) + g * t.get(R3), f2 + 0.18, 0.05);
+        let f1 = above(open_up(t.get(F1) + g * t.get(R1), hz, g) + self.sway[0] + self.own(c, who::FORMANT, 0.08), l0, 0.10);
+        let f2 = above(t.get(F2) + g * t.get(R2) + self.sway[1] + self.own(c, who::FORMANT + 1, 0.06), f1 + 0.42, 0.08);
+        let f3 = above(t.get(F3) + g * t.get(R3) + self.own(c, who::FORMANT + 2, 0.06), f2 + 0.18, 0.05);
         let size = exp2(0.225 * g);
         // Singer's formant: F3, F4 and F5 move together (mostly low voices).
         let ring = c[inp::RING] * 0.75 * t.get(VOICE).clamp(0.0, 1.0);
         let center = 2850.0 * exp2(0.17 * g);
         let third = exp2(f3);
-        let fourth = (3400.0 * size).max(third + 350.0);
+        let fourth = (3400.0 * size * exp2(self.own(c, who::THROAT, 0.09))).max(third + 350.0);
         let fifth = (4350.0 * size).max(fourth + 500.0);
         let f3 = third + ring * 0.5 * (center - 260.0 - third).max(0.0);
         let f4 = (fourth + ring * (center + 180.0 - fourth)).max(f3 + 250.0);
@@ -873,6 +991,7 @@ impl Singer {
             for i in 0..3 {
                 f[i] = exp2(self.held[F1 + i] + g * self.held[R1 + i]);
             }
+            f[0] = exp2(open_up(log2(f[0]), hz, g));
             f[0] = f[0].max(exp2(l0 + 0.08));
             f[1] = f[1].max(f[0] * 1.35);
             let bw = [self.held[B1], self.held[B2], self.held[B3], s.bw[3], s.bw[4]];
@@ -1038,4 +1157,12 @@ impl Kernel for Singer {
 /// The phone a telemetry value stands for.
 pub fn phone_of(telemetry: f32) -> Phone {
     Phone::from_index(telemetry as usize)
+}
+
+/// Whoever sings above the pitch of speech opens the jaw for it, soprano or
+/// not: F1 rises by about a third of what the fundamental does. Takes and
+/// returns log2 Hz; `g` is the size, 0 a man, 1 a woman.
+fn open_up(f1: f32, hz: f32, g: f32) -> f32 {
+    let speech = 120.0 * exp2(0.8 * g);
+    log2(exp2(f1) + 0.3 * (hz - speech).max(0.0))
 }

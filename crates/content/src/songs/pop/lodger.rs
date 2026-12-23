@@ -43,7 +43,7 @@ pub fn patch() -> Arc<Patch> {
         b.output(side, y);
     }
 
-    b.section("Singer", View::Voice, &["voice", "size", "breath", "effort", "human", "diction", "touch"], Some("the singer/singer/throat"));
+    b.section("Singer", View::Voice, &["voice", "size", "breath", "effort", "human", "phrasing", "breaths", "word starts", "head voice", "diction", "touch"], Some("the singer/singer/throat"));
     b.section("Tuning", View::Pitch, &["key", "scale", "snap to", "retune", "throat"], Some("the singer/tuning/autotune"));
     b.section("Lodger", View::Bands, &["somebody home", "corridor", "octave up", "small talk"], Some("lodger's mouth/mouth"));
     b.section("Lamp", View::Filter, &["dusk", "lamp", "manners"], Some("lamp/left"));

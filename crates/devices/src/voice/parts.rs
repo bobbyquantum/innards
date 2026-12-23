@@ -5,18 +5,18 @@ use std::sync::Arc;
 
 use innards_dsp::Config;
 use innards_dsp::singer::Preset as Person;
-use innards_engine::{Chip, Patch, PatchBuilder, Sig};
+use innards_engine::{Chip, Patch, PatchBuilder, Sig, Unit};
 
 pub use crate::effects::parts::*;
 
 /// Ports of the singer kernel that make one person sound different from
 /// another, in the order they travel between the boxes.
-pub const TRAITS: [&str; 11] = [
+pub const TRAITS: [&str; 15] = [
     "breath", "vibrato", "vibrato rate", "vibrato delay", "tension", "gender", "brightness", "growl", "drift", "ring",
-    "scoop",
+    "scoop", "phrasing", "attack", "register", "breaths",
 ];
 
-/// The eleven traits of whoever `who` points at.
+/// All traits of whoever `who` points at.
 pub fn cast(title: &str, people: &[&'static Person]) -> Arc<Patch> {
     let mut b = PatchBuilder::new(title);
     let who = b.input("who");
@@ -103,6 +103,24 @@ pub fn diction(b: &mut PatchBuilder, default: f32) -> Sig {
     b.label(v, "speed of consonants")
 }
 
+/// What a singer does unasked, as knobs around the singer's own habit.
+/// `own` scales all of it: at 0 the voice does only what is written.
+pub fn habits(b: &mut PatchBuilder, t: &mut Traits, own: Option<Sig>) {
+    let hundred = |name: &str, most: f32, doc: &str| plain(name, 1.0, 0.0, most, doc).unit(Unit::Percent);
+    let k = b.knob(hundred("phrasing", 1.4, "What this singer does unasked: lines that swell and sink, small words in passing, held notes that open up and let go. At 0% every note is sung alike."));
+    t.times(b, "phrasing", k);
+    let k = b.knob(hundred("word starts", 1.0, "How firmly the cords set off words that begin with a vowel: 100% is clear, 0% melts them into the word before."));
+    t.times(b, "attack", k);
+    let k = b.knob(hundred("breaths", 2.0, "Breath drawn before a line, where the notes leave time for it."));
+    t.times(b, "breaths", k);
+    let k = b.knob(swing("head voice", 0.0, "Where high notes are sung: down belts them from the chest, up lightens early."));
+    t.lean(b, "register", k, 0.8);
+    if let Some(own) = own {
+        t.times(b, "phrasing", own);
+        t.times(b, "attack", own);
+    }
+}
+
 /// The singer kernel, played by the keys and the words on them. `clear` is
 /// where the `diction` knob starts.
 pub fn throat(b: &mut PatchBuilder, timing: Timing, t: &Traits, cents_off: Sig, clear: f32, more: Wires) -> Chip {
@@ -130,7 +148,10 @@ pub fn double(take: &Arc<Patch>) -> Arc<Patch> {
     let cents = b.label(cents, "cents off");
     let looser = b.konst(0.2);
     let looser = b.label(looser, "looser");
-    let ins: Vec<Sig> = person.sigs().iter().copied().chain([cents, looser]).collect();
+    // The same person never opens the mouth twice in quite the same way.
+    let other = b.konst(0.35);
+    let other = b.label(other, "somebody else");
+    let ins: Vec<Sig> = person.sigs().iter().copied().chain([cents, looser, other]).collect();
     let y = b.instance1("second take", take, &ins);
     let y = b.voice_sum(y);
     let y = b.place("without lows", "eqband", mode(3), wires! { "in": y, "freq": 200.0 }).first();

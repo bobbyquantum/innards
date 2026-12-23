@@ -53,8 +53,11 @@ pub struct Syllable {
     /// The held sound: normally a vowel, but "mmm" holds an M.
     pub vowel: Phone,
     pub coda: Phones,
-    /// 1 stressed, 0 not.
+    /// 2 the weight of its word, 1 a small word that leans on its
+    /// neighbours ("the", "of", "and"), 0 an unstressed syllable.
     pub stress: u8,
+    /// A word begins with it.
+    pub first: bool,
     /// Continues the vowel of the note before (melisma): no new attack.
     pub tie: bool,
     /// The vowel goes on in the next note, which also has the coda.
@@ -67,7 +70,8 @@ impl Syllable {
         onset: Phones::EMPTY,
         vowel: AA,
         coda: Phones::EMPTY,
-        stress: 1,
+        stress: 2,
+        first: true,
         tie: false,
         open: false,
     };
@@ -472,7 +476,8 @@ fn build(t: &[Tok]) -> Vec<Syllable> {
             onset: t[starts[i]..n].iter().map(|t| t.p).collect(),
             vowel: t[n].p,
             coda: t[n + 1..starts[i + 1].max(n + 1)].iter().map(|t| t.p).collect(),
-            stress: t[n].stress as u8,
+            stress: 2 * t[n].stress as u8,
+            first: i == 0,
             tie: false,
             open: false,
         })
@@ -628,6 +633,7 @@ fn squeeze(syls: &[Syllable]) -> Syllable {
     Syllable {
         onset: before.chain(syls[k].onset.iter().copied()).collect(),
         coda: syls[k].coda.iter().copied().chain(after).collect(),
+        first: syls[0].first,
         ..syls[k]
     }
 }
@@ -668,6 +674,8 @@ fn deal(word: &str, fragments: &[String]) -> Vec<Syllable> {
         let rest = Syllable {
             vowel: ER,
             coda: last.coda[1..].iter().copied().collect(),
+            stress: 0,
+            first: false,
             ..Syllable::AH
         };
         last.coda = Phones::EMPTY;
@@ -689,6 +697,7 @@ fn deal(word: &str, fragments: &[String]) -> Vec<Syllable> {
             vowel: hold,
             tie: true,
             stress: 0,
+            first: false,
             ..Syllable::AH
         });
     }
@@ -707,6 +716,7 @@ fn link(notes: Vec<Option<Syllable>>) -> Vec<Syllable> {
                     onset: Phones::EMPTY,
                     tie: true,
                     open: false,
+                    first: false,
                     ..*prev
                 };
                 prev.coda = Phones::EMPTY;
@@ -718,6 +728,19 @@ fn link(notes: Vec<Option<Syllable>>) -> Vec<Syllable> {
         }
     }
     out
+}
+
+/// Words that only hold a sentence together. They are said in passing, the
+/// words around them are what a listener waits for.
+fn small(word: &str) -> bool {
+    const SMALL: &str = " a an the and but or nor of to in on at by for from with into as if than that is are was were be been \
+         am do does did has have had can could will would shall should may might must it its he him his she her they them their \
+         we us our you your i my me i'm it's he's she's there's that's you're we're they're i've i'll ";
+    let mut w = String::with_capacity(word.len() + 2);
+    w.push(' ');
+    w.push_str(word);
+    w.push(' ');
+    word.len() < 8 && SMALL.contains(&w)
 }
 
 /// One syllable per note from one lyric string per note.
@@ -752,7 +775,11 @@ pub fn assign(lyrics: &[&str]) -> Vec<Syllable> {
                 let whole = if w.starts_with('[') { w.to_string() } else { w.replace('-', "") };
                 all.extend(syllabify(&whole));
             }
-            vec![squeeze(&all)]
+            let mut one = squeeze(&all);
+            if one.stress > 0 && small(&normalise(lyrics[g[0]])) {
+                one.stress = 1;
+            }
+            vec![one]
         } else {
             let clean: Vec<String> = g.iter().map(|i| normalise(lyrics[*i])).collect();
             deal(&clean.concat(), &clean)
@@ -893,6 +920,16 @@ mod tests {
         assert_eq!(sung(&["hello"]), ["HH AX L OW"]);
         assert_eq!(sung(&["ev-", "er-", "y"]), ["EH V", "ER", "IY"]);
         assert_eq!(sung(&["-"]), ["AA"]);
+    }
+
+    #[test]
+    fn small_words_and_word_starts_are_known() {
+        let s = line("the river runs over me");
+        let is: Vec<(u8, bool)> = s.iter().map(|s| (s.stress, s.first)).collect();
+        assert_eq!(is, [(1, true), (2, true), (0, false), (2, true), (2, true), (0, false), (1, true)]);
+        assert!(small("i'm") && !small("sun") && !small("") && !small("river"));
+        // A melisma does not begin a word again.
+        assert_eq!(assign(&["oh", "-"]).iter().map(|s| s.first).collect::<Vec<_>>(), [true, false]);
     }
 
     #[test]
