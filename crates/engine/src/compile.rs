@@ -9,6 +9,7 @@
 //! 6. allocate registers, emit steps, build kernels
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use innards_dsp::{BLOCK, KernelSpec, MAX_INPUTS, MAX_OUTPUTS, MakeCtx, SamplePool};
 
@@ -103,6 +104,10 @@ impl ParamRegistry {
         self.by_name.insert(name.to_string(), s);
         self.fresh.push((s, default));
         Ok(s)
+    }
+
+    pub(crate) fn is_full(&self) -> bool {
+        self.by_name.len() >= PARAM_CAPACITY
     }
 
     pub fn lookup(&self, name: &str) -> Option<u32> {
@@ -573,7 +578,6 @@ impl<'a> Emitter<'a> {
             generation: 0,
             voices: v,
             flat: vec![true; self.nregs as usize],
-            #[cfg(test)]
             plain: false,
             regs,
             state: vec![0.0; self.state_len as usize],
@@ -581,6 +585,7 @@ impl<'a> Emitter<'a> {
             steps,
             kernels: self.kernels,
             params: binds,
+            bank: Arc::default(),
             voice_regs,
             globals,
             outputs,

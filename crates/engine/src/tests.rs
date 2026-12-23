@@ -421,7 +421,9 @@ fn shortcuts_do_not_change_the_sound() {
     for patch in [busy_patch(), demo_instrument(&lib, Variant::Feedback)] {
         let long = |plain: bool| {
             let (h, mut e) = host(&patch, 4);
-            e.program_mut().plain = plain;
+            if plain {
+                e.take_no_shortcuts();
+            }
             let grouped = e.program().steps.iter().any(|s| matches!(s, Step::Kernels(c) if c.len() > 1));
             let mut y = run(&mut e, 12_800, &events);
             h.set_param(&h.param_names()[0], 0.7);
@@ -660,4 +662,79 @@ fn stealing_a_voice_does_not_click() {
     let steep = x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
     assert!(steep < 0.14, "{steep}");
     assert!(rms(&x[4000..]) > 0.5);
+}
+
+/// Hiss that is there without any input, as loud as its knob says, and only
+/// while the song plays if `run` is up.
+fn hiss() -> Arc<Patch> {
+    let mut b = PatchBuilder::new("hiss");
+    let (level, run) = (b.param("level", 0.0, 0.0, 1.0), b.param("run", 0.0, 0.0, 1.0));
+    let playing = b.prim(Prim::Playing, &[]);
+    let one = b.konst(1.0);
+    let open = b.mix(one, playing, run);
+    let noise = b.kernel("noise", "noise", Config::default(), &[]);
+    let y = b.mul(noise.first(), level);
+    let y = b.mul(y, open);
+    b.output("out", y);
+    b.build()
+}
+
+#[test]
+fn a_sleeping_device_wakes_up_for_its_knobs_and_for_the_song() {
+    let (h, mut e) = host(&hiss(), 1);
+    let doze = |e: &mut Engine| {
+        run(e, SR as usize, &[]);
+        run(e, SR as usize * 6, &[]);
+        assert!(e.asleep());
+    };
+    doze(&mut e);
+    h.set_param("level", 0.5);
+    assert!(rms(&run(&mut e, 4800, &[])) > 0.01, "slept through its knob");
+    h.set_param("level", 0.0);
+    doze(&mut e);
+    // The same by automation.
+    let slot = h.slot("level").unwrap();
+    e.automate(slot, 0.5);
+    assert!(rms(&run(&mut e, 4800, &[])) > 0.01, "slept through automation");
+    h.set_param("run", 1.0);
+    doze(&mut e);
+    let mut out = vec![0.0; 4800];
+    e.process(&Clock { playing: true, ..Clock::default() }, &[], &[], &mut [&mut out]);
+    assert!(rms(&out) > 0.01, "slept through the start of the song");
+}
+
+#[test]
+fn a_sleeping_device_shows_no_old_pictures() {
+    let mut b = PatchBuilder::new("t");
+    let (beat, playing) = (b.prim(Prim::Beat, &[]), b.prim(Prim::Playing, &[]));
+    let zero = b.param("zero", 0.0, 0.0, 1.0);
+    let y = b.mul(beat, playing);
+    let y = b.mul(y, zero);
+    b.output("out", y);
+    let (mut h, mut e) = host(&b.build(), 1);
+    let key = |s: Sig| (node_key(level_key(&[]), s.node), 0);
+    // First something that moves is shown, then something that doesn't.
+    h.probe(&[key(beat)]);
+    run(&mut e, SR as usize * 6, &[]);
+    assert!(e.asleep());
+    h.probe(&[key(playing)]);
+    run(&mut e, 4096, &[]);
+    let mut seen = [9.0; 512];
+    assert!(h.read_probe(0, &mut seen));
+    assert!(seen.iter().all(|x| *x == 0.0), "still {}", seen[0]);
+}
+
+#[test]
+fn a_knob_turned_to_zero_comes_to_rest() {
+    let mut b = PatchBuilder::new("t");
+    let k = b.param("k", 1.0, 0.0, 1.0);
+    let y = b.scale(k, 1.0);
+    b.output("out", y);
+    let (h, mut e) = host(&b.build(), 1);
+    run(&mut e, 640, &[]);
+    h.set_param("k", 0.0);
+    let x = run(&mut e, SR as usize, &[]);
+    assert_eq!(x[x.len() - 1], 0.0);
+    let p = e.program();
+    assert!(p.params.iter().all(|k| p.flat[k.reg as usize]), "still moving");
 }

@@ -457,3 +457,140 @@ fn a_song_sounds_the_same_at_every_rate_and_buffer_size() {
         assert!(worst < 0.02, "{sr}: {worst}");
     }
 }
+
+/// A device that is switched off can be rewired as often as one likes, and
+/// is up to date when it is switched on again.
+#[test]
+fn edits_reach_a_device_that_is_switched_off() {
+    let (mut p, t, _) = long_note();
+    let d = p.add_insert(t, &feedback());
+    p.device_mut(d).unwrap().bypass = true;
+    let (mut s, mut a) = Studio::new(SR, 0);
+    s.sync(&p);
+    s.play();
+    play(&mut a, 4096);
+    for i in 0..40 {
+        let mut b = PatchBuilder::new(format!("v{i}"));
+        let gain = b.konst(i as f32 * 0.01);
+        for side in ["left", "right"] {
+            let x = b.input(side);
+            let y = b.mul(x, gain);
+            b.output(side, y);
+        }
+        p.device_mut(d).unwrap().patch = b.build();
+        s.sync(&p);
+        play(&mut a, 512);
+        assert!(!s.behind(), "edit {i} is stuck");
+    }
+    p.device_mut(d).unwrap().bypass = false;
+    s.sync(&p);
+    assert!(near(last(&mut a), 0.25 * 0.39));
+}
+
+/// A bug in one part must not take the song down with it: neither the sound
+/// of the other tracks nor whoever waits for the end of the buffer.
+#[test]
+fn a_device_that_panics_is_switched_off_and_the_rest_plays_on() {
+    for helpers in [0, 2] {
+        let mut p = Project::new("t", 120.0);
+        let mut tracks = Vec::new();
+        for _ in 0..4 {
+            let t = p.add_track("a", TrackKind::Instrument, 0.1);
+            p.set_instrument(t, &gate());
+            p.add_notes(t, 0, 8 * PPQ, "c", vec![Note::new(0.0, 8.0, 60, 0.8)]);
+            tracks.push(t);
+        }
+        let fx = p.add_insert(tracks[1], &feedback());
+        let (mut s, mut a) = Studio::new(SR, helpers);
+        s.sync(&p);
+        s.play();
+        play(&mut a, 512);
+        a.sabotage(fx);
+        play(&mut a, 512);
+        // An effect that is gone lets the sound through.
+        assert!(near(last(&mut a), 1.0));
+        s.collect();
+        assert_eq!(s.crashed(), [fx]);
+        assert!(s.error(fx).is_some() && s.crashed().is_empty());
+        let voice = p.track(tracks[0]).unwrap().instrument.as_ref().unwrap().id;
+        a.sabotage(voice);
+        assert!(near(last(&mut a), 0.75));
+        // Edited, it gets another chance.
+        let patch = Patch { name: "better".into(), ..(*gate()).clone() };
+        p.device_mut(voice).unwrap().patch = Arc::new(patch);
+        s.sync(&p);
+        play(&mut a, 512);
+        s.live(tracks[0], Event::on(60, 1.0));
+        assert!(near(last(&mut a), 1.0));
+        assert_eq!(s.error(voice), None);
+    }
+}
+
+/// Another patch in the same place, as when a sound is swapped or another
+/// song is opened: knobs nobody has touched stand where the new one has them.
+#[test]
+fn untouched_knobs_follow_the_patch() {
+    let (mut p, t, _) = long_note();
+    let (mut s, mut a) = Studio::new(SR, 0);
+    s.sync(&p);
+    s.play();
+    assert!(near(last(&mut a), 0.25));
+    let mut other = (*gate()).clone();
+    for n in &mut other.nodes {
+        if let innards_engine::NodeKind::Prim(innards_engine::Prim::Param(k)) = &mut n.kind {
+            k.default = 0.75;
+        }
+    }
+    let d = p.track(t).unwrap().instrument.as_ref().unwrap().id;
+    p.device_mut(d).unwrap().patch = Arc::new(other);
+    s.sync(&p);
+    assert!(near(last(&mut a), 0.75), "{}", last(&mut a));
+}
+
+/// Edits faster than the audio thread takes them: the last one counts, with
+/// everything that hangs on it.
+#[test]
+fn automation_finds_a_knob_that_came_late() {
+    let (mut p, t, _) = long_note();
+    let d = p.track(t).unwrap().instrument.as_ref().unwrap().id;
+    p.track_mut(t).unwrap().lane_mut(Target::Param { device: d, name: "k11".into() }).insert(Point::new(0.0, 0.125));
+    let (mut s, mut a) = Studio::new(SR, 0);
+    s.sync(&p);
+    s.play();
+    for i in 0..12 {
+        let mut b = PatchBuilder::new("gate");
+        let k = b.param(&format!("k{i}"), 0.5, 0.0, 1.0);
+        b.output("left", k);
+        b.output("right", k);
+        p.device_mut(d).unwrap().patch = b.build();
+        s.sync(&p);
+    }
+    assert!(s.behind());
+    play(&mut a, 512);
+    s.sync(&p);
+    assert!(!s.behind());
+    assert!(near(last(&mut a), 0.125), "{}", last(&mut a));
+}
+
+#[test]
+fn another_song_starts_with_nothing_of_the_last_one() {
+    let (mut p, t, _) = long_note();
+    let fx = p.add_insert(t, &feedback());
+    p.device_mut(fx).unwrap().set("again", 1.0);
+    let (mut s, mut a) = Studio::new(SR, 0);
+    s.sync(&p);
+    s.play();
+    play(&mut a, SR as usize);
+    s.stop();
+    play(&mut a, 512);
+    let rings = last(&mut a);
+    assert!(rings > 0.3, "{rings}");
+    let (mut p, t, c) = long_note();
+    assert_eq!(p.add_insert(t, &feedback()), fx);
+    p.track_mut(t).unwrap().clips.retain(|x| x.id != c);
+    s.forget();
+    s.sync(&p);
+    s.seek(0);
+    play(&mut a, 4096);
+    assert_eq!(last(&mut a), 0.0);
+}
