@@ -1,4 +1,4 @@
-//! The editing logic of a one-line text field, free of drawing.
+//! The editing logic of text fields, free of drawing.
 
 use crate::ui::{Clipboard, Key, KeyEvent};
 
@@ -11,6 +11,8 @@ pub(crate) struct Editor {
     redo: Vec<(String, usize)>,
     /// The last change was typing, which merges into one undo step.
     typing: bool,
+    /// Enter begins a new line instead of being done.
+    pub lines: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,14 +100,15 @@ impl Editor {
 
     /// Replace the selection.
     pub fn insert(&mut self, text: &mut String, new: &str) {
-        let new: String = new.chars().filter(|c| !c.is_control()).collect();
+        let lines = self.lines;
+        let new: String = new.chars().filter(|c| !c.is_control() || lines && *c == '\n').collect();
         let selected = !self.selection().is_empty();
         if !self.typing || selected {
             self.remember(text);
         }
         self.replace(text, &new);
         // A word at a time can be undone.
-        self.typing = !new.ends_with(' ');
+        self.typing = !new.ends_with([' ', '\n']);
     }
 
     fn replace(&mut self, text: &mut String, new: &str) {
@@ -156,6 +159,10 @@ impl Editor {
         let m = k.mods;
         let sel = self.selection();
         match k.key {
+            Key::Enter if self.lines && !m.cmd => {
+                self.insert(text, "\n");
+                return Outcome::Changed;
+            }
             Key::Enter => return Outcome::Submit,
             Key::Escape => return Outcome::Cancel,
             Key::Left | Key::Right | Key::Home | Key::End | Key::Up | Key::Down => {

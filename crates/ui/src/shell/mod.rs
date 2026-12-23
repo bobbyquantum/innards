@@ -33,8 +33,8 @@ pub trait App {
         true
     }
 
-    /// Files were dropped on the window. For drops on a certain widget use
-    /// [`Ui::files_dropped_on`] instead.
+    /// Files were dropped on the window, after the frame in which no widget
+    /// took them with [`Ui::files_dropped_on`].
     fn files_dropped(&mut self, files: &[PathBuf], at: Vec2) {
         let _ = (files, at);
     }
@@ -106,16 +106,17 @@ impl Driver {
         let size = vec2(size.x.max(LEAST.x), size.y.max(LEAST.y));
         loop {
             let events = self.next_events();
-            for e in &events {
-                if let Event::FilesDropped(files) = e {
-                    let at = self.ui.pointer().unwrap_or_default();
-                    app.files_dropped(files, at);
-                }
-            }
             // Requests of frames that aren't shown must not get lost.
             let before = std::mem::take(&mut self.ui.out);
             self.ui.begin(size, scale, now, events);
             app.frame(&mut self.ui);
+            // What nothing on the way wanted.
+            let files = self.ui.take_dropped();
+            if !files.is_empty() {
+                let at = self.ui.pointer().unwrap_or_default();
+                app.files_dropped(&files, at);
+                self.ui.request_redraw();
+            }
             self.ui.end();
             let out = &mut self.ui.out;
             out.quit |= before.quit;

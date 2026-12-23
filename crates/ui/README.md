@@ -215,6 +215,7 @@ HuePicker::new("colour").show(ui, r, &mut s.hue);
 let f = TextField::new("name").placeholder("Track name").show(ui, r, &mut s.text);
 if f.finished() { /* Enter, or clicked elsewhere: rename */ }
 TextField::search("find").show(ui, r, &mut s.text);
+TextArea::new("notes").show(ui, r, &mut s.text); // several lines
 
 // Showing
 Meter::new("out").graded().show(ui, r, &[Level { peak: 0.5, rms: 0.2 }; 2]);
@@ -531,7 +532,7 @@ More: `drag(from, to)`, `drag_hold` (without release), `right_click`,
 
 ## Limits
 
-- Text is edited per `char` and on one line only.
+- Text is edited per `char`.
 - `with_opacity` fades each shape, not the group: overlaps show.
 - Of nested clips only the innermost keeps its round corners.
 - The pointer stops at the screen edge while turning knobs.

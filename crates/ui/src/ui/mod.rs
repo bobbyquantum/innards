@@ -143,6 +143,8 @@ pub struct Ui {
     text_focus_seen: bool,
     digits_wanted: Option<Id>,
     digits_seen: bool,
+    /// Names of keys count as numbers: "F#3".
+    note_wanted: bool,
     drag: Option<DragPayload>,
     // identity and state
     ids: Vec<Id>,
@@ -202,6 +204,7 @@ impl Ui {
             text_focus_seen: false,
             digits_wanted: None,
             digits_seen: false,
+            note_wanted: false,
             drag: None,
             ids: vec![Id::new("root")],
             state: HashMap::new(),
@@ -869,16 +872,21 @@ impl Ui {
         (std::mem::take(&mut self.text), self.preedit.clone())
     }
     /// The hovered control `id` accepts typed numbers. Returns what was
-    /// typed if it is a number's beginning.
-    pub(crate) fn take_digits(&mut self, id: Id) -> Option<String> {
+    /// typed if it is a number's beginning, or with `note` that of a key.
+    pub(crate) fn take_digits(&mut self, id: Id, note: bool) -> Option<String> {
         self.digits_seen = true;
+        self.note_wanted = note;
         let ready = self.digits_wanted == Some(id);
         self.digits_wanted = Some(id);
         if !ready || self.is_typing() {
             return None;
         }
         let typed = self.text.iter().find_map(|t| match t {
-            TextInput::Text(t) if t.starts_with(|c: char| "0123456789.-−+".contains(c)) => {
+            TextInput::Text(t)
+                if t.starts_with(|c: char| {
+                    "0123456789.-−+".contains(c) || note && "abcdefg".contains(c.to_ascii_lowercase())
+                }) =>
+            {
                 Some(t.clone())
             }
             _ => None,
@@ -971,6 +979,11 @@ impl Ui {
         } else {
             Vec::new()
         }
+    }
+
+    /// Files that nobody took this frame.
+    pub(crate) fn take_dropped(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.files_dropped)
     }
 
     fn draw_drag_ghost(&mut self) {

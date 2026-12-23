@@ -158,7 +158,8 @@ impl Ui {
         if !self.keys_reach() || (self.is_typing() && is_editing(&s)) {
             return false;
         }
-        let digit = matches!(s.key, Key::Char(c) if c.is_ascii_digit()) && !s.mods.any();
+        let note = self.note_wanted;
+        let digit = matches!(s.key, Key::Char(c) if c.is_ascii_digit() || note && ('a'..='g').contains(&c)) && !s.mods.any();
         if digit && self.digits_wanted.is_some() {
             return false;
         }

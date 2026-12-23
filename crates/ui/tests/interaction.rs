@@ -421,3 +421,37 @@ fn messages_stay_off_dialogs() {
     h.click_on("Yes").frame(&mut app).wait(300).frame(&mut app);
     assert!(yes);
 }
+
+#[test]
+fn text_of_several_lines() {
+    let mut text = String::new();
+    let mut h = Headless::new(400, 300, 1.0).unwrap();
+    let show = |h: &mut Headless, text: &mut String| {
+        let mut app = View(|ui: &mut Ui| {
+            let r = rect(10.0, 10.0, 200.0, 100.0);
+            ui.name("area", r);
+            TextArea::new("area").show(ui, r, text);
+        });
+        h.frame(&mut app);
+    };
+    show(&mut h, &mut text);
+    h.click_on("area");
+    show(&mut h, &mut text);
+    h.type_text("One line that is long enough to need more than one line.").key("enter").type_text("Two");
+    show(&mut h, &mut text);
+    assert!(text.ends_with("line.\nTwo"), "{text}");
+    // Up goes to the line above as shown, not to the paragraph's beginning.
+    h.key("up").key("home").type_text("<");
+    show(&mut h, &mut text);
+    let at = text.find('<').unwrap();
+    assert!(at > 20 && at < 56 && text[..at].ends_with(' '), "{text}");
+    h.key("backspace").key("down").key("end").key("shift+home").type_text("Three");
+    show(&mut h, &mut text);
+    assert!(text.ends_with("one line.\nThree") && !text.contains('<'), "{text}");
+    // Esc keeps what was typed.
+    h.key("escape");
+    show(&mut h, &mut text);
+    h.type_text("x");
+    show(&mut h, &mut text);
+    assert!(text.ends_with("Three"));
+}

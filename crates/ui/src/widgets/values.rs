@@ -142,6 +142,8 @@ pub enum Unit {
     Pan,
     /// A whole number with this ending.
     Count(&'static str),
+    /// A key of the keyboard: 60 is C4.
+    Key,
     /// A number with this ending.
     Suffix(&'static str),
 }
@@ -195,6 +197,12 @@ impl Unit {
                     _ => "C".into(),
                 }
             }
+            Unit::Key => {
+                let key = v.round().clamp(0.0, 127.0);
+                let off = ((v - key) * 100.0).round();
+                let name = super::piano::note_name(key as u8);
+                if off == 0.0 { name } else { format!("{name} {}{:.0} ct", if off > 0.0 { "+" } else { "−" }, off.abs()) }
+            }
             Unit::Count(s) => format!("{}{s}", signed(v, format!("{:.0}", v.abs()))),
             Unit::Suffix(s) => format!("{}{s}", digits(v)),
         }
@@ -208,6 +216,9 @@ impl Unit {
         }
         if *self == Unit::Pan && s.starts_with('c') {
             return Some(0.0);
+        }
+        if *self == Unit::Key && s.starts_with(|c: char| ('a'..='g').contains(&c)) {
+            return key(&s);
         }
         let s = s.trim_start_matches(['×', 'x', '+']).trim_start();
         let end = s
@@ -225,6 +236,20 @@ impl Unit {
             _ => v,
         })
     }
+}
+
+/// `"c4"` → 60, `"f#2"` → 42, `"eb3"` → 51
+fn key(s: &str) -> Option<f32> {
+    let step = [9, 11, 0, 2, 4, 5, 7][(s.bytes().next()? - b'a') as usize];
+    let rest = &s[1..];
+    let (shift, rest) = match rest.chars().next() {
+        Some(c @ ('#' | '♯')) => (1, &rest[c.len_utf8()..]),
+        Some(c @ ('b' | '♭')) => (-1, &rest[c.len_utf8()..]),
+        _ => (0, rest),
+    };
+    let octave: i32 = rest.trim().parse().ok()?;
+    let key = (octave + 1) * 12 + step + shift;
+    (0..=127).contains(&key).then_some(key as f32)
 }
 
 /// `"2.50"` → `"2.5"`, `"3.00"` → `"3"`.
@@ -357,7 +382,7 @@ pub(crate) fn type_value(
         if !(resp.hovered || resp.focused) || resp.held {
             return None;
         }
-        let first = ui.take_digits(resp.id)?;
+        let first = ui.take_digits(resp.id, t.unit == Unit::Key)?;
         ui.state::<Entry>(resp.id).text = Some(first);
         ui.set_focus(field);
     }
@@ -405,6 +430,11 @@ mod tests {
 
     #[test]
     fn units_format_and_parse() {
+        assert_eq!((Unit::Key.format(42.0), Unit::Key.format(60.25)), ("F♯2".into(), "C4 +25 ct".into()));
+        for (s, v) in [("c4", 60.0), ("F#2", 42.0), ("eb3", 51.0), ("g♯-1", 8.0), ("61", 61.0)] {
+            assert_eq!(Unit::Key.parse(s), Some(v), "{s}");
+        }
+        assert_eq!(Unit::Key.parse("h"), None);
         assert_eq!(Unit::Hz.format(1234.0), "1.23 kHz");
         assert_eq!(Unit::Seconds.format(0.25), "250 ms");
         assert_eq!(Unit::Db.format(-6.02), "−6.0 dB");
