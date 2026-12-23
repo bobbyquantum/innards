@@ -24,7 +24,7 @@ pub use compile::{
     compile, compile_with, migration_map,
 };
 pub use engine::{
-    Clock, Engine, Event, EventSender, Host, PROBE_LEN, PROBES, ParamBank, Timed, WATCH_LEN, WATCHES,
+    Clock, Engine, Event, EventSender, Host, PROBE_LEN, PROBES, ParamBank, Timed, Trouble, WATCH_LEN, WATCHES,
 };
 pub use edit::{Fragment, listen_at};
 pub use flatten::flatten;

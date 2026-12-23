@@ -127,6 +127,20 @@ pub struct Shared {
     probe_count: AtomicU32,
     watches: Vec<Watch>,
     voices: AtomicU32,
+    /// How much too loud the output is right now, as `f32` bits; 0 if it isn't.
+    hot: AtomicU32,
+    /// 1 for a while after the numbers ran away and were cleared.
+    lost: AtomicU32,
+}
+
+/// What is wrong with the sound of a device that does run.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Trouble {
+    /// Peak of the output while it is being held down for being far too
+    /// loud, else 0.
+    pub hot: f32,
+    /// Something grew beyond all numbers, so everything started afresh.
+    pub lost: bool,
 }
 
 /// Cheap, cloneable handle for sending note events from any thread
@@ -181,6 +195,8 @@ impl Host {
                 })
                 .collect(),
             voices: AtomicU32::new(0),
+            hot: AtomicU32::new(0),
+            lost: AtomicU32::new(0),
         });
         let sr = opts.sample_rate;
         let mut host = Host {
@@ -204,6 +220,8 @@ impl Host {
             auto: vec![f32::NAN; PARAM_CAPACITY],
             sr,
             quiet: 0,
+            seam: Seam::default(),
+            fuse: None,
         };
         Ok((host, engine))
     }
@@ -302,6 +320,14 @@ impl Host {
     /// Voices computing right now.
     pub fn sounding_voices(&self) -> u32 {
         self.shared.voices.load(Ordering::Relaxed)
+    }
+
+    /// Far too loud, or run away?
+    pub fn trouble(&self) -> Trouble {
+        Trouble {
+            hot: f32::from_bits(self.shared.hot.load(Ordering::Relaxed)),
+            lost: self.shared.lost.load(Ordering::Relaxed) != 0,
+        }
     }
 
     pub fn slot(&self, name: &str) -> Option<u32> {
@@ -419,6 +445,145 @@ pub struct Engine {
     sr: f32,
     /// Frames since anything was audible.
     quiet: u64,
+    seam: Seam,
+    fuse: Option<Fuse>,
+}
+
+/// Outputs that are looked after; devices have two.
+const ENDS: usize = 4;
+
+/// Joins the sound before an edit to the sound after it. The new program
+/// goes on from the old one's state, but a cable that was cut or a number
+/// that was changed still makes a step in the wave, which is heard as a
+/// click. The step (and the kink) is taken out and given back over a few
+/// milliseconds.
+#[derive(Default)]
+struct Seam {
+    /// The way of each output when the program was exchanged.
+    due: Option<[Way; ENDS]>,
+    /// Step and kink still to be given back.
+    gap: [(f32, f32); ENDS],
+    /// Frames since the exchange.
+    at: f32,
+    /// Frames the last block had.
+    last: usize,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Way {
+    /// Where the next sample would have been.
+    next: f32,
+    slope: f32,
+    /// How much the wave jumps about anyway.
+    rough: f32,
+}
+
+const SEAM_SECONDS: f32 = 0.008;
+/// The kink is given back in this fraction of the time: it leads away from
+/// the new sound, and must not lead far.
+const KINK: f32 = 4.0;
+
+impl Seam {
+    /// Remember the way of `old`, which is about to go.
+    fn part(&mut self, old: &Program) {
+        if self.due.is_some() || self.last < 3 {
+            return;
+        }
+        let mut due = [Way::default(); ENDS];
+        for (c, d) in due.iter_mut().enumerate().take(old.num_outputs()) {
+            let s = &old.output(c)[..self.last];
+            let slope = s[s.len() - 1] - s[s.len() - 2];
+            let rough = s.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).fold(0.0, f32::max);
+            *d = Way { next: s[s.len() - 1] + slope, slope, rough };
+        }
+        self.due = Some(due);
+    }
+
+    /// What is still missing after `t` (0..1) of the time.
+    fn rest((step, kink): (f32, f32), t: f32) -> f32 {
+        let (u, v) = (1.0 - t.min(1.0), (t * KINK).min(1.0));
+        u * u * step * (1.0 + 2.0 * t) + v * (1.0 - v) * (1.0 - v) * kink
+    }
+
+    /// The first block of a new program: how far it is off the way.
+    fn join(&mut self, new: &Program, n: usize, sr: f32) {
+        let Some(due) = self.due.take() else { return };
+        let frames = SEAM_SECONDS * sr;
+        let at = self.at / frames;
+        for (c, way) in due.into_iter().enumerate().take(new.num_outputs()) {
+            let s = &new.output(c)[..n];
+            let step = way.next - s[0];
+            let kink = if n > 1 { way.slope - (s[1] - s[0]) } else { 0.0 };
+            // Whatever an edit just before this one left behind goes on.
+            let mut gap = (Self::rest(self.gap[c], at), 0.0);
+            // Noise jumps about all the time: nothing to mend there.
+            if step.is_finite() && step.abs() > 2.0 * way.rough + 1e-5 {
+                gap.0 += step.clamp(-8.0, 8.0);
+                gap.1 = (kink * frames / KINK).clamp(-4.0, 4.0);
+            }
+            self.gap[c] = gap;
+        }
+        self.at = 0.0;
+    }
+
+    fn mend(&self, c: usize, out: &mut [f32], sr: f32) {
+        let gap = self.gap.get(c).copied().unwrap_or_default();
+        let k = 1.0 / (SEAM_SECONDS * sr);
+        if gap == (0.0, 0.0) || self.at * k >= 1.0 {
+            return;
+        }
+        for (i, x) in out.iter_mut().enumerate() {
+            *x += Self::rest(gap, (self.at + i as f32) * k);
+        }
+    }
+}
+
+/// Saves ears and speakers: a device that gets louder than any music (a
+/// loop that feeds itself too much, an octave sent to an amplifier) is held
+/// down until it behaves. Below [`TOO_LOUD`] nothing is touched.
+struct Fuse {
+    gain: f32,
+    peak: f32,
+    /// Frames since it was last too loud, and since numbers were lost.
+    calm: f32,
+    whole: f32,
+}
+
+/// +18 dB over full scale.
+const TOO_LOUD: f32 = 8.0;
+/// What is left of it.
+const HELD_AT: f32 = 0.2;
+
+impl Default for Fuse {
+    fn default() -> Self {
+        Self { gain: 1.0, peak: 0.0, calm: f32::MAX, whole: f32::MAX }
+    }
+}
+
+impl Fuse {
+    /// The gain for a block of `n` frames with this peak.
+    fn hold(&mut self, peak: f32, n: usize, sr: f32) -> f32 {
+        self.whole += n as f32;
+        if peak > TOO_LOUD {
+            self.gain = self.gain.min(HELD_AT / peak);
+            self.peak = self.peak.max(peak);
+            self.calm = 0.0;
+        } else if self.gain < 1.0 {
+            self.calm += n as f32;
+            if self.calm > 0.05 * sr {
+                self.gain *= (n as f32 / (0.01 * sr)).exp();
+            }
+            if self.gain >= 1.0 {
+                (self.gain, self.peak) = (1.0, 0.0);
+            }
+        }
+        self.gain
+    }
+
+    fn report(&self, to: &Shared, sr: f32) {
+        to.hot.store(self.peak.to_bits(), Ordering::Relaxed);
+        to.lost.store((self.whole < 2.0 * sr) as u32, Ordering::Relaxed);
+    }
 }
 
 /// Knob smoothing time.
@@ -474,11 +639,19 @@ impl Engine {
         }
     }
 
+    /// Hold the output down when it gets louder than any music. For what
+    /// ends up in ears; without it, outputs can be any numbers.
+    pub fn protect(&mut self) {
+        self.fuse = Some(Fuse::default());
+    }
+
     /// Kill all sound and state, as if just loaded.
     pub fn reset(&mut self) {
         self.voices.reset();
         self.program.reset();
         self.quiet = 0;
+        self.seam = Seam::default();
+        self.fuse = self.fuse.take().map(|_| Fuse::default());
     }
 
     fn poll(&mut self) {
@@ -508,6 +681,7 @@ impl Engine {
                     }
                 }
             }
+            self.seam.part(&self.program);
             let old = std::mem::replace(&mut self.program, next);
             if let Err(old) = self.shared.graveyard.push(old) {
                 // Host isn't collecting; leak rather than free on this thread.
@@ -536,6 +710,10 @@ impl Engine {
         if self.asleep() {
             out.iter_mut().for_each(|o| o.fill(0.0));
             self.shared.voices.store(0, Ordering::Relaxed);
+            if let Some(f) = &mut self.fuse {
+                *f = Fuse::default();
+                f.report(&self.shared, self.sr);
+            }
             return;
         }
 
@@ -568,17 +746,28 @@ impl Engine {
             self.program.run(n);
             self.voices.end(&self.program.lanes, n);
 
+            self.seam.join(&self.program, n, self.sr);
             let nout = self.program.num_outputs();
+            let mut loudest = 0.0f32;
             for (c, o) in out.iter_mut().enumerate() {
                 let src = &self.program.output(c.min(nout - 1))[..n];
+                let o = &mut o[at..at + n];
                 let mut peak = 0.0f32;
-                for (d, s) in o[at..at + n].iter_mut().zip(src) {
+                for (d, s) in o.iter_mut().zip(src) {
                     let x = if s.is_finite() { s.clamp(-1000.0, 1000.0) } else { 0.0 };
                     sane &= s.is_finite();
                     *d = x;
                     peak = peak.max(x.abs());
                 }
+                self.seam.mend(c.min(nout - 1), o, self.sr);
                 audible |= peak > QUIET;
+                loudest = loudest.max(peak);
+            }
+            self.seam.at += n as f32;
+            self.seam.last = n;
+            let gain = self.fuse.as_mut().map_or(1.0, |f| f.hold(loudest, n, self.sr));
+            if gain < 1.0 {
+                out.iter_mut().flat_map(|o| &mut o[at..at + n]).for_each(|x| *x *= gain);
             }
             self.record(n);
             at += n;
@@ -586,6 +775,9 @@ impl Engine {
                 // Whatever went round in a loop has grown beyond all numbers
                 // and would never come back by itself.
                 self.program.reset();
+                if let Some(f) = &mut self.fuse {
+                    f.whole = 0.0;
+                }
                 sane = true;
             }
         }
@@ -595,6 +787,9 @@ impl Engine {
         }
         self.quiet = if audible || self.voices.active() > 0 { 0 } else { self.quiet + frames as u64 };
         self.shared.voices.store(self.voices.sounding() as u32, Ordering::Relaxed);
+        if let Some(f) = &self.fuse {
+            f.report(&self.shared, self.sr);
+        }
         self.telemetry();
     }
 

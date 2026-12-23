@@ -661,3 +661,94 @@ fn stealing_a_voice_does_not_click() {
     assert!(steep < 0.14, "{steep}");
     assert!(rms(&x[4000..]) > 0.5);
 }
+
+/// A sine through a gain, all by hand.
+fn tone(gain: f32, plugged: bool) -> Arc<Patch> {
+    let mut b = PatchBuilder::new("tone");
+    let hz = b.konst(220.0);
+    let s = b.kernel("osc", "osc", Default::default(), &[("hz", hz)]).out("sine");
+    let none = b.konst(0.0);
+    let k = b.konst(gain);
+    let out = b.mul(if plugged { s } else { none }, k);
+    b.output("out", out);
+    b.build()
+}
+
+/// The sharpest corner in a wave: a click is one.
+fn corner(x: &[f32]) -> f32 {
+    x.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).fold(0.0, f32::max)
+}
+
+#[test]
+fn edits_while_it_sounds_leave_no_corner_in_the_wave() {
+    let (mut h, mut e) = host(&tone(0.8, true), 1);
+    let mut last = run(&mut e, 9651, &[]).split_off(4800);
+    let plain = corner(&last);
+    let edits = [("cut", tone(0.8, false)), ("plug", tone(0.8, true)), ("quieter", tone(0.2, true)), ("louder", tone(0.8, true))];
+    for (what, p) in edits {
+        h.load(&p).unwrap();
+        // From the last moments before the edit to well after it.
+        let new = run(&mut e, 4831, &[]);
+        h.collect_garbage();
+        let c = corner(&[last, new.clone()].concat());
+        last = new[4000..].to_vec();
+        println!("{what}: {c:.5}, at rest {plain:.5}");
+        // A sine that sets in from nothing starts with its own slope.
+        let most = if what == "plug" { 0.024 } else { plain * 1.5 + 0.0005 };
+        assert!(c < most, "{what}: {c} against {plain}");
+    }
+}
+
+#[test]
+fn an_edit_that_changes_nothing_changes_nothing() {
+    let p = tone(0.8, true);
+    let (_h, mut still) = host(&p, 1);
+    let (mut h, mut e) = host(&p, 1);
+    for _ in 0..20 {
+        h.load(&p).unwrap();
+        assert!(run(&mut e, 700, &[]) == run(&mut still, 700, &[]));
+        h.collect_garbage();
+    }
+}
+
+#[test]
+fn what_gets_far_too_loud_is_held_down_and_comes_back() {
+    // Doubles every sample, from a tiny start.
+    let runaway = |k: f32| {
+        let mut b = PatchBuilder::new("t");
+        let (back, fb) = b.feedback("loop");
+        let push = b.konst(0.001);
+        let more = b.scale(back, k);
+        let sum = b.add(more, push);
+        b.close(fb, sum);
+        b.output("out", sum);
+        b.build()
+    };
+    let (mut h, mut e) = host(&runaway(1.001), 1);
+    e.protect();
+    let x = run(&mut e, 48_000, &[]);
+    assert!(x.iter().all(|x| x.abs() <= TOO_LOUD_BUT_SAFE), "{:?}", x.iter().copied().fold(0.0, f32::max));
+    assert!(h.trouble().hot > 8.0);
+    let (hard, mut e2) = host(&runaway(2.0), 1);
+    e2.protect();
+    let x = run(&mut e2, 48_000, &[]);
+    assert!(x.iter().all(|x| x.is_finite() && x.abs() <= TOO_LOUD_BUT_SAFE));
+    assert!(hard.trouble().hot > 8.0);
+    // What isn't a number at all is silent, and said.
+    let mut b = PatchBuilder::new("t");
+    let big = b.param("big", 1e30, 0.0, 1e30);
+    let huge = b.mul(big, big);
+    let nothing = b.sub(huge, huge);
+    b.output("out", nothing);
+    let (none, mut e3) = host(&b.build(), 1);
+    e3.protect();
+    assert!(run(&mut e3, 4800, &[]).iter().all(|x| *x == 0.0));
+    assert!(none.trouble().lost);
+    // Mended: full level again within two seconds, and no more complaints.
+    h.load(&tone(0.8, true)).unwrap();
+    run(&mut e, 96_000, &[]);
+    assert_eq!(h.trouble(), Trouble::default());
+    assert!((rms(&run(&mut e, 4800, &[])) - 0.8 / 2f32.sqrt()).abs() < 0.01);
+}
+
+const TOO_LOUD_BUT_SAFE: f32 = 8.0;
