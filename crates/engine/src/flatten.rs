@@ -1,0 +1,202 @@
+//! Flattening: expand every sub-patch instance until only primitives remain.
+//!
+//! Sub-patch boundaries (Input/Output nodes) become plain wires. Each
+//! primitive gets a stable key derived from its full path, which is what
+//! lets compiled state survive recompiles.
+
+use std::collections::HashMap;
+
+use crate::CompileError;
+use crate::graph::{NodeId, NodeKind, Patch, path_key};
+use crate::prim::Prim;
+
+const MAX_DEPTH: usize = 64;
+
+#[derive(Clone, Debug)]
+pub struct FlatNode {
+    pub key: u64,
+    pub path: String,
+    pub prim: Prim,
+    /// `None` = unconnected (reads the primitive's default).
+    pub inputs: Vec<Option<usize>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Flat {
+    pub nodes: Vec<FlatNode>,
+    pub outputs: Vec<Option<usize>>,
+    /// For every output port at every level — keyed by (node key, port) —
+    /// the primitive it ultimately carries. Lets the editor colour cables.
+    pub sources: HashMap<(u64, usize), usize>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum SymRef {
+    Flat(usize),
+    /// A sub-patch input port, filled in when the parent wires it.
+    Alias(usize),
+    Unconnected,
+}
+
+struct Ctx {
+    nodes: Vec<(FlatNode, Vec<SymRef>)>,
+    aliases: Vec<SymRef>,
+    sources: Vec<((u64, usize), SymRef)>,
+}
+
+pub fn flatten(top: &Patch) -> Result<Flat, CompileError> {
+    let mut ctx = Ctx {
+        nodes: Vec::new(),
+        aliases: Vec::new(),
+        sources: Vec::new(),
+    };
+    let outs = expand(&mut ctx, top, 0, "", &[], 0)?;
+
+    let resolve = |aliases: &[SymRef], mut r: SymRef| -> Option<usize> {
+        // Follow alias chains (input wired straight to output, nested).
+        for _ in 0..=aliases.len() {
+            match r {
+                SymRef::Flat(i) => return Some(i),
+                SymRef::Unconnected => return None,
+                SymRef::Alias(a) => r = aliases[a],
+            }
+        }
+        None // alias cycle: wire loop with no node in it
+    };
+
+    let aliases = ctx.aliases;
+    let nodes = ctx
+        .nodes
+        .into_iter()
+        .map(|(mut n, syms)| {
+            n.inputs = syms.into_iter().map(|s| resolve(&aliases, s)).collect();
+            n
+        })
+        .collect();
+    let outputs = outs.into_iter().map(|s| resolve(&aliases, s)).collect();
+    let sources = ctx
+        .sources
+        .into_iter()
+        .filter_map(|(k, s)| resolve(&aliases, s).map(|i| (k, i)))
+        .collect();
+    Ok(Flat {
+        nodes,
+        outputs,
+        sources,
+    })
+}
+
+fn expand(
+    ctx: &mut Ctx,
+    patch: &Patch,
+    key: u64,
+    path: &str,
+    bindings: &[SymRef],
+    depth: usize,
+) -> Result<Vec<SymRef>, CompileError> {
+    if depth > MAX_DEPTH {
+        return Err(CompileError(format!("{path}: nesting too deep")));
+    }
+
+    let by_id: HashMap<NodeId, usize> = patch
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.id, i))
+        .collect();
+    if by_id.len() != patch.nodes.len() {
+        return Err(CompileError(format!(
+            "{path}/{}: duplicate node ids",
+            patch.name
+        )));
+    }
+
+    // Phase 1: materialise primitives and expand sub-patches.
+    enum Slot {
+        Prim(usize),
+        Sub { in_aliases: Vec<usize>, outs: Vec<SymRef> },
+        Boundary,
+    }
+    let mut slots = Vec::with_capacity(patch.nodes.len());
+    for node in &patch.nodes {
+        let node_key = path_key(key, node.id);
+        let node_path = format!("{path}/{}", node.label);
+        slots.push(match &node.kind {
+            NodeKind::Prim(p) => {
+                let idx = ctx.nodes.len();
+                ctx.nodes.push((
+                    FlatNode {
+                        key: node_key,
+                        path: node_path,
+                        prim: p.clone(),
+                        inputs: Vec::new(),
+                    },
+                    vec![SymRef::Unconnected; p.arity()],
+                ));
+                ctx.sources.push(((node_key, 0), SymRef::Flat(idx)));
+                Slot::Prim(idx)
+            }
+            NodeKind::Sub(child) => {
+                let in_aliases: Vec<usize> = (0..child.inputs.len())
+                    .map(|_| {
+                        ctx.aliases.push(SymRef::Unconnected);
+                        ctx.aliases.len() - 1
+                    })
+                    .collect();
+                let child_bindings: Vec<SymRef> =
+                    in_aliases.iter().map(|&a| SymRef::Alias(a)).collect();
+                let outs = expand(ctx, child, node_key, &node_path, &child_bindings, depth + 1)?;
+                for (p, s) in outs.iter().enumerate() {
+                    ctx.sources.push(((node_key, p), *s));
+                }
+                Slot::Sub { in_aliases, outs }
+            }
+            NodeKind::Input(i) if *i >= patch.inputs.len() => {
+                return Err(CompileError(format!("{node_path}: no patch input {i}")));
+            }
+            NodeKind::Output(i) if *i >= patch.outputs.len() => {
+                return Err(CompileError(format!("{node_path}: no patch output {i}")));
+            }
+            NodeKind::Input(i) => {
+                let b = bindings.get(*i).copied().unwrap_or(SymRef::Unconnected);
+                ctx.sources.push(((node_key, 0), b));
+                Slot::Boundary
+            }
+            NodeKind::Output(_) => Slot::Boundary,
+        });
+    }
+
+    // Phase 2: wire edges.
+    let mut outputs = vec![SymRef::Unconnected; patch.outputs.len()];
+    let mut seen_inputs = std::collections::HashSet::new();
+    for e in &patch.edges {
+        let err = |msg: &str| CompileError(format!("{path}/{}: {msg} ({e:?})", patch.name));
+        let (&fi, &ti) = match (by_id.get(&e.from.node), by_id.get(&e.to.node)) {
+            (Some(f), Some(t)) => (f, t),
+            _ => return Err(err("edge references a missing node")),
+        };
+        let (from, to) = (&patch.nodes[fi], &patch.nodes[ti]);
+        if e.from.port >= from.kind.num_outputs() || e.to.port >= to.kind.num_inputs() {
+            return Err(err("edge references a missing port"));
+        }
+        if !seen_inputs.insert(e.to) {
+            return Err(err("input port has more than one cable"));
+        }
+
+        let src = match (&from.kind, &slots[fi]) {
+            (NodeKind::Prim(_), Slot::Prim(idx)) => SymRef::Flat(*idx),
+            (NodeKind::Sub(_), Slot::Sub { outs, .. }) => outs[e.from.port],
+            (NodeKind::Input(i), _) => bindings.get(*i).copied().unwrap_or(SymRef::Unconnected),
+            _ => unreachable!(),
+        };
+        match (&to.kind, &slots[ti]) {
+            (NodeKind::Prim(_), Slot::Prim(idx)) => ctx.nodes[*idx].1[e.to.port] = src,
+            (NodeKind::Sub(_), Slot::Sub { in_aliases, .. }) => {
+                ctx.aliases[in_aliases[e.to.port]] = src
+            }
+            (NodeKind::Output(i), _) => outputs[*i] = src,
+            _ => unreachable!(),
+        }
+    }
+    Ok(outputs)
+}

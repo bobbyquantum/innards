@@ -1,0 +1,236 @@
+//! The editable, hierarchical patch model.
+//!
+//! This is what a UI edits and what gets saved. It is never run directly:
+//! it gets flattened and compiled into a [`crate::Program`].
+
+use std::sync::Arc;
+
+use crate::prim::Prim;
+
+/// Stable identity of a node within its patch.
+///
+/// Stability matters: compiled state (oscillator phase, filter memory) is
+/// keyed by the *path* of IDs from the root, so editing a patch and
+/// recompiling keeps the state of every node that still exists.
+#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+pub struct NodeId(pub u64);
+
+#[derive(Clone, Debug)]
+pub enum NodeKind {
+    Prim(Prim),
+    /// An instance of another patch (a "device" or macro).
+    Sub(Arc<Patch>),
+    /// Boundary node: exposes the enclosing patch's input `n` inside it.
+    Input(usize),
+    /// Boundary node: whatever is wired into it becomes the patch's output `n`.
+    Output(usize),
+}
+
+impl NodeKind {
+    pub fn num_inputs(&self) -> usize {
+        match self {
+            NodeKind::Prim(p) => p.arity(),
+            NodeKind::Sub(p) => p.inputs.len(),
+            NodeKind::Input(_) => 0,
+            NodeKind::Output(_) => 1,
+        }
+    }
+
+    pub fn num_outputs(&self) -> usize {
+        match self {
+            NodeKind::Prim(_) => 1,
+            NodeKind::Sub(p) => p.outputs.len(),
+            NodeKind::Input(_) => 1,
+            NodeKind::Output(_) => 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Node {
+    pub id: NodeId,
+    pub label: String,
+    pub kind: NodeKind,
+    /// Position in the editor, if it has been placed.
+    pub pos: Option<[f32; 2]>,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Port {
+    pub node: NodeId,
+    pub port: usize,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Edge {
+    pub from: Port,
+    pub to: Port,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Patch {
+    pub name: String,
+    pub inputs: Vec<String>,
+    pub outputs: Vec<String>,
+    pub nodes: Vec<Node>,
+    pub edges: Vec<Edge>,
+}
+
+impl Patch {
+    pub fn node(&self, id: NodeId) -> Option<&Node> {
+        self.nodes.iter().find(|n| n.id == id)
+    }
+
+    pub fn node_mut(&mut self, id: NodeId) -> Option<&mut Node> {
+        self.nodes.iter_mut().find(|n| n.id == id)
+    }
+
+    /// An id not used by any node (never collides with name-derived ids,
+    /// which have the top bit set).
+    pub fn fresh_id(&self) -> NodeId {
+        NodeId(
+            self.nodes
+                .iter()
+                .map(|n| n.id.0)
+                .filter(|&i| i < 1 << 63)
+                .max()
+                .map_or(0, |m| m + 1),
+        )
+    }
+
+    pub fn add_node(&mut self, label: String, kind: NodeKind, pos: [f32; 2]) -> NodeId {
+        let id = self.fresh_id();
+        self.nodes.push(Node {
+            id,
+            label,
+            kind,
+            pos: Some(pos),
+        });
+        id
+    }
+
+    /// Remove a node and every cable touching it.
+    pub fn remove_node(&mut self, id: NodeId) -> bool {
+        let before = self.nodes.len();
+        self.nodes.retain(|n| n.id != id);
+        self.edges.retain(|e| e.from.node != id && e.to.node != id);
+        self.nodes.len() != before
+    }
+
+    pub fn edge_into(&self, to: Port) -> Option<Edge> {
+        self.edges.iter().copied().find(|e| e.to == to)
+    }
+
+    /// Connect `from` → `to`, replacing whatever was plugged into `to`.
+    pub fn connect(&mut self, from: Port, to: Port) -> Result<(), String> {
+        let src = self.node(from.node).ok_or("no such source node")?;
+        let dst = self.node(to.node).ok_or("no such destination node")?;
+        if from.port >= src.kind.num_outputs() {
+            return Err("no such output port".into());
+        }
+        if to.port >= dst.kind.num_inputs() {
+            return Err("no such input port".into());
+        }
+        self.edges.retain(|e| e.to != to);
+        self.edges.push(Edge { from, to });
+        Ok(())
+    }
+
+    pub fn disconnect(&mut self, to: Port) -> Option<Edge> {
+        let e = self.edge_into(to)?;
+        self.edges.retain(|x| x.to != to);
+        Some(e)
+    }
+
+    /// Pretty-print the hierarchy (devices inside devices).
+    pub fn tree(&self) -> String {
+        let mut s = String::new();
+        self.tree_into(&mut s, 0);
+        s
+    }
+
+    fn tree_into(&self, s: &mut String, depth: usize) {
+        use std::fmt::Write;
+        let prims = self
+            .nodes
+            .iter()
+            .filter(|n| matches!(n.kind, NodeKind::Prim(_)))
+            .count();
+        let _ = writeln!(
+            s,
+            "{}{} ({} in, {} out, {} primitives)",
+            "  ".repeat(depth),
+            self.name,
+            self.inputs.len(),
+            self.outputs.len(),
+            prims
+        );
+        for n in &self.nodes {
+            if let NodeKind::Sub(p) = &n.kind {
+                let _ = write!(s, "{}[{}] ", "  ".repeat(depth + 1), n.label);
+                p.tree_into(s, depth + 1);
+            }
+        }
+    }
+}
+
+/// The patch at `path` (a chain of sub-patch node ids from the root).
+pub fn patch_at<'a>(root: &'a Patch, path: &[NodeId]) -> Option<&'a Patch> {
+    let mut cur = root;
+    for id in path {
+        match &cur.node(*id)?.kind {
+            NodeKind::Sub(p) => cur = p,
+            _ => return None,
+        }
+    }
+    Some(cur)
+}
+
+/// Copy-on-write access to the patch at `path`. Shared definitions along
+/// the path are cloned, so an edit only affects this one instance — the
+/// "open up this particular synth and rewire it" semantics.
+pub fn patch_at_mut<'a>(root: &'a mut Arc<Patch>, path: &[NodeId]) -> Option<&'a mut Patch> {
+    let mut cur: &mut Patch = Arc::make_mut(root);
+    for id in path {
+        let node = cur.nodes.iter_mut().find(|n| n.id == *id)?;
+        match &mut node.kind {
+            NodeKind::Sub(p) => cur = Arc::make_mut(p),
+            _ => return None,
+        }
+    }
+    Some(cur)
+}
+
+/// Stable key of the patch level at `path` (matches the flattener).
+pub fn level_key(path: &[NodeId]) -> u64 {
+    path.iter().fold(0, |k, id| path_key(k, *id))
+}
+
+/// Stable key of node `id` within the level whose key is `level`.
+pub fn node_key(level: u64, id: NodeId) -> u64 {
+    path_key(level, id)
+}
+
+// ---- hashing helpers for stable keys ----------------------------------
+
+pub(crate) fn hash_str(s: &str) -> u64 {
+    // FNV-1a
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in s.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+fn splitmix(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
+}
+
+/// Combine a parent path key with a child node id.
+pub(crate) fn path_key(parent: u64, id: NodeId) -> u64 {
+    splitmix(parent ^ splitmix(id.0))
+}

@@ -1,0 +1,5 @@
+target/
+*.wav
+!crates/**/assets/*.wav
+/out/
+.DS_Store
