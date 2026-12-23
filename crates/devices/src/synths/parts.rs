@@ -12,23 +12,38 @@ pub type P = PatchBuilder;
 // ---- knobs ---------------------------------------------------------------
 
 pub fn pct(name: &str, default: f32, doc: &str) -> ParamSpec {
-    ParamSpec::new(name, default, 0.0, 1.0).unit(Unit::Percent).doc(doc)
+    ParamSpec::new(name, default, 0.0, 1.0)
+        .unit(Unit::Percent)
+        .doc(doc)
 }
 /// −100 % … 100 %.
 pub fn bipolar(name: &str, default: f32, doc: &str) -> ParamSpec {
-    ParamSpec::new(name, default, -1.0, 1.0).unit(Unit::Percent).doc(doc)
+    ParamSpec::new(name, default, -1.0, 1.0)
+        .unit(Unit::Percent)
+        .doc(doc)
 }
 pub fn secs(name: &str, default: f32, min: f32, max: f32, doc: &str) -> ParamSpec {
-    ParamSpec::new(name, default, min, max).log().unit(Unit::Seconds).doc(doc)
+    ParamSpec::new(name, default, min, max)
+        .log()
+        .unit(Unit::Seconds)
+        .doc(doc)
 }
 pub fn hz(name: &str, default: f32, min: f32, max: f32, doc: &str) -> ParamSpec {
-    ParamSpec::new(name, default, min, max).log().unit(Unit::Hz).doc(doc)
+    ParamSpec::new(name, default, min, max)
+        .log()
+        .unit(Unit::Hz)
+        .doc(doc)
 }
 pub fn semis(name: &str, default: f32, min: f32, max: f32, doc: &str) -> ParamSpec {
-    ParamSpec::new(name, default, min, max).steps().unit(Unit::Semitones).doc(doc)
+    ParamSpec::new(name, default, min, max)
+        .steps()
+        .unit(Unit::Semitones)
+        .doc(doc)
 }
 pub fn cents(name: &str, default: f32, min: f32, max: f32, doc: &str) -> ParamSpec {
-    ParamSpec::new(name, default, min, max).unit(Unit::Cents).doc(doc)
+    ParamSpec::new(name, default, min, max)
+        .unit(Unit::Cents)
+        .doc(doc)
 }
 pub fn choice(name: &str, default: usize, names: &[&str], doc: &str) -> ParamSpec {
     ParamSpec::choice(name, default, names).doc(doc)
@@ -39,10 +54,16 @@ pub fn attack(name: &str, default: f32, doc: &str) -> ParamSpec {
 }
 
 pub fn text(t: &str) -> Config {
-    Config { text: Some(t.into()), ..Default::default() }
+    Config {
+        text: Some(t.into()),
+        ..Default::default()
+    }
 }
 pub fn mode(m: u32) -> Config {
-    Config { mode: m, ..Default::default() }
+    Config {
+        mode: m,
+        ..Default::default()
+    }
 }
 
 // ---- arithmetic that reads like a sentence --------------------------------
@@ -71,7 +92,13 @@ pub fn pick(b: &mut P, choice: Sig, values: &[f32]) -> Sig {
 /// again while it sounds; a jump in loudness would click.
 pub fn eased_velocity(b: &mut P) -> Sig {
     let (v, time) = (b.voice_velocity(), b.konst(0.004));
-    b.kernel("ease", "slew", Config::default(), &[("in", v), ("up", time), ("down", time)]).first()
+    b.kernel(
+        "ease",
+        "slew",
+        Config::default(),
+        &[("in", v), ("up", time), ("down", time)],
+    )
+    .first()
 }
 
 /// How hard the key was hit as a gain: 1 at velocity 0.8, following the
@@ -135,15 +162,42 @@ pub fn envelope(title: &str, what: &str, knobs: [&str; 4], at: [f32; 4]) -> Arc<
     let mut b = P::new(title);
     let gate = b.voice_gate();
     let trig = b.voice_trigger();
-    let a = b.knob(attack(knobs[0], at[0], &format!("How long {what} takes to rise after a key is struck.")));
-    let d = b.knob(secs(knobs[1], at[1], 0.005, 15.0, &format!("How long {what} takes to fall to the sustain level.")));
-    let s = b.knob(pct(knobs[2], at[2], &format!("Where {what} stays while the key is held.")));
-    let r = b.knob(secs(knobs[3], at[3], 0.005, 15.0, &format!("How long {what} takes to die away after the key is released.")));
+    let a = b.knob(attack(
+        knobs[0],
+        at[0],
+        &format!("How long {what} takes to rise after a key is struck."),
+    ));
+    let d = b.knob(secs(
+        knobs[1],
+        at[1],
+        0.005,
+        15.0,
+        &format!("How long {what} takes to fall to the sustain level."),
+    ));
+    let s = b.knob(pct(
+        knobs[2],
+        at[2],
+        &format!("Where {what} stays while the key is held."),
+    ));
+    let r = b.knob(secs(
+        knobs[3],
+        at[3],
+        0.005,
+        15.0,
+        &format!("How long {what} takes to die away after the key is released."),
+    ));
     let env = b.kernel(
         "shape",
         "adsr",
         Config::default(),
-        &[("gate", gate), ("trig", trig), ("attack", a), ("decay", d), ("sustain", s), ("release", r)],
+        &[
+            ("gate", gate),
+            ("trig", trig),
+            ("attack", a),
+            ("decay", d),
+            ("sustain", s),
+            ("release", r),
+        ],
     );
     b.output("level", env.first());
     b.build()
@@ -153,9 +207,18 @@ pub fn envelope(title: &str, what: &str, knobs: [&str; 4], at: [f32; 4]) -> Arc<
 /// oscillator: nothing analog stands still.
 pub fn drift() -> Arc<Patch> {
     let mut b = P::new("drift");
-    let amount = b.knob(pct("drift", 0.3, "How much every voice wanders in pitch and tone, like circuits warming up."));
+    let amount = b.knob(pct(
+        "drift",
+        0.3,
+        "How much every voice wanders in pitch and tone, like circuits warming up.",
+    ));
     let (rate, curve) = (b.konst(0.41), b.konst(6.0));
-    let wander = b.kernel("wander", "lfo", Config::default(), &[("hz", rate), ("shape", curve)]);
+    let wander = b.kernel(
+        "wander",
+        "lfo",
+        Config::default(),
+        &[("hz", rate), ("shape", curve)],
+    );
     let one = b.mul(wander.first(), amount);
     let two = b.scale(one, -0.7);
     b.output("one", one);
@@ -168,9 +231,18 @@ pub fn drift() -> Arc<Patch> {
 pub fn vibrato(default: f32) -> Arc<Patch> {
     let mut b = P::new("vibrato");
     let trig = b.voice_trigger();
-    let depth = b.knob(pct("vibrato", default, "How far the pitch swings once a note has settled; the mod wheel and pressure add more."));
+    let depth = b.knob(pct(
+        "vibrato",
+        default,
+        "How far the pitch swings once a note has settled; the mod wheel and pressure add more.",
+    ));
     let (rate, fade) = (b.konst(5.3), b.konst(0.45));
-    let lfo = b.kernel("swing", "lfo", Config::default(), &[("hz", rate), ("trig", trig), ("fade", fade)]);
+    let lfo = b.kernel(
+        "swing",
+        "lfo",
+        Config::default(),
+        &[("hz", rate), ("trig", trig), ("fade", fade)],
+    );
     let (wheel, press) = (b.mod_wheel(), b.voice_pressure());
     let hand = b.max(wheel, press);
     let hand = b.scale(hand, 0.6);
@@ -203,7 +275,11 @@ pub fn pan() -> Arc<Patch> {
 /// ones land somewhere new with every note.
 pub fn place() -> Arc<Patch> {
     let mut b = P::new("place");
-    let spread = b.knob(pct("spread", 0.4, "How far voices are scattered between the speakers; unison fans out over the full width."));
+    let spread = b.knob(pct(
+        "spread",
+        0.4,
+        "How far voices are scattered between the speakers; unison fans out over the full width.",
+    ));
     let (unison, dice) = (b.voice_unison(), b.voice_random());
     let dice = b.scale(dice, 0.7);
     let at = b.add(unison, dice);
@@ -216,7 +292,11 @@ pub fn place() -> Arc<Patch> {
 pub fn output() -> Arc<Patch> {
     let mut b = P::new("output");
     let (l, r) = (b.input("left"), b.input("right"));
-    let db = b.knob(ParamSpec::new("level", 0.0, -24.0, 12.0).unit(Unit::Db).doc("Overall loudness."));
+    let db = b.knob(
+        ParamSpec::new("level", 0.0, -24.0, 12.0)
+            .unit(Unit::Db)
+            .doc("Overall loudness."),
+    );
     let db = b.scale(db, 1.0 / 6.0206);
     let gain = b.exp2(db);
     let (l, r) = (b.mul(l, gain), b.mul(r, gain));
@@ -228,14 +308,21 @@ pub fn output() -> Arc<Patch> {
 /// Sum the voices, both sides.
 pub fn collect(b: &mut P, l: Sig, r: Sig) -> (Sig, Sig) {
     let (l, r) = (b.voice_sum(l), b.voice_sum(r));
-    (b.label(l, "all voices left"), b.label(r, "all voices right"))
+    (
+        b.label(l, "all voices left"),
+        b.label(r, "all voices right"),
+    )
 }
 
 /// Chorus with a single knob, bass kept in the middle.
 pub fn chorus(default: f32) -> Arc<Patch> {
     let mut b = P::new("chorus");
     let (l, r) = (b.input("left"), b.input("right"));
-    let amount = b.knob(pct("chorus", default, "Thickens and widens the sound with slowly moving copies; the bass stays centred."));
+    let amount = b.knob(pct(
+        "chorus",
+        default,
+        "Thickens and widens the sound with slowly moving copies; the bass stays centred.",
+    ));
     let mix = b.scale(amount, 0.55);
     let (rate, low) = (b.konst(0.55), b.konst(160.0));
     let depth = b.scale(amount, 0.35);
@@ -244,7 +331,14 @@ pub fn chorus(default: f32) -> Arc<Patch> {
         "copies",
         "chorus",
         Config::default(),
-        &[("left", l), ("right", r), ("rate", rate), ("depth", depth), ("low cut", low), ("mix", mix)],
+        &[
+            ("left", l),
+            ("right", r),
+            ("rate", rate),
+            ("depth", depth),
+            ("low cut", low),
+            ("mix", mix),
+        ],
     );
     b.output("left", c.out("left"));
     b.output("right", c.out("right"));

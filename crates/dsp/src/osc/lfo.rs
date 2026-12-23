@@ -12,10 +12,28 @@ pub const DEF: KernelDef = KernelDef {
     inputs: &[
         port("hz", 1.0, 0.01, 30.0, "speed when `cycle` is 0"),
         port("beats", 0.0, 0.0, 1024.0, "song position, for locked use"),
-        port("cycle", 0.0, 0.0, 16.0, "length of a cycle in beats; 0 runs freely at hz"),
-        port("shape", 0.0, 0.0, 6.0, "0 sine, 1 triangle, 2 rising, 3 square, 4 falling, 5 random steps, 6 random curve; blends in between"),
+        port(
+            "cycle",
+            0.0,
+            0.0,
+            16.0,
+            "length of a cycle in beats; 0 runs freely at hz",
+        ),
+        port(
+            "shape",
+            0.0,
+            0.0,
+            6.0,
+            "0 sine, 1 triangle, 2 rising, 3 square, 4 falling, 5 random steps, 6 random curve; blends in between",
+        ),
         port("phase", 0.0, 0.0, 1.0, "starting point in the cycle"),
-        port("trig", 0.0, 0.0, 1.0, "restarts the cycle (when free) and the fade-in"),
+        port(
+            "trig",
+            0.0,
+            0.0,
+            1.0,
+            "restarts the cycle (when free) and the fade-in",
+        ),
         port("fade", 0.0, 0.0, 5.0, "seconds to fade in after a trigger"),
         port("smooth", 0.001, 0.0, 0.5, "rounds off corners, seconds"),
     ],
@@ -62,7 +80,13 @@ impl Lfo {
                 1.0 - 4.0 * (t - t.floor() - 0.5).abs()
             }
             2 => 2.0 * p - 1.0,
-            3 => if p < 0.5 { 1.0 } else { -1.0 },
+            3 => {
+                if p < 0.5 {
+                    1.0
+                } else {
+                    -1.0
+                }
+            }
             4 => 1.0 - 2.0 * p,
             5 => hash(self.seed, cycle),
             _ => {
@@ -102,10 +126,18 @@ impl Kernel for Lfo {
             }
             let time = fin(inp[7][i], 0.0, 100.0);
             if time != self.smooth.0 {
-                let k = if time > 0.0 { 1.0 - (-2.0 / (time * self.sr)).exp() } else { 1.0 };
+                let k = if time > 0.0 {
+                    1.0 - (-2.0 / (time * self.sr)).exp()
+                } else {
+                    1.0
+                };
                 self.smooth = (time, k);
             }
-            let k = if self.fresh || trig && length == 0.0 { 1.0 } else { self.smooth.1 };
+            let k = if self.fresh || trig && length == 0.0 {
+                1.0
+            } else {
+                self.smooth.1
+            };
             self.fresh = false;
             self.y += (v - self.y) * k;
             let fade = fin(inp[6][i], 0.0, 1000.0);
@@ -153,7 +185,10 @@ mod tests {
         assert!((tone(&o[0], 4.0, SR) - 1.0).abs() < 0.01);
         // 120 bpm, a cycle every half beat: 4 Hz again, and phase-locked.
         let beats: Vec<f32> = (0..96_000).map(|i| i as f32 / 24_000.0).collect();
-        let l = lfo(&[("beats", &beats), ("cycle", &[0.5]), ("smooth", &[0.0])], 96_000);
+        let l = lfo(
+            &[("beats", &beats), ("cycle", &[0.5]), ("smooth", &[0.0])],
+            96_000,
+        );
         assert!((tone(&l[0], 4.0, SR) - 1.0).abs() < 0.01);
         assert!(l[2][12_000] < 1e-3 || l[2][12_000] > 0.999);
     }
@@ -162,7 +197,9 @@ mod tests {
     fn shapes_fade_and_repeat() {
         for s in [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 4.5] {
             let o = lfo(&[("shape", &[s]), ("hz", &[5.0])], 192_000);
-            let (lo, hi) = o[0].iter().fold((9.0f32, -9.0f32), |(a, b), v| (a.min(*v), b.max(*v)));
+            let (lo, hi) = o[0]
+                .iter()
+                .fold((9.0f32, -9.0f32), |(a, b), v| (a.min(*v), b.max(*v)));
             println!("shape {s}: {lo:.2}..{hi:.2}");
             assert!(hi <= 1.001 && lo >= -1.001 && hi - lo > 0.8);
         }
@@ -170,10 +207,19 @@ mod tests {
         let o = lfo(&[("shape", &[6.0]), ("hz", &[5.0])], 96_000);
         assert!(max_step(&o[0]) < 0.001);
         let beats: Vec<f32> = (0..9600).map(|i| 8.0 + i as f32 / 24_000.0).collect();
-        let a = lfo(&[("beats", &beats), ("cycle", &[0.1]), ("shape", &[5.0])], 9600);
-        let b = lfo(&[("beats", &beats), ("cycle", &[0.1]), ("shape", &[5.0])], 9600);
+        let a = lfo(
+            &[("beats", &beats), ("cycle", &[0.1]), ("shape", &[5.0])],
+            9600,
+        );
+        let b = lfo(
+            &[("beats", &beats), ("cycle", &[0.1]), ("shape", &[5.0])],
+            9600,
+        );
         assert_eq!(a[0], b[0]);
-        let o = lfo(&[("shape", &[3.0]), ("hz", &[50.0]), ("fade", &[1.0])], 48_000);
+        let o = lfo(
+            &[("shape", &[3.0]), ("hz", &[50.0]), ("fade", &[1.0])],
+            48_000,
+        );
         assert!(peak(&o[0][..4800]) < 0.05 && peak(&o[0][43_000..]) > 0.95);
     }
 }

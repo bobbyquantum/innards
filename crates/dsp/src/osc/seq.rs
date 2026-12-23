@@ -12,7 +12,13 @@ pub const PULSE_TRAIN: KernelDef = KernelDef {
     doc: "Band-limited clicks at a rate, from clockwork to geiger counter. `click` is sound (excite a string or a filter with it), `trig` fires envelopes and drums.",
     inputs: &[
         port("hz", 8.0, 0.1, 2000.0, "clicks per second"),
-        port("jitter", 0.0, 0.0, 1.0, "0 steady, 1 completely random (same average rate)"),
+        port(
+            "jitter",
+            0.0,
+            0.0,
+            1.0,
+            "0 steady, 1 completely random (same average rate)",
+        ),
         port("chance", 1.0, 0.0, 1.0, "how many of the clicks survive"),
         port("reset", 0.0, 0.0, 1.0, "restarts the train with a click"),
     ],
@@ -59,7 +65,11 @@ impl Kernel for PulseTrain {
                 self.p += f;
             }
             if self.p >= self.next {
-                let ago = if f > 0.0 { (self.p - self.next) / f } else { 0.0 };
+                let ago = if f > 0.0 {
+                    (self.p - self.next) / f
+                } else {
+                    0.0
+                };
                 self.p = (self.p - self.next).min(1.0);
                 let random = -(1.0 - self.rng.unit()).max(1e-6).ln();
                 self.next = (1.0 + (random - 1.0) * jitter).max(1e-3);
@@ -89,8 +99,20 @@ pub const CLICK: KernelDef = KernelDef {
     doc: "A short burst on every trigger: from a tuned tick to a puff of noise. Adds attack to drums, or sets strings and resonators ringing.",
     inputs: &[
         port("trig", 0.0, 0.0, 1.0, "fires it"),
-        port("level", 1.0, 0.0, 1.0, "peak, taken at the trigger; wire velocity here"),
-        port("tone", 2500.0, 100.0, 12_000.0, "pitch of the tick and brightness of the noise, Hz"),
+        port(
+            "level",
+            1.0,
+            0.0,
+            1.0,
+            "peak, taken at the trigger; wire velocity here",
+        ),
+        port(
+            "tone",
+            2500.0,
+            100.0,
+            12_000.0,
+            "pitch of the tick and brightness of the noise, Hz",
+        ),
         port("length", 0.006, 0.0005, 0.2, "seconds to −60 dB"),
         port("noise", 0.3, 0.0, 1.0, "0 pure tick, 1 pure noise"),
     ],
@@ -174,14 +196,44 @@ pub const STEPS: KernelDef = KernelDef {
     group: "modulation",
     doc: "Plays the steps in its config, locked to the song: each point is (value, gate), gate being the held part of the step: 0 rests, 1 ties into the next step, which then slides to its value without a new trigger. Up to 64 steps.",
     inputs: &[
-        port("beats", 0.0, 0.0, 1024.0, "song position; steps only run while it moves"),
+        port(
+            "beats",
+            0.0,
+            0.0,
+            1024.0,
+            "song position; steps only run while it moves",
+        ),
         port("rate", 4.0, 0.25, 16.0, "steps per beat: 4 = sixteenths"),
-        port("length", 0.0, 0.0, 64.0, "use only the first steps; 0 uses all"),
-        port("shift", 0.0, -16.0, 16.0, "rotate the pattern by whole steps"),
-        port("swing", 0.0, 0.0, 1.0, "delays every other step, up to a dotted feel"),
+        port(
+            "length",
+            0.0,
+            0.0,
+            64.0,
+            "use only the first steps; 0 uses all",
+        ),
+        port(
+            "shift",
+            0.0,
+            -16.0,
+            16.0,
+            "rotate the pattern by whole steps",
+        ),
+        port(
+            "swing",
+            0.0,
+            0.0,
+            1.0,
+            "delays every other step, up to a dotted feel",
+        ),
         port("gate", 1.0, 0.0, 2.0, "scales all gate lengths"),
         port("chance", 1.0, 0.0, 1.0, "how likely each step is to play"),
-        port("slide", 0.06, 0.0, 0.5, "seconds a tied step takes to reach its value"),
+        port(
+            "slide",
+            0.06,
+            0.0,
+            0.5,
+            "seconds a tied step takes to reach its value",
+        ),
     ],
     outputs: &["value", "gate", "trig", "step", "phase"],
     telemetry: "current step (−1 when stopped), its phase, value",
@@ -209,10 +261,23 @@ const STOPPED: u32 = 2400;
 
 impl Steps {
     fn new(c: &MakeCtx, cfg: &Config) -> Self {
-        let mut pts: Vec<[f32; 2]> =
-            cfg.points.iter().take(64).map(|p| [bi(p[0], 1e4), fin(p[1], 0.0, 1.0)]).collect();
+        let mut pts: Vec<[f32; 2]> = cfg
+            .points
+            .iter()
+            .take(64)
+            .map(|p| [bi(p[0], 1e4), fin(p[1], 0.0, 1.0)])
+            .collect();
         if pts.is_empty() {
-            pts = vec![[0.0, 0.5], [0.0, 0.5], [12.0, 0.5], [0.0, 0.0], [7.0, 1.0], [10.0, 0.5], [0.0, 0.5], [3.0, 0.5]];
+            pts = vec![
+                [0.0, 0.5],
+                [0.0, 0.5],
+                [12.0, 0.5],
+                [0.0, 0.0],
+                [7.0, 1.0],
+                [10.0, 0.5],
+                [0.0, 0.5],
+                [3.0, 0.5],
+            ];
         }
         Self {
             sr: c.sample_rate,
@@ -246,7 +311,11 @@ impl Kernel for Steps {
             let pair = (pos * 0.5).floor();
             let u = pos * 0.5 - pair;
             let mid = 0.5 + 0.25 * fin(inp[4][i], 0.0, 1.0) as f64;
-            let (off, phase) = if u < mid { (0, u / mid) } else { (1, (u - mid) / (1.0 - mid)) };
+            let (off, phase) = if u < mid {
+                (0, u / mid)
+            } else {
+                (1, (u - mid) / (1.0 - mid))
+            };
             let phase = phase as f32;
             let index = pair as i64 * 2 + off;
             let len = match fin(inp[2][i], 0.0, 64.0) as usize {
@@ -279,7 +348,14 @@ impl Kernel for Steps {
                 let s = fin(inp[7][i], 0.0, 100.0);
                 if self.slide.0 != s {
                     // Within 2% of the target after the slide time.
-                    self.slide = (s, if s > 0.0 { smooth_coef(s * 0.25, self.sr) } else { 1.0 });
+                    self.slide = (
+                        s,
+                        if s > 0.0 {
+                            smooth_coef(s * 0.25, self.sr)
+                        } else {
+                            1.0
+                        },
+                    );
                 }
                 self.value += (target - self.value) * self.slide.1;
             } else if self.playing {
@@ -357,13 +433,32 @@ pub const SLEW: KernelDef = KernelDef {
     doc: "Limits how fast a signal may move, separately up and down: glide, lag, envelope follower smoothing.",
     inputs: &[
         port("in", 0.0, -1.0, 1.0, "signal"),
-        port("up", 0.05, 0.0, 5.0, "seconds to rise by 1 (straight), or to arrive (curved)"),
+        port(
+            "up",
+            0.05,
+            0.0,
+            5.0,
+            "seconds to rise by 1 (straight), or to arrive (curved)",
+        ),
         port("down", 0.05, 0.0, 5.0, "seconds to fall"),
-        port("curve", 1.0, 0.0, 1.0, "0 constant speed, 1 eases into the target"),
+        port(
+            "curve",
+            1.0,
+            0.0,
+            1.0,
+            "0 constant speed, 1 eases into the target",
+        ),
     ],
     outputs: &["out"],
     telemetry: "",
-    make: |c, _| Box::new(Slew { sr: c.sample_rate, y: 0.0, fresh: true, k: [(f32::NAN, 1.0); 2] }),
+    make: |c, _| {
+        Box::new(Slew {
+            sr: c.sample_rate,
+            y: 0.0,
+            fresh: true,
+            k: [(f32::NAN, 1.0); 2],
+        })
+    },
 };
 
 struct Slew {
@@ -386,7 +481,11 @@ impl Kernel for Slew {
             let side = (d < 0.0) as usize;
             let time = fin(inp[1 + side][i], 0.0, 1000.0);
             if self.k[side].0 != time {
-                let k = if time > 0.0 { smooth_coef(time * 0.25, self.sr) } else { 1.0 };
+                let k = if time > 0.0 {
+                    smooth_coef(time * 0.25, self.sr)
+                } else {
+                    1.0
+                };
                 self.k[side] = (time, k);
             }
             let curve = fin(inp[3][i], 0.0, 1.0);
@@ -410,18 +509,32 @@ pub const QUANTIZE: KernelDef = KernelDef {
     inputs: &[
         port("note", 60.0, 0.0, 127.0, "note number, fractions welcome"),
         port("root", 0.0, 0.0, 11.0, "key: 0 = C"),
-        port("steps", 0.0, -14.0, 14.0, "moves the result by scale steps: 2 is a diatonic third"),
-        port("hold", 0.1, 0.0, 1.0, "resistance to flickering between neighbours, semitones"),
+        port(
+            "steps",
+            0.0,
+            -14.0,
+            14.0,
+            "moves the result by scale steps: 2 is a diatonic third",
+        ),
+        port(
+            "hold",
+            0.1,
+            0.0,
+            1.0,
+            "resistance to flickering between neighbours, semitones",
+        ),
         port("glide", 0.0, 0.0, 1.0, "seconds to slide to a new note"),
     ],
     outputs: &["note", "trig", "hz"],
     telemetry: "chosen note",
-    make: |c, cfg| Box::new(Quantize {
-        sr: c.sample_rate,
-        scale: parse_scale(cfg.text.as_deref().unwrap_or("major")),
-        now: None,
-        y: 60.0,
-    }),
+    make: |c, cfg| {
+        Box::new(Quantize {
+            sr: c.sample_rate,
+            scale: parse_scale(cfg.text.as_deref().unwrap_or("major")),
+            now: None,
+            y: 60.0,
+        })
+    },
 };
 
 /// Named scales, in menu order.
@@ -462,7 +575,11 @@ fn parse_scale(text: &str) -> Vec<u8> {
         .collect();
     v.sort();
     v.dedup();
-    if v.is_empty() { SCALES[1].1.to_vec() } else { v }
+    if v.is_empty() {
+        SCALES[1].1.to_vec()
+    } else {
+        v
+    }
 }
 
 struct Quantize {
@@ -482,7 +599,11 @@ impl Quantize {
         let n = self.scale.len() as i32;
         let base = (x / 12.0).floor() as i32 * n;
         (base - 1..=base + n)
-            .min_by(|a, b| (self.pitch(*a) - x).abs().total_cmp(&(self.pitch(*b) - x).abs()))
+            .min_by(|a, b| {
+                (self.pitch(*a) - x)
+                    .abs()
+                    .total_cmp(&(self.pitch(*b) - x).abs())
+            })
             .unwrap_or(base)
     }
 }
@@ -550,25 +671,47 @@ mod tests {
         run(kind, k.as_mut(), inputs, n)
     }
     fn text(t: &str) -> Config {
-        Config { text: Some(t.into()), ..Default::default() }
+        Config {
+            text: Some(t.into()),
+            ..Default::default()
+        }
     }
 
     #[test]
     fn pulses_count_and_stay_clean() {
-        let o = go("pulse.train", &Config::default(), &[("hz", &[10.0])], 96_000);
+        let o = go(
+            "pulse.train",
+            &Config::default(),
+            &[("hz", &[10.0])],
+            96_000,
+        );
         assert_eq!(o[1].iter().sum::<f32>(), 20.0);
         assert!((peak(&o[0]) - 1.0).abs() < 0.05);
-        let o = go("pulse.train", &Config::default(), &[("hz", &[1234.5])], 70_000);
+        let o = go(
+            "pulse.train",
+            &Config::default(),
+            &[("hz", &[1234.5])],
+            70_000,
+        );
         let a = alias_db(&o[0][2000..], 1234.5, SR);
         println!("pulse train alias {a:.0}, dc {}", mean(&o[0]));
         assert!(a < -70.0 && mean(&o[0]).abs() < 1e-3);
-        let o = go("pulse.train", &Config::default(), &[("hz", &[100.0]), ("jitter", &[1.0])], 480_000);
+        let o = go(
+            "pulse.train",
+            &Config::default(),
+            &[("hz", &[100.0]), ("jitter", &[1.0])],
+            480_000,
+        );
         let n = o[1].iter().sum::<f32>();
         assert!((n - 1000.0).abs() < 120.0, "{n}");
         let mut t = vec![0.0; 4800];
         t[0] = 1.0;
         let o = go("click", &Config::default(), &[("trig", &t)], 4800);
-        assert!(peak(&o[0]) > 0.4 && peak(&o[0]) < 1.2 && peak(&o[0][600..]) < 1e-3, "{}", peak(&o[0]));
+        assert!(
+            peak(&o[0]) > 0.4 && peak(&o[0]) < 1.2 && peak(&o[0][600..]) < 1e-3,
+            "{}",
+            peak(&o[0])
+        );
     }
 
     #[test]
@@ -584,12 +727,21 @@ mod tests {
         println!("{trigs:?}");
         // Step 3 is reached by a tie, step 4 rests.
         assert_eq!(trigs.len(), 4);
-        assert!(trigs[0] < 3 && (trigs[1] as i32 - 6000).abs() < 3 && (trigs[2] as i32 - 24_000).abs() < 3);
+        assert!(
+            trigs[0] < 3
+                && (trigs[1] as i32 - 6000).abs() < 3
+                && (trigs[2] as i32 - 24_000).abs() < 3
+        );
         assert_eq!(o[1][4000], 0.0);
         assert!(o[1][11_990] == 1.0 && o[1][12_010] == 1.0);
         assert!((o[0][15_000] - 3.0).abs() < 0.05 && max_step(&o[0][11_000..14_000]) < 0.01);
         // Swing moves only the off steps.
-        let o = go("steps", &cfg, &[("beats", &beats), ("swing", &[1.0])], 48_000);
+        let o = go(
+            "steps",
+            &cfg,
+            &[("beats", &beats), ("swing", &[1.0])],
+            48_000,
+        );
         let trigs: Vec<usize> = (0..48_000).filter(|i| o[2][*i] > 0.0).collect();
         assert!((trigs[1] as i32 - 9000).abs() < 3 && (trigs[2] as i32 - 24_000).abs() < 3);
         // A stopped song holds no notes.
@@ -600,13 +752,28 @@ mod tests {
     #[test]
     fn scales() {
         let note: Vec<f32> = (0..1200).map(|i| 60.0 + i as f32 / 100.0).collect();
-        let o = go("quantize", &text("major"), &[("note", &note), ("hold", &[0.0])], 1200);
+        let o = go(
+            "quantize",
+            &text("major"),
+            &[("note", &note), ("hold", &[0.0])],
+            1200,
+        );
         let mut seen: Vec<i32> = o[0].iter().map(|n| *n as i32 - 60).collect();
         seen.dedup();
         assert_eq!(seen, [0, 2, 4, 5, 7, 9, 11, 12]);
-        let o = go("quantize", &text("0 3 7"), &[("note", &[66.0]), ("root", &[2.0])], 10);
+        let o = go(
+            "quantize",
+            &text("0 3 7"),
+            &[("note", &[66.0]), ("root", &[2.0])],
+            10,
+        );
         assert_eq!(o[0][5], 65.0);
-        let o = go("quantize", &text("major"), &[("note", &[60.0]), ("steps", &[2.0])], 10);
+        let o = go(
+            "quantize",
+            &text("major"),
+            &[("note", &[60.0]), ("steps", &[2.0])],
+            10,
+        );
         assert_eq!(o[0][5], 64.0);
         assert!((o[2][5] - 329.63).abs() < 0.01);
         // Noise around a boundary doesn't flicker.
@@ -620,12 +787,22 @@ mod tests {
     fn hold_and_slew() {
         let ramp: Vec<f32> = (0..1000).map(|i| i as f32 / 1000.0).collect();
         let t: Vec<f32> = (0..1000).map(|i| (i % 100 < 10) as u8 as f32).collect();
-        let o = go("s&h", &Config::default(), &[("in", &ramp), ("trig", &t)], 1000);
+        let o = go(
+            "s&h",
+            &Config::default(),
+            &[("in", &ramp), ("trig", &t)],
+            1000,
+        );
         assert_eq!(o[0][250], ramp[200]);
         assert_eq!(o[1][250], ramp[209]);
         let step: Vec<f32> = (0..48_000).map(|i| (i > 0) as u8 as f32).collect();
         for curve in [0.0, 1.0] {
-            let o = go("slew", &Config::default(), &[("in", &step), ("up", &[0.5]), ("curve", &[curve])], 48_000);
+            let o = go(
+                "slew",
+                &Config::default(),
+                &[("in", &step), ("up", &[0.5]), ("curve", &[curve])],
+                48_000,
+            );
             assert!((0.45..0.99).contains(&o[0][12_000]) && (o[0][25_000] - 1.0).abs() < 0.03);
         }
     }

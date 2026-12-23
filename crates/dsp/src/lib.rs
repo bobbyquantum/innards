@@ -48,7 +48,7 @@ pub(crate) static TABLES: &[&[KernelDef]] = &[
 ];
 
 /// Pronounce the lyrics of a phrase, one string per note, as ids for the
-/// singer's `syllable` port.
+/// singer's `syllable` port. Host thread only.
 pub fn syllable_ids(words: &[&str]) -> Vec<u32> {
-    vec![0; words.len()]
+    singer::assign(words).iter().map(singer::intern).collect()
 }

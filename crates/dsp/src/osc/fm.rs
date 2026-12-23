@@ -13,7 +13,13 @@ pub const OP: KernelDef = KernelDef {
     inputs: &[
         port("hz", 220.0, 20.0, 8000.0, "frequency"),
         port("pm", 0.0, -2.0, 2.0, "phase modulation in cycles"),
-        port("feedback", 0.0, 0.0, 1.0, "self modulation: 0 sine, 0.5 saw-like, 1 noisy"),
+        port(
+            "feedback",
+            0.0,
+            0.0,
+            1.0,
+            "self modulation: 0 sine, 0.5 saw-like, 1 noisy",
+        ),
         port("level", 1.0, 0.0, 1.0, "output amplitude"),
         port("trig", 0.0, 0.0, 1.0, "restarts the phase without a click"),
     ],
@@ -77,13 +83,31 @@ pub const FM4: KernelDef = KernelDef {
         port("ratio 2", 1.0, 0.25, 16.0, "operator 2 frequency × hz"),
         port("ratio 3", 2.0, 0.25, 16.0, "operator 3 frequency × hz"),
         port("ratio 4", 1.0, 0.25, 16.0, "operator 4 frequency × hz"),
-        port("level 1", 1.0, 0.0, 1.0, "operator 1 level; as a modulator 1 = 1.5 cycles"),
+        port(
+            "level 1",
+            1.0,
+            0.0,
+            1.0,
+            "operator 1 level; as a modulator 1 = 1.5 cycles",
+        ),
         port("level 2", 0.3, 0.0, 1.0, "operator 2 level"),
         port("level 3", 0.2, 0.0, 1.0, "operator 3 level"),
         port("level 4", 0.15, 0.0, 1.0, "operator 4 level"),
         port("feedback", 0.0, 0.0, 1.0, "self modulation of operator 4"),
-        port("detune", 0.1, 0.0, 1.0, "spreads the operators by up to ±8 cents"),
-        port("pm", 0.0, -2.0, 2.0, "extra phase modulation of the carriers, cycles"),
+        port(
+            "detune",
+            0.1,
+            0.0,
+            1.0,
+            "spreads the operators by up to ±8 cents",
+        ),
+        port(
+            "pm",
+            0.0,
+            -2.0,
+            2.0,
+            "extra phase modulation of the carriers, cycles",
+        ),
         port("trig", 0.0, 0.0, 1.0, "restarts all phases without a click"),
     ],
     outputs: &["out"],
@@ -131,7 +155,11 @@ struct Decimator {
 
 impl Decimator {
     fn new() -> Self {
-        Self { h: halfband(), x: [0.0; 48], w: 0 }
+        Self {
+            h: halfband(),
+            x: [0.0; 48],
+            w: 0,
+        }
     }
     #[inline(always)]
     fn push(&mut self, a: f32, b: f32) -> f32 {
@@ -177,9 +205,7 @@ impl Fm4 {
         let algo = &ALGOS[cfg.mode as usize % ALGOS.len()];
         Self {
             sr: c.sample_rate,
-            wires: std::array::from_fn(|k| {
-                std::array::from_fn(|o| ((algo.by[o] >> k) & 1) as f32)
-            }),
+            wires: std::array::from_fn(|k| std::array::from_fn(|o| ((algo.by[o] >> k) & 1) as f32)),
             carrier: std::array::from_fn(|o| ((algo.carriers >> o) & 1) as f32),
             gain: LEVEL * 1.414_2 / (algo.carriers.count_ones() as f32).sqrt(),
             p: [0.0; 4],
@@ -320,13 +346,16 @@ impl Kernel for Fm4 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SamplePool;
     use crate::osc::measure::*;
     use crate::testkit::*;
-    use crate::SamplePool;
     const SR: f32 = 48_000.0;
 
     fn fm(mode: u32, inputs: &[(&str, &[f32])], n: usize) -> Vec<f32> {
-        let cfg = Config { mode, ..Default::default() };
+        let cfg = Config {
+            mode,
+            ..Default::default()
+        };
         let mut k = make("fm4", &cfg, SR, &SamplePool::default());
         run("fm4", k.as_mut(), inputs, n).remove(0)
     }
@@ -366,7 +395,12 @@ mod tests {
         for hz in [220.0f32, 880.0, 1760.0] {
             let x = fm(
                 0,
-                &[("hz", &[hz]), ("detune", &[0.0]), ("level 2", &[0.6]), ("level 3", &[0.4])],
+                &[
+                    ("hz", &[hz]),
+                    ("detune", &[0.0]),
+                    ("level 2", &[0.6]),
+                    ("level 3", &[0.4]),
+                ],
                 70_000,
             );
             let a = alias_db(&x[2000..], hz, SR);
@@ -386,7 +420,12 @@ mod tests {
         println!("step {base:.4} -> {at:.4}");
         assert!(at < 4.0 * base);
         let mut k = make("op", &Config::default(), SR, &SamplePool::default());
-        let o = run("op", k.as_mut(), &[("hz", &[100.0]), ("trig", &trig)], 20_000);
+        let o = run(
+            "op",
+            k.as_mut(),
+            &[("hz", &[100.0]), ("trig", &trig)],
+            20_000,
+        );
         assert!(max_step(&o[0]) < 0.06, "{}", max_step(&o[0]));
     }
 }

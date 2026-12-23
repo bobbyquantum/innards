@@ -5,7 +5,7 @@
 //! step) or [`Desk::drag`] (one step per gesture). Both keep the engine in
 //! sync, so what you see is what plays.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -16,9 +16,11 @@ use innards_content::{factory, songs};
 use innards_dsp::Sample;
 use innards_engine::{Event, NodeId, Patch, patch_at, patch_at_mut};
 use innards_song::*;
+use innards_ui::Rect;
 
 use crate::audio::{Microphone, Midi, Speakers};
 use crate::history::History;
+use crate::library::Library;
 
 /// A place you can dive to. The way there is [`Desk::depth`].
 #[derive(Clone, Debug, PartialEq)]
@@ -113,6 +115,7 @@ pub struct Desk {
     saved: u64,
     pub path: Option<PathBuf>,
 
+    pub library: Library,
     pub studio: Studio,
     sound: Sound,
     midi: Option<Midi>,
@@ -128,6 +131,11 @@ pub struct Desk {
     depth: Vec<Place>,
     /// Counts dives and surfacings, for the transition.
     pub moves: u64,
+    /// Where on the window the next dive starts (see `parts::dive`).
+    pub dive_from: Option<Rect>,
+    levels: HashMap<u64, Meter>,
+    /// Smoothed playhead.
+    now: f64,
 
     recording: Option<Take>,
     pub notices: Vec<Notice>,
@@ -149,7 +157,7 @@ impl Desk {
             Ok((s, out)) => (s, Sound::Live(out), None),
             Err(e) => (Studio::new(48_000.0, 0).0, Sound::None, Some(format!("No sound: {e}"))),
         };
-        let mut d = Self::with(studio, sound);
+        let mut d = Self::with(studio, sound, Library::user());
         d.midi = Some(Midi::open(d.studio.live_sender()));
         d.notices.extend(notice.map(|text| Notice { text, bad: true }));
         d
@@ -158,15 +166,16 @@ impl Desk {
     /// For tests and screenshots: silent, driven by [`Self::run`].
     pub fn offline() -> Self {
         let (studio, audio) = Studio::new(48_000.0, 2);
-        Self::with(studio, Sound::Offline(audio))
+        Self::with(studio, Sound::Offline(audio), Library::at(&std::env::temp_dir().join("innards-offline")))
     }
 
-    fn with(studio: Studio, sound: Sound) -> Self {
+    fn with(studio: Studio, sound: Sound, library: Library) -> Self {
         Self {
             p: Project::default(),
             history: History::default(),
             saved: 0,
             path: None,
+            library,
             studio,
             sound,
             midi: None,
@@ -179,6 +188,9 @@ impl Desk {
             cursor: 0,
             depth: vec![Place::Home],
             moves: 0,
+            dive_from: None,
+            levels: HashMap::new(),
+            now: 0.0,
             recording: None,
             notices: Vec::new(),
             jobs: Vec::new(),
@@ -208,9 +220,13 @@ impl Desk {
         self.midi.as_ref().map_or(&[], |m| &m.names)
     }
 
-    /// Call once per frame.
-    pub fn tick(&mut self) {
+    /// Call once per frame with the seconds since the last one.
+    pub fn tick(&mut self, dt: f32) {
         self.studio.collect();
+        for t in self.p.all_tracks() {
+            self.levels.insert(t.id, self.studio.meter(t.id));
+        }
+        self.follow_clock(dt);
         if let Some(t) = &mut self.recording {
             t.notes.extend(self.studio.recorded());
             if let Some(m) = &mut t.mic {
@@ -222,6 +238,25 @@ impl Desk {
         }
         self.poll_jobs();
         self.autosave();
+    }
+
+    /// Level of a track's channel since the last frame.
+    pub fn level(&self, track: u64) -> Meter {
+        self.levels.get(&track).copied().unwrap_or_default()
+    }
+
+    /// The playhead, in ticks.
+    pub fn now(&self) -> f64 {
+        self.now
+    }
+
+    /// The engine's clock moves in steps of one buffer: glide along with it.
+    fn follow_clock(&mut self, dt: f32) {
+        let real = self.studio.position();
+        let map = self.p.tempo_map();
+        let ahead = map.tick(map.seconds(self.now) + dt as f64);
+        let off = real - ahead;
+        self.now = if self.playing() && off.abs() < PPQ as f64 / 5.0 { ahead + off * 0.15 } else { real };
     }
 
     /// Reconnect to the (new) default output and look for MIDI devices.
@@ -539,6 +574,47 @@ impl Desk {
         self.place_sample(track, at, &name, Arc::new(s));
     }
 
+    pub fn toggle_loop(&mut self) {
+        let bar = self.p.bar();
+        self.edit("Loop", |p| {
+            p.loop_on = !p.loop_on;
+            if p.loop_range.1 <= p.loop_range.0 {
+                p.loop_range = (0, bar * 4);
+            }
+        });
+    }
+
+    pub fn rename(&mut self, name: &str) {
+        if self.p.name != name {
+            self.edit("Rename song", |p| p.name = name.into());
+        }
+    }
+
+    /// Add a stock device to the selected track: instruments replace the
+    /// track's instrument (or get a new track), effects go to the end.
+    pub fn add_stock(&mut self, id: &str, preset: Option<&str>) {
+        let Some(def) = innards_devices::find(id) else { return };
+        let Some(patch) = innards_devices::patch(id) else { return };
+        let settings = preset.and_then(|n| (def.presets)().into_iter().find(|p| p.name == n));
+        let track = self.sel.track.filter(|t| self.p.track(*t).is_some());
+        let hue = self.next_hue();
+        let effect = def.is_effect();
+        let (track, device) = self.edit(&format!("Add {}", patch.name), |p| {
+            let fits = |t: &u64| effect || p.track(*t).is_some_and(|t| t.kind == TrackKind::Instrument);
+            let track = track.filter(fits).unwrap_or_else(|| {
+                if effect { MASTER } else { p.add_track(&patch.name, TrackKind::Instrument, hue) }
+            });
+            let id = if effect { p.add_insert(track, &patch) } else { p.set_instrument(track, &patch) };
+            if let (Some(s), Some(d)) = (settings, p.device_mut(id)) {
+                innards_content::compose::apply(d, &s);
+            }
+            (track, id)
+        });
+        self.select_track(track);
+        self.sel.device = Some(device);
+        self.aim_live();
+    }
+
     /// A hue away from the last track's.
     pub fn next_hue(&self) -> f32 {
         let last = self.p.tracks.last().map_or(0.0, |t| t.hue);
@@ -555,6 +631,9 @@ impl Desk {
     pub fn open(&mut self, p: Project, path: Option<PathBuf>) {
         self.studio.stop();
         self.p = p;
+        if let Some(dir) = &path {
+            self.library.remember(dir);
+        }
         self.path = path;
         self.history.clear();
         self.history.revision += 1;
@@ -647,6 +726,7 @@ impl Desk {
         match file::save(&self.p, dir) {
             Ok(()) => {
                 self.path = Some(dir.to_path_buf());
+                self.library.remember(dir);
                 self.saved = self.history.revision;
                 self.notice(format!("Saved {}", dir.display()));
             }
@@ -712,11 +792,12 @@ impl Desk {
 
 fn write_files(p: &Project, r: Rendered, to: &Path) -> Result<(), String> {
     r.save_wav(to)?;
-    if r.stems.is_empty() {
-        return Ok(());
-    }
-    let dir = to.with_extension("stems");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    if r.stems.is_empty() { Ok(()) } else { write_stems(p, r, &to.with_extension("stems")) }
+}
+
+/// One WAV per track.
+pub fn write_stems(p: &Project, r: Rendered, dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let sample_rate = r.sample_rate;
     for (i, (id, left, right)) in r.stems.into_iter().enumerate() {
         let name = p.track(id).map_or(String::new(), |t| t.name.replace(['/', ':'], "-"));

@@ -1,7 +1,7 @@
 //! The acceptance test every stock device goes through, preset by preset.
 
 use std::collections::HashSet;
-use std::time::Instant;
+use std::time::Duration;
 
 use innards_dsp::SamplePool;
 use innards_dsp::testkit::rms;
@@ -18,7 +18,8 @@ pub struct Report {
     pub preset: String,
     pub rms_db: f32,
     pub peak_db: f32,
-    /// Percent of one core while playing.
+    /// Percent of one core while playing (the least busy second, so that
+    /// other work on the machine doesn't count).
     pub cpu: f32,
     pub latency: usize,
     pub problems: Vec<String>,
@@ -147,7 +148,8 @@ pub fn measure(id: &str, p: &Patch, preset: &Preset, samples: &SamplePool) -> Re
     };
     const N: usize = 480;
     let (mut left, mut right) = (Vec::new(), Vec::new());
-    let mut times = Vec::with_capacity(500);
+    let mut started = thread_time();
+    let mut busy = Duration::MAX;
     for step in 0..500 {
         let at = step * N;
         let mut evs: Vec<Timed> = Vec::new();
@@ -165,18 +167,16 @@ pub fn measure(id: &str, p: &Patch, preset: &Preset, samples: &SamplePool) -> Re
         let ins = &ins[..p.inputs.len().min(4)];
         let (mut l, mut rr) = (vec![0.0; N], vec![0.0; N]);
         let clock = Clock { bpm: 120.0, beat: at as f64 / SR as f64 * 2.0, playing: true };
-        let started = Instant::now();
         e.process(&clock, ins, &evs, &mut [&mut l, &mut rr]);
-        if step < 300 {
-            times.push(started.elapsed().as_secs_f32());
-        }
         left.extend(l);
         right.extend(rr);
+        if step % 100 == 99 && step < 300 {
+            let now = thread_time();
+            busy = busy.min(now - started);
+            started = now;
+        }
     }
-    // The lower quartile of the steps: a total would count whatever else the
-    // machine is doing, and which kind of core we were given.
-    times.sort_by(f32::total_cmp);
-    r.cpu = times[times.len() / 4] / (N as f32 / SR) * 100.0;
+    r.cpu = busy.as_secs_f32() * 100.0;
     let body = 300 * N;
     let all = || left.iter().chain(&right);
     if !all().all(|x| x.is_finite()) {
@@ -206,6 +206,32 @@ pub fn measure(id: &str, p: &Patch, preset: &Preset, samples: &SamplePool) -> Re
         r.problems.push(format!("needs {:.1}% of a core", r.cpu));
     }
     r
+}
+
+/// Processor time spent by this thread, which unlike the wall clock doesn't
+/// run while other programs have the core.
+#[cfg(unix)]
+fn thread_time() -> Duration {
+    #[repr(C)]
+    struct Timespec {
+        sec: i64,
+        nsec: i64,
+    }
+    unsafe extern "C" {
+        fn clock_gettime(clock: i32, out: *mut Timespec) -> i32;
+    }
+    const THREAD: i32 = if cfg!(target_os = "macos") { 16 } else { 3 };
+    let mut t = Timespec { sec: 0, nsec: 0 };
+    // SAFETY: a valid clock id and a pointer to a live struct of the layout
+    // 64-bit Unix systems use.
+    unsafe { clock_gettime(THREAD, &mut t) };
+    Duration::new(t.sec as u64, t.nsec as u32)
+}
+
+#[cfg(not(unix))]
+fn thread_time() -> Duration {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed()
 }
 
 /// A plucked chord progression over a kick: tones, transients, some width.

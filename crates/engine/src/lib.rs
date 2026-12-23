@@ -9,8 +9,10 @@ mod chip;
 pub mod compile;
 pub mod engine;
 pub mod file;
+pub mod edit;
 pub mod flatten;
 pub mod graph;
+mod layout;
 pub mod library;
 pub mod prim;
 pub mod program;
@@ -24,6 +26,7 @@ pub use compile::{
 pub use engine::{
     Clock, Engine, Event, EventSender, Host, PROBE_LEN, PROBES, ParamBank, Timed, WATCH_LEN, WATCHES,
 };
+pub use edit::Fragment;
 pub use flatten::flatten;
 pub use graph::{
     Edge, Meta, Node, NodeId, NodeKind, Patch, Port, Section, View, find_by_labels, level_key,
@@ -31,6 +34,7 @@ pub use graph::{
 };
 pub use innards_circuit as circuit;
 pub use innards_dsp as dsp;
+pub use layout::layout;
 pub use prim::{Curve, ParamSpec, Prim, Unit};
 pub use program::Program;
 pub use voices::VoiceMode;

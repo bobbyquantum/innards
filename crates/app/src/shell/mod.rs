@@ -1,0 +1,258 @@
+//! The frame around the views: top bar, depth rail, stage with the dive
+//! transition, dock, browser drawer, dialogs.
+
+mod commands;
+mod dialogs;
+mod keys;
+mod top;
+
+use std::cell::RefCell;
+
+use innards_ui::theme;
+use innards_ui::widgets::{Depth, Dive, Palette, RAIL_W, Tabs, depth_rail, splitter};
+use innards_ui::{App, Icon, Rect, Toast, ToastKind, Ui, ease_out_expo, vec2};
+
+use crate::desk::{Desk, Dock, Place};
+use crate::parts::ear::Ear;
+use crate::views::Views;
+
+const TOP_H: f32 = 44.0;
+const DIVE_SECONDS: f64 = 0.34;
+
+pub struct Shell {
+    pub desk: Desk,
+    views: Views,
+    ear: Ear,
+    keys: keys::Keys,
+    dialogs: dialogs::Dialogs,
+    pub dock_open: bool,
+    dock_h: f32,
+    pub browser_open: bool,
+    browser_w: f32,
+    travel: Travel,
+}
+
+/// The way through the depths as last seen, and the move being animated.
+#[derive(Default)]
+struct Travel {
+    moves: u64,
+    /// Places from the top down, each with the rectangle it was opened from.
+    way: Vec<(Place, Rect)>,
+    moving: Option<Move>,
+}
+
+#[derive(Clone)]
+struct Move {
+    outer: Place,
+    inner: Place,
+    from: Rect,
+    inward: bool,
+    since: f64,
+}
+
+impl Travel {
+    fn update(&mut self, desk: &mut Desk, stage: Rect, now: f64) {
+        if self.way.is_empty() {
+            self.way = desk.depth().iter().map(|p| (p.clone(), middle(stage))).collect();
+        }
+        if desk.moves == self.moves {
+            return;
+        }
+        self.moves = desk.moves;
+        let from = desk.dive_from.take().unwrap_or(middle(stage));
+        let new = desk.depth();
+        let shared = new.iter().zip(&self.way).take_while(|(a, b)| **a == b.0).count();
+        let old = self.way.last().map(|w| w.0.clone()).unwrap_or(Place::Home);
+        let here = desk.place().clone();
+        self.moving = if shared == new.len() {
+            let (_, from) = self.way.get(shared).cloned().unwrap_or((Place::Home, from));
+            Some(Move { outer: here, inner: old, from, inward: false, since: now })
+        } else {
+            Some(Move { outer: old, inner: here, from, inward: true, since: now })
+        };
+        self.way.truncate(shared);
+        self.way.extend(new[shared..].iter().map(|p| (p.clone(), from)));
+    }
+
+    /// The transition to draw now, if any.
+    fn moment(&mut self, stage: Rect, now: f64) -> Option<(Dive, Place, Place)> {
+        let m = self.moving.as_ref()?;
+        let done = ((now - m.since) / DIVE_SECONDS) as f32;
+        if done >= 1.0 {
+            self.moving = None;
+            return None;
+        }
+        let e = ease_out_expo(done);
+        let t = if m.inward { e } else { 1.0 - e };
+        Some((Dive { from: m.from, to: stage, t }, m.outer.clone(), m.inner.clone()))
+    }
+}
+
+fn middle(stage: Rect) -> Rect {
+    stage.centered(stage.w * 0.6, stage.h * 0.6)
+}
+
+impl Shell {
+    pub fn new(desk: Desk) -> Self {
+        Self {
+            desk,
+            views: Views::default(),
+            ear: Ear::default(),
+            keys: keys::Keys::default(),
+            dialogs: dialogs::Dialogs::default(),
+            dock_open: true,
+            dock_h: 312.0,
+            browser_open: false,
+            browser_w: 300.0,
+            travel: Travel::default(),
+        }
+    }
+
+    /// Skip the transition in progress (pictures).
+    pub fn arrive(&mut self) {
+        self.travel.moving = None;
+    }
+
+    fn stage(&mut self, ui: &mut Ui, stage: Rect) {
+        let now = ui.time();
+        self.travel.update(&mut self.desk, stage, now);
+        let moment = self.travel.moment(stage, now);
+        if let Some((dive, outer, inner)) = moment {
+            ui.request_redraw();
+            let me = RefCell::new(&mut *self);
+            dive.show(
+                ui,
+                |ui| me.borrow_mut().place(ui, stage, &outer),
+                |ui| me.borrow_mut().place(ui, stage, &inner),
+            );
+        } else {
+            let here = self.desk.place().clone();
+            ui.clip(stage, 0.0, |ui| self.place(ui, stage, &here));
+        }
+    }
+
+    fn place(&mut self, ui: &mut Ui, r: Rect, place: &Place) {
+        ui.scope(format!("{place:?}"), |ui| match place {
+            Place::Song => self.song(ui, r),
+            other => self.views.show(ui, &mut self.desk, r, other),
+        });
+    }
+
+    /// Arrangement and dock.
+    fn song(&mut self, ui: &mut Ui, mut r: Rect) {
+        if self.dock_open {
+            let most = (r.h - 160.0).max(120.0);
+            self.dock_h = self.dock_h.clamp(120.0, most);
+            let dock = r.take_bottom(self.dock_h);
+            let gap = r.take_bottom(5.0);
+            splitter(ui, "dock", gap, &mut self.dock_h, 120.0..=most, true);
+            self.dock(ui, dock);
+        }
+        ui.clip(r, 0.0, |ui| ui.scope("arrange", |ui| self.views.arrange.show(ui, &mut self.desk, r)));
+    }
+
+    fn dock(&mut self, ui: &mut Ui, mut r: Rect) {
+        let mut head = r.take_top(30.0);
+        let mut i = self.desk.dock as usize;
+        head.take_left(8.0);
+        let tabs = head.take_left(260.0);
+        if Tabs::new("dock").show(ui, tabs, &mut i, &["Devices", "Clip", "Mixer"]).changed() {
+            self.desk.dock = [Dock::Devices, Dock::Clip, Dock::Mixer][i];
+        }
+        let close = head.take_right(30.0);
+        let b = innards_ui::widgets::Button::icon(Icon::ChevronDown).tip_key("Close dock", "", "cmd+j");
+        if b.show(ui, close).clicked {
+            self.dock_open = false;
+        }
+        ui.clip(r, 0.0, |ui| self.views.dock(ui, &mut self.desk, r, head));
+    }
+
+    fn rail(&mut self, ui: &mut Ui, r: Rect) {
+        let depth: Vec<Place> = self.desk.depth().to_vec();
+        let names: Vec<String> = depth.iter().map(|p| crate::parts::place_name(&self.desk, p)).collect();
+        let levels: Vec<Depth> = depth
+            .iter()
+            .zip(&names)
+            .map(|(p, label)| Depth {
+                label,
+                hue: crate::parts::place_hue(&self.desk, p),
+                icon: crate::parts::place_icon(p),
+            })
+            .collect();
+        let inner = Rect { y: r.y + 14.0, h: r.h - 14.0, ..r };
+        let desk = &self.desk;
+        let picked = depth_rail(ui, inner, &levels, |ui, i, r| crate::parts::thumb::place(ui, desk, &depth[i], r));
+        if let Some(i) = picked {
+            self.desk.surface_to(i);
+        }
+        let hair = ui.p.hair();
+        ui.p.vline(r.right(), r.y, r.bottom(), hair, theme::EDGE);
+    }
+
+    fn notices(&mut self, ui: &mut Ui) {
+        for n in std::mem::take(&mut self.desk.notices) {
+            let kind = if n.bad { ToastKind::Error } else { ToastKind::Ok };
+            ui.toast(Toast::new(n.text).kind(kind));
+        }
+    }
+
+    fn title(&self, ui: &mut Ui) {
+        let dot = if self.desk.is_dirty() { " •" } else { "" };
+        ui.set_title(format!("{}{dot}", self.desk.p.name));
+    }
+}
+
+impl App for Shell {
+    fn frame(&mut self, ui: &mut Ui) {
+        self.desk.tick(ui.dt());
+        self.ear.listen(&self.desk, ui.dt());
+        self.keys.play(ui, &self.desk);
+        self.commands(ui);
+
+        let mut r = ui.window();
+        ui.p.film(r);
+        let top = r.take_top(TOP_H);
+        let rail = r.take_left(RAIL_W);
+        if self.browser_open {
+            let drawer = r.take_right(self.browser_w);
+            let gap = r.take_right(5.0);
+            splitter(ui, "browser", gap, &mut self.browser_w, 220.0..=520.0, true);
+            ui.clip(drawer, 0.0, |ui| ui.scope("browser", |ui| self.views.browser.show(ui, &mut self.desk, drawer)));
+        }
+        self.stage(ui, r);
+        self.rail(ui, rail);
+        self.top(ui, top);
+        self.dialogs(ui);
+        self.palette(ui);
+        self.notices(ui);
+        self.title(ui);
+
+        if self.desk.playing() || self.ear.hears() || self.desk.exporting().is_some() || self.desk.opening().is_some() {
+            ui.request_redraw();
+        } else {
+            // Notice MIDI playing and unplugged sound cards.
+            ui.request_redraw_after(0.1);
+        }
+    }
+
+    fn close_requested(&mut self) -> bool {
+        self.dialogs.may_close(&self.desk)
+    }
+
+    fn files_dropped(&mut self, files: &[std::path::PathBuf], at: innards_ui::Vec2) {
+        self.views.files_dropped(&mut self.desk, files, vec2(at.x, at.y));
+    }
+}
+
+impl Shell {
+    fn palette(&mut self, ui: &mut Ui) {
+        if !Palette::is_open(ui) {
+            return;
+        }
+        let entries = crate::parts::catalogue::entries(&self.desk);
+        let items: Vec<_> = entries.iter().map(|e| e.item()).collect();
+        if let Some(i) = Palette::show(ui, &items) {
+            entries[i].run(&mut self.desk);
+        }
+    }
+}

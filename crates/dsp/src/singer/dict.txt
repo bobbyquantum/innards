@@ -1,0 +1,219 @@
+# Exceptions dictionary: word code word code ...  Codes: see phone.rs.
+# One character per phoneme; ' goes before the stressed vowel and is left out
+# when the first syllable is stressed. Regular inflections (-s -ed -ing -er
+# -est -ly 's -less -ness -ful) are derived, so mostly base forms are listed.
+a @ abandon @b'And@n able eb@l about @b'Wt above @b'Vv across @kr'Os act Akt
+actually AkCu@li add Ad adore @d'Or afraid @fr'ed after AftR afternoon AftRn'un
+again @g'En against @g'Enst age ej ago @g'o ah a air Er alarm @l'arm alive @l'Yv all Ol
+almighty Olm'Yti almost Olmost alone @l'on along @l'ON already Olr'Edi alright Olr'Yt also Olso
+although OlD'o always Olwez am Am amaze @m'ez amazing @m'ezIN america @m'Er@k@ among @m'VN an An
+ancient enS@nt and And angel enj@l anger ANgR angry ANgri animal An@m@l another @n'VDR answer AnsR
+any Eni anybody Enibadi anymore Enim'Or anyone EniwVn anything EniTIN anytime EnitYm anyway Eniwe anywhere EniwEr
+apart @p'art apple Ap@l april epr@l are ar area Eri@ aren't arnt arm arm armor armR arms armz army armi
+around @r'Wnd arrive @r'Yv arrow Aro art art as Az ash AS ashamed @S'emd ashes ASIz ask Ask asleep @sl'ip at At
+ate et attention @t'EnS@n august Og@st aunt Ant autumn Ot@m avenue Av@nu awake @w'ek away @w'e awful Of@l
+babe beb baby bebi back bAk bad bAd bag bAg ball bOl ballad bAl@d balloon b@l'un band bAnd bang bAN bank bANk
+bar bar bare bEr barely bErli basic besIk bass bes bath bAT bathe beD battle bAt@l bay be be bi beach biC
+bear bEr beast bist beat bit beautiful byut@f@l beauty byuti became bIk'em because bIk'Oz become bIk'Vm bed bEd
+bee bi been bIn beer bIr before bIf'Or beg bEg begin bIg'In began bIg'An begun bIg'Vn behind bIh'Ynd being biIN
+believe bIl'iv belief bIl'if bell bEl belly bEli belong bIl'ON below bIl'o bend bEnd beneath bIn'iT bent bEnt
+beside bIs'Yd best bEst bet bEt betray bItr'e better bEtR between bItw'in beyond bIy'and big bIg bigger bIgR
+bike bYk billion bIly@n bird bRd birds bRdz birth bRT birthday bRTde bit bIt bite bYt bitter bItR black blAk
+blade bled blame blem blanket blANk@t blaze blez bleed blid bless blEs blind blYnd bliss blIs block blak blonde bland
+blood blVd bloom blum blossom blas@m blow blo blown blon blue blu blues bluz blur blR blush blVS boat bot body badi
+boil bJl bold bold bomb bam bone bon book bUk boom bum boot but border bOrdR bore bOr born bOrn borrow baro
+both boT bottle bat@l bottom bat@m bought bOt bounce bWns bound bWnd bow bo bowl bol box baks boy bJ brain bren
+brake brek branch brAnC brand brAnd brave brev bread brEd break brek breakdown brekdWn breaking brekIN breath brET
+breathe briD breathing briDIN breathless brETl@s breeze briz brick brIk bride brYd bridge brIj bridges brIjIz
+bright brYt brilliant brIly@nt bring brIN broke brok broken brok@n brother brVDR brought brOt brown brWn bruise bruz
+brush brVS bubble bVb@l build bIld building bIldIN built bIlt bullet bUl@t burn bRn burning bRnIN burst bRst
+bury bEri buried bErid bus bVs business bIznIs busy bIzi but bVt butter bVtR butterfly bVtRflY buy bY by bY bye bY
+cage kej cake kek california kAl@f'Ornya call kOl calm kam came kem camera kAmr@ can kAn can't kAnt candle kAnd@l
+candy kAndi cannot kAnat captain kApt@n car kar card kard care kEr careful kErf@l careless kErl@s carnival karn@v@l
+carry kAri cars karz case kes cash kAS castle kAs@l cat kAt catch kAC caught kOt cause kOz cave kev ceiling silIN
+celebrate sEl@bret cell sEl center sEntR century sEnCRi certain sRt@n chain Cen chair CEr chance CAns change Cenj
+changes CenjIz chapter CAptR charm Carm chase Ces cheap Cip cheat Cit check CEk cheek Cik cheer CIr cherry CEri
+chest CEst child CYld children CIldr@n chill CIl chocolate Cakl@t choice CJs choir kwYR choke Cok choose Cuz chose Coz
+chosen Coz@n christmas krIsm@s church CRC cigarette sIgR'Et cinderella sIndR'El@ circle sRk@l circus sRk@s city sIti
+class klAs clay kle clean klin clear klIr clever klEvR climb klYm clock klak close klos closed klozd closer klosR
+closet klaz@t clothes kloz cloud klWd clouds klWdz cloudy klWdi clown klWn club klVb coast kost coat kot coffee kOfi
+cold kold collide k@l'Yd color kVlR colors kVlRz colour kVlR come kVm comes kVmz comfort kVmfRt coming kVmIN
+common kam@n company kVmp@ni complete k@mpl'it completely k@mpl'itli confess k@nf'Es confuse k@nfy'uz connect k@n'Ekt
+control k@ntr'ol cook kUk cool kul corner kOrnR cost kOst could kUd couldn't kUd@nt count kWnt country kVntri
+couple kVp@l courage kRIj course kOrs cover kVvR cowboy kWbJ crack krAk cradle kred@l crash krAS crave krev
+crawl krOl crazy krezi cream krim create kri'et creature kriCR creep krip cried krYd cries krYz crime krYm
+cross krOs crowd krWd crown krWn cruel krul cruise kruz crush krVS cry krY crying krYIN crystal krIst@l
+cup kVp cure kyUr curious kyUri@s curl kRl curse kRs curtain kRt@n curve kRv cut kVt
+dad dAd daddy dAdi damage dAmIj damn dAm dance dAns dancer dAnsR dancing dAnsIN danger denjR dangerous denjR@s
+dare dEr dark dark darkness darkn@s darling darlIN dash dAS date det daughter dOtR dawn dOn day de daylight delYt
+days dez daydream dedrim dead dEd deaf dEf deal dil dear dIr death dET debt dEt december dIs'EmbR decide dIs'Yd
+deep dip deeper dipR defeat dIf'it defend dIf'End delicate dEl@k@t deliver dIl'IvR demon dim@n deny dIn'Y depend dIp'End
+desert dEzRt desire dIz'YR desperate dEspr@t destiny dEst@ni destroy dIstr'J devil dEv@l diamond dYm@nd
+diamonds dYm@ndz did dId didn't dId@nt die dY died dYd dying dYIN different dIfr@nt dig dIg dim dIm dinner dInR
+direction dR'EkS@n dirt dRt dirty dRti disappear dIs@p'Ir disaster dIz'AstR disco dIsko distance dIst@ns distant dIst@nt
+dive dYv divine dIv'Yn dizzy dIzi do du doctor daktR does dVz doesn't dVz@nt dog dOg dollar dalR done dVn don't dont
+door dOr doors dOrz double dVb@l doubt dWt down dWn downtown dWnt'Wn drag drAg dragon drAg@n drama dram@ drank drANk
+draw drO drawn drOn dream drim dreamer drimR dreams drimz dreamt drEmt dreaming drimIN dress drEs drift drIft drink drINk
+drive drYv driven drIv@n driver drYvR driving drYvIN drop drap drove drov drown drWn drum drVm drums drVmz drunk drVNk
+dry drY dumb dVm during dUrIN dust dVst dusty dVsti
+each iC eager igR ear Ir early Rli earn Rn earth RT earthquake RTkwek ease iz east ist easy izi eat it echo Eko
+edge Ej eight et eighteen et'in electric Il'EktrIk eleven Il'Ev@n else Els embrace Embr'es emotion Im'oS@n empire EmpYR
+empty Empti end End endless EndlIs enemy En@mi energy EnRji engine Enj@n enough In'Vf enter EntR escape Isk'ep
+especially Isp'ES@li eternal It'Rn@l eternity It'Rn@ti even iv@n evening ivnIN ever EvR every Evri everybody Evribadi
+everyday Evride everyone EvriwVn everything EvriTIN everywhere EvriwEr evil iv@l exactly Igz'Aktli except Iks'Ept
+excuse Iksky'uz exist Igz'Ist expect Iksp'Ekt explain Ikspl'en explode Ikspl'od extra Ekstr@ eye Y eyed Yd eyes Yz
+face fes faces fesIz fact fAkt fade fed fail fel fair fEr faith feT faithful feTf@l fake fek fall fOl fallen fOl@n
+false fOls fame fem family fAm@li famous fem@s fancy fAnsi fantasy fAnt@si far far fast fAst fat fAt fate fet
+father faDR fault fOlt favorite fevr@t favourite fevr@t fear fIr feather fEDR feature fiCR february fEbruEri feed fid
+feel fil feeling filIN feels filz feet fit fell fEl felt fElt fence fEns fever fivR few fyu fiction fIkS@n field fild
+fierce fIrs fifteen fIft'in fifty fIfti fight fYt fighter fYtR figure fIgyR fill fIl film fIlm final fYn@l finally fYn@li
+find fYnd fine fYn finger fINgR fingers fINgRz finish fInIS fire fYr fires fYrz fireworks fYrwRks first fRst fish fIS
+fit fIt five fYv fix fIks flag flAg flame flem flames flemz flash flAS flat flAt flesh flES flew flu flight flYt
+float flot flood flVd floor flOr flow flo flower flWR flowers flWRz fly flY flying flYIN focus fok@s fog fOg fold fold
+follow falo food fud fool ful foolish fulIS foot fUt for fOr forbidden fRb'Id@n force fOrs forest fOr@st
+forever fR'EvR forget fRg'Et forgive fRg'Iv forgiveness fRg'Ivn@s forgot fRg'at forgotten fRg'at@n form fOrm
+fortune fOrC@n forty fOrti forward fOrwRd fought fOt found fWnd fountain fWnt@n four fOr fourteen fOrt'in fourth fOrT
+fragile frAj@l free fri freedom frid@m freeze friz french frEnC fresh frES friday frYde friend frEnd friends frEndz
+frighten frYt@n from frVm front frVnt frost frOst frozen froz@n fruit frut full fUl fun fVn funny fVni fur fR further fRDR
+future fyuCR
+gamble gAmb@l game gem garden gard@n gas gAs gasoline gAs@l'in gate get gather gADR gave gev gaze gez generation jEnR'eS@n
+gentle jEnt@l gently jEntli get gEt ghost gost giant jY@nt gift gIft girl gRl girls gRlz give gIv given gIv@n
+glad glAd glamour glAmR glance glAns glass glAs glitter glItR glory glOri glow glo go go goes goz goin' goIN going goIN
+god gad gold gold golden gold@n gone gOn gonna gOn@ good gUd goodbye gUdb'Y goodnight gUdn'Yt got gat gotta gat@
+gotten gat@n grab grAb grace gres graceful gresf@l grand grAnd grass grAs grateful gretf@l grave grev gravity grAv@ti
+gray gre great gret greatest gretIst green grin grew gru grey gre grief grif ground grWnd group grup grow gro
+grown gron guard gard guess gEs guide gYd guilty gIlti guitar gIt'ar gun gVn guy gY guys gYz
+had hAd hadn't hAd@nt hair hEr half hAf hall hOl hallelujah hAl@l'uy@ halo helo hand hAnd handle hAnd@l hands hAndz
+hang hAN happen hAp@n happiness hApin@s happy hApi harbor harbR hard hard harder hardR hardly hardli harm harm harmony harm@ni
+has hAz hasn't hAz@nt hat hAt hate het haunt hOnt haunted hOntId have hAv haven hev@n haven't hAv@nt he hi he'd hid
+he'll hil he's hiz head hEd headlights hEdlYts heal hil hear hIr heard hRd heart hart heartache hartek heartbeat hartbit
+heartbreak hartbrek hearts harts heat hit heaven hEv@n heavy hEvi heel hil heels hilz height hYt held hEld hell hEl
+hello h@l'o help hElp her hR here hIr hero hIro heroes hIroz hers hRz herself hRs'Elf hey he hidden hId@n hide hYd high hY
+higher hYR highway hYwe hill hIl hills hIlz him hIm himself hIms'Elf hip hIp his hIz history hIstRi hit hIt hold hold
+holding holdIN hole hol holiday hal@de hollow halo hollywood haliwUd holy holi home hom homesick homsIk honest an@st
+honey hVni honor anR hood hUd hook hUk hope hop hopeless hopl@s horizon hR'Yz@n horse hOrs hospital haspIt@l hot hat
+hotel hot'El hour Wr hours Wrz house hWs how hW huge hyuj human hyum@n hundred hVndr@d hung hVN hunger hVNgR hungry hVNgri
+hunt hVnt hunter hVntR hurricane hRIken hurry hRi hurt hRt hush hVS
+i Y i'd Yd i'll Yl i'm Ym i've Yv ice Ys icy Ysi idea Yd'i@ if If ignite Ign'Yt illusion Il'uZ@n imagine Im'Aj@n
+imagination ImAj@n'eS@n impossible Imp'as@b@l in In innocence In@s@ns innocent In@s@nt insane Ins'en inside Ins'Yd
+instead Inst'Ed interesting IntrIstIN into Intu invisible Inv'Iz@b@l iron YRn is Iz island Yl@nd isn't Iz@nt it It
+it'd ItId it'll It@l it's Its its Its itself Its'Elf
+jacket jAk@t january jAnyuEri jar jar jaw jO jazz jAz jealous jEl@s jeans jinz jesus jiz@s jewel jul join jJn joke jok
+journey jRni joy jJ judge jVj july jUl'Y jump jVmp june jun jungle jVNg@l just jVst justice jVst@s
+karma karm@ keep kip kept kEpt key ki keys kiz kick kIk kid kId kids kIdz kill kIl kind kYnd kinda kYnd@ king kIN
+kingdom kINd@m kiss kIs kisses kIsIz kitchen kIC@n knee ni knees niz knew nu knife nYf knight nYt knock nak know no
+knowing noIN known non knows noz
+la la lady ledi ladies lediz laid led lake lek land lAnd lane len language lANgwIj last lAst late let lately letli
+later letR laugh lAf laughing lAfIN laughter lAftR law lO lay le lazy lezi lead lid leader lidR leaf lif lean lin
+learn lRn learned lRnd least list leather lEDR leave liv leaves livz leaving livIN led lEd left lEft leg lEg legend lEj@nd
+lemon lEm@n less lEs lesson lEs@n let lEt let's lEts letter lEtR letters lEtRz level lEv@l liar lYR liberty lIbRti lick lIk
+lie lY lies lYz life lYf lift lIft light lYt lighter lYtR lighthouse lYthWs lightning lYtnIN lights lYts like lYk
+lily lIli limit lIm@t line lYn lines lYnz lion lY@n lip lIp lips lIps liquid lIkwId listen lIs@n little lIt@l
+live lIv lived lIvd lives lYvz living lIvIN loaded lodId locked lakt lock lak london lVnd@n lone lon lonely lonli lonesome lons@m
+long lON longer lONgR longing lONIN look lUk loose lus lord lOrd lose luz loser luzR losing luzIN loss lOs lost lOst
+lot lat loud lWd love lVv loved lVvd lovely lVvli lover lVvR lovers lVvRz loves lVvz loving lVvIN low lo lower loR loyal lJ@l
+luck lVk lucky lVki lullaby lVl@bY lung lVN lungs lVNz
+machine m@S'in mad mAd madness mAdn@s made med magic mAjIk magical mAjIk@l mail mel main men make mek makes meks making mekIN
+mama mam@ man mAn many mEni map mAp march marC mark mark marry mAri mask mAsk master mAstR match mAC matches mACIz matter mAtR
+may me maybe mebi me mi mean min meaning minIN means minz meant mEnt measure mEZR meet mit melody mEl@di melodies mEl@diz melt mElt
+memory mEmRi memories mEmRiz men mEn mend mEnd mental mEnt@l mercy mRsi mermaid mRmed mess mEs message mEsIj met mEt metal mEt@l
+middle mId@l midnight mIdnYt might mYt mighty mYti mile mYl miles mYlz milk mIlk million mIly@n mind mYnd mine mYn minute mIn@t
+minutes mIn@ts miracle mIr@k@l mirror mIrR misery mIzRi miss mIs missing mIsIN mistake mIst'ek misty mIsti mix mIks
+moan mon mom mam moment mom@nt moments mom@nts monday mVnde money mVni monkey mVNki monster manstR month mVnT months mVnTs
+mood mud moon mun moonlight munlYt more mOr morning mOrnIN most most mother mVDR motion moS@n mountain mWnt@n
+mountains mWnt@nz mouth mWT move muv moves muvz moving muvIN movie muvi movies muviz mr mIstR mrs mIsIz much mVC mud mVd murder mRdR
+music myuzIk must mVst my mY myself mYs'Elf mystery mIstRi mystical mIstIk@l
+naked nekId name nem names nemz narrow nAro nation neS@n natural nACr@l nature neCR near nIr nearly nIrli neck nEk
+need nid needed nidId needle nid@l needs nidz neighbor nebR neither niDR neon nian nerve nRv nervous nRv@s never nEvR
+new nu news nuz next nEkst nice nYs night nYt nightmare nYtmEr nights nYts nine nYn nineteen nYnt'in no no nobody nobadi
+noise nJz none nVn noon nun normal nOrm@l north nOrT nose noz not nat note not notes nots nothing nVTIN notice not@s
+november nov'EmbR now nW nowhere nowEr number nVmbR numb nVm
+o'clock @kl'ak obsession @bs'ES@n ocean oS@n oceans oS@nz october akt'obR odd ad of Vv off Of offer OfR often Of@n
+oh o oil Jl ok ok'e okay ok'e old old older oldR on an once wVns one wVn only onli ooh u open op@n opened op@nd opinion @p'Iny@n
+or Or orange OrInj orbit Orb@t ordinary Ord@nEri other VDR others VDRz ought Ot our Wr ours Wrz ourselves Wrs'Elvz out Wt
+outside Wts'Yd over ovR overflow ovRfl'o own on
+pack pAk page pej paid ped pain pen paint pent painted pentId pair pEr palace pAl@s pale pel palm pam panic pAnIk
+paper pepR paradise pEr@dYs parade pR'ed pardon pard@n parent pEr@nt paris pEr@s park park part part party parti pass pAs
+passion pAS@n past pAst path pAT patience peS@ns pause pOz pay pe peace pis peaceful pisf@l pearl pRl peek pik people pip@l
+perfect pRfIkt perhaps pRh'Aps person pRs@n phase fez phone fon photo foto photograph fot@grAf piano pi'Ano pick pIk
+picture pIkCR pictures pIkCRz piece pis pieces pisIz pill pIl pillow pIlo pilot pYl@t pink pINk pirate pYr@t place ples
+places plesIz plan plAn plane plen planet plAn@t plastic plAstIk play ple player pleR pleasure plEZR please pliz plenty plEnti
+pocket pak@t poem po@m poet po@t poetry po@tri point pJnt poison pJz@n poker pokR police p@l'is pony poni pool pul
+poor pUr pop pap porch pOrC possible pas@b@l possibly pas@bli pour pOr power pWR powerful pWRf@l practice prAkt@s praise prez pray pre
+prayer prEr precious prES@s prepare prIp'Er present prEz@nt pressure prESR pretend prIt'End pretty prIti price prYs pride prYd
+prince prIns princess prInsEs prison prIz@n private prYv@t prize prYz problem prabl@m problems prabl@mz promise pram@s
+promises pram@sIz protect pr@t'Ekt proud prWd prove pruv public pVblIk pull pUl pulse pVls pump pVmp punch pVnC pure pyUr
+purple pRp@l purpose pRp@s push pUS put pUt puzzle pVz@l
+queen kwin question kwEsC@n questions kwEsC@nz quick kwIk quickly kwIkli quiet kwY@t quit kwIt quite kwYt
+race res radio redio rage rej railroad relrod rain ren rainbow renbo rainbows renboz raining renIN rainy reni raise rez
+ran rAn rapture rApCR rare rEr rather rADR raven rev@n ray re razor rezR reach riC read rid ready rEdi real ril reality ri'Al@ti
+realize ril@Yz really rili reason riz@n reasons riz@nz rebel rEb@l receive rIs'iv reckless rEkl@s record rEkRd red rEd
+reflection rIfl'EkS@n refuse rIfy'uz regret rIgr'Et release rIl'is religion rIl'Ij@n remain rIm'en remember rIm'EmbR remembered rIm'EmbRd
+remind rIm'Ynd remorse rIm'Ors rescue rEskyu rest rEst return rIt'Rn revolution rEv@l'uS@n rewind riw'Ynd rhyme rYm rhythm rID@m
+ribbon rIb@n rich rIC ride rYd rider rYdR right rYt ring rIN rise rYz risk rIsk river rIvR rivers rIvRz road rod roads rodz
+roam rom roar rOr rock rak rocket rak@t rode rod roll rol rolling rolIN romance rom'Ans romantic rom'AntIk romeo romio roof ruf
+room rum rooms rumz root rut rope rop rose roz roses rozIz rough rVf round rWnd row ro royal rJ@l rubber rVbR ruin ru@n rule rul
+rules rulz rumor rumR run rVn running rVnIN runaway rVn@we rush rVS rust rVst
+sacred sekr@d sacrifice sAkr@fYs sad sAd sadness sAdn@s safe sef safety sefti said sEd sail sel sailor selR saint sent saints sents
+salt sOlt same sem sand sAnd sane sen sang sAN sat sAt satellite sAt@lYt satisfy sAt@sfY saturday sAtRde save sev savior sevyR
+saw sO say se says sEz scar skar scare skEr scared skErd scars skarz scary skEri scatter skAtR scene sin school skul science sY@ns
+scream skrim screen skrin sea si search sRC season siz@n seasons siz@nz seat sit second sEk@nd secret sikr@t secrets sikr@ts see si seed sid
+seek sik seem sim seems simz seen sin self sElf selfish sElfIS sell sEl send sEnd sense sEns sent sEnt separate sEpr@t september sEpt'EmbR
+serenade sEr@n'ed serious sIri@s seven sEv@n seventeen sEv@nt'in several sEvr@l shade Sed shadow SAdo shadows SAdoz shake Sek shaking SekIN
+shallow SAlo shame Sem shape Sep share SEr sharp Sarp she Si she'd Sid she'll Sil she's Siz shed SEd shelter SEltR shield Sild
+shift SIft shimmer SImR shine SYn shining SYnIN shiny SYni ship SIp shirt SRt shiver SIvR shock Sak shoe Su shoes Suz shoot Sut
+shop Sap shore SOr short SOrt shot Sat should SUd shoulder SoldR shoulders SoldRz shouldn't SUd@nt shout SWt show So shower SWR
+shut SVt shy SY sick sIk side sYd sides sYdz sigh sY sight sYt sign sYn signal sIgn@l signs sYnz silence sYl@ns silent sYl@nt silly sIli
+silver sIlvR simple sImp@l simply sImpli sin sIn since sIns sing sIN singer sINR singing sININ single sINg@l sink sINk sir sR siren sYr@n
+sister sIstR sit sIt six sIks sixteen sIkst'in size sYz skin skIn skies skYz skip skIp sky skY slave slev sleep slip sleeping slipIN
+sleepless slipl@s slept slEpt slide slYd slight slYt slip slIp slow slo slowly sloli small smOl smart smart smell smEl smile smYl
+smiles smYlz smiling smYlIN smoke smok smooth smuD snake snek snap snAp snow sno snowflake snoflek so so soap sop sober sobR
+social soS@l soft sOft softly sOftli sold sold soldier soljR solid sal@d solo solo some sVm somebody sVmbadi someday sVmde
+somehow sVmhW someone sVmwVn something sVmTIN sometimes sVmtYmz somewhere sVmwEr son sVn song sON songs sONz soon sun sooner sunR
+sorrow saro sorry sari sort sOrt soul sol souls solz sound sWnd sounds sWndz soup sup sour sWR south sWT space spes spaces spesIz spare spEr
+spark spark sparkle spark@l sparks sparks speak spik speaker spikR special spES@l speechless spiCl@s speed spid spell spEl spend spEnd spent spEnt
+spider spYdR spin spIn spine spYn spirit spIr@t split splIt spoke spok spoken spok@n spoon spun spot spat spread sprEd spring sprIN square skwEr
+squeeze skwiz stage stej stain sten stair stEr stairs stErz stand stAnd standing stAndIN star star stare stEr stars starz start start
+starting startIN state stet station steS@n stay ste steady stEdi steal stil steam stim steel stil step stEp steps stEps stereo stErio stick stIk
+still stIl stole stol stolen stol@n stomach stVm@k stone ston stood stUd stop stap store stOr storm stOrm stormy stOrmi story stOri
+stories stOriz straight stret strange strenj stranger strenjR strangers strenjRz stream strim street strit streets strits streetlight stritlYt
+streetlights stritlYts strength strENkT stretch strEC strike strYk string strIN strings strINz stripe strYp strong strON stronger strONgR struck strVk
+stuck stVk student stud@nt study stVdi stuff stVf stumble stVmb@l stupid stup@d style stYl such sVC sudden sVd@n suddenly sVd@nli sugar SUgR
+suit sut summer sVmR sun sVn sunday sVnde sunlight sVnlYt sunny sVni sunrise sVnrYz sunset sVnsEt sunshine sVnSYn super supR sure SUr
+surface sRf@s surprise sRpr'Yz surrender sR'EndR surround sR'Wnd survive sRv'Yv survivor sRv'YvR swallow swalo swear swEr sweat swEt sweet swit
+sweeter switR sweetheart swithart swept swEpt swim swIm swimming swImIN swing swIN sword sOrd swore swOr symphony sImf@ni system sIst@m
+table teb@l take tek taken tek@n takes teks taking tekIN tale tel talk tOk talking tOkIN tall tOl tame tem tangle tANg@l tangled tANg@ld
+tape tep taste test taught tOt tea ti teach tiC teacher tiCR team tim tear tIr teardrop tIrdrap teardrops tIrdraps tears tIrz tease tiz teeth tiT teenage tinej
+telephone tEl@fon television tEl@vIZ@n tell tEl temple tEmp@l tempt tEmpt ten tEn tender tEndR tennessee tEn@s'i terrible tEr@b@l test tEst texas tEks@s
+than DAn thank TANk thanks TANks that DAt that'll DAt@l that's DAts the D@ their DEr theirs DErz them DEm themselves DEms'Elvz then DEn
+there DEr there's DErz there'll DEr@l these Diz they De they'd Ded they'll Del they're DEr they've Dev thick TIk thief Tif thin TIn thing TIN things TINz
+think TINk thinking TINkIN third TRd thirst TRst thirsty TRsti thirteen TRt'in thirty TRti this DIs thorn TOrn those Doz though Do thought TOt thoughts TOts
+thousand TWz@nd thread TrEd three Tri threw Tru thrill TrIl throat Trot throne Tron through Tru throw Tro thrown Tron thunder TVndR thursday TRzde
+ticket tIk@t tide tYd tie tY tied tYd tiger tYgR tight tYt till tIl time tYm times tYmz tiny tYni tired tYrd 'til tIl title tYt@l to tu
+today t@d'e toe to together t@g'EDR told told tomorrow t@m'aro tongue tVN tonight t@n'Yt too tu took tUk top tap torn tOrn toss tOs total tot@l
+touch tVC touched tVCt touches tVCIz tough tVf toward tOrd towards tOrdz tower tWR town tWn toy tJ trace tres track trAk trade tred traffic trAfIk
+tragedy trAj@di trail trel train tren trap trAp travel trAv@l treasure trEZR treat trit tree tri trees triz tremble trEmb@l trick trIk tried trYd tries trYz
+trigger trIgR trip trIp trouble trVb@l truck trVk true tru truly truli trumpet trVmp@t trust trVst truth truT try trY trying trYIN tuesday tuzde tune tun
+tunnel tVn@l turn tRn turning tRnIN tv tiv'i twelve twElv twenty twEnti twice twYs twilight twYlYt twist twIst twisted twIstId two tu type tYp
+ugly Vgli umbrella Vmbr'El@ unbreakable Vnbr'ek@b@l uncle VNk@l under VndR understand VndRst'And understood VndRst'Ud undone Vnd'Vn unicorn yun@kOrn
+universe yun@vRs unknown Vnn'on unless @nl'Es until @nt'Il untold Vnt'old up Vp upon @p'an upside Vps'Yd us Vs use yuz used yuzd useless yusl@s usual yuZu@l usually yuZu@li
+valentine vAl@ntYn valley vAli vampire vAmpYR vegas veg@s vein ven veins venz velvet vElv@t very vEri victim vIktIm victory vIktRi view vyu village vIlIj
+violence vY@l@ns violent vY@l@nt violet vY@l@t violin vY@l'In vision vIZ@n visions vIZ@nz voice vJs voices vJsIz vow vW
+wait wet waiting wetIN wake wek waking wekIN walk wOk walked wOkt walking wOkIN wall wOl walls wOlz wander wandR wanna wan@ want want wanted wantId war wOr warm wOrm
+warning wOrnIN warrior wOryR was wVz wash waS wasn't wVz@nt waste west wasted westId watch waC watching waCIN water watR waterfall watRfOl wave wev waves wevz way we ways wez
+we wi we'd wid we'll wil we're wIr we've wiv weak wik weakness wikn@s wealth wElT weapon wEp@n wear wEr weary wIri weather wEDR wedding wEdIN wednesday wEnzde
+week wik weekend wikEnd weep wip weigh we weight wet weird wIrd welcome wElk@m well wEl went wEnt were wR weren't wRnt west wEst wet wEt whale wel what wVt whatever wVt'EvR
+what's wVts wheel wil wheels wilz when wEn whenever wEn'EvR where wEr where's wErz wherever wEr'EvR whether wEDR which wIC while wYl whiskey wIski whisper wIspR whispers wIspRz
+whispering wIspRIN whistle wIs@l white wYt who hu whoa wo whole hol who'll hul who's huz whose huz why wY wicked wIkId wide wYd widow wIdo wife wYf wild wYld
+wildest wYldIst wilderness wIldRn@s will wIl willing wIlIN willow wIlo win wIn wind wInd window wIndo windows wIndoz wine wYn wing wIN wings wINz winner wInR winter wIntR
+wire wYr wisdom wIzd@m wise wYz wish wIS wishes wISIz wishing wISIN witch wIC with wID within wID'In without wID'Wt wives wYvz woke wok wolf wUlf wolves wUlvz woman wUm@n
+women wIm@n won wVn won't wont wonder wVndR wonderful wVndRf@l wonderland wVndRlAnd wondering wVndRIN wood wUd wooden wUd@n woods wUdz word wRd words wRdz wore wOr
+work wRk working wRkIN world wRld worlds wRldz worry wRi worse wRs worst wRst worth wRT worthy wRDi would wUd wouldn't wUd@nt wound wund wounds wundz wow wW wrap rAp
+wreck rEk write rYt writer rYtR writing rYtIN written rIt@n wrong rON wrote rot
+yeah yA year yIr years yIrz yell yEl yellow yElo yes yEs yesterday yEstRde yet yEt yo yo you yu you'd yud you'll yul you're yUr you've yuv young yVN younger yVNgR
+your yOr yours yOrz yourself yOrs'Elf youth yuT zero zIro zombie zambi zone zon
+# Sung syllables and interjections
+na na da da uh V um Vm hmm hm mmm m mm m shh S woah wo ay e aye Y yay ye doo du dooh du bop bap sha Sa shoo Su ooo u oooh u ohh o ahh a aah a aw O ha ha huh hV
+heh hE yep yEp nope nop nah na ya ya yup yVp wo wo hoo hu woo wu boo bu dum dVm ding dIN dong dON tick tIk tock tak la la li li lu lu ba ba bam bAm wham wAm doobie dubi
+# Digits
+0 zIro 1 wVn 2 tu 3 Tri 4 fOr 5 fYv 6 sIks 7 sEv@n 8 et 9 nYn 10 tEn

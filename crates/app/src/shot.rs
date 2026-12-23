@@ -1,0 +1,197 @@
+//! `innards shot`: pictures of the interface without a window.
+
+use std::path::Path;
+
+use anyhow::{Context, Result, anyhow, bail};
+use innards_engine::{NodeKind, Prim, patch_at};
+use innards_song::Tick;
+use innards_ui::{App, Headless};
+
+use crate::cli::load_song;
+use crate::desk::{Desk, Dock, Place};
+use crate::shell::Shell;
+
+pub const HELP: &str = "\
+innards shot PLACE OUT.png [options]
+
+  PLACE   home | song | mixer | clip[:CLIP] | track[:TRACK] | sample:NAME
+          patch[:TRACK/SUB/SUB…]     wiring of a track's instrument
+          fx:TRACK/N[/SUB…]          wiring of its Nth effect (from 1)
+          circuit[:TRACK/…/NODE]     a circuit; without a path the first one found
+  --demo ID or --song DIR            what to open (default: first demo)
+  --size WxH                         default 1440x900, drawn at double resolution
+  --at BAR                           where to play from (default 1)
+  --seconds S                        how long to play before the picture (default 1.5)
+  --dock devices|clip|mixer|none     dock under the arrangement
+  --browser                          with the browser open
+  --track NAME                       select this track
+";
+
+struct Options {
+    song: Option<String>,
+    size: (u32, u32),
+    bar: f64,
+    seconds: f32,
+    dock: String,
+    browser: bool,
+    track: Option<String>,
+}
+
+pub fn command(args: &[String]) -> Result<()> {
+    if args.len() < 2 || args[0].starts_with("--") {
+        print!("{HELP}");
+        return Ok(());
+    }
+    let mut o = Options {
+        song: None,
+        size: (1440, 900),
+        bar: 1.0,
+        seconds: 1.5,
+        dock: "devices".into(),
+        browser: false,
+        track: None,
+    };
+    let mut it = args[2..].iter();
+    while let Some(a) = it.next() {
+        let mut value = || it.next().cloned().with_context(|| format!("{a} needs a value"));
+        match a.as_str() {
+            "--demo" | "--song" => o.song = Some(value()?),
+            "--size" => {
+                let v = value()?;
+                let (w, h) = v.split_once('x').context("size is WxH")?;
+                o.size = (w.parse()?, h.parse()?);
+            }
+            "--at" => o.bar = value()?.parse()?,
+            "--seconds" => o.seconds = value()?.parse()?,
+            "--dock" => o.dock = value()?,
+            "--browser" => o.browser = true,
+            "--track" => o.track = Some(value()?),
+            _ => bail!("unknown option {a}"),
+        }
+    }
+    let mut shell = Shell::new(open(&args[0], &o)?);
+    shell.dock_open = o.dock != "none";
+    shell.browser_open = o.browser;
+    picture(&mut shell, o.size, o.seconds, Path::new(&args[1]))
+}
+
+/// Let the interface run for a while with sound, then save what it shows.
+pub fn picture(shell: &mut Shell, (w, h): (u32, u32), seconds: f32, to: &Path) -> Result<()> {
+    let mut view = Headless::new(w, h, 2.0)?;
+    let frames = ((seconds * 60.0) as usize).max(30);
+    for _ in 0..frames {
+        shell.desk.run(1.0 / 60.0);
+        view.frame(shell as &mut dyn App);
+    }
+    view.screenshot(to)
+}
+
+fn open(place: &str, o: &Options) -> Result<Desk> {
+    let mut desk = Desk::offline();
+    let (kind, rest) = place.split_once(':').unwrap_or((place, ""));
+    if kind == "home" {
+        return Ok(desk);
+    }
+    let song = match &o.song {
+        Some(s) => load_song(s)?,
+        None => crate::fixture::song(),
+    };
+    desk.open(song, None);
+    let named = |desk: &Desk, name: &str| -> Result<u64> {
+        let t = desk.p.all_tracks().find(|t| t.name.eq_ignore_ascii_case(name));
+        t.map(|t| t.id).with_context(|| format!("no track `{name}`"))
+    };
+    if let Some(t) = &o.track {
+        let t = named(&desk, t)?;
+        desk.select_track(t);
+    }
+    desk.dock = match o.dock.as_str() {
+        "clip" => Dock::Clip,
+        "mixer" => Dock::Mixer,
+        _ => Dock::Devices,
+    };
+    let selected = desk.sel.track.context("the song has no tracks")?;
+    let first_clip = desk.p.track(selected).and_then(|t| t.clips.first()).map(|c| c.id);
+    desk.sel.clips = first_clip.into_iter().collect();
+    let mut way = rest.split('/').filter(|s| !s.is_empty());
+    let places = match kind {
+        "song" => vec![],
+        "mixer" => vec![Place::Mixer],
+        "clip" => {
+            let id = match way.next() {
+                Some(name) => {
+                    let mut all = desk.p.tracks.iter().flat_map(|t| &t.clips);
+                    all.find(|c| c.name.eq_ignore_ascii_case(name)).map(|c| c.id)
+                }
+                None => first_clip,
+            };
+            vec![Place::Clip(id.context("no such clip")?)]
+        }
+        "track" => vec![Place::Track(way.next().map_or(Ok(selected), |t| named(&desk, t))?)],
+        "sample" => vec![Place::Sample(rest.into())],
+        "patch" | "fx" | "circuit" => {
+            let track = way.next().map_or(Ok(selected), |t| named(&desk, t))?;
+            device_places(&desk, kind, track, way.map(str::to_string).collect())?
+        }
+        _ => bail!("unknown place `{kind}`; see `innards shot --help`"),
+    };
+    desk.go(places);
+    desk.locate(((o.bar - 1.0) * desk.p.bar() as f64) as Tick);
+    desk.toggle_play();
+    Ok(desk)
+}
+
+/// Places inside a device, one for each level.
+fn device_places(desk: &Desk, kind: &str, track: u64, mut way: Vec<String>) -> Result<Vec<Place>> {
+    let t = desk.p.track(track).context("no such track")?;
+    if kind == "circuit" && way.is_empty() {
+        return first_circuit(desk).context("no circuit in this song");
+    }
+    let device = if kind == "fx" {
+        let n: usize = if way.is_empty() { 1 } else { way.remove(0).parse()? };
+        t.inserts.get(n.max(1) - 1).context("no such effect")?
+    } else {
+        t.instrument.as_ref().or(t.inserts.first()).context("no device on this track")?
+    };
+    let mut places = vec![Place::Patch { device: device.id, path: vec![] }];
+    let mut path = Vec::new();
+    for name in way {
+        let p = patch_at(&device.patch, &path).context("bad path")?;
+        let n = p.nodes.iter().find(|n| n.label == name).ok_or_else(|| {
+            let all: Vec<_> = p.nodes.iter().map(|n| n.label.as_str()).collect();
+            anyhow!("no node `{name}`; there are: {}", all.join(", "))
+        })?;
+        if matches!(n.kind, NodeKind::Prim(Prim::Circuit { .. })) {
+            places.push(Place::Circuit { device: device.id, path: path.clone(), node: n.id });
+            break;
+        }
+        path.push(n.id);
+        places.push(Place::Patch { device: device.id, path: path.clone() });
+    }
+    Ok(places)
+}
+
+fn first_circuit(desk: &Desk) -> Option<Vec<Place>> {
+    fn search(p: &innards_engine::Patch, path: &mut Vec<innards_engine::NodeId>) -> Option<innards_engine::NodeId> {
+        for n in &p.nodes {
+            match &n.kind {
+                NodeKind::Prim(Prim::Circuit { .. }) => return Some(n.id),
+                NodeKind::Sub(s) => {
+                    path.push(n.id);
+                    if let Some(id) = search(s, path) {
+                        return Some(id);
+                    }
+                    path.pop();
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    desk.p.devices().find_map(|d| {
+        let mut path = Vec::new();
+        let node = search(&d.patch, &mut path)?;
+        let levels = (0..=path.len()).map(|n| Place::Patch { device: d.id, path: path[..n].to_vec() });
+        Some(levels.chain([Place::Circuit { device: d.id, path: path.clone(), node }]).collect())
+    })
+}

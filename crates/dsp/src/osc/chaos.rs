@@ -55,9 +55,11 @@ impl System {
                 let c = 2.6 + 6.0 * k;
                 [-y - z + force * 4.0, x + 0.2 * y, 0.2 + z * (x - c)]
             }
-            System::Lorenz => {
-                [10.0 * (y - x) + force * 200.0, x * (rho - z) - y, x * y - 8.0 / 3.0 * z]
-            }
+            System::Lorenz => [
+                10.0 * (y - x) + force * 200.0,
+                x * (rho - z) - y,
+                x * y - 8.0 / 3.0 * z,
+            ],
             System::Duffing => {
                 let drive = (0.2 + 0.3 * k) * z.cos() + force * 0.6;
                 [y, -0.3 * y + x - x * x * x + drive, 1.2]
@@ -215,11 +217,22 @@ mod tests {
     fn moves_as_far_at_lfo_rate_as_at_audio_rate() {
         for m in 0..4 {
             for hz in [0.2f32, 1.0, 5.0, 110.0] {
-                let mut k = make("chaos", &Config { mode: m, ..Default::default() }, SR, &SamplePool::default());
+                let mut k = make(
+                    "chaos",
+                    &Config {
+                        mode: m,
+                        ..Default::default()
+                    },
+                    SR,
+                    &SamplePool::default(),
+                );
                 let o = run("chaos", k.as_mut(), &[("hz", &[hz])], 48_000 * 24);
                 for (c, o) in o.iter().enumerate() {
                     let l = db(rms(&o[480_000..]));
-                    assert!((-16.0..-9.0).contains(&l), "mode {m} at {hz} Hz, output {c}: {l:.1} dB");
+                    assert!(
+                        (-16.0..-9.0).contains(&l),
+                        "mode {m} at {hz} Hz, output {c}: {l:.1} dB"
+                    );
                     assert!(peak(o) < 1.5);
                 }
             }
@@ -230,15 +243,33 @@ mod tests {
     fn order_to_chaos_at_steady_level() {
         for mode in 0..4 {
             for k in [0.0f32, 0.5, 1.0] {
-                let cfg = Config { mode, ..Default::default() };
+                let cfg = Config {
+                    mode,
+                    ..Default::default()
+                };
                 let mut c = make("chaos", &cfg, SR, &SamplePool::default());
-                let o = run("chaos", c.as_mut(), &[("chaos", &[k]), ("hz", &[220.0])], 192_000);
+                let o = run(
+                    "chaos",
+                    c.as_mut(),
+                    &[("chaos", &[k]), ("hz", &[220.0])],
+                    192_000,
+                );
                 let x = &o[0][96_000..];
                 let (bin, a) = spectrum(x, SR);
-                let top = a.iter().enumerate().skip(4).max_by(|p, q| p.1.total_cmp(q.1)).unwrap().0;
+                let top = a
+                    .iter()
+                    .enumerate()
+                    .skip(4)
+                    .max_by(|p, q| p.1.total_cmp(q.1))
+                    .unwrap()
+                    .0;
                 println!(
                     "mode {mode} chaos {k}: {:.1} / {:.1} dB, strongest {:.0} Hz, roughness {:.2}, peak {:.2}",
-                    db(rms(x)), db(rms(&o[1][96_000..])), top as f32 * bin, roughness(x), peak(x)
+                    db(rms(x)),
+                    db(rms(&o[1][96_000..])),
+                    top as f32 * bin,
+                    roughness(x),
+                    peak(x)
                 );
                 assert!((db(rms(x)) + 12.0).abs() < 1.5);
                 assert!(mean(x).abs() < 0.01);

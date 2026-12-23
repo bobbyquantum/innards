@@ -220,11 +220,12 @@ impl Host {
         program.migrate_map = migration_map(&self.layout, &program.state_layout);
         // Chips keep running across edits: move matching instances over.
         for (new, k) in program.kernels.iter().enumerate() {
-            if let Some(old) = self.kernel_keys.iter().position(|(key, _)| *key == k.key)
-                && k.lanes.first().is_some_and(|l| l.is_none())
-            {
-                program.migrate_kernels.push((old as u32, new as u32));
-            }
+            let Some(old) = self.kernel_keys.iter().position(|(key, _)| *key == k.key) else { continue };
+            let list = match k.lanes.first() {
+                Some(None) => &mut program.migrate_kernels,
+                _ => &mut program.adopt_kernels,
+            };
+            list.push((old as u32, new as u32));
         }
         self.generation += 1;
         program.generation = self.generation;
@@ -456,6 +457,14 @@ impl Engine {
             if next.migrate_from == old.generation {
                 for &(o, n) in &next.migrate_map {
                     next.state[n as usize] = old.state[o as usize];
+                }
+                for &(o, n) in &next.adopt_kernels {
+                    let from = &old.kernels[o as usize].lanes;
+                    for (dst, src) in next.kernels[n as usize].lanes.iter_mut().zip(from) {
+                        if let (Some(dst), Some(src)) = (dst, src) {
+                            dst.adopt(&**src);
+                        }
+                    }
                 }
                 for &(o, n) in &next.migrate_kernels {
                     let from = old.kernels[o as usize].lanes.iter_mut();

@@ -1,0 +1,619 @@
+//! The real-time circuit simulator.
+//!
+//! Per (oversampled) step: gather history currents and inputs, multiply by
+//! the reduced network matrix (see [`crate::mna`]) to get what the junctions
+//! would see with no device current, find the device currents by Newton's
+//! method, then read capacitor voltages and outputs. Turning a pot is a
+//! rank-one correction of the matrix per track segment, cheap enough to do
+//! on every sample.
+
+use crate::mna::{Key, Reduced, Shaft, System, Term};
+use crate::model::Circuit;
+use crate::net::{self, Netlist};
+use crate::oversample::Halfband;
+
+mod core;
+
+use self::core::{Core, Snapshot};
+
+/// Trapezoidal integration rings at the Nyquist frequency when a stiff
+/// circuit is hit by an edge. This much damping (1 = none, 0 = backward
+/// Euler) kills the ringing within a fraction of a millisecond and costs
+/// under 0.1 dB at the top of the audio band.
+const BETA: f64 = 0.96;
+/// Pots follow their port with this time constant, seconds: fast enough for
+/// envelopes and audio-rate wobble, slow enough to hide stepped values.
+const POT_SECONDS: f64 = 0.4e-3;
+/// Frames between updates of the voltages and currents shown in the UI.
+const PROBE_FRAMES: usize = 64;
+/// Corner of the DC blocker on `ac` outputs, hertz.
+const AC_HZ: f64 = 4.0;
+/// Inputs are limited to this many times nominal.
+const INPUT_LIMIT: f32 = 100.0;
+/// A thermal whisper on the inputs, relative to full scale (−160 dB), so
+/// that resonant circuits have something to start oscillating from.
+const NOISE: f64 = 1e-8;
+
+/// What Newton's method has been up to since the last `reset`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NewtonStats {
+    /// Circuit steps taken (frames × oversampling).
+    pub steps: u64,
+    pub iterations: u64,
+    /// Most iterations spent on one step.
+    pub worst: u32,
+    /// Steps that needed source stepping.
+    pub fallbacks: u64,
+    /// Steps accepted without full convergence.
+    pub unconverged: u64,
+    /// Times the state went bad and was restored.
+    pub recoveries: u64,
+}
+
+impl NewtonStats {
+    pub fn average(&self) -> f64 {
+        self.iterations as f64 / self.steps.max(1) as f64
+    }
+}
+
+/// A pot in motion.
+#[derive(Clone, Debug)]
+struct Pot {
+    shaft: Shaft,
+    /// Index into the circuit's input ports.
+    port: usize,
+    at: f64,
+}
+
+#[derive(Clone, Debug)]
+struct Out {
+    part: u32,
+    gain: f64,
+    ac: bool,
+    /// DC blocker's estimate, volts × gain.
+    dc: f64,
+    filters: [Halfband; 3],
+}
+
+/// One running circuit. Build it on the host thread; [`process`] and
+/// everything else marked so is real-time safe.
+///
+/// [`process`]: CircuitSim::process
+#[derive(Clone)]
+pub struct CircuitSim {
+    core: Core,
+    netlist: Netlist,
+    pots: Vec<Pot>,
+
+    oversample: usize,
+    /// Per audio input.
+    ups: Vec<[Halfband; 3]>,
+    up_buf: Vec<[f64; 4]>,
+    outs: Vec<Out>,
+    down_buf: Vec<[f64; 4]>,
+    latency: usize,
+    noise: u32,
+    pot_coef: f64,
+    ac_coef: f64,
+    /// Pots jump to their port's value on the first frame.
+    primed: bool,
+
+    keys: Vec<Key>,
+    port_keys: Vec<Key>,
+    dc: Snapshot,
+    last_good: Snapshot,
+    recent_recoveries: u32,
+
+    // Display.
+    x: Vec<f64>,
+    nodes: usize,
+    terms: Vec<(usize, Term)>,
+    part_terminal: Vec<Option<(usize, f32)>>,
+    probe_wait: usize,
+    /// All injections, pot corrections included.
+    push: Vec<f64>,
+    seg_amps: Vec<f64>,
+    volts: Vec<f32>,
+    peaks: Vec<f32>,
+    terminal_amps: Vec<f32>,
+    part_amps: Vec<f32>,
+}
+
+/// Largest circuits accepted.
+const MAX_NODES: usize = 400;
+const MAX_PORTS: usize = 96;
+
+impl CircuitSim {
+    /// Build a simulator for `circuit`, resting at its DC operating point
+    /// with every pot at its `set`. `oversample` is 1, 2 or 4. Host thread.
+    pub fn new(circuit: &Circuit, sample_rate: f32, oversample: u32) -> Result<Self, String> {
+        let netlist = net::nets(circuit);
+        let sys = System::new(circuit, &netlist);
+        if sys.nodes > MAX_NODES || sys.ports.len() > MAX_PORTS {
+            return Err(format!(
+                "circuit is too large ({} nets, {} junctions)",
+                sys.nodes,
+                sys.ports.len()
+            ));
+        }
+        let oversample = match oversample {
+            0 | 1 => 1,
+            2 | 3 => 2,
+            _ => 4,
+        };
+        let sample_rate = if sample_rate.is_finite() { sample_rate.clamp(4e3, 1e6) } else { 48e3 };
+        let h = 1.0 / (sample_rate as f64 * oversample as f64);
+
+        let ports = circuit.inputs();
+        let port_of = |part: u32| {
+            let label = circuit.part(part).map_or("", |p| p.label.as_str());
+            ports
+                .iter()
+                .enumerate()
+                .skip(sys.inputs.len())
+                .find(|(_, p)| p.part == part || (!label.is_empty() && p.name == label))
+                .map_or(usize::MAX, |(i, _)| i)
+        };
+        let pots: Vec<Pot> = sys
+            .shafts
+            .iter()
+            .map(|s| {
+                let port = port_of(s.part);
+                // The gang's leader decides where they all rest.
+                let set = ports.get(port).map_or(s.set, |p| p.default as f64);
+                Pot {
+                    at: unit(set as f32, 0.5),
+                    port,
+                    shaft: s.clone(),
+                }
+            })
+            .collect();
+
+        let segments = |at: &dyn Fn(&Pot) -> f64| {
+            let mut g = vec![0.0; sys.seg_count()];
+            for p in &pots {
+                for (seg, k) in p.shaft.segs.iter().zip(p.shaft.conductances(at(p))) {
+                    if let Some(seg) = seg {
+                        g[*seg] = k;
+                    }
+                }
+            }
+            g
+        };
+        let seg_set = segments(&|p| p.at);
+        let mut core = Core::new(&sys);
+        settle(&mut core, &sys, &seg_set)?;
+
+        // The running matrix is corrected from mid-travel settings.
+        let mut seg_ref = seg_set.clone();
+        for p in &pots {
+            for seg in p.shaft.segs.into_iter().flatten() {
+                seg_ref[seg] = 4.0 / p.shaft.ohms;
+            }
+        }
+        let Reduced { z, x } = sys.reduce(h, BETA, &seg_ref)?;
+        core.load(&sys, &z, h, BETA, &seg_ref);
+        core.settle_tilts();
+        core.stats = NewtonStats::default();
+
+        let halfbands = [
+            // 20 kHz to 28 kHz at a base rate of 48k, then a gentler one.
+            Halfband::new(1.0 / 12.0),
+            Halfband::new(0.2),
+            Halfband::new(0.2),
+        ];
+        let delay = match oversample {
+            1 => 0.0,
+            2 => 2.0 * halfbands[0].delay(),
+            _ => 2.0 * halfbands[0].delay() + halfbands[1].delay(),
+        };
+        let outs: Vec<Out> = sys
+            .outputs
+            .iter()
+            .map(|o| Out {
+                part: o.part,
+                gain: o.gain,
+                ac: o.ac,
+                dc: 0.0,
+                filters: halfbands,
+            })
+            .collect();
+        let part_terminal = main_terminals(circuit, &netlist);
+        let dc = Snapshot::of(&core);
+        let mut sim = CircuitSim {
+            oversample,
+            ups: vec![halfbands; sys.inputs.len()],
+            up_buf: vec![[0.0; 4]; sys.inputs.len()],
+            down_buf: vec![[0.0; 4]; outs.len()],
+            outs,
+            latency: delay.round() as usize,
+            noise: 1,
+            pot_coef: 1.0 - (-1.0 / (POT_SECONDS * sample_rate as f64)).exp(),
+            ac_coef: 1.0 - (-2.0 * std::f64::consts::PI * AC_HZ / sample_rate as f64).exp(),
+            primed: false,
+            keys: sys.states.iter().map(|s| s.key).collect(),
+            port_keys: sys.ports.iter().map(|p| p.key).collect(),
+            last_good: dc.clone(),
+            dc,
+            recent_recoveries: 0,
+            x,
+            nodes: sys.nodes,
+            probe_wait: 0,
+            push: vec![0.0; sys.cols()],
+            seg_amps: vec![0.0; sys.seg_count()],
+            volts: vec![0.0; netlist.count],
+            peaks: vec![0.0; netlist.count],
+            terminal_amps: vec![0.0; sys.terminals],
+            part_amps: vec![0.0; circuit.parts.len()],
+            part_terminal,
+            terms: sys.terms,
+            pots,
+            core,
+            netlist,
+        };
+        sim.sync_pots();
+        sim.rest_filters();
+        sim.probe();
+        Ok(sim)
+    }
+
+    /// Back to the DC operating point found at construction. Real-time safe.
+    pub fn reset(&mut self) {
+        self.core.restore(&self.dc);
+        self.core.save(&mut self.last_good);
+        self.core.stats = NewtonStats::default();
+        self.recent_recoveries = 0;
+        self.noise = 1;
+        self.primed = false;
+        self.rest_filters();
+        self.probe();
+    }
+
+    /// Delay added by the oversampling filters, in samples.
+    pub fn latency(&self) -> usize {
+        self.latency
+    }
+
+    /// The connectivity this simulator was built from; `net_voltages` and
+    /// `terminal_currents` are indexed by it.
+    pub fn netlist(&self) -> &Netlist {
+        &self.netlist
+    }
+
+    /// Voltage of every net against ground, refreshed every 64 frames.
+    pub fn net_voltages(&self) -> &[f32] {
+        &self.volts
+    }
+
+    /// Largest recent |voltage| of every net, falling back over ~0.1 s.
+    pub fn net_peaks(&self) -> &[f32] {
+        &self.peaks
+    }
+
+    /// The main current through each part, amperes, indexed like
+    /// `Circuit::parts`. Two-terminal parts and pots: from the first to the
+    /// last terminal. Transistors and valves: collector, drain or plate
+    /// current in its natural direction. Op-amps, rails, batteries and
+    /// inputs: current delivered.
+    pub fn part_currents(&self) -> &[f32] {
+        &self.part_amps
+    }
+
+    /// Current into every terminal of every part, flat; see
+    /// [`Netlist::terminal_offsets`]. Ground and output terminals read 0.
+    pub fn terminal_currents(&self) -> &[f32] {
+        &self.terminal_amps
+    }
+
+    pub fn newton_stats(&self) -> NewtonStats {
+        self.core.stats
+    }
+
+    /// Nonlinear unknowns solved for on every step.
+    pub fn nonlinear_ports(&self) -> usize {
+        self.core.np
+    }
+
+    /// Run the circuit. `inputs` are in the order of [`Circuit::inputs`]
+    /// (audio in volts-per-unit, pots 0..=1), `outputs` in the order of
+    /// [`Circuit::outputs`]. Missing inputs rest at their default. Real-time
+    /// safe for any number of frames.
+    pub fn process(&mut self, inputs: &[&[f32]], outputs: &mut [&mut [f32]]) {
+        let frames = match outputs.iter().map(|o| o.len()).min() {
+            Some(n) => n,
+            None => inputs.iter().map(|i| i.len()).min().unwrap_or(0),
+        };
+        for n in 0..frames {
+            self.follow_pots(inputs, n);
+            self.frame(inputs, n);
+            for (k, o) in outputs.iter_mut().enumerate() {
+                o[n] = if k < self.outs.len() { self.collect(k) } else { 0.0 };
+            }
+            self.probe_wait += 1;
+            if self.probe_wait >= PROBE_FRAMES {
+                self.probe_wait = 0;
+                self.checkpoint();
+                self.probe();
+            }
+        }
+    }
+
+    /// Run the circuit steps of one frame, filling `down_buf`.
+    #[inline(always)]
+    fn frame(&mut self, inputs: &[&[f32]], n: usize) {
+        let u0 = self.core.np + self.core.ns;
+        for (k, up) in self.ups.iter_mut().enumerate() {
+            let s = inputs.get(k).and_then(|i| i.get(n)).copied().unwrap_or(0.0);
+            let s = if s.is_finite() { s.clamp(-INPUT_LIMIT, INPUT_LIMIT) } else { 0.0 };
+            self.noise = self.noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let s = s as f64 + NOISE * (self.noise as i32 as f64 / 2_147_483_648.0);
+            self.up_buf[k] = match self.oversample {
+                1 => [s; 4],
+                2 => {
+                    let [a, b] = up[0].up(s);
+                    [a, b, 0.0, 0.0]
+                }
+                _ => {
+                    let [a, b] = up[0].up(s);
+                    let ([a, b], [c, d]) = (up[1].up(a), up[1].up(b));
+                    [a, b, c, d]
+                }
+            };
+        }
+        for os in 0..self.oversample {
+            for (w, u) in self.core.w[u0..].iter_mut().zip(&self.up_buf) {
+                *w = u[os];
+            }
+            self.core.step();
+            for (buf, v) in self.down_buf.iter_mut().zip(self.core.outputs()) {
+                buf[os] = *v;
+            }
+        }
+        if !self.core.healthy() {
+            self.recover();
+        }
+    }
+
+    /// Decimate, DC-block and scale output `k`.
+    #[inline(always)]
+    fn collect(&mut self, k: usize) -> f32 {
+        let out = &mut self.outs[k];
+        let b = self.down_buf[k];
+        let y = match self.oversample {
+            1 => b[0],
+            2 => out.filters[0].down([b[0], b[1]]),
+            _ => {
+                let a = out.filters[1].down([b[0], b[1]]);
+                let b = out.filters[1].down([b[2], b[3]]);
+                out.filters[0].down([a, b])
+            }
+        };
+        let y = if out.ac {
+            out.dc += self.ac_coef * (y - out.dc);
+            y - out.dc
+        } else {
+            y
+        };
+        let y = (y * out.gain) as f32;
+        if y.is_finite() { y.clamp(-1e4, 1e4) } else { 0.0 }
+    }
+
+    /// Move pots towards their ports and correct the matrix.
+    #[inline(always)]
+    fn follow_pots(&mut self, inputs: &[&[f32]], n: usize) {
+        for k in 0..self.pots.len() {
+            let pot = &mut self.pots[k];
+            let Some(value) = inputs.get(pot.port).and_then(|i| i.get(n)) else { continue };
+            let target = unit(*value, pot.at);
+            let gap = target - pot.at;
+            if gap == 0.0 {
+                continue;
+            }
+            pot.at = if gap.abs() < 1e-6 || !self.primed {
+                target
+            } else {
+                pot.at + self.pot_coef * gap
+            };
+            self.sync_pot(k);
+        }
+        self.primed = true;
+    }
+
+    /// Bring the matrix in line with pot `k`'s position.
+    fn sync_pot(&mut self, k: usize) {
+        let shaft = &self.pots[k].shaft;
+        let segs = shaft.segs;
+        let g = shaft.conductances(self.pots[k].at);
+        for (seg, g) in segs.into_iter().zip(g) {
+            if let Some(seg) = seg
+                && g != self.core.seg_now[seg]
+            {
+                self.core.set_segment(seg, g);
+            }
+        }
+    }
+
+    fn sync_pots(&mut self) {
+        for k in 0..self.pots.len() {
+            self.sync_pot(k);
+        }
+    }
+
+    /// The state went bad: go back to the last good one, or, if that keeps
+    /// happening, to the operating point.
+    #[cold]
+    fn recover(&mut self) {
+        self.core.stats.recoveries += 1;
+        self.recent_recoveries += 1;
+        if self.recent_recoveries > 3 {
+            self.recent_recoveries = 0;
+            self.core.restore(&self.dc);
+            self.core.save(&mut self.last_good);
+        } else {
+            self.core.restore(&self.last_good);
+        }
+        let core = &self.core;
+        for (buf, v) in self.down_buf.iter_mut().zip(core.outputs()) {
+            *buf = [*v; 4];
+        }
+    }
+
+    fn checkpoint(&mut self) {
+        // Let dying resonances reach true zero before they turn denormal.
+        let core = &mut self.core;
+        for s in &mut core.w[core.np..core.np + core.ns] {
+            if s.abs() < 1e-60 {
+                *s = 0.0;
+            }
+        }
+        self.core.save(&mut self.last_good);
+        self.recent_recoveries = 0;
+    }
+
+    /// Settle filters and DC blockers on the present output voltages.
+    fn rest_filters(&mut self) {
+        for up in &mut self.ups {
+            up.iter_mut().for_each(Halfband::clear);
+        }
+        for (o, v) in self.outs.iter_mut().zip(self.core.outputs()) {
+            o.dc = *v;
+            o.filters.iter_mut().for_each(|f| f.fill(*v));
+        }
+    }
+
+    /// Work out node voltages and part currents for display.
+    fn probe(&mut self) {
+        let core = &self.core;
+        let n = self.nodes;
+        let pushed = core.w.len();
+        self.push[..pushed].copy_from_slice(&core.w);
+        for j in 0..core.np {
+            self.push[j] = core.port_amps(j);
+        }
+        // Pots away from their reference act as extra injections.
+        for q in 0..core.nq {
+            let r = core.np + core.ns + core.no + q;
+            let v: f64 = core.w.iter().zip(core.z.chunks_exact(core.rows)).map(|(w, z)| w * z[r]).sum();
+            self.push[pushed + q] = (core.seg_ref[q] - core.seg_now[q]) * v;
+            self.seg_amps[q] = core.seg_now[q] * v;
+        }
+        let push = &self.push;
+        let node = |i: usize| -> f64 {
+            push.iter().zip(self.x[i..].iter().step_by(n)).map(|(w, x)| w * x).sum()
+        };
+        for (i, v) in self.volts.iter_mut().enumerate() {
+            *v = node(i) as f32;
+        }
+        for (p, v) in self.peaks.iter_mut().zip(&self.volts) {
+            *p = (*p * 0.985).max(v.abs());
+        }
+        self.terminal_amps.fill(0.0);
+        for (t, term) in &self.terms {
+            self.terminal_amps[*t] += match *term {
+                Term::Cond { a, b, g } => g * (node(a) - node(b)),
+                Term::Port { port, k } => k * push[port],
+                Term::Half { port, k } => k * (k * push[port]).max(0.0),
+                Term::State { state, k } => k * core.is[state],
+                Term::Seg { seg, k } => k * self.seg_amps[seg],
+                Term::Branch { node: b, k } => k * node(b),
+                Term::Input { input, k } => k * push[core.np + core.ns + input],
+                Term::Const(i) => i,
+            } as f32;
+        }
+        for (amps, main) in self.part_amps.iter_mut().zip(&self.part_terminal) {
+            *amps = main.map_or(0.0, |(t, sign)| sign * self.terminal_amps[t]);
+        }
+    }
+
+    /// Take over the electrical state of `old`, an earlier edit of the same
+    /// circuit: capacitor voltages, inductor currents and pot positions carry
+    /// over by part id, everything new starts at its operating point.
+    /// Real-time safe.
+    pub fn copy_state_from(&mut self, old: &CircuitSim) {
+        for k in 0..self.pots.len() {
+            let id = self.pots[k].shaft.part;
+            if let Some(o) = old.pots.iter().find(|o| o.shaft.part == id) {
+                self.pots[k].at = o.at;
+                self.sync_pot(k);
+            }
+        }
+        let (core, was) = (&mut self.core, &old.core);
+        for (k, key) in self.keys.iter().enumerate() {
+            let from = old.keys.iter().position(|o| o == key);
+            if let Some(o) = from.filter(|o| was.cap[*o] == core.cap[k]) {
+                core.set_state(k, was.y[was.np + o], was.is[o]);
+            }
+        }
+        for (k, key) in self.port_keys.iter().enumerate() {
+            if let Some(o) = old.port_keys.iter().position(|o| o == key) {
+                core.v[k] = was.v[o];
+                core.v1[k] = was.v[o];
+            }
+        }
+        core.wake_all();
+        if self.oversample == old.oversample {
+            for (new, old) in self.ups.iter_mut().zip(&old.ups) {
+                *new = *old;
+            }
+        }
+        for out in &mut self.outs {
+            if let Some(o) = old.outs.iter().find(|o| o.part == out.part) {
+                out.dc = o.dc;
+                if self.oversample == old.oversample {
+                    out.filters = o.filters;
+                }
+            }
+        }
+        self.noise = old.noise;
+        self.primed = old.primed;
+        self.core.save(&mut self.last_good);
+    }
+}
+
+/// A pot position from outside; nonsense leaves the pot where it is.
+#[inline(always)]
+fn unit(v: f32, was: f64) -> f64 {
+    if v.is_finite() { v.clamp(0.0, 1.0) as f64 } else { was }
+}
+
+/// Find the DC operating point by letting the circuit settle in ever longer
+/// backward-Euler steps from the unpowered state. Unlike plain Newton this
+/// follows the path a real circuit takes when switched on.
+fn settle(core: &mut Core, sys: &System, segs: &[f64]) -> Result<(), String> {
+    let mut h = 1e-7;
+    while h < 1e6 {
+        let reduced = sys.reduce(h, 0.0, segs)?;
+        core.load(sys, &reduced.z, h, 0.0, segs);
+        for _ in 0..3 {
+            core.step();
+            core.v1.copy_from_slice(&core.v);
+        }
+        if !core.healthy() {
+            return Err("no operating point found".into());
+        }
+        h *= 4.0;
+    }
+    Ok(())
+}
+
+/// The terminal whose current speaks for each part, and its sign.
+fn main_terminals(circuit: &Circuit, nets: &Netlist) -> Vec<Option<(usize, f32)>> {
+    use crate::model::PartKind::*;
+    circuit
+        .parts
+        .iter()
+        .zip(nets.terminal_offsets())
+        .map(|(p, t0)| {
+            let (t, sign) = match p.kind {
+                Npn(_) | Njf | Nmos | Triode(_) => (1, 1.0),
+                Pnp(_) | Pmos => (2, 1.0),
+                OpAmp { .. } => (2, -1.0),
+                Ota { .. } => (2, 1.0),
+                Rail(_) | Battery(_) | Input { .. } => (0, -1.0),
+                Ground | Output { .. } => return None,
+                _ => (0, 1.0),
+            };
+            Some((t0 + t, sign))
+        })
+        .collect()
+}

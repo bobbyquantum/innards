@@ -1,0 +1,105 @@
+//! One module per view. See `docs/APP.md`.
+
+pub mod arrange;
+pub mod bench;
+pub mod browser;
+pub mod home;
+pub mod mixer;
+pub mod patch;
+pub mod rack;
+pub mod roll;
+pub mod sample;
+
+use std::path::PathBuf;
+
+use innards_song::Content;
+use innards_ui::{Icon, Rect, Ui, Vec2, theme};
+
+use crate::desk::{Desk, Dock, Place};
+
+#[derive(Default)]
+pub struct Views {
+    pub home: home::Home,
+    pub arrange: arrange::Arrange,
+    pub roll: roll::Roll,
+    pub sample: sample::SampleView,
+    pub rack: rack::Rack,
+    pub mixer: mixer::Mixer,
+    pub patch: patch::PatchView,
+    pub bench: bench::Bench,
+    pub browser: browser::Browser,
+}
+
+impl Views {
+    /// A place that fills the stage. What it shows may have just vanished
+    /// (undo): views then draw nothing.
+    pub fn show(&mut self, ui: &mut Ui, desk: &mut Desk, r: Rect, place: &Place) {
+        match place {
+            Place::Home => self.home.show(ui, desk, r),
+            Place::Song => {}
+            Place::Mixer => self.mixer.show(ui, desk, r),
+            Place::Clip(id) => self.clip(ui, desk, r, *id),
+            Place::Track(id) => self.rack.show(ui, desk, r, *id, true),
+            Place::Patch { device, path } => self.patch.show(ui, desk, r, *device, path),
+            Place::Circuit { device, path, node } => self.bench.show(ui, desk, r, *device, path, *node),
+            Place::Sample(name) => self.sample.show(ui, desk, r, name),
+        }
+    }
+
+    fn clip(&mut self, ui: &mut Ui, desk: &mut Desk, r: Rect, id: u64) {
+        match desk.p.clip(id).map(|c| matches!(c.1.content, Content::Audio(_))) {
+            Some(true) => self.sample.show_clip(ui, desk, r, id),
+            Some(false) => self.roll.show(ui, desk, r, id),
+            None => {}
+        }
+    }
+
+    /// The dock under the arrangement; `head` is free space beside the tabs
+    /// for the view's own controls.
+    pub fn dock(&mut self, ui: &mut Ui, desk: &mut Desk, r: Rect, head: Rect) {
+        ui.scope("dock", |ui| match desk.dock {
+            Dock::Devices => match desk.sel.track {
+                Some(t) => {
+                    self.rack.head(ui, desk, head, t);
+                    self.rack.show(ui, desk, r, t, false);
+                }
+                None => hint(ui, r, "Select a track to see its instrument and effects."),
+            },
+            Dock::Clip => match desk.sel.clips.first() {
+                Some(&c) => self.clip(ui, desk, r, c),
+                None => hint(ui, r, "Select a clip to edit it here."),
+            },
+            Dock::Mixer => self.mixer.show(ui, desk, r),
+        });
+    }
+
+    /// The current view has something to let go of before Esc goes up.
+    pub fn wants_escape(&self, desk: &Desk) -> bool {
+        match desk.place() {
+            Place::Clip(_) => self.roll.wants_escape(),
+            Place::Patch { .. } => self.patch.wants_escape(),
+            Place::Circuit { .. } => self.bench.wants_escape(),
+            _ => false,
+        }
+    }
+
+    pub fn files_dropped(&mut self, desk: &mut Desk, files: &[PathBuf], at: Vec2) {
+        if desk.depth().len() < 2 {
+            if let Some(f) = files.iter().find(|f| f.join("project.ron").exists()) {
+                return desk.open_file(f);
+            }
+            desk.new_song();
+        }
+        let (track, tick) = self.arrange.at(desk, at).unwrap_or((desk.sel.track, desk.cursor));
+        for f in files {
+            desk.import(f, track, tick);
+        }
+    }
+}
+
+/// One quiet sentence where something could be.
+pub fn hint(ui: &mut Ui, r: Rect, text: &str) {
+    ui.p.icon(Icon::Info, r.center() - innards_ui::vec2(0.0, 16.0), 18.0, theme::BONE_FAINT);
+    let line = r.translate(innards_ui::vec2(0.0, 10.0));
+    ui.p.text_in(line, innards_ui::Align::Center, text, &theme::body().color(theme::BONE_DIM));
+}
