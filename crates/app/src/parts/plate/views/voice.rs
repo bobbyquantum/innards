@@ -177,6 +177,44 @@ fn head(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut State, 
     }
 }
 
+/// The mouth of whoever sings into the microphone, as far as one can hear it.
+fn heard(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut State, r: Rect) {
+    let area = screen(ui, r);
+    let mut out = [0.0; 16];
+    let t = telemetry(desk, cx, s.source.as_ref(), &mut out).to_vec();
+    let wide = area.w > area.h * 1.45;
+    let place = if wide { rect(area.x + 38.0, area.y, area.h, area.h) } else { area };
+    let mut to = Pose { tongue: 0.55, jaw: 0.2, ..Pose::default() };
+    let mut level = 0.0;
+    if let [_, voice, f1, f2, _, breath, shut, ..] = t[..]
+        && t.iter().all(|v| v.is_finite())
+    {
+        level = voice.max(breath).clamp(0.0, 1.0);
+        if level > 0.05 {
+            to.jaw = ((f1 - 250.0) / 600.0).clamp(0.0, 1.0);
+            to.tongue = ((f2 - 700.0) / 1700.0).clamp(0.0, 1.0);
+            to.shut = shut.clamp(0.0, 1.0);
+        }
+    }
+    to.level = level;
+    let mut pose = match st.smooth[..] {
+        [jaw, tongue, lips, nose, shut, level] => Pose { jaw, tongue, lips, nose, shut, level },
+        _ => to,
+    };
+    pose.follow(to, 1.0 - (-28.0 * ui.dt()).exp());
+    st.smooth = vec![pose.jaw, pose.tongue, pose.lips, pose.nose, pose.shut, pose.level];
+    let time = ui.time() as f32;
+    head::draw(&mut ui.p, place, &pose, cx.hue, time);
+    if wide && level > 0.05 {
+        let view = rect(place.right() + 10.0, area.y + 16.0, area.right() - place.right() - 14.0, area.h - 20.0);
+        resonances(ui, &t[2..5], level, cx, view);
+    }
+    name(ui, r, &s.title);
+    if level > 0.001 || desk.playing() {
+        ui.request_redraw();
+    }
+}
+
 /// The resonances of a throat over the overtones that ring in them.
 fn resonances(ui: &mut Ui, t: &[f32], level: f32, cx: &Cx, r: Rect) {
     let peaks: Vec<f32> = t.iter().take(5).copied().filter(|f| *f > 50.0 && f.is_finite()).collect();
@@ -202,6 +240,9 @@ fn resonances(ui: &mut Ui, t: &[f32], level: f32, cx: &Cx, r: Rect) {
 pub fn mouth(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut State, r: Rect) {
     if chip_kind(s) == "throat" {
         return head(ui, desk, cx, s, st, r);
+    }
+    if chip_kind(s) == "mimic" {
+        return heard(ui, desk, cx, s, st, r);
     }
     let area = screen(ui, r);
     let mut out = [0.0; 16];
