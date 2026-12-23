@@ -159,11 +159,9 @@ fn round(p: &mut Patch, from: Port, out: &mut Plugged) {
     let id = edits::insert(p, e, &label, NodeKind::Prim(Prim::Delay1), [0.0; 2]);
     stand_before(p, id, e.to);
     out.new.push(id);
-    let text = "It goes round now, one sample later each time.";
-    out.told = Some(match out.told.take() {
-        Some(t) => format!("{} {text}", t.split(". ").next().unwrap_or(&t).trim_end_matches('.').to_string() + "."),
-        None => text.into(),
-    });
+    // Short enough for one line together.
+    let first = out.told.take().and_then(|t| Some(t.split(['.', ',']).next()?.to_string() + ". ")).unwrap_or_default();
+    out.told = Some(first + "The loop got one sample of delay.");
 }
 
 /// Stand `id` in front of the input it feeds, level with it. What is right
@@ -245,7 +243,10 @@ fn plug_into(p: &mut Patch, site: Site, from: Port, to: Port, out: &mut Plugged)
             let _ = p.connect(port(id, 0), to);
             stand_before(p, id, to);
             out.new.push(id);
-            let what = p.input_name(to);
+            let what = match p.input_name(to).as_str() {
+                "hz" => "frequency".to_string(),
+                w => w.to_string(),
+            };
             out.told = Some(format!("It moves the {what} by octaves now, up to 3. ⌥ gives a plain cable."));
         }
         return;

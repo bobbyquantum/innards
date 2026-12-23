@@ -49,10 +49,11 @@ fn build() -> Arc<Patch> {
     b.output("left", out[0]);
     b.output("right", out[1]);
 
-    b.section("Touch", View::Envelope, &["attack", "decay", "sustain", "release", "pluck", "breath"], Some("touch/breath envelope"));
+    b.section("Breath", View::Envelope, &["attack", "decay", "sustain", "release"], Some("touch/breath envelope"));
+    b.section("Touch", View::Knobs, &["pluck", "breath", "velocity"], None);
     b.section("Strings", View::Scope, &["partner", "partner level", "ring", "softness", "metal"], Some("strings/string"));
     b.section("Air", View::Filter, &["kinship", "colour", "weather"], Some("air/window"));
-    b.section("Output", View::Space, &["room", "width", "vibrato", "velocity", "level"], Some("room/hall"));
+    b.section("Output", View::Space, &["room", "width", "vibrato", "level"], Some("room/hall"));
     b.build()
 }
 
