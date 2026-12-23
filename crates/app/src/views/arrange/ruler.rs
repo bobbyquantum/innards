@@ -78,6 +78,14 @@ impl Arrange {
     }
 
     fn corner(&mut self, ui: &mut Ui, desk: &mut Desk, r: Rect) {
+        let end = desk.p.end();
+        if end > 0 {
+            let seconds = desk.p.tempo_map().seconds(end as f64).round() as u32;
+            let line = rect(r.x + 14.0, r.y + 8.0, r.w - 24.0, 14.0);
+            let bars = (end + desk.p.bar() - 1) / desk.p.bar();
+            ui.p.text_in(line, Align::Left, &format!("{bars} bars"), &theme::number().size(10.5).color(theme::BONE_DIM));
+            ui.p.text_in(line, Align::Right, &format!("{}:{:02}", seconds / 60, seconds % 60), &theme::number().size(10.5).color(theme::BONE_DIM));
+        }
         let mut line = rect(r.x + 8.0, r.bottom() - 30.0, r.w - 16.0, theme::H_SMALL + 2.0);
         let mut next = |w: f32| {
             let r = line.take_left(w);
@@ -92,10 +100,13 @@ impl Arrange {
             self.run(ui, desk, Act::ZoomAll);
         }
         let on = desk.follow;
-        let follow = Button::icon(Icon::ChevronRight).id("follow").on(on).hue(theme::NEUTRAL);
-        if follow.tip_key("Follow the playhead", "", "f").show(ui, next(26.0)).clicked {
+        let at = next(26.0);
+        let follow = Button::new("").id("follow").ghost().on(on).hue(theme::NEUTRAL);
+        if follow.tip_key("Follow the playhead", "The view moves along while playing", "f").show(ui, at).clicked {
             desk.follow = !on;
         }
+        ui.name("follow", at);
+        follow_glyph(ui, at, if on { theme::BONE } else { theme::BONE_DIM });
         self.grid_menu(ui, desk, line);
     }
 
@@ -159,9 +170,9 @@ impl Arrange {
             let hue = hue_of(t);
             let y = top + h * i as f32;
             for c in &t.clips {
-                let a = if c.muted || t.strip.mute { 0.2 } else { 0.62 };
+                let a = if c.muted || t.strip.mute { 0.2 } else if h > 2.0 { 0.55 } else { 0.8 };
                 let w = (c.len as f32 * k - 0.75).max(0.75);
-                ui.p.fill(rect(x(c.start as f64), y, w, (h - 0.5).max(0.5)), 0.0, hue.base.alpha(a));
+                ui.p.fill(rect(x(c.start as f64), y, w, if h > 2.0 { h - 0.75 } else { h }), 0.0, hue.base.alpha(a));
             }
         }
         let (a, b) = time.visible();
@@ -237,7 +248,7 @@ impl Arrange {
         if p.markers.is_empty() {
             let text = "Double-click to add a marker";
             let x = time.px(0).max(r.x) + 8.0;
-            let c = theme::BONE_FAINT.mix(theme::BONE_DIM, ui.animate_bool(lane.id.with("lit"), lane.hovered) * 0.8 + 0.2);
+            let c = theme::BONE_DIM.alpha(0.75 + 0.25 * ui.animate_bool(lane.id.with("lit"), lane.hovered));
             ui.p.text_in(rect(x, r.y, r.right() - x, r.h), Align::Left, text, &theme::small().size(10.5).color(c));
         }
         ui.context_menu(&lane, |_| {});
@@ -279,7 +290,7 @@ impl Arrange {
             ui.set_cursor(if resp.dragging { Cursor::Grabbing } else { Cursor::Pointer });
         }
         if resp.drag_started && self.gesture.is_none() {
-            self.gesture = Some(Gesture::Marker { index: i, tick: m.tick });
+            self.gesture = Some(Gesture::Marker { index: i, from: self.time.tick(resp.drag_origin().x), tick: m.tick });
         }
         if resp.clicked {
             desk.locate(m.tick);
@@ -341,7 +352,7 @@ impl Arrange {
                 ui.set_cursor(Cursor::ResizeX);
             }
             if resp.drag_started && i > 0 && self.gesture.is_none() {
-                self.gesture = Some(Gesture::Tempo { index: i, tick: q.tick });
+                self.gesture = Some(Gesture::Tempo { index: i, from: time.tick(resp.drag_origin().x), tick: q.tick });
             }
             ui.context_menu(&resp, |m| {
                 if m.item_with(Icon::Trash, "Delete tempo change", "") {
@@ -457,12 +468,20 @@ impl Arrange {
         let hot = resp.hovered && loop_part(p, time, r, resp.pointer.x, resp.pointer.y) != Part::New;
         let hot = hot || matches!(self.gesture, Some(Gesture::Loop { .. }));
         let t = ui.animate_bool(resp.id.with("loop"), p.loop_on);
-        let c = theme::BONE.alpha(0.12 + 0.5 * t + if hot { 0.2 } else { 0.0 });
+        let c = theme::BONE.alpha(0.12 + 0.3 * t + if hot { 0.2 } else { 0.0 });
         ui.p.with_glow(0.35 * t, |p| p.fill(bar, 2.0, c));
         for x in [bar.x + 3.0, bar.right() - 3.0] {
             ui.p.vline(x, bar.y + 1.5, bar.bottom() - 1.5, 1.0, theme::FILM.alpha(0.7));
         }
     }
+}
+
+/// A playhead with an arrow in front of it.
+fn follow_glyph(ui: &mut Ui, r: Rect, c: innards_ui::Color) {
+    let m = r.center();
+    ui.p.vline(m.x - 4.5, m.y - 5.5, m.y + 5.5, 1.5, c);
+    ui.p.line(m + vec2(-1.0, 0.0), m + vec2(6.0, 0.0), (1.5, c));
+    ui.p.polyline(&[m + vec2(3.0, -3.0), m + vec2(6.0, 0.0), m + vec2(3.0, 3.0)], (1.5, c));
 }
 
 fn add_tempo(desk: &mut Desk, at: Tick) {

@@ -144,7 +144,7 @@ impl Arrange {
         if t.kind != TrackKind::Bus {
             let on = desk.recording_on().is_some_and(|r| r.0 == t.id);
             let armed = desk.sel.track == Some(t.id);
-            let b = Button::icon(Icon::Arm).id((t.id, "arm")).on(on || armed).hue(theme::DYE_HUE);
+            let b = Button::icon(Icon::Arm).id((t.id, "arm")).on(on).hue(theme::DYE_HUE);
             let text = if armed { "Starts at the cursor" } else { "Selects this track to record on" };
             let r = next(3.0);
             if hot || on {
@@ -153,6 +153,9 @@ impl Arrange {
                     if armed || on {
                         desk.record();
                     }
+                }
+                if armed && !on {
+                    ui.p.icon(Icon::Arm, r.center(), 14.0, theme::DYE.alpha(0.9));
                 }
                 ui.name(&format!("arm {}", t.name), r);
             }
@@ -315,7 +318,7 @@ impl Arrange {
         let Some(l) = t.automation.get(i) else {
             let b = Button::new("Choose a control").id((t.id, "automate")).ghost().menu_arrow();
             let w = b.width(ui, 22.0).min(top.w);
-            return self.target_menu(ui, desk, p, t, i, b, rect(top.x - 8.0, top.y, w, 22.0));
+            return self.target_menu(ui, desk, p, t, i, b, rect(top.x - 12.0, top.y, w, 22.0));
         };
         let (name, place) = lanes::target_name(p, t, &l.target);
         let mut button = |ui: &mut Ui, icon: Icon, tip: &str| {
@@ -330,12 +333,12 @@ impl Arrange {
             self.change_lane(desk, t.id, i, Grab::Nothing, LaneAct::TurnOff);
         }
         let b = Button::new(&name).id((t.id, i, "target")).ghost().menu_arrow();
-        let w = b.width(ui, 20.0).min(top.w);
-        self.target_menu(ui, desk, p, t, i, b, rect(top.x - 8.0, top.y, w, 20.0));
-        if inner.h < 12.0 {
-            return;
-        }
-        let mut line = inner.take_top(16.0f32.min(inner.h));
+        // In low lanes the value has to fit beside the name.
+        let low = inner.h < 12.0;
+        let mut line = if low { top.take_right(44.0) } else { inner.take_top(16.0f32.min(inner.h)) };
+        line.take_right(if low { 4.0 } else { 0.0 });
+        let w = b.width(ui, 20.0).min(top.w + 12.0);
+        self.target_menu(ui, desk, p, t, i, b, rect(top.x - 12.0, top.y, w, 20.0));
         let spec = lanes::spec(t, &l.target);
         let value = spec.as_ref().map(|s| {
             let u = lanes::position(&l.points, s, desk.now()).filter(|_| !l.off);
@@ -345,6 +348,9 @@ impl Arrange {
         let text = value.unwrap_or_else(|| "gone".into());
         let c = if l.off { theme::BONE_DIM } else { hue.base };
         let w = ui.p.text_in(line, Align::Right, &text, &theme::number().color(c));
+        if low {
+            return;
+        }
         line.take_right(w + 8.0);
         ui.p.text_in(line, Align::Left, &place, &theme::small().size(10.5));
     }
@@ -373,7 +379,8 @@ impl Arrange {
 
     pub(super) fn start_rename(&mut self, ui: &mut Ui, what: Named, name: String) {
         self.rename = Some((what, name));
-        ui.set_focus(rename_id());
+        self.renamed = false;
+        ui.request_redraw();
     }
 
     /// The text field for `what`, if it is being renamed. Returns whether it is.
@@ -386,8 +393,12 @@ impl Arrange {
         match status {
             TextStatus::Editing => return true,
             TextStatus::Submitted | TextStatus::Left if !text.is_empty() => rename(desk, what, &text),
-            // Not focused yet, in the frame it was started.
-            TextStatus::Idle if ui.has_focus(rename_id()) => return true,
+            // Just begun: now that the field exists it can have the focus.
+            TextStatus::Idle if !self.renamed => {
+                self.renamed = true;
+                ui.set_focus(rename_id());
+                return true;
+            }
             _ => {}
         }
         self.rename = None;

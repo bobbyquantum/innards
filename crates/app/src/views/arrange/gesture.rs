@@ -21,8 +21,9 @@ pub enum Gesture {
     Band { from: (f64, f32), to: (f64, f32), before: BTreeSet<u64> },
     /// Loop range, new or changed.
     Loop { part: Part, start: (Tick, Tick), from: f64, now: (Tick, Tick) },
-    Marker { index: usize, tick: Tick },
-    Tempo { index: usize, tick: Tick },
+    /// `from` is where the pointer took hold.
+    Marker { index: usize, from: f64, tick: Tick },
+    Tempo { index: usize, from: f64, tick: Tick },
     Reorder { track: u64, to: usize },
     Height { track: u64, start: f32, from: f32, h: f32 },
     Points { track: u64, lane: usize, edit: PointEdit },
@@ -79,8 +80,8 @@ impl Gesture {
             Gesture::Move { by, across, copy, .. } => *by != 0 || *across != Across::Same || *copy,
             Gesture::Edge { by, .. } => *by != 0,
             Gesture::Loop { now, start, .. } => now != start && now.1 > now.0,
-            Gesture::Marker { index, tick } => p.markers.get(*index).is_some_and(|m| m.tick != *tick),
-            Gesture::Tempo { index, tick } => p.tempo.get(*index).is_some_and(|m| m.tick != *tick),
+            Gesture::Marker { index, tick, .. } => p.markers.get(*index).is_some_and(|m| m.tick != *tick),
+            Gesture::Tempo { index, tick, .. } => p.tempo.get(*index).is_some_and(|m| m.tick != *tick),
             Gesture::Reorder { track, to } => place_of(p, *track) != Some(*to),
             Gesture::Height { start, h, .. } => start != h,
             Gesture::Points { edit: PointEdit::Move { by, .. }, .. } => *by != (0, 0.0),
@@ -106,12 +107,12 @@ impl Gesture {
                 p.loop_range = *now;
                 p.loop_on = true;
             }
-            Gesture::Marker { index, tick } => {
+            Gesture::Marker { index, tick, .. } => {
                 if let Some(m) = p.markers.get_mut(*index) {
                     m.tick = *tick;
                 }
             }
-            Gesture::Tempo { index, tick } if *index < p.tempo.len() => {
+            Gesture::Tempo { index, tick, .. } if *index < p.tempo.len() => {
                 let q = p.tempo.remove(*index);
                 ops::set_tempo(p, *tick, q.bpm);
             }

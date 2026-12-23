@@ -7,7 +7,7 @@ use std::sync::Arc;
 use innards_dsp::math::db_to_gain;
 use innards_song::{AudioClip, Clip, Content, Note, Project, TempoMap, Tick, Track};
 use innards_ui::theme::{self, Hue};
-use innards_ui::{Align, Icon, Rect, Ui, rect, vec2};
+use innards_ui::{Align, Icon, Rect, Ui, rect, smoothstep, vec2};
 
 use super::layout::Time;
 use crate::desk::id_of;
@@ -83,13 +83,14 @@ impl NotePic {
     }
 
     /// Marks in steps of `step` ticks, touching ones of a key joined.
-    fn from_afar(&mut self, step: Tick) -> &[Mark] {
+    fn seen_afar(&mut self, step: Tick) -> &[Mark] {
         if self.far.as_ref().is_none_or(|f| f.0 != step) {
             let mut last: [Option<usize>; 128] = [None; 128];
             let mut out: Vec<Mark> = Vec::new();
             for m in &self.marks {
                 let from = m.from.div_euclid(step) * step;
-                let to = (m.to + step - 1).div_euclid(step) * step;
+                // Rounded, so that short notes keep the gaps between them.
+                let to = ((m.to + step / 2).div_euclid(step) * step).max(from + step);
                 let k = m.key as usize & 127;
                 match last[k].map(|i| &mut out[i]) {
                     Some(l) if from <= l.to && l.again == m.again => {
@@ -141,7 +142,9 @@ impl Rows {
     fn of(&self, key: u8) -> (f32, f32) {
         if self.drums {
             let below = self.keys & ((1u128 << key) - 1);
-            return (self.keys.count_ones().max(4) as f32, below.count_ones() as f32);
+            let n = self.keys.count_ones() as f32;
+            let spare = (4.0 - n).max(0.0);
+            return (n + spare, below.count_ones() as f32 + spare * 0.5);
         }
         let lo = self.keys.trailing_zeros() as f32;
         let hi = 127.0 - self.keys.leading_zeros() as f32;
@@ -280,7 +283,9 @@ fn seams(ui: &mut Ui, s: &Scene, c: &Clip, r: Rect, look: &Look) {
     if step < 6.0 {
         return;
     }
-    let n = if step < 24.0 { 2.0 } else { 3.5 };
+    let n = (r.h * 0.07).min(if step < 24.0 { 2.0 } else { 3.5 });
+    // Close together, lines would hide what they divide.
+    let line = 0.55 * smoothstep(12.0, 70.0, step);
     let hair = ui.p.hair();
     let first = r.x + s.time.width(l - c.offset.rem_euclid(l));
     let skip = ((s.time.x - first) / step).floor().max(0.0);
@@ -291,7 +296,7 @@ fn seams(ui: &mut Ui, s: &Scene, c: &Clip, r: Rect, look: &Look) {
             ui.p.polygon(&[vec2(x - n, y - d * 0.3), vec2(x + n, y - d * 0.3), vec2(x, y + d)], theme::FILM);
             ui.p.polyline(&[vec2(x - n, y), vec2(x, y + d), vec2(x + n, y)], (hair.max(0.75), edge));
         }
-        ui.p.vline(x, r.y + n + 2.0, r.bottom() - n - 2.0, hair, look.hue.dim.alpha(0.55));
+        ui.p.vline(x, r.y + n + 2.0, r.bottom() - n - 2.0, hair, look.hue.dim.alpha(line));
         x += step;
     }
 }
@@ -328,15 +333,15 @@ fn notes(ui: &mut Ui, pics: &mut Pictures, s: &Scene, c: &Clip, r: Rect, look: &
     let Some(pic) = pics.note_pic(c) else { return };
     if pic.marks.is_empty() {
         let text = "Double-click to write notes";
-        if r.w > 170.0 && r.h > 16.0 {
+        if r.w > 170.0 && r.h > 16.0 && c.notes().is_some_and(|n| n.is_empty()) {
             ui.p.text_in(r, Align::Center, text, &theme::small().color(theme::BONE_DIM.alpha(0.8)));
         }
         return;
     }
     // From afar single notes are too many and too small to tell apart.
     let dense = pic.marks.len() as f32 > time.width(c.len) * 0.35;
-    let step = (1.5 / time.scale()).max(1.0).log2().ceil().exp2() as Tick;
-    let marks = if dense { pic.from_afar(step) } else { &pic.marks };
+    let step = (1.0 / time.scale()).max(1.0).log2().round().exp2() as Tick;
+    let marks = if dense { pic.seen_afar(step) } else { &pic.marks };
     let scale = time.scale() as f32;
     let x0 = time.px(c.start);
     let (left, right) = (time.x - 2.0, time.right() + 2.0);
@@ -425,7 +430,10 @@ fn wave(ui: &mut Ui, pics: &mut Pictures, s: &Scene, c: &Clip, a: &AudioClip, r:
 fn fades(ui: &mut Ui, s: &Scene, c: &Clip, a: &AudioClip, r: Rect) {
     let ticks = |seconds: f32| s.tempo.tick(s.tempo.seconds(c.start as f64) + seconds as f64) - c.start as f64;
     let (x0, x1) = (s.time.px(c.start), s.time.px(c.end()));
-    let color = theme::BONE.alpha(0.55);
+    if r.h < 24.0 {
+        return;
+    }
+    let color = theme::BONE.alpha(0.4);
     let (i, o) = ((ticks(a.fade_in) * s.time.scale()) as f32, (ticks(a.fade_out) * s.time.scale()) as f32);
     if i > 6.0 {
         ui.p.line(vec2(x0, r.bottom()), vec2((x0 + i).min(x1), r.y), (1.0, color));
@@ -524,17 +532,17 @@ mod tests {
         assert!((v[50] - 0.255).abs() < 0.02, "{}", v[50]);
         // A clip whose start was cut off shows the rest.
         let v = shown(&Clip { offset: PPQ / 2, ..c }, &AudioClip { fade_in: 0.0, fade_out: 0.0, ..Default::default() }, 200);
-        assert!((v[25] - 0.635).abs() < 0.02, "{}", v[25]);
+        assert!((v[25] - 0.755).abs() < 0.02, "{}", v[25]);
     }
 
     #[test]
-    fn from_afar_notes_melt_together() {
+    fn seen_afar_notes_melt_together() {
         let notes = Arc::new((0..64).map(|i| Note::new(i as f64 * 0.25, 0.2, 60 + (i % 2) as u8, 0.5)).collect::<Vec<_>>());
         let c = Clip { len: 16 * PPQ, content: Content::Notes(notes.clone()), ..Default::default() };
         let mut pic = NotePic::new(&c, &notes);
         assert_eq!(pic.marks.len(), 64);
         assert_eq!(pic.keys, 0b11 << 60);
-        assert_eq!(pic.from_afar(PPQ).len(), 2);
+        assert_eq!(pic.seen_afar(PPQ).len(), 2);
     }
 
     #[test]

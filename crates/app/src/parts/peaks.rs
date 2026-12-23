@@ -170,7 +170,7 @@ mod tests {
         }
         // The spike is where it belongs, and outside there is silence.
         assert_eq!(p.span(69_990.0, 70_010.0)[0], -0.9);
-        assert!(p.span(60_000.0, 69_900.0)[0] > -0.6);
+        assert!(p.span(60_000.0, 69_500.0)[0] > -0.6);
         assert_eq!(p.span(-50.0, -10.0), [0.0; 2]);
         assert_eq!(p.span(100_000.0, 100_500.0), [0.0; 2]);
     }

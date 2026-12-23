@@ -17,6 +17,8 @@ mod layout;
 mod light;
 mod ops;
 mod ruler;
+#[cfg(test)]
+mod tests;
 
 use std::collections::BTreeSet;
 
@@ -31,6 +33,7 @@ use gesture::{Gesture, Press};
 use input::Hit;
 use lanes::Chosen;
 use layout::{Class, Layout, Row, Time};
+pub use ops::add_sample;
 
 /// Pixels per quarter note.
 const ZOOM: std::ops::RangeInclusive<f64> = 0.15..=900.0;
@@ -73,6 +76,8 @@ pub struct Arrange {
     /// What the context menu is about.
     menu_on: (Hit, Tick),
     rename: Option<(Named, String)>,
+    /// The text field has had the focus.
+    renamed: bool,
     chosen: Chosen,
     /// When a point was added by a click, so that the second click of a
     /// double-click doesn't remove it.
@@ -113,6 +118,7 @@ impl Default for Arrange {
             held: None,
             menu_on: (Hit::Nothing, 0),
             rename: None,
+            renamed: false,
             chosen: Chosen::default(),
             added: -1.0,
             nudged: -1.0,
@@ -652,7 +658,8 @@ impl Arrange {
     }
 
     fn edge_of_heads(&mut self, ui: &mut Ui, r: Rect) {
-        let gap = rect(r.x + self.head_w - 2.0, r.y, 4.0, r.h);
+        // Left of the edge, to leave clips at the very beginning their own.
+        let gap = rect(r.x + self.head_w - 3.0, r.y, 1.0, r.h);
         let most = (r.w * 0.5).max(150.0);
         innards_ui::widgets::splitter(ui, "heads", gap, &mut self.head_w, 150.0..=most, false);
     }

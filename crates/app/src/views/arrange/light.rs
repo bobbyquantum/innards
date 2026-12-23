@@ -58,10 +58,17 @@ impl Light {
         }
         // Left above, right below, with quiet things still visible.
         let bend = |x: f32| x.clamp(0.0, 1.0).powf(0.7);
-        let columns: Vec<[f32; 2]> = v[from..to].iter().map(|l| [-bend(l[1]), bend(l[0])]).collect();
-        let x = time.px(from as Tick * STEP);
-        let r = rect(x, row.main.y + 5.0, time.width(STEP) * columns.len() as f32, row.main.h - 10.0);
         let k = if heard { 1.0 } else { 0.3 };
-        ui.p.wave(r, &columns, hue.dim.alpha(0.5 * k), hue.base.alpha(0.6 * k));
+        let mut at = from;
+        // What wasn't played or was silent stays dark.
+        for part in v[from..to].split(|l| l[0].max(l[1]) < 1e-4) {
+            if !part.is_empty() {
+                let columns: Vec<[f32; 2]> = part.iter().map(|l| [-bend(l[1]), bend(l[0])]).collect();
+                let w = time.width(STEP) * columns.len() as f32;
+                let r = rect(time.px(at as Tick * STEP), row.main.y + 5.0, w, row.main.h - 10.0);
+                ui.p.wave(r, &columns, hue.dim.alpha(0.5 * k), hue.base.alpha(0.6 * k));
+            }
+            at += part.len() + 1;
+        }
     }
 }

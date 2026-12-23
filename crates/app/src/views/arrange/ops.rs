@@ -79,6 +79,7 @@ pub fn put(p: &mut Project, track: u64, clip: Clip, keep: &BTreeSet<u64>) {
     carve(p, track, clip.start, clip.end(), keep);
     if let Some(t) = p.track_mut(track) {
         t.clips.push(Arc::new(clip));
+        t.clips.sort_by_key(|c| c.start);
     }
 }
 

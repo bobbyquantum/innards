@@ -241,9 +241,8 @@ impl Arrange {
                 self.split(desk, &ids, at);
             }
             Hit::Clip { id, .. } if press.shift => {
-                if !desk.sel.clips.remove(&id) {
-                    desk.sel.clips.insert(id);
-                }
+                let had = desk.sel.clips.remove(&id);
+                desk.sel.clips.extend((!had).then_some(id));
             }
             Hit::Clip { id, .. } => {
                 desk.sel.clips = [id].into();
@@ -443,6 +442,7 @@ impl Arrange {
         let grid = self.grid(desk);
         let now = time.tick(at.x);
         let p = &desk.p;
+        let free = m.cmd;
         let snap = |t: f64| if m.cmd { t.round() as Tick } else { grid.snap(t.round() as Tick) }.max(0);
         match g {
             Gesture::Move { ids, lead, from, by, across, copy } => {
@@ -488,8 +488,14 @@ impl Arrange {
                     }
                 };
             }
-            Gesture::Marker { tick, .. } => *tick = snap(now),
-            Gesture::Tempo { index, tick } => *tick = if *index == 0 { 0 } else { snap(now).max(1) },
+            Gesture::Marker { index, from, tick } => {
+                let Some(m) = p.markers.get(*index) else { return };
+                *tick = (m.tick + settle(grid, free, m.tick, now - *from)).max(0);
+            }
+            Gesture::Tempo { index, from, tick } => {
+                let Some(q) = p.tempo.get(*index) else { return };
+                *tick = (q.tick + settle(grid, free, q.tick, now - *from)).max(1);
+            }
             Gesture::Reorder { track, to } => *to = place_at(lay, *track, at.y),
             Gesture::Height { track, start, from, h } => {
                 let k = match lay.row(*track).map(|r| r.class) {
@@ -565,7 +571,13 @@ impl Arrange {
             desk.sel.clips = clips;
         }
         match &g {
-            Gesture::Move { .. } => desk.sel.range = None,
+            Gesture::Move { lead, .. } => {
+                desk.sel.range = None;
+                let on = |c: &u64| desk.p.clip(*c).map(|c| c.0.id);
+                if let Some(t) = on(lead).filter(|_| desk.sel.clips.contains(lead)).or_else(|| desk.sel.clips.first().and_then(on)) {
+                    desk.select_track(t);
+                }
+            }
             Gesture::Draw { .. } => {
                 let new = desk.sel.clips.first().and_then(|c| desk.p.clip(*c)).map(|c| c.0.id);
                 if let Some(t) = new {
