@@ -9,11 +9,13 @@
 use crate::kernel::KernelDef;
 
 pub mod epiano;
+pub mod fingers;
 pub(crate) mod line;
 pub mod membrane;
 pub mod modal;
 pub(crate) mod modes;
 pub mod piano;
+pub mod soundbox;
 pub mod string;
 pub mod wind;
 
@@ -26,4 +28,6 @@ pub const DEFS: &[KernelDef] = &[
     membrane::DEF,
     piano::DEF,
     epiano::DEF,
+    fingers::DEF,
+    soundbox::DEF,
 ];

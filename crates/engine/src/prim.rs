@@ -233,6 +233,9 @@ pub enum Prim {
     VoicePressure,
     /// Id of the syllable to sing, for the singer kernel.
     VoiceSyllable,
+    /// How far the voice still has to slide to its note, in semitones; 0 once
+    /// it has arrived. Added to [`Prim::VoiceNote`] it gives the goal at once.
+    VoiceSlide,
 
     // ---- arithmetic ------------------------------------------------------
     Add,
@@ -290,7 +293,7 @@ impl Prim {
         match self {
             Const(_) | Param(_) | SampleRate | Tempo | Beat | Playing | ModWheel | AudioIn(_)
             | VoiceNote | VoiceGate | VoiceVelocity | VoiceTrigger | VoiceRandom | VoiceUnison
-            | VoicePressure | VoiceSyllable => 0,
+            | VoicePressure | VoiceSyllable | VoiceSlide => 0,
             Floor | Wrap | Abs | Sqrt | Sin2Pi | Tanh | Exp2 | Log2 | Delay1 | VoiceSum => 1,
             Add | Sub | Mul | Div | Min | Max | Gt => 2,
             Select | Mix | Clamp => 3,
@@ -395,6 +398,7 @@ impl Prim {
             VoiceUnison,
             VoicePressure,
             VoiceSyllable,
+            VoiceSlide,
             VoiceSum,
             Add,
             Sub,
@@ -435,6 +439,7 @@ impl Prim {
                 | VoiceUnison
                 | VoicePressure
                 | VoiceSyllable
+                | VoiceSlide
         )
     }
 
@@ -459,6 +464,7 @@ impl Prim {
             VoiceUnison => "voice.unison",
             VoicePressure => "voice.pressure",
             VoiceSyllable => "voice.syllable",
+            VoiceSlide => "voice.slide",
             Add => "add",
             Sub => "sub",
             Mul => "mul",

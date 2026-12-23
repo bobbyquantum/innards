@@ -21,6 +21,7 @@ fn every_preset_passes() {
 fn they_play_like_instruments() {
     let exams = [
         Exam { id: "strum", keys: &[40, 52, 64, 76, 88], brighter: 1.3, dies: true, gone: 1.0 },
+        Exam { id: "steel", keys: &[43, 52, 60, 69, 79], brighter: 1.3, dies: true, gone: 3.2 },
         Exam { id: "upright", keys: &[28, 36, 43, 55, 67], brighter: 1.3, dies: true, gone: 1.0 },
         Exam { id: "bowed", keys: &[36, 48, 60, 72, 84, 96], brighter: 1.15, dies: false, gone: 1.8 },
         Exam { id: "ensemble.strings", keys: &[36, 48, 60, 72, 84, 96], brighter: 1.5, dies: false, gone: 2.0 },

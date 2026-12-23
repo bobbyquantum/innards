@@ -88,6 +88,8 @@ struct Voice {
     /// 1 = normal; falling = being choked.
     fade: f32,
     fading: bool,
+    /// Goes on from the note before, on the same string.
+    carried: bool,
 }
 
 /// What a player's other hand moves while the keys sound.
@@ -237,12 +239,19 @@ impl VoiceAllocator {
         let from = if glide > 0.0 { self.last_pitch } else { None };
         self.last_pitch = Some(key as f32);
 
+        // Where strings go on from note to note, a slide belongs to the one
+        // whose note ends here.
+        if slide && !mono && self.mode.legato && self.take_over(key, vel, syllable, glide) {
+            return;
+        }
+
         // A slide bends the voice that is already sounding.
         if overlapping && ((mono && self.mode.legato) || slide) {
             let latest = self.latest_gated();
             for v in self.voices.iter_mut().filter(|v| v.gate && v.stamp == latest) {
                 v.key = key;
                 v.syllable = syllable as f32;
+                v.carried = true;
                 glide_to(v, key as f32, glide, self.sr);
             }
             return;
@@ -276,6 +285,7 @@ impl VoiceAllocator {
                 silent: 0,
                 fade: 1.0,
                 fading: false,
+                carried: false,
             };
             if mono && was.active && glide > 0.0 {
                 v.pitch = was.pitch;
@@ -311,6 +321,7 @@ impl VoiceAllocator {
                     syllable: syllable as f32,
                     stamp: self.clock,
                     silent: 0,
+                    carried: true,
                     ..*v
                 };
                 glide_to(v, key as f32, glide, self.sr);
@@ -419,6 +430,7 @@ impl VoiceAllocator {
             {
                 p.reg_mut(reg + i as u32)[from] = 1.0;
             }
+            let (to_go, rate) = (v.target - v.pitch, v.rate);
             if let Some(reg) = r.note
                 && whole
                 && v.rate == 0.0
@@ -442,11 +454,20 @@ impl VoiceAllocator {
             } else {
                 v.pitch = v.target;
             }
+            if let Some(reg) = r.slide {
+                // Runs beside the pitch: both add up to the goal.
+                // A string that wasn't sounding has nowhere to come from.
+                let mut left = if v.carried { to_go } else { 0.0 };
+                for x in &mut p.reg_mut(reg + i as u32)[from..to] {
+                    left = if left.abs() <= rate.abs() { 0.0 } else { left - rate };
+                    *x = left;
+                }
+            }
             if fresh && !p.lanes.list[..p.lanes.count].contains(&(i as u8)) {
                 for reg in [r.gate, r.trigger].into_iter().flatten() {
                     p.reg_mut(reg + i as u32)[..from].fill(0.0);
                 }
-                for reg in [r.note, r.velocity, r.random, r.unison, r.pressure, r.syllable].into_iter().flatten() {
+                for reg in [r.note, r.velocity, r.random, r.unison, r.pressure, r.syllable, r.slide].into_iter().flatten() {
                     let block = p.reg_mut(reg + i as u32);
                     let x = block[from];
                     block[..from].fill(x);

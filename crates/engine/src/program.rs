@@ -197,6 +197,7 @@ pub struct VoiceRegs {
     pub unison: Option<u32>,
     pub pressure: Option<u32>,
     pub syllable: Option<u32>,
+    pub slide: Option<u32>,
 }
 
 /// Registers the engine fills with global signals.

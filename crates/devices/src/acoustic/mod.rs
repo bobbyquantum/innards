@@ -10,6 +10,7 @@ mod horns;
 mod mallets;
 pub(crate) mod parts;
 mod sitar;
+mod steel;
 mod strum;
 mod upright;
 mod wind;
@@ -19,4 +20,6 @@ pub(crate) mod bench;
 #[cfg(test)]
 mod tests;
 
-pub const DEVICES: &[DeviceDef] = &[strum::DEF, upright::DEF, bowed::DEF, ensemble::DEF, wind::DEF, horns::DEF, harp::DEF, sitar::DEF, mallets::DEF, bells::DEF];
+pub const DEVICES: &[DeviceDef] = &[strum::DEF, steel::DEF, upright::DEF, bowed::DEF, ensemble::DEF, wind::DEF, horns::DEF, harp::DEF, sitar::DEF, mallets::DEF, bells::DEF];
+#[cfg(test)]
+mod neck_tests;

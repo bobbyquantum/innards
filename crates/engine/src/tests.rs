@@ -226,6 +226,38 @@ fn parts_of_a_chord_keep_their_voices() {
     }
 }
 
+/// What a voice will reach, and what it has reached.
+fn goal_and_note() -> Arc<Patch> {
+    let mut b = PatchBuilder::new("goal");
+    let (note, slide) = (b.voice_note(), b.voice_slide());
+    let goal = b.add(note, slide);
+    let (goal, note) = (b.voice_sum(goal), b.voice_sum(note));
+    b.output("left", goal);
+    b.output("right", note);
+    b.build()
+}
+
+#[test]
+fn slides_follow_their_own_string() {
+    let slide = |key| Event::NoteOn { key, velocity: 1.0, syllable: 0, slide: true };
+    let at = |frame, event| Timed { frame, event };
+    let mode = VoiceMode { legato: true, ..VoiceMode::poly(6) };
+    let (_, mut e) = Host::new(&goal_and_note(), CompileOptions::new(SR, 2), mode).unwrap();
+    let mut both = |n: usize, evs: &[Timed]| {
+        let (mut l, mut r) = (vec![0.0; n], vec![0.0; n]);
+        e.process(&Clock::default(), &[], evs, &mut [&mut l, &mut r]);
+        (l, r)
+    };
+    // Bass and treble; then the bass slides although the treble came last.
+    both(100, &[at(0, Event::on(40, 1.0)), at(10, Event::on(64, 1.0))]);
+    let (goal, note) = both(2000, &[at(50, Event::off(40)), at(50, slide(45))]);
+    assert_eq!((goal[49], note[49]), (104.0, 104.0));
+    assert!((goal[50] - 109.0).abs() < 1e-3, "the goal is known at once: {}", goal[50]);
+    let half = note[50 + (0.03 * SR) as usize];
+    assert!((half - 106.5).abs() < 0.02, "{half}");
+    assert!(goal[50..].iter().all(|x| (x - 109.0).abs() < 1e-2));
+}
+
 #[test]
 fn released_voices_go_to_sleep_and_wake_up() {
     let lib = Library::new();

@@ -3,6 +3,7 @@
 use innards_song::Project;
 
 mod ambient;
+mod americana;
 mod anthem;
 mod chip;
 mod cinema;
@@ -13,6 +14,7 @@ mod lofi;
 mod mouths;
 mod neuro;
 mod pop;
+mod porch;
 mod rock;
 mod synthwave;
 mod techno;
@@ -44,6 +46,8 @@ pub const SONGS: &[Song] = &[
     neuro::SONG,
     rock::SONG,
     chip::SONG,
+    americana::SONG,
+    porch::SONG,
     mouths::SONG,
 ];
 
