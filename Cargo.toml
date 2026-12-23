@@ -10,6 +10,20 @@ members = [
     "crates/content",
     "crates/ui",
     "crates/app",
+    "crates/web",
+    "crates/pack",
+]
+# The page is for `cargo web`.
+default-members = [
+    "crates/host",
+    "crates/circuit",
+    "crates/dsp",
+    "crates/engine",
+    "crates/devices",
+    "crates/song",
+    "crates/content",
+    "crates/ui",
+    "crates/app",
 ]
 
 [workspace.package]

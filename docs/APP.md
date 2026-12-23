@@ -4,6 +4,11 @@
 for the look, `crates/ui/README.md` for the toolkit, `crates/app/src/desk.rs`
 for state.
 
+The same application runs in a browser ([WEB.md](WEB.md)), so nothing in it uses
+`std::fs`, `std::thread`, `Instant` or `SystemTime` directly: they come from
+`innards_host`. On a page everything happens on one thread, sound included. What
+isn't urgent goes through `innards_host::work`, in pieces of some milliseconds.
+
 ## Structure
 
 * `desk.rs` — `Desk`: project, undo, engine, selection, depth, transport,

@@ -9,6 +9,7 @@ can rewire component by component**. Nothing is sealed.
 
 | crate | what it is | depends on |
 |---|---|---|
+| `innards-host` | files, clocks and work beside the interface: those of `std`, or a browser's | – |
 | `innards-circuit` | netlists + real-time circuit solver (MNA/K-method, Newton) | – |
 | `innards-dsp` | the `Kernel` trait, native kernels, samples, FFT, analysis | circuit |
 | `innards-engine` | patch graph → flat block program; voices; state migration | dsp |
@@ -17,6 +18,9 @@ can rewire component by component**. Nothing is sealed.
 | `innards-content` | generated factory samples + demo songs | devices, song |
 | `innards-ui` | renderer (wgpu), theme, immediate-mode widgets, headless driver | – |
 | `innards` (`crates/app`) | the studio application and CLI | all |
+| `innards-web`, `innards-pack` | the application on a web page, and `cargo web`, which builds it ([WEB.md](WEB.md)) | all |
+
+`cargo build` and `cargo test` leave the last two out.
 
 ## Ground rules
 
