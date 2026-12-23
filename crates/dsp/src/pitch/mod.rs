@@ -1,5 +1,6 @@
 //! Pitch tracking, correction, shifting, harmonies.
 
+pub mod mimic;
 pub mod notes;
 mod psola;
 pub mod scale;
@@ -19,6 +20,7 @@ use scale::SCALE_MAX;
 const SCALE_DOC: &str = "0 chromatic, 1 major, 2 minor, 3 harmonic minor, 4 melodic minor, 5 dorian, 6 phrygian, 7 lydian, 8 mixolydian, 9 major pentatonic, 10 minor pentatonic, 11 blues, 12 whole tone";
 
 pub const DEFS: &[KernelDef] = &[
+    mimic::DEF,
     KernelDef {
         kind: "autotune",
         title: "Autotune",

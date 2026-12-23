@@ -126,7 +126,9 @@ fn sheet(id: &str, preset: &str, knobs: &[(&str, f32)]) -> String {
 #[test]
 fn balance_sheet() {
     let only = std::env::var("ONLY").unwrap_or_default();
-    for d in DEVICES.iter().filter(|d| d.id.contains(&only)) {
+    // Effects have nobody to sing for them here; `puppet` tests its own.
+    let sings = |id| patch(id).is_some_and(|p| p.inputs.is_empty());
+    for d in DEVICES.iter().filter(|d| d.id.contains(&only) && sings(d.id)) {
         println!("{}", sheet(d.id, "", &[]));
         for p in (d.presets)() {
             println!("{}", sheet(d.id, p.name, &[]));

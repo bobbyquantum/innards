@@ -11,7 +11,7 @@
 //! kernels that delay the audio can line pitch and sound up exactly.
 
 use super::util::{History, dot, kaiser, sinc};
-use crate::math::{hz_to_note, log2};
+use crate::math::{hz_to_note, log2, sin2pi};
 
 /// Pitch at one moment.
 #[derive(Clone, Copy, Debug)]
@@ -187,6 +187,16 @@ impl Tracker {
     }
     pub fn low_delay(&self) -> i64 {
         (self.fir.len() / 2) as i64
+    }
+    /// Every how many samples [`Self::low`] can be read without aliasing.
+    pub fn stride(&self) -> usize {
+        self.dec
+    }
+    /// How much the band limit weakens this frequency, as a gain.
+    pub fn low_gain(&self, hz: f32) -> f32 {
+        let mid = (self.fir.len() / 2) as f32;
+        let turn = |i: usize| (i as f32 - mid) * hz / self.sr;
+        self.fir.iter().enumerate().map(|(i, h)| h * sin2pi(turn(i) + 0.25)).sum()
     }
 
     /// Feed one sample. True if a new [`Frame`] is ready.
