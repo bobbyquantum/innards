@@ -84,11 +84,150 @@ pub fn put(p: &mut Project, track: u64, clip: Clip, keep: &BTreeSet<u64>) {
 }
 
 /// After a clip has grown in place: it covers what it reaches over. Two
-/// clips at the same time would both sound, with only one to be seen.
+/// clips at the same time would both sound, with only one to be seen; but
+/// sounds may go over into each other, see [`lay`].
 pub fn settle(p: &mut Project, id: u64) {
-    if let Some((track, from, to)) = p.clip(id).map(|(t, c)| (t.id, c.start, c.end())) {
-        carve(p, track, from, to, &[id].into());
+    let Some((t, c)) = p.clip(id) else { return };
+    let (track, clip) = (t.id, (**c).clone());
+    // It can't have grown into what it lies within: it was put there.
+    let within = |o: &Arc<Clip>| o.start < clip.start && o.end() > clip.end() && is_audio(o) && is_audio(&clip);
+    let keep = t.clips.iter().filter(|o| within(o)).map(|o| o.id).chain([id]).collect();
+    remove(p, &[id].into());
+    lay(p, track, clip, &keep);
+    tidy(p);
+}
+
+// ---- crossfades ------------------------------------------------------------------------
+
+fn is_audio(c: &Clip) -> bool {
+    matches!(c.content, Content::Audio(_))
+}
+
+/// `a` ends while `b` is on, which began later.
+fn meets(a: &Clip, b: &Clip) -> bool {
+    a.start < b.start && b.start < a.end() && a.end() < b.end()
+}
+
+/// Put a clip on a track, on top of what is there. Where the end of one sound
+/// lies over the beginning of another, one goes over into the other; whatever
+/// else is under it is cut away.
+pub fn lay(p: &mut Project, track: u64, clip: Clip, keep: &BTreeSet<u64>) {
+    let Some(t) = p.track(track).filter(|_| is_audio(&clip)) else { return put(p, track, clip, keep) };
+    let others = || t.clips.iter().filter(|o| is_audio(o) && !keep.contains(&o.id) && o.id != clip.id);
+    let before: Vec<u64> = others().filter(|o| meets(o, &clip)).map(|o| o.id).collect();
+    let after: Vec<u64> = others().filter(|o| meets(&clip, o)).map(|o| o.id).collect();
+    let id = clip.id;
+    let keep = before.iter().chain(&after).chain(keep).copied().collect();
+    put(p, track, clip, &keep);
+    before.iter().for_each(|o| cross(p, *o, id));
+    after.iter().for_each(|o| cross(p, id, *o));
+}
+
+/// Seconds in which both clips sound.
+fn overlap(map: &TempoMap, a: &Clip, b: &Clip) -> f32 {
+    (map.seconds(a.end() as f64) - map.seconds(b.start as f64)) as f32
+}
+
+/// The end of `a` goes over into the beginning of `b`.
+fn cross(p: &mut Project, a: u64, b: u64) {
+    let (Some((_, x)), Some((_, y))) = (p.clip(a), p.clip(b)) else { return };
+    let by = overlap(&p.tempo_map(), x, y);
+    // The same sound at the same place adds up by itself.
+    let round = !(same_take(x, y) && x.start - x.offset == y.start - y.offset && x.loop_len == y.loop_len);
+    set_side(p, a, true, by, round);
+    set_side(p, b, false, by, round);
+}
+
+fn set_side(p: &mut Project, id: u64, out: bool, seconds: f32, round: bool) {
+    if let Some(Content::Audio(a)) = p.clip_mut(id).map(|c| &mut c.content) {
+        if out {
+            (a.fade_out, a.round.1) = (seconds, round);
+        } else {
+            (a.fade_in, a.round.0) = (seconds, round);
+        }
     }
+}
+
+/// Sounds that end while another one has already begun.
+pub fn overlaps(t: &Track) -> impl Iterator<Item = (&Clip, &Clip)> {
+    let sounds = || t.clips.iter().map(|c| &**c).filter(|c| is_audio(c));
+    sounds().flat_map(move |x| sounds().filter(|y| meets(x, y)).map(move |y| (x, y)))
+}
+
+/// Where one of these clips goes over into another, first the one that ends.
+fn crossings(t: &Track, map: &TempoMap) -> Vec<(u64, u64)> {
+    let mut out = Vec::new();
+    for (x, y) in overlaps(t) {
+        let (Content::Audio(a), Content::Audio(b)) = (&x.content, &y.content) else { continue };
+        let by = overlap(map, x, y);
+        let like = |s: f32| (s - by).abs() < 1e-3 + by * 0.02;
+        if like(a.fade_out) && like(b.fade_in) {
+            out.push((x.id, y.id));
+        }
+    }
+    out
+}
+
+/// Clips that are about to move away or change their length: the crossfades
+/// they are part of end, on the clips in `side` only. They come back if the
+/// clips still meet afterwards.
+fn uncross(p: &mut Project, ids: &BTreeSet<u64>, side: impl Fn(u64) -> bool) {
+    let map = p.tempo_map();
+    let usual = AudioClip::default();
+    let pairs: Vec<(u64, u64)> = p.tracks.iter().flat_map(|t| crossings(t, &map)).collect();
+    for (a, b) in pairs {
+        if ids.contains(&a) == ids.contains(&b) {
+            continue;
+        }
+        if side(a) {
+            set_side(p, a, true, usual.fade_out, false);
+        }
+        if side(b) {
+            set_side(p, b, false, usual.fade_in, false);
+        }
+    }
+}
+
+/// A long fade that led over to a sound which is no longer there becomes an
+/// ordinary end again.
+fn tidy(p: &mut Project) {
+    let usual = AudioClip::default();
+    let mut loose = Vec::new();
+    for t in &p.tracks {
+        for c in &t.clips {
+            let Content::Audio(a) = &c.content else { continue };
+            let meets = |out: bool| t.clips.iter().any(|o| is_audio(o) && if out { meets(c, o) } else { meets(o, c) });
+            loose.extend([(true, a.round.1), (false, a.round.0)].into_iter().filter(|(out, on)| *on && !meets(*out)).map(|s| (c.id, s.0)));
+        }
+    }
+    for (id, out) in loose {
+        set_side(p, id, out, if out { usual.fade_out } else { usual.fade_in }, false);
+    }
+}
+
+/// Take clips away for good.
+pub fn delete(p: &mut Project, ids: &BTreeSet<u64>) {
+    uncross(p, ids, |_| true);
+    remove(p, ids);
+    tidy(p);
+}
+
+/// Clips that sound together with each of these without going over into them:
+/// someone laid them on top of each other, so they leave each other alone.
+fn friends(p: &Project, ids: &BTreeSet<u64>) -> HashMap<u64, Vec<u64>> {
+    let map = p.tempo_map();
+    let mut out: HashMap<u64, Vec<u64>> = HashMap::new();
+    for t in &p.tracks {
+        let crossed = crossings(t, &map);
+        for x in t.clips.iter().filter(|c| ids.contains(&c.id)) {
+            let with = |y: &&Arc<Clip>| {
+                !ids.contains(&y.id) && x.start < y.end() && y.start < x.end()
+                    && !crossed.contains(&(x.id, y.id)) && !crossed.contains(&(y.id, x.id))
+            };
+            out.insert(x.id, t.clips.iter().filter(with).map(|y| y.id).collect());
+        }
+    }
+    out
 }
 
 fn lift(p: &mut Project, ids: &BTreeSet<u64>) -> Vec<(u64, Clip)> {
@@ -133,7 +272,16 @@ pub enum Across {
 
 /// Move or copy clips by `by` ticks. Returns the ids of the moved clips.
 pub fn shift(p: &mut Project, ids: &BTreeSet<u64>, by: Tick, across: Across, copy: bool) -> BTreeSet<u64> {
-    let mut moved = if copy { clips(p, ids) } else { lift(p, ids) };
+    let friends = if copy { HashMap::new() } else { friends(p, ids) };
+    let mut moved = if copy {
+        // The copies begin without the crossfades of what they are copied from.
+        let mut q = p.clone();
+        uncross(&mut q, ids, |id| ids.contains(&id));
+        clips(&q, ids)
+    } else {
+        uncross(p, ids, |_| true);
+        lift(p, ids)
+    };
     let first = moved.iter().map(|c| c.1.start).min().unwrap_or(0);
     let by = by.max(-first);
     if copy {
@@ -156,8 +304,10 @@ pub fn shift(p: &mut Project, ids: &BTreeSet<u64>, by: Tick, across: Across, cop
             Across::By(n) => neighbour(p, track, n, &rows),
             Across::New => new.get(&track).copied().unwrap_or(track),
         };
-        put(p, to, c, &done);
+        let keep = friends.get(&c.id).into_iter().flatten().chain(&done).copied().collect();
+        lay(p, to, c, &keep);
     }
+    tidy(p);
     done
 }
 
@@ -209,9 +359,10 @@ pub fn paste(p: &mut Project, held: &[(u64, Clip)], at: Tick, onto: Option<u64>)
         c.id = p.fresh_id();
         c.start += at;
         // Several may end up on one track, if theirs are gone.
-        put(p, to, c.clone(), &BTreeSet::new());
+        lay(p, to, c.clone(), &BTreeSet::new());
         done.insert(c.id);
     }
+    tidy(p);
     done
 }
 
@@ -308,6 +459,9 @@ fn continues(a: &Clip, b: &Clip) -> bool {
 /// other clips, but not each other.
 pub fn resize(p: &mut Project, ids: &BTreeSet<u64>, left: bool, by: Tick) {
     let map = p.tempo_map();
+    let friends = friends(p, ids);
+    let pairs: Vec<(u64, u64)> = p.tracks.iter().flat_map(|t| crossings(t, &map)).collect();
+    uncross(p, ids, |_| true);
     let all = clips(p, ids);
     for (track, c) in all.iter().cloned() {
         let mut c = c;
@@ -332,8 +486,17 @@ pub fn resize(p: &mut Project, ids: &BTreeSet<u64>, left: bool, by: Tick) {
             c.len = (c.len + by.min(most)).max(LEAST.min(c.len));
         }
         remove(p, &[c.id].into());
-        put(p, track, c, ids);
+        let keep = friends.get(&c.id).into_iter().flatten().chain(ids).copied().collect();
+        lay(p, track, c, &keep);
     }
+    for (a, b) in pairs.into_iter().filter(|(a, b)| ids.contains(a) && ids.contains(b)) {
+        if let (Some(x), Some(y)) = (p.clip(a), p.clip(b))
+            && meets(x.1, y.1)
+        {
+            cross(p, a, b);
+        }
+    }
+    tidy(p);
 }
 
 /// How far the edges of an audio clip can move before the recording ends.
@@ -433,7 +596,7 @@ pub fn add_sample(p: &mut Project, track: Option<u64>, at: Tick, name: &str, s: 
     let id = p.fresh_id();
     let content = Content::Audio(AudioClip { sample: name.into(), ..Default::default() });
     let c = Clip { id, start: at, len: (end - at).max(LEAST), name: short.clone(), content, ..Default::default() };
-    put(p, track, c, &BTreeSet::new());
+    lay(p, track, c, &BTreeSet::new());
     (track, id)
 }
 
@@ -512,6 +675,7 @@ fn move_after(p: &mut Project, at: Tick, by: Tick) {
 /// Cut a stretch of time out of the whole song.
 pub fn delete_time(p: &mut Project, from: Tick, to: Tick) {
     let bpm = p.tempo_map().bpm_at(to as f64);
+    let glide = p.tempo.iter().rfind(|q| q.tick <= to).is_some_and(|q| q.glide);
     let within = |t: Tick| t >= from && t < to;
     for id in p.all_tracks().map(|t| t.id).collect::<Vec<_>>() {
         carve(p, id, from, to, &BTreeSet::new());
@@ -525,17 +689,22 @@ pub fn delete_time(p: &mut Project, from: Tick, to: Tick) {
     move_after(p, to, from - to);
     if (p.tempo_map().bpm_at(from as f64) - bpm).abs() > 1e-9 {
         set_tempo(p, from, bpm);
+        if let Some(q) = p.tempo.iter_mut().find(|q| q.tick == from.max(0)) {
+            q.glide = glide;
+        }
     }
     let earlier = |t: Tick| if t >= to { t - (to - from) } else { t.min(from) };
     let (a, b) = p.loop_range;
     p.loop_range = (earlier(a), earlier(b));
 }
 
-/// Tempo from `at` on.
+/// Tempo from `at` on. In the middle of a glide, the rest of it goes on from
+/// there.
 pub fn set_tempo(p: &mut Project, at: Tick, bpm: f64) {
     let at = at.max(0);
+    let glide = p.tempo.iter().rfind(|q| q.tick <= at).is_some_and(|q| q.glide);
     p.tempo.retain(|q| q.tick != at);
-    p.tempo.push(TempoPoint { tick: at, bpm });
+    p.tempo.push(TempoPoint { tick: at, bpm, glide });
     p.tempo.sort_by_key(|q| q.tick);
 }
 
@@ -663,6 +832,95 @@ mod tests {
         let both: BTreeSet<u64> = right.iter().copied().chain([id]).collect();
         assert!(join(&mut p, &both).is_ok());
         assert_eq!(p.clip(id).unwrap().1.len, 8 * PPQ);
+    }
+
+    /// Two seconds each: a from 0 to 4 beats, b from 4 to 8.
+    fn sounds() -> (Project, u64, u64) {
+        let mut p = Project::new("t", 120.0);
+        let long = |x: f32| Arc::new(Sample::mono("s", 1000.0, vec![x; 6000]));
+        let (t, a) = add_sample(&mut p, None, 0, "a", &long(0.1), 0.3);
+        resize(&mut p, &[a].into(), false, -8 * PPQ);
+        let (_, b) = add_sample(&mut p, Some(t), 4 * PPQ, "b", &long(0.2), 0.3);
+        resize(&mut p, &[b].into(), false, -8 * PPQ);
+        (p, a, b)
+    }
+
+    fn beats(p: &Project) -> Vec<(Tick, Tick)> {
+        p.tracks[0].clips.iter().map(|c| (c.start / PPQ, c.end() / PPQ)).collect()
+    }
+
+    fn audio(p: &Project, id: u64) -> AudioClip {
+        let Content::Audio(a) = &p.clip(id).unwrap().1.content else { panic!() };
+        a.clone()
+    }
+
+    #[test]
+    fn sounds_that_meet_go_over_into_each_other() {
+        let (p, a, b) = sounds();
+        assert_eq!(beats(&p), [(0, 4), (4, 8)]);
+        let usual = AudioClip::default();
+        let mut q = p.clone();
+        resize(&mut q, &[a].into(), false, 2 * PPQ);
+        assert_eq!(beats(&q), [(0, 6), (4, 8)]);
+        assert_eq!((audio(&q, a).fade_out, audio(&q, b).fade_in), (1.0, 1.0));
+        assert_eq!((audio(&q, a).round, audio(&q, b).round), ((false, true), (true, false)));
+        assert_eq!(crossings(&q.tracks[0], &q.tempo_map()), [(a, b)]);
+        // Moving one of them changes the crossfade, or ends it.
+        let mut r = q.clone();
+        shift(&mut r, &[b].into(), PPQ, Across::Same, false);
+        assert_eq!((beats(&r), audio(&r, a).fade_out, audio(&r, b).fade_in), (vec![(0, 6), (5, 9)], 0.5, 0.5));
+        shift(&mut r, &[b].into(), 3 * PPQ, Across::Same, false);
+        assert_eq!((audio(&r, a).fade_out, audio(&r, b).fade_in, audio(&r, b).round), (usual.fade_out, usual.fade_in, (false, false)));
+        // Right over it, it still covers it; in the middle it cuts a hole.
+        let mut r = q.clone();
+        shift(&mut r, &[b].into(), -4 * PPQ, Across::Same, false);
+        assert_eq!(beats(&r), [(0, 4), (4, 6)]);
+        let mut r = p.clone();
+        resize(&mut r, &[b].into(), false, -2 * PPQ);
+        shift(&mut r, &[b].into(), -3 * PPQ, Across::Same, false);
+        assert_eq!(beats(&r), [(0, 1), (1, 3), (3, 4)]);
+        // Without the other one, an end is an end.
+        let mut r = q.clone();
+        delete(&mut r, &[b].into());
+        assert_eq!((audio(&r, a).fade_out, audio(&r, a).round), (usual.fade_out, (false, false)));
+        // Both longer: still a crossfade, as long as the overlap.
+        let mut r = q.clone();
+        resize(&mut r, &[a, b].into(), false, PPQ);
+        assert_eq!((beats(&r), audio(&r, a).fade_out, audio(&r, b).fade_in), (vec![(0, 7), (4, 9)], 1.5, 1.5));
+        // A copy takes only itself.
+        let mut r = q.clone();
+        let c = shift(&mut r, &[b].into(), 8 * PPQ, Across::Same, true);
+        let c = *c.first().unwrap();
+        assert_eq!((audio(&r, c).fade_in, audio(&r, b).fade_in), (usual.fade_in, 1.0));
+        // The halves of one sound add up to what it was.
+        let mut r = p.clone();
+        let right = split(&mut r, &[a].into(), 2 * PPQ);
+        resize(&mut r, &[a].into(), false, PPQ);
+        assert_eq!((beats(&r)[0], audio(&r, a).round, audio(&r, *right.first().unwrap()).fade_in), ((0, 3), (false, false), 0.5));
+    }
+
+    #[test]
+    fn sounds_on_top_of_each_other_stay_whole() {
+        let (mut p, a, b) = sounds();
+        p.clip_mut(a).unwrap().len = 12 * PPQ;
+        let before = p.clip(a).unwrap().1.clone();
+        // b lies within a, as in some demos.
+        shift(&mut p, &[b].into(), PPQ, Across::Same, false);
+        assert_eq!((beats(&p), &before), (vec![(0, 12), (5, 9)], p.clip(a).unwrap().1));
+        resize(&mut p, &[b].into(), false, PPQ);
+        shift(&mut p, &[a].into(), PPQ, Across::Same, false);
+        assert_eq!(beats(&p), [(1, 13), (5, 10)]);
+        settle(&mut p, b);
+        assert_eq!(beats(&p), [(1, 13), (5, 10)]);
+        // Notes too: one of them rings into the next.
+        let mut p = Project::new("t", 120.0);
+        let t = p.add_track("Buoy", TrackKind::Instrument, 0.1);
+        let clip = |id, start, len| Arc::new(Clip { id, start: start * PPQ, len: len * PPQ, content: Content::Notes(Arc::new(vec![])), ..Default::default() });
+        p.track_mut(t).unwrap().clips = vec![clip(91, 0, 5), clip(92, 4, 5), clip(93, 12, 4)];
+        shift(&mut p, &[92].into(), -PPQ, Across::Same, false);
+        assert_eq!(beats(&p), [(0, 5), (3, 8), (12, 16)]);
+        shift(&mut p, &[92].into(), 8 * PPQ, Across::Same, false);
+        assert_eq!(beats(&p), [(0, 5), (11, 16)], "what it wasn't on before is covered");
     }
 
     #[test]

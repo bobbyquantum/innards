@@ -129,6 +129,13 @@ impl Arrange {
         };
         // The selected one of two neighbours is easier to grab.
         let mine = t.clips.iter().filter(|c| selected.contains(&c.id)).find(on);
+        // Where two sounds cross, both have an end that can be pulled.
+        let ends = |c: &&Arc<Clip>| {
+            let r = clips::place(c, time, body);
+            c.notes().is_none() && on(c) && (at.x - r.right()).abs() < 5.0 && at.y > r.y + r.h * 0.45
+        };
+        let crossed = t.clips.iter().filter(|c| c.notes().is_none() && on(c)).count() > 1;
+        let mine = t.clips.iter().find(ends).filter(|_| crossed).or(mine);
         match mine.or_else(|| t.clips.iter().rev().find(on)) {
             Some(c) => {
                 let r = clips::place(c, time, body);

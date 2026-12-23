@@ -105,12 +105,15 @@ pub(crate) fn check(p: &Project, what: &str) {
                 _ => {}
             }
         }
+        // Sounds may go over into each other; notes must not lie over notes.
         let mut places: Vec<(Tick, Tick)> = Vec::new();
         for c in &t.clips {
             assert!(ids.insert(c.id), "{what}: clip id twice");
             assert!(ops::fits(c, t.kind), "{what}: clip on the wrong kind of track");
             assert!(c.start >= 0, "{what}: clip before the song");
-            places.push((c.start, c.end()));
+            if c.notes().is_some() {
+                places.push((c.start, c.end()));
+            }
         }
         places.sort();
         assert!(places.windows(2).all(|w| w[0].1 <= w[1].0), "{what}: clips overlap on {}: {places:?}", t.name);
@@ -278,7 +281,7 @@ fn change_clips(d: &mut Desk, r: &mut Dice) -> &'static str {
             "mute"
         }
         _ => {
-            d.edit("Delete", |p| ops::remove(p, &ids));
+            d.edit("Delete", |p| ops::delete(p, &ids));
             "delete"
         }
     }

@@ -206,7 +206,7 @@ pub fn stretch_clip(p: &mut Project, id: u64, by: Tick, made: Option<&str>) {
     }
     let mine: BTreeSet<u64> = [id].into();
     ops::remove(p, &mine);
-    ops::put(p, track, c, &mine);
+    ops::lay(p, track, c, &mine);
 }
 
 /// How much more time the clip takes if its end moves.

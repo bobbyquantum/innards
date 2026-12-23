@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use innards_dsp::math::db_to_gain;
+use innards_song::model::fade_at;
 use innards_song::{AudioClip, Clip, Content, Note, PPQ, Project, TempoMap, Tick, Track};
 use innards_ui::theme::{self, Hue};
 use innards_ui::{Align, Icon, Rect, Ui, rect, smoothstep, vec2};
@@ -521,11 +522,46 @@ fn wave(ui: &mut Ui, pics: &mut Pictures, s: &Scene, c: &Clip, a: &AudioClip, r:
     sound::fades(ui, s.tempo, c, a, time.scale(), clip);
 }
 
+/// Where one sound lies over the end of another, both are to be seen: the
+/// lower one shines through, and lines show how loud each of them is.
+pub fn crossing(ui: &mut Ui, pics: &mut Pictures, s: &Scene, (a, b): (&Clip, &Clip), row: Rect, hue: Hue, heard: bool) {
+    let r = rect(s.time.px(b.start), row.y, s.time.width(a.end() - b.start), row.h);
+    let body = picture(r);
+    if r.w < 3.0 || body.h < 6.0 {
+        return;
+    }
+    let (Content::Audio(first), Content::Audio(second)) = (&a.content, &b.content) else { return };
+    let look = Look {
+        hue, heard, rows: Rows { keys: 0, drums: false }, selected: false, hover: None, lifted: false, busy: false, nameless: true,
+    };
+    ui.p.save();
+    ui.p.push_clip(r, 0.0);
+    ui.p.mul_opacity(if heard && !a.muted { 0.45 } else { 0.15 });
+    wave(ui, pics, s, a, first, picture(place(a, &s.time, row)), &look, false);
+    ui.p.restore();
+    let n = (r.w / 4.0).clamp(2.0, 24.0) as usize;
+    let (from, to) = (s.tempo.seconds(b.start as f64), s.tempo.seconds(a.end() as f64));
+    for (audio, falls) in [(first, true), (second, false)] {
+        let fade = if falls { audio.fade_out } else { audio.fade_in } as f64;
+        if fade < 0.02 {
+            continue;
+        }
+        let at = |i: usize| {
+            let u = i as f64 / n as f64;
+            let along = (to - from) * if falls { 1.0 - u } else { u } / fade;
+            let v = if falls { fade_at(1.0, along, audio.round) } else { fade_at(along, 1.0, audio.round) };
+            vec2(r.x + r.w * u as f32, body.bottom() - body.h * v)
+        };
+        let line: Vec<_> = (0..=n).map(at).collect();
+        ui.p.polyline(&line, (1.25, theme::BONE.alpha(if heard { 0.8 } else { 0.4 })));
+    }
+}
+
 fn wave_key(c: &Clip, a: &AudioClip, s: &Scene, sample: usize, per_col: f64) -> u64 {
     // With tempo changes it matters where the clip is.
     let place = if s.p.tempo.len() > 1 { c.start } else { 0 };
-    let tempo: Vec<(Tick, u64)> = s.p.tempo.iter().map(|q| (q.tick, q.bpm.to_bits())).collect();
-    let sound = (a.start.to_bits(), a.gain_db.to_bits(), a.fade_in.to_bits(), a.fade_out.to_bits(), a.rate.to_bits(), a.reverse);
+    let tempo: Vec<(Tick, u64, bool)> = s.p.tempo.iter().map(|q| (q.tick, q.bpm.to_bits(), q.glide)).collect();
+    let sound = (a.start.to_bits(), a.gain_db.to_bits(), a.fade_in.to_bits(), a.fade_out.to_bits(), a.rate.to_bits(), (a.reverse, a.round));
     id_of(&(sample, per_col.to_bits(), c.offset, c.len, c.loop_len, sound, place, tempo))
 }
 
@@ -574,7 +610,7 @@ fn columns(
         // The fades belong to the ends of the clip, not to every round.
         let fade_in = if ends.0 { (s0 - from) / a.fade_in.max(0.001) as f64 } else { 1.0 };
         let fade_out = if ends.1 { (to - s0) / a.fade_out.max(0.001) as f64 } else { 1.0 };
-        let k = gain * fade_in.min(fade_out).clamp(0.0, 1.0) as f32;
+        let k = gain * fade_at(fade_in, fade_out, a.round);
         out.push(v.map(|v| (v * k).clamp(-1.0, 1.0)));
     }
     out
@@ -592,7 +628,7 @@ mod tests {
     }
 
     fn shown(c: &Clip, a: &AudioClip, n: usize) -> Vec<f32> {
-        let tempo = TempoMap::new(&[TempoPoint { tick: 0, bpm: 120.0 }]);
+        let tempo = TempoMap::new(&[TempoPoint::new(0, 120.0)]);
         let v = columns(&ramp(), 1000.0, c, a, &tempo, c.len as f64 / n as f64, 0, n);
         v.iter().map(|c| c[1]).collect()
     }

@@ -132,7 +132,7 @@ impl SampleView {
             let frames = |seconds: f32| (seconds as f64 * w.audio.rate * s.rate()).max(1.0);
             let (fade_in, fade_out) = (frames(w.audio.fade_in), frames(w.audio.fade_out));
             let gain = db_to_gain(w.audio.gain_db);
-            let level = move |u: f64| ((u - w.from) / fade_in).min((w.to - u) / fade_out).clamp(0.0, 1.0) as f32 * gain;
+            let level = move |u: f64| innards_song::model::fade_at((u - w.from) / fade_in, (w.to - u) / fade_out, w.audio.round) * gain;
             let lit = if w.audio.gain_db <= -60.0 { faint } else { bright };
             ui.clip(part.intersect(r), 0.0, |ui| trace(ui, s, geo, *lane, peaks, tall, Some(&level), lit));
         }
