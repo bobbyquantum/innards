@@ -226,6 +226,31 @@ fn play(a: &mut AudioSide, frames: usize) -> Vec<f32> {
 }
 
 #[test]
+fn automation_moves_the_players_hands() {
+    let hands = || {
+        let mut b = PatchBuilder::new("hands");
+        let (w, n, k) = (b.mod_wheel(), b.voice_note(), b.konst(0.01));
+        let n = b.mul(n, k);
+        let n = b.voice_sum(n);
+        b.output("left", w);
+        b.output("right", n);
+        b.build()
+    };
+    let mut p = Project::new("t", 120.0);
+    let a = p.add_track("a", TrackKind::Instrument, 0.0);
+    p.set_instrument(a, &hands());
+    p.add_notes(a, 0, 4 * PPQ, "", vec![Note::new(0.0, 4.0, 60, 1.0)]);
+    let t = p.track_mut(a).unwrap();
+    t.lane_mut(Target::Wheel).points = vec![Point::new(0.0, 0.0), Point::new(2.0, 1.0)];
+    t.lane_mut(Target::Bend).points = vec![Point::new(0.0, 0.0), Point::new(2.0, 0.0), Point::new(3.0, 12.0)];
+    let r = bounce(&p);
+    let at = |x: &[f32], beat: f64| x[(beat * BEAT as f64) as usize];
+    assert!((at(&r.left, 1.0) - 0.5).abs() < 0.02 && near(at(&r.left, 3.0), 1.0), "{} {}", at(&r.left, 1.0), at(&r.left, 3.0));
+    let (before, after) = (at(&r.right, 1.0), at(&r.right, 3.8));
+    assert!((after - before - 0.12).abs() < 1e-3, "{before} {after}");
+}
+
+#[test]
 fn looping_repeats_seamlessly() {
     let (mut p, _) = song(vec![Note::new(0.0, 0.25, 60, 1.0)]);
     p.loop_on = true;

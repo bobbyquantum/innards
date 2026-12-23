@@ -234,7 +234,7 @@ pub fn plan(ui: &mut Ui, a: &Anatomy, h: f32, full: bool, least: f32) -> Plan {
     let n = m.len();
     let room = h - PAD * 2.0;
     const STEP: f32 = 6.0;
-    let widths: Vec<f32> = (0..90).map(|i| 54.0 + STEP * i as f32).collect();
+    let widths: Vec<f32> = (0..180).map(|i| 54.0 + STEP * i as f32).collect();
     let need: Vec<Vec<Option<f32>>> = m.iter().map(|m| widths.iter().map(|w| height(m, *w)).collect()).collect();
     // Narrowest column holding sections i..j.
     let column = |i: usize, j: usize| -> Option<f32> {

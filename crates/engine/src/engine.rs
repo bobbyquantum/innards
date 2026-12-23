@@ -19,7 +19,7 @@ use crate::compile::{
 };
 use crate::graph::Patch;
 use crate::program::{Operand, Program, StateEntry};
-use crate::voices::{VoiceAllocator, VoiceMode};
+use crate::voices::{Hand, VoiceAllocator, VoiceMode};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
@@ -443,8 +443,17 @@ impl Engine {
             *a = value;
         }
     }
+
+    /// The same for the mod wheel, pitch bend and pressure.
+    pub fn automate_hand(&mut self, hand: Hand, value: f32) {
+        self.voices.draw(hand, value);
+    }
+
     pub fn clear_automation(&mut self) {
         self.auto.fill(f32::NAN);
+        for h in [Hand::Wheel, Hand::Bend, Hand::Pressure] {
+            self.voices.draw(h, f32::NAN);
+        }
     }
 
     /// Kill all sound and state, as if just loaded.
@@ -581,7 +590,7 @@ impl Engine {
             p.reg_mut(r).fill(clock.playing as u8 as f32);
         }
         if let Some(r) = wheel {
-            p.reg_mut(r).fill(self.voices.mod_wheel);
+            p.reg_mut(r).fill(self.voices.hand(Hand::Wheel));
         }
         for i in 0..p.globals.audio.len() {
             let (k, r) = p.globals.audio[i];

@@ -306,6 +306,12 @@ pub enum Target {
     Pan,
     /// Send level in dB, by position in [`Track::sends`].
     Send(usize),
+    /// Mod wheel of the track's instrument, 0..1.
+    Wheel,
+    /// Pitch bend in semitones.
+    Bend,
+    /// Pressure on the keys, 0..1.
+    Pressure,
     /// A knob, in its own units.
     Param { device: u64, name: String },
 }

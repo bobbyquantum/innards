@@ -90,6 +90,17 @@ struct Voice {
     fading: bool,
 }
 
+/// What a player's other hand moves while the keys sound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hand {
+    /// 0..1.
+    Wheel,
+    /// In semitones.
+    Bend,
+    /// 0..1.
+    Pressure,
+}
+
 pub struct VoiceAllocator {
     voices: [Voice; MAX_VOICES],
     /// Notes waiting for the voice they took over to fade out.
@@ -103,7 +114,8 @@ pub struct VoiceAllocator {
     bend: f32,
     bend_target: f32,
     pressure: f32,
-    pub(crate) mod_wheel: f32,
+    mod_wheel: f32,
+    drawn: [f32; 3],
     rng: Rng,
     focus: usize,
 }
@@ -123,8 +135,26 @@ impl VoiceAllocator {
             bend_target: 0.0,
             pressure: 0.0,
             mod_wheel: 0.0,
+            drawn: [f32::NAN; 3],
             rng: Rng::new(99),
             focus: 0,
+        }
+    }
+
+    /// Automation of a hand on the instrument; NaN gives it back to the player.
+    pub(crate) fn draw(&mut self, hand: Hand, value: f32) {
+        self.drawn[hand as usize] = value;
+    }
+
+    pub(crate) fn hand(&self, hand: Hand) -> f32 {
+        let x = self.drawn[hand as usize];
+        if !x.is_nan() {
+            return x;
+        }
+        match hand {
+            Hand::Wheel => self.mod_wheel,
+            Hand::Bend => self.bend_target,
+            Hand::Pressure => self.pressure,
         }
     }
 
@@ -361,8 +391,9 @@ impl VoiceAllocator {
         }
         let lanes = self.mode.lanes().min(p.voices);
         let r = p.voice_regs;
-        let bend_step = (self.bend_target - self.bend) * ((to - from) as f32 / (0.01 * self.sr)).min(1.0)
+        let bend_step = (self.hand(Hand::Bend) - self.bend) * ((to - from) as f32 / (0.01 * self.sr)).min(1.0)
             / (to - from) as f32;
+        let pressure = self.hand(Hand::Pressure);
         for i in 0..lanes {
             let v = &mut self.voices[i];
             if !v.active {
@@ -380,7 +411,7 @@ impl VoiceAllocator {
             put(r.trigger, 0.0);
             put(r.random, v.random);
             put(r.unison, v.spread);
-            put(r.pressure, self.pressure);
+            put(r.pressure, pressure);
             put(r.syllable, v.syllable);
             if let Some(reg) = r.trigger
                 && v.trigger

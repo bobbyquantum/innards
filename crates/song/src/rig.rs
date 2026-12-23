@@ -458,10 +458,17 @@ fn play_region(g: &Region, s: &Slice, out: &mut Stereo, sr: f32) {
 
 fn automate(t: &mut TrackRt, score: &TrackScore, s: &Slice) {
     for c in &score.lanes {
-        if let Dest::Param { device, slot } = c.dest
-            && let Some(e) = t.slots.iter_mut().find(|d| d.id == device).and_then(|d| d.engine.as_mut())
-        {
-            e.automate(slot, c.at(s.tick.1));
+        match c.dest {
+            Dest::Param { device, slot } => {
+                if let Some(e) = t.slots.iter_mut().find(|d| d.id == device).and_then(|d| d.engine.as_mut()) {
+                    e.automate(slot, c.at(s.tick.1));
+                }
+            }
+            Dest::Hand(hand) => {
+                let x = c.at(s.tick.1);
+                t.slots.iter_mut().filter_map(|d| d.engine.as_mut()).for_each(|e| e.automate_hand(hand, x));
+            }
+            _ => {}
         }
     }
 }
