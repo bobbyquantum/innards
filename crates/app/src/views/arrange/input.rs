@@ -640,9 +640,13 @@ impl Arrange {
                 }
             }
             Gesture::Draw { .. } => {
-                let new = desk.sel.clips.first().and_then(|c| desk.p.clip(*c)).map(|c| c.0.id);
-                if let Some(t) = new {
+                let new = desk.sel.clips.first().and_then(|c| desk.p.clip(*c)).map(|(t, c)| (t.id, c.start));
+                if let Some((t, start)) = new {
                     desk.select_track(t);
+                    // To hear it from the beginning, not from the click.
+                    if !desk.playing() {
+                        desk.locate(start);
+                    }
                 }
                 if desk.dock == Dock::Devices {
                     desk.dock = Dock::Clip;
@@ -727,7 +731,7 @@ impl Arrange {
             if let Some(t) = aim.row {
                 desk.select_track(t);
             }
-            desk.add_stock(&p.id, p.preset.as_deref());
+            desk.swap_stock(&p.id, p.preset.as_deref());
         }
         if let Some(p) = mine.dropped {
             self.drop_own(desk, lay, mine.pointer.y, p.0.clone());
@@ -736,22 +740,17 @@ impl Arrange {
 
     fn drop_own(&mut self, desk: &mut Desk, lay: &Layout, y: f32, path: PathBuf) {
         let name = path.file_stem().map_or(String::new(), |s| s.to_string_lossy().to_string());
-        let patch = match desk.library.load_device(&Saved { name: name.clone(), path }) {
-            Ok(p) => p,
-            Err(e) => return desk.complain(format!("Can't open {name}: {e}")),
-        };
-        let fx = !patch.inputs.is_empty();
-        let Some(track) = device_aim(desk, lay, y, fx).row.or_else(|| {
-            let hue = desk.next_hue();
-            (!fx).then(|| desk.edit("Add track", |p| p.add_track(&name, TrackKind::Instrument, hue)))
-        }) else {
+        let own = Saved { name, path };
+        let fx = desk.library.load_device(&own).is_ok_and(|p| !p.inputs.is_empty());
+        let aim = device_aim(desk, lay, y, fx);
+        if fx && aim.row.is_none() {
             return desk.complain("Drop effects onto a track");
-        };
-        let device = desk.edit(&format!("Add {name}"), |p| {
-            if fx { p.add_insert(track, &patch) } else { p.set_instrument(track, &patch) }
-        });
-        desk.select_track(track);
-        desk.sel.device = Some(device);
+        }
+        desk.sel.track = None;
+        if let Some(t) = aim.row {
+            desk.select_track(t);
+        }
+        desk.swap_own(&own);
     }
 
     // ---- hints while something is going on ---------------------------------------------------

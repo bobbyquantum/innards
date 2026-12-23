@@ -27,7 +27,9 @@ use tryout::Tryout;
 
 const STARS: &str = "favourites.txt";
 const ROW: f32 = 27.0;
-const CARD_H: f32 = 138.0;
+const CARD_H: f32 = 153.0;
+/// Of the words about what is chosen.
+const LINES: usize = 3;
 
 pub struct Browser {
     pub songs: &'static [Song],
@@ -458,9 +460,15 @@ impl Browser {
 
     fn menu(&mut self, ui: &mut Ui, desk: &mut Desk, resp: &innards_ui::Response, thing: &Thing) {
         let mut act = None;
+        let (add, swap) = add_text(desk, thing);
         ui.context_menu(resp, |m| {
-            if m.item_with(Icon::Plus, add_text(thing), "enter") {
+            if m.item_with(Icon::Plus, &add, "enter") {
                 act = Some(0);
+            }
+            if let Some(text) = &swap
+                && m.item_with(Icon::Loop, text, "shift+enter")
+            {
+                act = Some(4);
             }
             if !matches!(thing, Thing::Demo(_) | Thing::Folder(_)) && m.item_with(Icon::Speaker, "Listen", "") {
                 act = Some(1);
@@ -474,6 +482,7 @@ impl Browser {
         });
         match act {
             Some(0) => self.add(desk, thing),
+            Some(4) => self.swap(desk, thing),
             Some(1) => {
                 self.chosen = Some(thing.clone());
                 self.tryout.ask(ui, desk, thing, false);
@@ -519,7 +528,7 @@ impl Browser {
         }
         if ui.key_pressed(Key::Enter) {
             ui.consume_key(Key::Enter);
-            self.add(desk, &thing);
+            if ui.mods().shift { self.swap(desk, &thing) } else { self.add(desk, &thing) }
         }
         if ui.key_pressed(Key::Escape) {
             ui.consume_key(Key::Escape);
@@ -578,6 +587,16 @@ impl Browser {
         }
     }
 
+    /// Let the selected track play this instrument; other things are added.
+    fn swap(&mut self, desk: &mut Desk, thing: &Thing) {
+        match thing {
+            Thing::Device { id, preset } => desk.swap_stock(id, *preset),
+            Thing::Own { name, path } => desk.swap_own(&Saved { name: name.clone(), path: path.clone() }),
+            _ => return self.add(desk, thing),
+        }
+        self.tryout.stop(desk);
+    }
+
     fn drag(&mut self, ui: &mut Ui, desk: &mut Desk, thing: &Thing, label: &str, hue: Hue) {
         match thing {
             Thing::Device { id, preset } => {
@@ -625,11 +644,19 @@ impl Browser {
         self.picture(ui, desk, &thing, picture);
         x.skip_top(8.0);
         let mut line = x.take_top(24.0);
-        let add = Button::new(if matches!(thing, Thing::Demo(_)) { "Open" } else { "Add" }).id("add").tip_key(add_text(&thing), "", "enter");
+        let (text, swap) = add_text(desk, &thing);
+        let add = Button::new(if matches!(thing, Thing::Demo(_)) { "Open" } else { "Add" }).id("add").tip_key(&text, "", "enter");
         if add.show(ui, line.take_right(52.0)).clicked {
             self.add(desk, &thing);
         }
         line.take_right(4.0);
+        if let Some(text) = swap {
+            let b = Button::new("Swap").id("swap").tip_key(&text, "Its notes stay.", "shift+enter");
+            if b.show(ui, line.take_right(54.0)).clicked {
+                self.swap(desk, &thing);
+            }
+            line.take_right(4.0);
+        }
         let icon = if self.listen { Icon::Speaker } else { Icon::Mute };
         let b = Button::icon(icon).id("listen").on(self.listen).tip("Hear things when they are clicked", "");
         if b.show(ui, line.take_right(26.0)).clicked {
@@ -641,8 +668,10 @@ impl Browser {
         let name = ui.p.ellipsize(&name, &theme::strong(), line.w);
         ui.p.text_in(line, Align::Left, &name, &theme::strong());
         let st = theme::small().color(theme::BONE_DIM);
-        for l in ui.p.wrap(&about, &st, x.w).iter().take(2) {
-            let l = ui.p.ellipsize(l, &st, x.w);
+        let lines = ui.p.wrap(&about, &st, x.w);
+        for (i, l) in lines.iter().take(LINES).enumerate() {
+            let more = i + 1 == LINES && lines.len() > LINES;
+            let l = if more { ui.p.ellipsize(&lines[i..].join(" "), &st, x.w) } else { l.clone() };
             ui.p.text_in(x.take_top(15.0), Align::Left, &l, &st);
         }
     }
@@ -748,11 +777,27 @@ fn icon_of(thing: &Thing) -> Icon {
     }
 }
 
-fn add_text(thing: &Thing) -> &'static str {
-    match thing {
-        Thing::Device { .. } | Thing::Own { .. } => "Add to the selected track",
-        Thing::Sample(_) | Thing::File(_) => "Add at the cursor",
-        Thing::Folder(_) => "Open folder",
-        Thing::Demo(_) => "Open demo",
+/// What adding a thing does, and what swapping it in does if that is
+/// something else.
+fn add_text(desk: &Desk, thing: &Thing) -> (String, Option<String>) {
+    let name = |t: u64| desk.p.track(t).map_or(String::new(), |t| format!("“{}”", t.name));
+    let device = match thing {
+        Thing::Device { .. } => device_of(thing).map(|p| (p.name.as_str(), p.effect)),
+        // What is in the file shows when it is opened.
+        Thing::Own { .. } => return ("Add my device".into(), None),
+        Thing::Sample(_) | Thing::File(_) => return ("Add at the cursor".into(), None),
+        Thing::Folder(_) => return ("Open folder".into(), None),
+        Thing::Demo(_) => return ("Open demo".into(), None),
+    };
+    match (device, desk.sel.track) {
+        (Some((_, true)), t) => (format!("Add to {}", name(t.unwrap_or(innards_song::MASTER))), None),
+        (Some((device, false)), t) => match (desk.seat(device), t.and_then(|t| desk.p.track(t))) {
+            (Some(t), _) => (format!("Play {} with it", name(t)), None),
+            (None, Some(t)) if t.kind == innards_song::TrackKind::Instrument => {
+                ("Add on a new track".into(), Some(format!("Swap it into “{}”", t.name)))
+            }
+            _ => ("Add on a new track".into(), None),
+        },
+        (None, _) => ("Add".into(), None),
     }
 }

@@ -440,6 +440,14 @@ impl Rack {
                 self.last = None;
             }
         }
+        // Always in reach, however wide the devices are.
+        if x.w >= 24.0 {
+            let c = x.take_left(24.0).centered(22.0, 20.0);
+            if Button::icon(Icon::Plus).id("add to chain").tip("Add an effect", "At the end of the chain.").show(ui, c).clicked {
+                let spot = Spot::Insert(t.inserts.len());
+                self.adder.open(ui, desk, Purpose::Add { track, spot }, c);
+            }
+        }
     }
 }
 

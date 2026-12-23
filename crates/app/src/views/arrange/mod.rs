@@ -24,12 +24,12 @@ mod tests;
 
 use std::collections::BTreeSet;
 
-use innards_song::{PPQ, Project, Tick};
+use innards_song::{PPQ, Project, Tick, TrackKind};
 use innards_ui::theme;
 use innards_ui::widgets::{Axis, Button, playhead};
-use innards_ui::{Align, Icon, Id, Key, Paint, Rect, Sense, Stroke, Ui, Vec2, ease_out_expo, rect, vec2};
+use innards_ui::{Align, Cursor, Icon, Id, Key, Paint, Rect, Sense, Stroke, Tip, Ui, Vec2, ease_out_expo, rect, vec2};
 
-use crate::desk::{Desk, Grid, id_of};
+use crate::desk::{Desk, Dock, Grid, id_of};
 use crate::parts::hue_of;
 use clips::{Pictures, Scene};
 use gesture::{Gesture, Press};
@@ -41,6 +41,48 @@ pub use ops::add_sample;
 /// Pixels per quarter note.
 const ZOOM: std::ops::RangeInclusive<f64> = 0.15..=900.0;
 const GLIDE_SECONDS: f64 = 0.3;
+
+/// First tracks to choose from: name, picture, device, what it is.
+type Begin = (&'static str, Icon, &'static str, &'static str);
+const BEGIN: &[Begin] = &[
+    ("Drums", Icon::Drum, "kit", "A drum kit and a grid to click a beat into."),
+    ("Bass", Icon::Saw, "subline", "A deep synthesizer bass."),
+    ("Keys", Icon::Piano, "tines", "An electric piano, for chords."),
+    ("Synth", Icon::Synth, "prism", "A synthesizer for leads and pads."),
+    ("Voice", Icon::Voice, "singer", "Sings the words you type onto notes."),
+];
+
+fn begin_tile(ui: &mut Ui, r: Rect, name: &str, icon: Icon, tip: &str) -> bool {
+    let resp = ui.interact(ui.id(("begin", name)), r, Sense::CLICK);
+    ui.name(name, r);
+    let on = ui.animate_bool(resp.id.with("hover"), resp.hovered);
+    ui.p.with_glow(on * 0.5, |p| p.plate(r, theme::R_PLATE, theme::PLATE.mix(theme::PLATE_HI, on), 1.0, theme::EDGE.mix(theme::BONE_DIM, on)));
+    ui.p.icon(icon, vec2(r.center().x, r.y + 28.0), 24.0, theme::BONE_DIM.mix(theme::BONE, on));
+    ui.p.text_in(rect(r.x, r.bottom() - 26.0, r.w, 18.0), Align::Center, name, &theme::strong());
+    if resp.hovered {
+        ui.set_cursor(Cursor::Pointer);
+    }
+    ui.tooltip(&resp, || Tip::new(name.to_string()).text(tip));
+    resp.clicked
+}
+
+/// An empty clip of four bars at the cursor on the selected track, open for
+/// writing. Drums get one bar, which is a pattern.
+pub fn new_clip(desk: &mut Desk) {
+    let Some(t) = desk.sel.track.and_then(|t| desk.p.track(t)).filter(|t| t.kind == TrackKind::Instrument) else { return };
+    let drums = t.instrument.as_ref().is_some_and(|d| d.patch.meta.category == "drums");
+    let (track, bar) = (t.id, desk.p.bar());
+    let at = desk.cursor / bar * bar;
+    // Up to the next clip.
+    let room = t.clips.iter().filter(|c| c.end() > at).map(|c| c.start - at).min().unwrap_or(Tick::MAX);
+    let len = if drums { bar } else { bar * 4 }.min(room);
+    if len <= 0 {
+        return desk.complain("There is a clip at the cursor already.");
+    }
+    let id = desk.edit("New clip", |p| ops::draw_clip(p, Some(track), at, at + len, 0.0));
+    desk.sel.clips = [id].into();
+    desk.dock = Dock::Clip;
+}
 
 /// What is being renamed in place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,6 +229,7 @@ impl Arrange {
         self.rename_clip(ui, desk, &p, &lay, &time);
         self.draw_playhead(ui, desk, &lay, &time);
         self.empty(ui, desk, &p, &lay);
+        self.invite(ui, desk, &p, &lay);
         self.edge_of_heads(ui, r);
         (self.layout, self.time) = (lay, time);
     }
@@ -610,28 +653,51 @@ impl Arrange {
             return;
         }
         let c = lay.lanes.center();
-        let box_ = Rect::from_center(c - vec2(0.0, 10.0), 460.0f32.min(lay.lanes.w - 24.0), 150.0);
-        ui.p.icon(Icon::Synth, vec2(c.x, box_.y + 22.0), 34.0, theme::BONE_DIM);
-        let line = rect(box_.x, box_.y + 50.0, box_.w, 22.0);
-        ui.p.text_in(line, Align::Center, "Start with a sound", &theme::title());
-        let line = rect(box_.x, box_.y + 74.0, box_.w, 18.0);
-        let text = "Or double-click anywhere to draw a clip, or drop audio here.";
-        ui.p.text_in(line, Align::Center, text, &theme::body().size(12.5).color(theme::BONE_DIM));
+        let box_ = Rect::from_center(c - vec2(0.0, 10.0), 520.0f32.min(lay.lanes.w - 24.0), 168.0);
+        let line = rect(box_.x, box_.y, box_.w, 24.0);
+        ui.p.text_in(line, Align::Center, "What do you start with?", &theme::title());
         let mut run = None;
-        let buttons = [("Add an instrument", Icon::Piano, "Add instrument track"), ("Open the browser", Icon::Search, "Browser")];
-        let widths = buttons.map(|b| Button::new(b.0).with_icon(b.1).width(ui, theme::H_CONTROL));
-        let mut x = c.x - (widths[0] + widths[1] + 10.0) * 0.5;
-        for (i, (text, icon, act)) in buttons.into_iter().enumerate() {
-            let b = Button::new(text).with_icon(icon);
-            let r = rect(x, box_.y + 108.0, widths[i], theme::H_CONTROL);
-            if (if i == 0 { b.primary() } else { b }).show(ui, r).clicked {
-                run = Some(acts::Act::Shell(act));
+        let mut tiles = rect(box_.x, box_.y + 40.0, box_.w, 74.0);
+        let w = (tiles.w + 8.0) / BEGIN.len() as f32;
+        for (name, icon, device, tip) in BEGIN {
+            let r = tiles.take_left(w);
+            if begin_tile(ui, rect(r.x, r.y, w - 8.0, r.h), name, *icon, tip) {
+                run = Some(acts::Act::Begin(device));
             }
-            x += widths[i] + 10.0;
+        }
+        let line = rect(box_.x, box_.y + 134.0, box_.w, theme::H_CONTROL);
+        let text = "or drop a sound here, or";
+        let st = theme::body().size(12.5).color(theme::BONE_DIM);
+        let b = Button::new("Browse all sounds").with_icon(Icon::Search).tip_key("Browser", "Instruments, effects, samples and demos.", "cmd+b");
+        let (tw, bw) = (ui.p.text_width(text, &st), b.width(ui, theme::H_CONTROL));
+        let x = c.x - (tw + 12.0 + bw) * 0.5;
+        ui.p.text_in(rect(x, line.y, tw + 1.0, line.h), Align::Left, text, &st);
+        if b.show(ui, rect(x + tw + 12.0, line.y, bw, line.h)).clicked {
+            run = Some(acts::Act::Shell("Browser"));
         }
         if let Some(a) = run {
             self.run(ui, desk, a);
         }
+    }
+
+    /// A lane with nothing in it says how to fill it, as long as its track is
+    /// the selected one.
+    fn invite(&self, ui: &mut Ui, desk: &Desk, p: &Project, lay: &Layout) {
+        let Some(t) = desk.sel.track.and_then(|t| p.track(t)).filter(|t| t.clips.is_empty()) else { return };
+        if self.gesture.is_some() || self.aim.is_some() || desk.is_recording() {
+            return;
+        }
+        let text = match t.kind {
+            TrackKind::Instrument if t.instrument.is_none() => "Choose an instrument below, or double-click to write notes",
+            TrackKind::Instrument => "Double-click to write notes here, or press R to record",
+            TrackKind::Audio => "Drop a sound here, or press R to record",
+            _ => return,
+        };
+        let Some(r) = lay.row(t.id).map(|r| r.body()) else { return };
+        ui.clip(lay.lanes, 0.0, |ui| {
+            let line = rect(lay.lanes.x + 16.0, r.y, lay.lanes.w - 24.0, r.h);
+            ui.p.text_in(line, Align::Left, text, &theme::body().size(12.5).color(theme::BONE_DIM));
+        });
     }
 
     /// Loop range and swept time, over all tracks.

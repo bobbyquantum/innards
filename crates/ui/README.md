@@ -335,7 +335,7 @@ if ui.command(Command::new("Play").category("Transport").shortcut("space").icon(
 if ui.command(Command::new("Split clip").category("Clip").shortcut("cmd+e").enabled(clip_selected)) { }
 if ui.command(Command::new("Palette").shortcut("cmd+k").hidden()) { Palette::open(ui); }
 // At the end of the frame. `extra` adds things of your own: presets, files…
-let extra = [PaletteItem { name: "Warm pad".into(), category: "Preset".into(), icon: None }];
+let extra = [PaletteItem { name: "Warm pad".into(), category: "Preset".into(), icon: None, also: String::new() }];
 if let Some(i) = Palette::show(ui, &extra) { let _ = &extra[i]; }
 # }
 ```

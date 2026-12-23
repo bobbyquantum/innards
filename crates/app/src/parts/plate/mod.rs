@@ -14,12 +14,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use innards_engine::{Patch, VoiceMode};
-use innards_song::Target;
+use innards_song::{Project, Target};
 use innards_ui::theme::{self, Hue};
 use innards_ui::widgets::beneath;
 use innards_ui::{Edit, Icon, Rect, Sense, Ui, Vec2, rect, vec2};
 
-use crate::desk::{Desk, Place};
+use crate::desk::{Desk, Place, name_after_sound};
 use crate::parts::hand::Hand;
 use anatomy::Anatomy;
 use layout::{Plan, plan};
@@ -325,18 +325,24 @@ impl Plates {
 /// Load a stock or saved patch into an existing device, keeping its place.
 pub fn replace(desk: &mut Desk, id: u64, patch: &Arc<Patch>, preset: Option<&innards_devices::Preset>) {
     desk.edit(&format!("Replace with {}", patch.name), |p| {
-        if let Some(d) = p.device_mut(id) {
-            let side = d.sidechain;
-            *d = innards_song::Device::new(id, patch.clone());
-            d.sidechain = side.filter(|_| d.has_sidechain());
-            if let Some(s) = preset {
-                innards_content::compose::apply(d, s);
-            }
-        }
-        // Knobs of the old one are gone, and so is their automation.
-        let names: Vec<String> = p.device(id).map_or(Vec::new(), |d| d.1.param_specs().into_iter().map(|s| s.name).collect());
-        if let Some(t) = p.device(id).map(|d| d.0.id).and_then(|t| p.track_mut(t)) {
-            t.automation.retain(|l| !matches!(&l.target, Target::Param { device, name } if *device == id && !names.contains(name)));
-        }
+        let track = p.device(id).map_or(0, |d| d.0.id);
+        name_after_sound(p, track, |p| exchange(p, id, patch, preset));
     });
+}
+
+/// The change that [`replace`] makes.
+pub fn exchange(p: &mut Project, id: u64, patch: &Arc<Patch>, preset: Option<&innards_devices::Preset>) {
+    if let Some(d) = p.device_mut(id) {
+        let side = d.sidechain;
+        *d = innards_song::Device::new(id, patch.clone());
+        d.sidechain = side.filter(|_| d.has_sidechain());
+        if let Some(s) = preset {
+            innards_content::compose::apply(d, s);
+        }
+    }
+    // Knobs of the old one are gone, and so is their automation.
+    let names: Vec<String> = p.device(id).map_or(Vec::new(), |d| d.1.param_specs().into_iter().map(|s| s.name).collect());
+    if let Some(t) = p.device(id).map(|d| d.0.id).and_then(|t| p.track_mut(t)) {
+        t.automation.retain(|l| !matches!(&l.target, Target::Param { device, name } if *device == id && !names.contains(name)));
+    }
 }

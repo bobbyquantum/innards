@@ -214,6 +214,12 @@ fn both_ends_and_copies() {
 fn adding_and_drawing() {
     let mut b = bed(blank(), "Blank");
     b.shoot("empty");
+    // The pencil is out as long as there is nothing to select.
+    let (p, to) = (b.cell(STEP * 8, 65), b.cell(STEP * 9, 65));
+    b.hold(p, to);
+    b.release();
+    assert_eq!(b.has(STEP * 8, 65).map(|n| n.len), Some(STEP * 2));
+    b.undo();
     let p = b.cell(STEP * 3, 69);
     b.view.double_click(p);
     b.run(2);
@@ -225,7 +231,6 @@ fn adding_and_drawing() {
     b.view.double_click(p);
     b.run(2);
     assert!(b.notes().is_empty(), "a double-click takes it away again");
-    b.key("b");
     let (p, to) = (b.cell(0, 60), b.cell(STEP * 5, 60));
     b.hold(p, to).shoot("drawing");
     b.release();
@@ -284,7 +289,7 @@ fn clipboard_split_join() {
     assert_eq!(b.notes().len(), 1);
     b.key("cmd+d");
     assert!(b.has(480, 60).is_some());
-    b.key("cmd+a").key("cmd+c");
+    b.key("cmd+a").key("cmd+c").key("b");
     let p = b.cell(3840, 50);
     b.view.wait(600);
     b.click(p);

@@ -175,7 +175,8 @@ impl Roll {
             ui.request_redraw();
         }
         if resp.released {
-            self.release_grid(desk, geo, &resp, stamping);
+            let fresh = ui.time() - self.drew < 0.6;
+            self.release_grid(desk, geo, &resp, stamping, fresh);
         }
         self.point(ui, &s, geo, face, &resp);
         self.grid_menu(ui, desk, &s, geo, &resp);
@@ -217,6 +218,7 @@ impl Roll {
                 self.play(desk, s, &Note { key, vel, ..Default::default() }, 0.15);
             } else {
                 self.begin(Act::Draw, "Draw note", s, geo, at);
+                self.drew = ui.time();
                 self.add_note(desk, s, geo, at);
             }
         }
@@ -261,7 +263,7 @@ impl Roll {
         self.begin(act, name, s, geo, at);
     }
 
-    fn release_grid(&mut self, desk: &mut Desk, geo: &Geo, resp: &Response, stamping: bool) {
+    fn release_grid(&mut self, desk: &mut Desk, geo: &Geo, resp: &Response, stamping: bool, fresh: bool) {
         let press = self.press.take();
         // What was drawn last is what counts now.
         let Some(s) = Scene::of(&desk.p, self.clip) else { return };
@@ -283,6 +285,8 @@ impl Roll {
                 let t = self.floor(desk, &s, s.fold(geo.tick(resp.pointer.x)));
                 self.set_cursor(Some(t));
             }
+            // The first click of the two drew it: both meant "a note here".
+            (Some(_), true) if act.is_none() && fresh && !s.sings() => {}
             (Some(Hit { note, .. }), true) if act.is_none() => {
                 if self.faces.get(&s.track.id).copied().unwrap_or_default() == Face::Words || s.sings() {
                     self.words.edit(note, &s);

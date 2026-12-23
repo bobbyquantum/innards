@@ -8,7 +8,7 @@ use innards_ui::{Align, Edit, Icon, Id, Key, Placement, Rect, Sense, Tip, Ui, re
 use super::anatomy::Anatomy;
 use super::controls::clear;
 use super::{Act, Cx, Plate};
-use crate::desk::{Clipboard, Desk, id_of};
+use crate::desk::{Clipboard, Desk, id_of, name_after_sound};
 use crate::library::Saved;
 
 const PICKER: innards_ui::Vec2 = innards_ui::Vec2 { x: 288.0, y: 372.0 };
@@ -73,9 +73,12 @@ pub fn step(desk: &mut Desk, a: &Anatomy, id: u64, by: i32) {
 
 fn wear(desk: &mut Desk, id: u64, preset: &Preset) {
     desk.drag("Choose preset", id_of(&("preset", id)), |p| {
-        if let Some(d) = p.device_mut(id) {
-            innards_content::compose::apply(d, preset);
-        }
+        let track = p.device(id).map_or(0, |d| d.0.id);
+        name_after_sound(p, track, |p| {
+            if let Some(d) = p.device_mut(id) {
+                innards_content::compose::apply(d, preset);
+            }
+        });
     });
 }
 

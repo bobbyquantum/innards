@@ -40,8 +40,9 @@ pub struct Shell {
     taps: Vec<f64>,
     /// What the open palette offers besides commands.
     found: Option<(Vec<Entry>, Vec<PaletteItem>)>,
-    /// Where the play and search buttons were drawn.
+    /// Where the play, piano and search buttons were drawn.
     play_at: Option<Rect>,
+    piano_at: Option<Rect>,
     search_at: Option<Rect>,
 }
 
@@ -112,6 +113,7 @@ impl Shell {
             taps: Vec::new(),
             found: None,
             play_at: None,
+            piano_at: None,
             search_at: None,
             desk,
             views: Views::default(),
@@ -141,6 +143,35 @@ impl Shell {
     pub fn settled(&self) -> bool {
         let shelf = !self.browser_open || crate::parts::catalogue::ready().is_some();
         shelf && (*self.desk.place() != Place::Home || self.views.home.is_ready())
+    }
+
+    /// What the next file panel will say (pictures, tests: there is nobody
+    /// to ask).
+    pub fn answer(&mut self, path: std::path::PathBuf) {
+        self.dialogs.answers.push_back(path);
+    }
+
+    /// Where we are, in words (scripted sessions).
+    pub fn state(&self) -> String {
+        let d = &self.desk;
+        let way: Vec<String> = d.depth().iter().map(|p| crate::parts::place_name(d, p)).collect();
+        let track = d.sel.track.and_then(|t| d.p.track(t)).map(|t| t.name.as_str());
+        let bar = d.p.bar() as f64;
+        let clip = |c: &std::sync::Arc<innards_song::Clip>| {
+            format!("{} {}+{}", c.name, c.start as f64 / bar + 1.0, c.len as f64 / bar)
+        };
+        let tracks = d.p.tracks.iter().filter(|t| d.p.tracks.len() < 9 || d.sel.track == Some(t.id));
+        let clips = tracks.map(|t| format!("\n  {}: {}", t.name, t.clips.iter().map(clip).collect::<Vec<_>>().join(", ")));
+        format!(
+            "{} | dock {:?} | track {track:?} | {} clips selected | playing {} at {:.2} | undo {:?}{}",
+            way.join(" > "),
+            d.dock,
+            d.sel.clips.len(),
+            d.playing(),
+            d.now() / bar + 1.0,
+            d.can_undo(),
+            clips.collect::<String>(),
+        )
     }
 
     fn stage(&mut self, ui: &mut Ui, stage: Rect) {
@@ -229,7 +260,9 @@ impl Shell {
             playing: self.desk.playing(),
             depth: self.desk.depth().len(),
             palette: Palette::is_open(ui),
+            keys: self.keys.on,
             play: self.play_at,
+            piano: self.piano_at,
             stage,
             search: self.search_at,
         };

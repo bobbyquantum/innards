@@ -1,6 +1,7 @@
 //! Pieces that several views share.
 
 pub mod catalogue;
+pub mod drums;
 pub mod ear;
 pub mod hand;
 pub mod jobs;
@@ -12,6 +13,7 @@ pub mod peaks;
 pub mod schematic;
 pub mod plate;
 pub mod supply;
+pub mod synonyms;
 pub mod thumb;
 pub mod xray;
 

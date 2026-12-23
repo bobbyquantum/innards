@@ -44,7 +44,7 @@ impl Shell {
             self.dialogs.export_open = true;
         }
         if ui.command(file("Import audio…").shortcut("cmd+shift+i").icon(Icon::Waveform)) {
-            self.dialogs.import(ui.waker());
+            self.dialogs.import(&self.desk, ui.waker());
         }
     }
 
@@ -160,6 +160,8 @@ impl Shell {
         // Views use Esc first, to let go of a selection.
         let deep = self.desk.depth().len() > 2;
         if deep && !ui.any_popup_open() && !ui.is_typing() && ui.key_pressed(Key::Escape) && !self.views.wants_escape(&self.desk) {
+            // One level is enough: what is selected up there stays so.
+            ui.consume_key(Key::Escape);
             self.desk.surface();
         }
     }

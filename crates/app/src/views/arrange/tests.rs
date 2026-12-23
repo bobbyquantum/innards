@@ -698,7 +698,15 @@ fn files_become_clips() {
 #[test]
 fn an_empty_song_invites() {
     let mut t = Test::new(Project::new("Untitled", 120.0));
-    assert!(t.h.find("Add an instrument").is_some());
+    // One click: a kit, and a pattern to fill.
+    t.h.click_on("Drums");
+    t.go();
+    let p = t.p();
+    assert_eq!((p.tracks.len(), p.tracks[0].clips.len(), p.tracks[0].clips[0].len), (1, 1, p.bar()));
+    assert!(p.tracks[0].instrument.is_some() && t.page.desk.dock == Dock::Clip);
+    t.page.desk.undo();
+    t.page.desk.undo();
+    t.go();
     let r = t.page.view.layout.lanes;
     t.h.double_click(vec2(r.x + 40.0, r.y + 30.0)).wait(600);
     t.go();

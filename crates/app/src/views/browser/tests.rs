@@ -152,3 +152,49 @@ fn samples_of_the_song_can_be_added_until_they_vanish() {
     h.frame(&mut d).key("enter").frame(&mut d);
     assert_eq!((clips(&d), d.browser.filter.section), (before, Section::Samples));
 }
+
+#[test]
+fn people_find_things_by_the_names_they_know() {
+    let (mut d, mut h) = drawer(&folder("words"));
+    for (typed, id) in [
+        ("808", "kit.eight"),
+        ("909", "kit.nine"),
+        ("autotune", "tune"),
+        ("supersaw", "haze"),
+        ("piano", "grand"),
+        ("sidechain", "duck"),
+        ("distortion", "distortion"),
+        ("bass", "subline"),
+        ("hall", "hall"),
+    ] {
+        d.browser.find = true;
+        h.frame(&mut d).key("cmd+a").type_text(typed).frame(&mut d).frame(&mut d);
+        h.key("enter").frame(&mut d).frame(&mut d);
+        assert_eq!(d.browser.chosen, Some(Thing::Device { id, preset: None }), "{typed}");
+    }
+}
+
+#[test]
+fn a_track_that_plays_something_keeps_its_sound() {
+    let mut desk = Desk::offline();
+    desk.open(innards_song::Project::default(), None);
+    desk.add_stock("prism", None);
+    let first = desk.sel.track.expect("a track");
+    assert_eq!(desk.p.track(first).expect("track").name, "Prism");
+    // Nothing is written yet: trying another one takes its place.
+    desk.add_stock("subline", None);
+    assert_eq!((desk.p.tracks.len(), desk.p.tracks[0].name.as_str()), (1, "Subline"));
+    desk.edit("Notes", |p| p.add_notes(first, 0, 960, "Subline", vec![innards_song::Note::default()]));
+    desk.add_stock("haze", None);
+    assert_eq!(desk.p.tracks.len(), 2);
+    assert_ne!(desk.sel.track, Some(first));
+    // Unless it is asked for; clips named after the sound follow it.
+    desk.select_track(first);
+    desk.swap_stock("haze", None);
+    let t = desk.p.track(first).expect("track");
+    assert_eq!((desk.p.tracks.len(), t.name.as_str(), t.clips[0].name.as_str()), (2, "Haze", "Haze"));
+    // A name somebody gave stays.
+    desk.edit("Rename", |p| p.track_mut(first).expect("track").name = "Lead".into());
+    desk.swap_stock("prism", None);
+    assert_eq!(desk.p.track(first).expect("track").name, "Lead");
+}

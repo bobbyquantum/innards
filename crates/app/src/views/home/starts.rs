@@ -16,7 +16,7 @@ pub struct Start {
 }
 
 pub const STARTS: &[Start] = &[
-    Start { name: "Empty", what: "Nothing but time.", icon: Icon::File, build: empty, possible: |_| true },
+    Start { name: "New song", what: "Empty: begin with any sound.", icon: Icon::File, build: empty, possible: |_| true },
     Start {
         name: "Beat",
         what: "Drums and a bass, looping. Change the pattern.",
@@ -126,7 +126,7 @@ mod tests {
     fn every_start_that_is_offered_can_be_built() {
         for s in STARTS.iter().filter(|s| (s.possible)(catalogue::stock())) {
             let p = (s.build)();
-            assert_eq!(p.tracks.is_empty(), s.name == "Empty", "{}", s.name);
+            assert_eq!(p.tracks.is_empty(), s.name == "New song", "{}", s.name);
             assert!(p.tracks.iter().all(|t| !t.clips.is_empty()));
         }
     }
