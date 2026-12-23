@@ -114,6 +114,10 @@ pub fn fill(p: &mut Project) {
 
 /// Render several at once.
 pub fn make_all(names: &[String]) -> Vec<(String, Arc<Sample>)> {
+    if cfg!(target_family = "wasm") {
+        // No threads there.
+        return names.iter().filter_map(|n| Some((n.clone(), get(n)?))).collect();
+    }
     let next = std::sync::atomic::AtomicUsize::new(0);
     let done = Mutex::new(Vec::new());
     std::thread::scope(|s| {
