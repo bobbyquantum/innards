@@ -11,7 +11,8 @@ use super::ops::{Op, longest_blend};
 use super::subject::{Subject, fit_window};
 use super::{Found, SampleView, facts};
 use crate::views::arrange::ops;
-use crate::desk::Desk;
+use crate::desk::{Desk, Place};
+use crate::sung::{Recording, Wanted};
 
 impl SampleView {
     pub(super) fn commands(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Subject) {
@@ -111,6 +112,12 @@ impl SampleView {
         }
         if ui.command(c("Make an instrument").icon(Icon::Piano)) {
             self.make_instrument(desk, s);
+        }
+        for (name, icon, wanted) in [("Sing this with a voice", Icon::Voice, Wanted::Voice), ("Make notes from this", Icon::Note, Wanted::Notes)] {
+            // Beside the arrangement, that one offers them already.
+            if *desk.place() != Place::Song && ui.command(c(name).icon(icon)) {
+                self.hear(desk, s, wanted);
+            }
         }
         if ui.command(c("Find a loop").icon(Icon::Loop).enabled(s.clip.is_none())) {
             self.find(ui, s, |s| Found::Loop(sampler::find_loop(s)));
@@ -243,6 +250,19 @@ impl SampleView {
         desk.select_track(track);
         let muted = if s.clip.is_some() { ". The clip is muted" } else { "" };
         desk.notice(format!("“{shown}” plays them from {} up{muted}", innards_song::note_name(36)));
+    }
+
+    /// Notes of what is sung: in the clip, or else in the selection or the
+    /// whole sample, which then begins at the cursor of the song.
+    pub(super) fn hear(&mut self, desk: &mut Desk, s: &Subject, wanted: Wanted) {
+        let clip = s.id().and_then(|c| desk.p.clip(c)).map(|(_, c)| Recording::Clip(c.clone()));
+        let of = clip.unwrap_or_else(|| Recording::Sample {
+            name: s.name.clone(),
+            sample: s.sample.clone(),
+            range: self.pick.filter(|(a, b)| a < b).unwrap_or((0, s.len())),
+            at: desk.grid.floor(desk.cursor),
+        });
+        desk.hear(of, wanted);
     }
 
     /// A new track that plays the sample at all pitches.

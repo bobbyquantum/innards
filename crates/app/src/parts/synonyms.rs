@@ -14,6 +14,7 @@ const DEVICES: &[(&str, &str)] = &[
     ("silk", "strings ensemble analog"),
     ("kindred", "strings resonance sympathetic pad harp ambient evolving"),
     ("singer", "voice vocal vocals sing singing lyrics words"),
+    ("anatomy", "voice vocal throat mouth tongue overtone formant monster singer lyrics words"),
     ("singer.live", "voice vocal vocals sing singing lyrics words"),
     ("choral", "choir vocal vocals voices singing"),
     ("popvox", "vocal vocals autotune auto-tune singer singing pop lyrics words"),

@@ -185,7 +185,7 @@ pub fn kernel_icon(kind: &str) -> Icon {
         "steps" | "slicer" | "quantize" | "instep" => Icon::Steps,
         "sampler" | "granular" => Icon::Waveform,
         "piano" | "epiano" | "string" | "modal" | "membrane" | "reed" | "bow" | "flute" => Icon::Piano,
-        "singer" | "vocoder" | "autotune" | "harmony" | "robot" => Icon::Voice,
+        "singer" | "words" | "cords" | "throat" | "vocoder" | "autotune" | "harmony" | "robot" => Icon::Voice,
         "delay" | "tapedeck" => Icon::Clock,
         "sat" | "clipper" => Icon::Diode,
         _ => Icon::Chip,

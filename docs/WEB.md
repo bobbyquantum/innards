@@ -88,6 +88,10 @@ fonts can't be passed on, so other systems show their own.
   zip, and so does dropping it, or the folder, on the page.
 * Exported audio is a download, with stems in one zip.
 * No microphone and no MIDI keyboards.
+* Finding the melody in a recording can't be done in pieces: the sound stops
+  meanwhile.
+* After a mistake of the program the page starts again, with a copy of the work;
+  WebAssembly can't get up after a panic.
 * Some shortcuts belong to the browser and never reach a page in a tab: ⌘N, ⌘T,
   ⌘W, ⌘Q. What they do is also in the palette, ⌘K. Installed as an app (Chrome:
   “Install innards”, Safari: “Add to Dock”) the page has a window of its own, and
@@ -102,7 +106,7 @@ compiling other things, in Chromium 156, from a local server.
 
 | | |
 |---|---|
-| program | 12.1 MB, 4.0 MB with gzip; everything else 0.35 MB with gzip |
+| program | 12.5 MB, 4.2 MB with gzip; everything else 0.35 MB with gzip |
 | until the start screen shows | 0.2–0.5 s when little else is going on |
 | from pressing a demo to its sound | 1.3–2.2 s |
 | memory with a song open | up to about 340 MB |

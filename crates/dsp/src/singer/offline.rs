@@ -1,6 +1,6 @@
 //! Render lyrics without an engine, for tests, demos and content.
 
-use crate::kernel::{BLOCK, Config, KernelSpec, MakeCtx, SamplePool};
+use crate::kernel::{BLOCK, Config, Kernel, KernelSpec, MakeCtx, SamplePool};
 
 use super::{presets::Preset, table, text};
 
@@ -30,7 +30,7 @@ pub fn sing_with(
         mode: 1,
         ..Config::default()
     };
-    let mut k = (def.make)(
+    let k = (def.make)(
         &MakeCtx {
             sample_rate: sr,
             lane: 0,
@@ -39,6 +39,18 @@ pub fn sing_with(
         },
         &config,
     );
+    perform(k, notes, preset, sr, ports)
+}
+
+/// Let anything with the ports of `singer` sing.
+pub(super) fn perform(
+    mut k: Box<dyn Kernel>,
+    notes: &[(f64, f64, f32, &str)],
+    preset: &Preset,
+    sr: f32,
+    ports: &[(&str, f32)],
+) -> Vec<f32> {
+    let def = &super::kernel::DEF;
     let lyrics: Vec<&str> = notes.iter().map(|n| n.3).collect();
     let syllables = text::assign(&lyrics);
     let end = notes.iter().map(|n| n.0 + n.1).fold(0.0, f64::max) + 0.5;

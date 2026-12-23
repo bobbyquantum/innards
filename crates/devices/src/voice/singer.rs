@@ -46,17 +46,29 @@ fn build(timing: Timing) -> Arc<Patch> {
 
     let y = b.stage("body and presence", &parts::tone(Tone { low_cut: 75.0, body: -1.0, presence: 2.5, air: 2.0, gain: 9.0 }), y, &[]);
     let y = b.stage("evenness", &parts::evenness(0.4), y, &[]);
+    let y = b.stage("dynamics", &dynamics(), y, &[]);
     let y = b.stage("de-esser", &parts::de_esser(0.5), y, &[]);
     let y = b.stage("room", &parts::space(0.1, 0.35), y, &[]);
     let y = b.stage("output", &parts::output(3.5), y, &[]);
     b.stereo_out(y);
 
     b.section("Singer", View::Voice, &["voice", "size", "breath", "effort", "brightness", "growl"], Some("singer/throat"));
-    b.section("Singing", View::Pitch, &["vibrato", "vibrato speed", "vibrato delay", "slide", "looseness", "diction", "touch"], Some("singer/throat"));
+    b.section("Singing", View::Pitch, &["vibrato", "vibrato speed", "vibrato delay", "slide", "looseness", "own expression", "diction", "touch"], Some("singer/throat"));
     b.section("Tone", View::Eq, &["body", "presence", "air", "de-ess"], Some("body and presence/eq"));
-    b.section("Evenness", View::Reduction, &["compress"], Some("evenness/ride phrases"));
+    b.section("Evenness", View::Reduction, &["compress", "dynamics"], Some("evenness/ride phrases"));
     b.section("Space", View::Space, &["double", "room", "room size"], None);
     b.section("Output", View::Knobs, &["level"], None);
+    finish(b)
+}
+
+/// Louder and softer along the line, after the compressors, which would
+/// undo it.
+fn dynamics() -> Arc<Patch> {
+    let mut b = PatchBuilder::new("dynamics");
+    let x = b.stereo_in();
+    let k = b.knob(db("dynamics", 0.0, -24.0, 12.0, "Louder and softer along the line: made for automation. Compression doesn't undo it."));
+    let y = b.level("volume", x, k);
+    b.stereo_out(y);
     finish(b)
 }
 
@@ -94,6 +106,13 @@ fn take(timing: Timing) -> Arc<Patch> {
     let k = b.knob(swing("looseness", 0.0, "Down is a machine, up wanders in pitch and timing."));
     t.lean(&mut b, "drift", k, 0.6);
     t.lean(&mut b, "drift", looser, 1.0);
+    let k = b.knob(percent("own expression", 1.0, "What the singer adds to the written notes: vibrato, slides and small errors. At 0% it follows the notes and the pitch bend exactly, for melodies taken from a recording."));
+    t.times(&mut b, "vibrato", k);
+    t.times(&mut b, "scoop", k);
+    // A rest of it keeps the voice alive.
+    let some = b.scale(k, 0.75);
+    let some = b.offset(some, 0.25);
+    t.times(&mut b, "drift", some);
 
     let throat = parts::throat(&mut b, timing, &t, cents, 0.0, vec![]);
     b.output("voice", throat.out("out"));

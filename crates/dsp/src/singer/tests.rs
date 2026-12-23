@@ -8,10 +8,10 @@ use super::{assign, intern, sing_with, syllabify};
 use crate::kernel::{Config, SamplePool};
 use crate::testkit::*;
 
-const SR: f32 = 48_000.0;
+pub(super) const SR: f32 = 48_000.0;
 
 /// An average man without any embellishment.
-const PLAIN: Preset = Preset {
+pub(super) const PLAIN: Preset = Preset {
     name: "plain",
     blurb: "",
     range: (36, 72),
@@ -29,17 +29,17 @@ fn plain(notes: &[(f64, f64, f32, &str)], ports: &[(&str, f32)]) -> Vec<f32> {
     sing_with(notes, &PLAIN, SR, ports, 1)
 }
 
-fn part(x: &[f32], from: f64, to: f64) -> &[f32] {
+pub(super) fn part(x: &[f32], from: f64, to: f64) -> &[f32] {
     let at = |t: f64| ((t * SR as f64) as usize).min(x.len());
     &x[at(from)..at(to)]
 }
 
-fn db(x: f32) -> f32 {
+pub(super) fn db(x: f32) -> f32 {
     20.0 * x.max(1e-9).log10()
 }
 
 /// Mean energy spectrum with 2048-point windows.
-fn power(x: &[f32]) -> (f32, Vec<f32>) {
+pub(super) fn power(x: &[f32]) -> (f32, Vec<f32>) {
     let mut p = vec![0.0; 1024];
     let mut bin = 0.0;
     for w in x.windows(2048).step_by(512) {
@@ -50,7 +50,7 @@ fn power(x: &[f32]) -> (f32, Vec<f32>) {
     (bin, p)
 }
 
-fn centroid(x: &[f32], from: f32, to: f32) -> f32 {
+pub(super) fn centroid(x: &[f32], from: f32, to: f32) -> f32 {
     let (bin, p) = power(x);
     let (mut a, mut b) = (0.0, 1e-20);
     for (i, e) in p.iter().enumerate() {
@@ -64,7 +64,7 @@ fn centroid(x: &[f32], from: f32, to: f32) -> f32 {
 }
 
 /// Energy share of a band, in dB below the whole.
-fn share(x: &[f32], from: f32, to: f32) -> f32 {
+pub(super) fn share(x: &[f32], from: f32, to: f32) -> f32 {
     let (bin, p) = power(x);
     let all: f32 = p.iter().sum::<f32>() + 1e-20;
     let band: f32 = p.iter().enumerate().filter(|(i, _)| (from..to).contains(&(*i as f32 * bin))).map(|(_, e)| e).sum();
@@ -102,7 +102,7 @@ fn roots(c: &[f64]) -> Vec<(f64, f64)> {
 
 /// Formants (Hz, bandwidth) by linear prediction on a signal decimated to
 /// 8 kHz.
-fn formants(x: &[f32]) -> Vec<(f64, f64)> {
+pub(super) fn formants(x: &[f32]) -> Vec<(f64, f64)> {
     const D: usize = 6;
     let fs = SR as f64 / D as f64;
     // Windowed-sinc low-pass, then decimate and pre-emphasise.
@@ -151,7 +151,7 @@ fn formants(x: &[f32]) -> Vec<(f64, f64)> {
     f
 }
 
-const MONOPHTHONGS: [Phone; 11] = [IY, IH, EH, AE, AA, AO, UH, UW, AH, AX, ER];
+pub(super) const MONOPHTHONGS: [Phone; 11] = [IY, IH, EH, AE, AA, AO, UH, UW, AH, AX, ER];
 
 /// A very low note, so that harmonics sample the formants densely.
 fn held(p: Phone, note: f32, ports: &[(&str, f32)]) -> Vec<f32> {

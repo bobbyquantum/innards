@@ -471,6 +471,18 @@ pub fn mel(text: &str) -> Notes {
     }
 }
 
+/// Lay a line of lyrics onto a tune, one note per syllable. Notes that slide
+/// (`~`) carry on the vowel of the note before.
+pub fn lyrics(words: &str, tune: &str) -> Notes {
+    let mut notes = mel(tune);
+    let mut parts = innards_dsp::singer::split_line(words).into_iter();
+    for n in &mut notes {
+        n.lyric = if n.slide { "-".into() } else { parts.next().unwrap_or_else(|| panic!("more notes than syllables: {words}")) };
+    }
+    assert_eq!(parts.next(), None, "more syllables than notes: {words}");
+    notes
+}
+
 /// Play each chord of a progression as broken notes. `order` picks chord
 /// tones (0 = lowest; tones beyond the chord continue an octave up).
 pub fn arp(chords: &[&str], center: u8, chord_len: f64, step: f64, order: &[usize]) -> Notes {

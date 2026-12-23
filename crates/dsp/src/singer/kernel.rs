@@ -20,7 +20,7 @@ use super::tract::{FORMANTS, Rate, Shape, Tract, tube_gain};
 /// Seconds of latency in mode 1.
 pub const LOOK_AHEAD: f32 = 0.24;
 
-pub const DEFS: &[KernelDef] = &[KernelDef {
+pub const DEF: KernelDef = KernelDef {
     kind: "singer",
     title: "Singer",
     group: "voice",
@@ -51,10 +51,10 @@ pub const DEFS: &[KernelDef] = &[KernelDef {
     telemetry: "0 phone index, 1 sung MIDI note, 2–6 F1–F5 in Hz, 7 voicing, 8 breath noise, 9 hiss, \
                 10 stage (0 silent, 1 onset, 2 vowel, 3 ending)",
     make: |c, cfg| Box::new(Singer::new(c, cfg.mode == 1)),
-}];
+};
 
 /// Input order of the port table.
-mod inp {
+pub(super) mod inp {
     pub const NOTE: usize = 0;
     pub const GATE: usize = 1;
     pub const TRIG: usize = 2;
@@ -77,7 +77,7 @@ mod inp {
 }
 
 /// Input values at one control tick.
-type Ctl = [f32; inp::COUNT];
+pub(super) type Ctl = [f32; inp::COUNT];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum What {
@@ -168,17 +168,20 @@ impl Wander {
 
 /// Values ramped linearly between control ticks.
 #[derive(Clone, Copy, Default)]
-struct Ramp {
-    now: f32,
+pub(super) struct Ramp {
+    pub now: f32,
     inc: f32,
 }
 
 impl Ramp {
-    fn to(&mut self, v: f32, n: f32) {
+    pub fn at(now: f32) -> Self {
+        Self { now, inc: 0.0 }
+    }
+    pub fn to(&mut self, v: f32, n: f32) {
         self.inc = (v - self.now) / n;
     }
     #[inline]
-    fn next(&mut self) -> f32 {
+    pub fn next(&mut self) -> f32 {
         self.now += self.inc;
         self.now
     }
@@ -188,21 +191,40 @@ impl Ramp {
 const RING_OUT: f32 = 0.05;
 
 /// Most host samples in one control tick (at 192 kHz and beyond).
-const MOST: usize = 64;
+pub(super) const MOST: usize = 64;
 
-struct Singer {
+/// Level of the cords for a full, even voice.
+pub(super) const FULL: f32 = 0.108;
+
+/// What the performer wants from cords and mouth at one control tick, for
+/// those who bring their own.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Wish {
+    /// 1 is a full voice.
+    pub voice: f32,
+    /// Air for h and after voiceless stops, on the same scale.
+    pub breath: f32,
+    pub shut: f32,
+    pub nose: f32,
+    /// Shape of the pulses as the glottis counts it, without breathiness.
+    pub rd: f32,
+    /// log2 Hz of F1–F3 as the words want them, whatever the pitch.
+    pub formants: [f32; 3],
+}
+
+pub(super) struct Singer {
     seed: u64,
     host_sr: f32,
     /// Internal rate.
     sr: f32,
     /// Host samples per control tick, internal samples, and seconds.
-    every: usize,
-    inner: usize,
+    pub(super) every: usize,
+    pub(super) inner: usize,
     dt: f32,
     /// This tick's sound, and how much of it has been handed out.
-    ready: [[f32; MOST]; 2],
-    used: usize,
-    rate: Rate,
+    pub(super) ready: [[f32; MOST]; 2],
+    pub(super) used: usize,
+    pub(super) rate: Rate,
     look: usize,
     lead: usize,
     ring: Vec<Ctl>,
@@ -231,7 +253,7 @@ struct Singer {
     pinned: (f32, i64),
 
     tracks: Tracks,
-    rng: Rng,
+    pub(super) rng: Rng,
     size: f32,
     pitch: f32,
     pitch_speed: f32,
@@ -245,7 +267,7 @@ struct Singer {
     effort: f32,
     /// The `gender` input, gliding.
     body: f32,
-    sung: f32,
+    pub(super) sung: f32,
     formants: [f32; FORMANTS],
     /// The mouth never stands quite still either: log2 of F1 and F2.
     sway: [f32; 2],
@@ -271,23 +293,24 @@ struct Singer {
     voice: Ramp,
     air: Ramp,
     breath: Ramp,
-    hiss: Ramp,
+    pub(super) hiss: Ramp,
     shut: Ramp,
     low: [f32; 2],
     low_k: f32,
     air_low: f32,
     air_k: f32,
-    noise_gain: f32,
-    tract: Tract,
+    pub(super) noise_gain: f32,
+    pub(super) tract: Tract,
     shelf: f32,
     shelf_k: f32,
     shelf_gain: Ramp,
     dc: [f32; 2],
     dc_k: f32,
+    pub(super) wish: Wish,
 }
 
 impl Singer {
-    fn new(c: &MakeCtx, ahead: bool) -> Self {
+    pub(super) fn new(c: &MakeCtx, ahead: bool) -> Self {
         let sr = c.sample_rate.clamp(8000.0, 384_000.0);
         let dt = Self::every(sr) as f32 / sr;
         let look = if ahead { (LOOK_AHEAD / dt).round() as usize } else { 0 };
@@ -401,6 +424,7 @@ impl Singer {
             shelf_gain: Ramp::default(),
             dc: [0.0; 2],
             dc_k: 1.0 - smooth_coef(1.0 / (std::f32::consts::TAU * 45.0), sr),
+            wish: Wish::default(),
         };
         s.restart();
         s
@@ -415,14 +439,14 @@ impl Singer {
         self.phase = self.rng.unit();
         for r in &mut self.ring {
             *r = [0.0; inp::COUNT];
-            for (v, p) in r.iter_mut().zip(DEFS[0].inputs) {
+            for (v, p) in r.iter_mut().zip(DEF.inputs) {
                 *v = p.default;
             }
         }
     }
 
     /// Collect gate and trigger edges between control ticks.
-    fn listen(&mut self, gate: f32, trig: f32) {
+    pub(super) fn listen(&mut self, gate: f32, trig: f32) {
         let g = gate > 0.5;
         if g && (trig > 0.5 || !self.was_gated) {
             self.rose = true;
@@ -434,7 +458,8 @@ impl Singer {
         self.was_gated = g;
     }
 
-    fn control(&mut self, input: Ctl) {
+    /// One control tick. False while there is nothing to be heard.
+    pub(super) fn control(&mut self, input: Ctl) -> bool {
         self.tick += 1;
         let n = self.ring.len();
         let was = self.ring[(self.tick as usize - 1) % n];
@@ -483,13 +508,11 @@ impl Singer {
         self.advance();
         self.shape_mouth(now[inp::MOUTH]);
         self.tracks.step(self.dt);
-        if self.resting() {
-            self.ready = [[0.0; MOST], [self.sung; MOST]];
-            self.note_out.now = self.sung;
-        } else {
+        let awake = !self.resting();
+        if awake {
             self.sing(&now, soon);
-            self.render();
         }
+        awake
     }
 
     /// Between phrases, once the last sound has rung out, there is nothing
@@ -773,13 +796,26 @@ impl Singer {
 
         let loud = 0.10 + 0.90 * self.vel.powf(1.4);
         let t = &self.tracks;
-        let gain = 0.108 * loud * self.swell * exp2(self.level) * db_to_gain(0.9 * drift * hum[3]);
+        let gain = FULL * loud * self.swell * exp2(self.level) * db_to_gain(0.9 * drift * hum[3]);
         // Pushing air costs a little voice.
         self.voice.to(av * gain * (1.0 - 0.35 * breath), n);
         self.breath.to(av * gain * (0.012 + 0.75 * breath * breath + 0.1 * breath) * 0.55, n);
         self.air.to(t.get(BREATH).max(0.0) * gain, n);
         self.hiss.to(t.get(HISS).max(0.0) * 0.5 * (0.35 + 0.65 * loud), n);
         self.shut.to(t.get(SHUT).clamp(0.0, 1.0), n);
+        let g = c[inp::GENDER] + 0.5 + 0.22 * drift * self.size;
+        self.wish = Wish {
+            voice: av * gain / FULL,
+            breath: t.get(BREATH).max(0.0) * gain / FULL,
+            shut: t.get(SHUT).clamp(0.0, 1.0),
+            nose: t.get(NASAL),
+            rd: rd - 0.75 * breath,
+            formants: [
+                t.get(F1) + g * t.get(R1) + self.sway[0],
+                t.get(F2) + g * t.get(R2) + self.sway[1],
+                t.get(F3) + g * t.get(R3),
+            ],
+        };
         // Three more dB of highs than the plain model help words to be understood.
         let bright = 3.0 + c[inp::BRIGHT] * 9.0 + 3.0 * (self.effort - 0.5);
         self.shelf_gain.to(db_to_gain(bright) - 1.0, n);
@@ -864,6 +900,11 @@ impl Singer {
         self.cycle_rate = 1.0 + self.jitter * self.rng.bipolar();
     }
 
+    fn rest(&mut self) {
+        self.ready = [[0.0; MOST], [self.sung; MOST]];
+        self.note_out.now = self.sung;
+    }
+
     /// One control tick of sound into `ready`.
     fn render(&mut self) {
         let mut raw = [0.0; MOST];
@@ -917,9 +958,9 @@ impl Singer {
 }
 
 /// Inputs as the kernel uses them: finite and within working range.
-fn sane(inputs: &[&[f32]], at: usize) -> Ctl {
+pub(super) fn sane(inputs: &[&[f32]], at: usize) -> Ctl {
     std::array::from_fn(|k| {
-        let p = &DEFS[0].inputs[k];
+        let p = &DEF.inputs[k];
         let v = inputs.get(k).map_or(p.default, |x| x[at]);
         let v = if v.is_finite() { v } else { p.default };
         match k {
@@ -946,7 +987,11 @@ impl Kernel for Singer {
         for i in 0..n {
             self.listen(edge(inp::GATE, i), edge(inp::TRIG, i));
             if self.used >= self.every {
-                self.control(sane(inputs, i));
+                if self.control(sane(inputs, i)) {
+                    self.render();
+                } else {
+                    self.rest();
+                }
                 self.used = 0;
             }
             out[i] = self.ready[0][self.used];

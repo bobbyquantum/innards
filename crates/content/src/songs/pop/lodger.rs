@@ -185,7 +185,7 @@ mod tests {
             let t = s.p.add_track("voice", TrackKind::Instrument, 0.9);
             let d = s.p.set_instrument(t, &patch());
             s.set(d, &[("voice", 1.0), ("somebody home", home), ("corridor", 3.0), ("echo", 0.0), ("plate", 0.0), ("human", 0.0)]);
-            s.clip(t, 0.0, 2.0, "x", 2.0, super::super::words::sung("hello", "g#3:.5 b3:1").at(1.0));
+            s.clip(t, 0.0, 2.0, "x", 2.0, crate::compose::lyrics("hello", "g#3:.5 b3:1").at(1.0));
             render(&s.finish(), &RenderOptions { helpers: 0, ..Default::default() }, |_| true).left
         };
         let (with, without) = (sing(home), sing(0.0));
