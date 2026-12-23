@@ -51,6 +51,13 @@ pub fn place(ui: &mut Ui, desk: &Desk, place: &Place, r: Rect) -> bool {
             board(ui, circuit, r, hue_of(t));
             true
         }
+        Place::Zones { device, path, node } => {
+            let Some((t, d)) = desk.p.device(*device) else { return false };
+            let kind = patch_at(&d.patch, path).and_then(|p| p.node(*node)).map(|n| &n.kind);
+            let Some(NodeKind::Prim(Prim::Kernel(k))) = kind else { return false };
+            zones(ui, &k.config.zones, r, hue_of(t));
+            true
+        }
         Place::Sample(name) => match desk.p.samples.get(name) {
             Some(s) => {
                 wave(ui, &s.channels[0], r);
@@ -58,6 +65,17 @@ pub fn place(ui: &mut Ui, desk: &Desk, place: &Place, r: Rect) -> bool {
             }
             None => false,
         },
+    }
+}
+
+/// The keys across, soft below and hard above.
+fn zones(ui: &mut Ui, zones: &[innards_dsp::Zone], r: Rect, hue: innards_ui::theme::Hue) {
+    let lo = zones.iter().map(|z| z.lo).min().unwrap_or(0) as f32;
+    let hi = zones.iter().map(|z| z.hi).max().unwrap_or(127) as f32 + 1.0;
+    for z in zones {
+        let (x0, x1) = ((z.lo as f32 - lo) / (hi - lo), (z.hi as f32 + 1.0 - lo) / (hi - lo));
+        let q = innards_ui::rect(r.x + r.w * x0, r.y + r.h * (1.0 - z.vel_hi), r.w * (x1 - x0), r.h * (z.vel_hi - z.vel_lo));
+        ui.p.fill(q.inset_xy(0.5, 0.5), 1.0, hue.base.alpha(0.6));
     }
 }
 

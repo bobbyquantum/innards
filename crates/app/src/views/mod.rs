@@ -9,6 +9,7 @@ pub mod patch;
 pub mod rack;
 pub mod roll;
 pub mod sample;
+pub mod zones;
 
 use std::path::PathBuf;
 
@@ -28,6 +29,7 @@ pub struct Views {
     pub mixer: mixer::Mixer,
     pub patch: patch::PatchView,
     pub bench: bench::Bench,
+    pub zones: zones::Zones,
     pub browser: browser::Browser,
 }
 
@@ -43,6 +45,7 @@ impl Views {
             Place::Track(id) => self.rack.show(ui, desk, r, *id, true),
             Place::Patch { device, path } => self.patch.show(ui, desk, r, *device, path),
             Place::Circuit { device, path, node } => self.bench.show(ui, desk, r, *device, path, *node),
+            Place::Zones { device, path, node } => self.zones.show(ui, desk, r, *device, path, *node),
             Place::Sample(name) => self.sample.show(ui, desk, r, name),
         }
     }
@@ -92,6 +95,7 @@ impl Views {
             Place::Sample(_) => self.sample.wants_escape(),
             Place::Patch { .. } => self.patch.wants_escape(),
             Place::Circuit { .. } => self.bench.wants_escape(),
+            Place::Zones { .. } => self.zones.wants_escape(),
             Place::Track(_) => self.rack.wants_escape(),
             Place::Mixer => self.mixer.wants_escape(),
             Place::Song => self.rack.wants_escape() || self.mixer.busy(),

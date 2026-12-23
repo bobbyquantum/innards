@@ -583,7 +583,7 @@ impl PatchView {
         let many = l.sel.len() > 1;
         let paste = matches!(desk.clipboard, crate::desk::Clipboard::Nodes(_));
         ui.context_menu(g, |m| {
-            let deep = matches!(n.kind, NodeKind::Sub(_) | NodeKind::Prim(Prim::Circuit { .. }));
+            let deep = matches!(n.kind, NodeKind::Sub(_) | NodeKind::Prim(Prim::Circuit { .. })) || crate::parts::zones::is_sampler(&n.kind);
             if deep && !many && m.item_with(Icon::DiveIn, "Look inside", "cmd+down") {
                 todo.push(Do::DiveSelected);
             }

@@ -43,6 +43,8 @@ pub enum Act {
     Select,
     Grab,
     Open,
+    /// The keys of a sampler.
+    Zones,
     Duplicate,
     Copy,
     Paste,

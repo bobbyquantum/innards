@@ -46,6 +46,8 @@ pub enum Place {
     Patch { device: u64, path: Vec<NodeId> },
     /// A circuit node on the bench.
     Circuit { device: u64, path: Vec<NodeId>, node: NodeId },
+    /// Which sound a sampler plays on which key.
+    Zones { device: u64, path: Vec<NodeId>, node: NodeId },
     /// A sample from the pool.
     Sample(String),
 }
@@ -119,6 +121,7 @@ struct Opening {
     result: Receiver<Result<(Project, Option<Stamp>), String>>,
     path: Option<PathBuf>,
     play: bool,
+    demo: bool,
     /// Unsaved work that is being brought back.
     leftover: Option<Leftover>,
     /// State of the open song when this was asked for.
@@ -167,6 +170,8 @@ pub struct Desk {
     pub p: Project,
     /// Counts opened projects, for views that start afresh with each.
     pub songs: u64,
+    /// The open song is one of the demos, as they come.
+    demo: bool,
     history: History,
     saved: u64,
     pub path: Option<PathBuf>,
@@ -200,6 +205,13 @@ pub struct Desk {
     pub moves: u64,
     /// Where on the window the next dive starts (see `parts::dive`).
     pub dive_from: Option<Rect>,
+    /// The wish to choose another sound for a sampler; the shell shows the
+    /// list.
+    pub pick: Option<crate::parts::pick::Wish>,
+    /// The wish to load a sound file for a place in a sampler.
+    pub wants_file: Option<crate::parts::zones::Seat>,
+    /// What is to be turned into audio.
+    pub wants_audio: Vec<crate::parts::bounce::Order>,
     levels: HashMap<u64, Meter>,
     listen: Option<Listen>,
     /// Live events (MIDI, letter keys) of this frame.
@@ -288,6 +300,7 @@ impl Desk {
             searched: 0.0,
             p: Project::default(),
             songs: 0,
+            demo: false,
             history: History::default(),
             saved: 0,
             path: None,
@@ -311,6 +324,9 @@ impl Desk {
             depth: vec![Place::Home],
             moves: 0,
             dive_from: None,
+            pick: None,
+            wants_file: None,
+            wants_audio: Vec::new(),
             levels: HashMap::new(),
             listen: None,
             heard: Vec::new(),
@@ -771,7 +787,7 @@ impl Desk {
             Place::Clip(c) => self.p.clip(*c).is_some(),
             Place::Track(t) => self.p.track(*t).is_some(),
             Place::Patch { device, path } => self.p.device(*device).is_some_and(|d| patch_at(&d.1.patch, path).is_some()),
-            Place::Circuit { device, path, node } => {
+            Place::Circuit { device, path, node } | Place::Zones { device, path, node } => {
                 self.p.device(*device).and_then(|d| patch_at(&d.1.patch, path)).is_some_and(|p| p.node(*node).is_some())
             }
             Place::Sample(s) => self.p.samples.get(s).is_some(),
@@ -1032,9 +1048,9 @@ impl Desk {
         name
     }
 
-    /// Read a WAV file and put it on an audio track at `at`; makes a new
-    /// track if `track` isn't an audio track. Returns the clip.
-    pub fn import(&mut self, file: &Path, track: Option<u64>, at: Tick) -> Option<u64> {
+    /// Read a WAV file, with a name for it that is free in the pool and not
+    /// one of `taken`. Complains if that doesn't work.
+    pub fn read_sound(&mut self, file: &Path, taken: &[&str]) -> Option<(String, Arc<Sample>)> {
         let s = match Sample::load_wav(file) {
             Ok(s) => s,
             Err(e) => {
@@ -1043,8 +1059,16 @@ impl Desk {
             }
         };
         let stem = file.file_stem().map_or("audio".into(), |s| s.to_string_lossy().to_string());
-        let name = if self.p.samples.get(&stem).is_some() { self.fresh_sample_name(&stem) } else { stem.clone() };
-        let (s, hue) = (Arc::new(s), self.next_hue());
+        let free = |n: &str| self.p.samples.get(n).is_none() && !taken.contains(&n);
+        let name = if free(&stem) { stem } else { (1..).map(|i| format!("{stem} {i}")).find(|n| free(n))? };
+        Some((name, Arc::new(s)))
+    }
+
+    /// Read a WAV file and put it on an audio track at `at`; makes a new
+    /// track if `track` isn't an audio track. Returns the clip.
+    pub fn import(&mut self, file: &Path, track: Option<u64>, at: Tick) -> Option<u64> {
+        let (name, s) = self.read_sound(file, &[])?;
+        let hue = self.next_hue();
         let (track, clip) = self.edit("Add audio", |p| crate::views::arrange::add_sample(p, track, at, &name, &s, hue));
         self.select_track(track);
         self.sel.clips = [clip].into();
@@ -1235,6 +1259,7 @@ impl Desk {
         self.studio.forget();
         self.levels.clear();
         self.p = p;
+        self.demo = false;
         self.songs += 1;
         if let Some(dir) = &path {
             self.library.remember(dir);
@@ -1276,6 +1301,13 @@ impl Desk {
     pub fn open_demo(&mut self, song: &'static songs::Song, play: bool) {
         let build = song.build;
         self.open_later(song.title.into(), None, play, move || Ok((build(), None)));
+        if let Some(Job::Open(o)) = self.jobs.last_mut() {
+            o.demo = true;
+        }
+    }
+
+    pub fn is_demo(&self) -> bool {
+        self.demo
     }
 
     pub fn open_file(&mut self, dir: &Path) {
@@ -1302,7 +1334,7 @@ impl Desk {
         });
         self.jobs.retain(|j| !matches!(j, Job::Open(_)));
         let revision = self.history.revision;
-        self.jobs.push(Job::Open(Opening { title, result, path, play, leftover: None, revision }));
+        self.jobs.push(Job::Open(Opening { title, result, path, play, demo: false, leftover: None, revision }));
     }
 
     /// Bring back the unsaved work of an earlier run.
@@ -1366,6 +1398,7 @@ impl Desk {
         }
         self.open(p, o.path);
         self.stamp = stamp;
+        self.demo = o.demo;
         if o.play {
             self.studio.play();
         }
@@ -2315,7 +2348,7 @@ pub mod tests {
                 for _ in 0..dice(4) {
                     let tick = (1 + dice(20) as Tick) * PPQ;
                     p.tempo.retain(|x| x.tick != tick);
-                    p.tempo.push(TempoPoint { tick, bpm: 60.0 + dice(140) as f64 });
+                    p.tempo.push(TempoPoint::new(tick, 60.0 + dice(140) as f64));
                 }
                 p.tempo.sort_by_key(|x| x.tick);
             });

@@ -17,6 +17,7 @@ innards shot PLACE OUT.png [options]
   PLACE   home | song | mixer | clip[:CLIP] | track[:TRACK] | sample:NAME
           patch[:TRACK/SUB/SUB…]     wiring of a track's instrument
           fx:TRACK/N[/SUB…]          wiring of its Nth effect (from 1)
+          zones[:TRACK]              sounds on the keys of a track's sampler
           circuit[:TRACK/…/NODE]     a circuit; without a path the first one found
   --demo ID or --song DIR            what to open (default: first demo)
   --size WxH                         default 1440x900, drawn at double resolution
@@ -289,6 +290,12 @@ fn open(place: &str, o: &Options) -> Result<Desk> {
         }
         "track" => vec![Place::Track(way.next().map_or(Ok(selected), |t| named(&desk, t))?)],
         "sample" => vec![Place::Sample(rest.into())],
+        "zones" => {
+            let track = way.next().map_or(Ok(selected), |t| named(&desk, t))?;
+            let device = desk.p.track(track).and_then(|t| t.instrument.as_ref()).context("no instrument on this track")?;
+            let s = crate::parts::zones::Sampler::in_device(&desk.p, device.id).context("no sampler in it")?;
+            vec![crate::views::zones::place(&s)]
+        }
         "patch" | "fx" | "circuit" => {
             let track = way.next().map_or(Ok(selected), |t| named(&desk, t))?;
             device_places(&desk, kind, track, way.map(str::to_string).collect())?

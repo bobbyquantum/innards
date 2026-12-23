@@ -561,6 +561,20 @@ fn saving_a_device_asks_before_replacing_one() {
     };
     ask(&mut s);
     assert_eq!(names(&s), ["Mine"]);
+    // With words of its own.
+    s.h.click_on("Device menu");
+    s.settle();
+    s.h.click_on("Save as my own device…");
+    s.settle();
+    s.h.key("cmd+a").type_text("Told");
+    s.h.key("tab").key("cmd+a").type_text("For rainy days");
+    s.settle();
+    s.picture("save-device");
+    s.h.click_on("Save");
+    s.settle();
+    let told = s.shell.desk.library.devices().into_iter().find(|d| d.name == "Told").expect("saved");
+    assert_eq!(s.shell.desk.library.load_device(&told).expect("loads").meta.blurb, "For rainy days");
+    std::fs::remove_file(told.path).expect("gone");
     let file = dir.join("devices/Mine.device");
     std::fs::write(&file, "the old one").expect("write");
     ask(&mut s);
@@ -783,4 +797,178 @@ fn a_chain_is_built_and_reordered_in_the_head() {
     s.h.release(innards_ui::MouseButton::Primary);
     s.settle();
     assert_eq!(s.chain(), [new, s.clipper]);
+}
+
+/// A second of a quiet tone in a file.
+fn wav(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    std::fs::create_dir_all(dir).expect("folder");
+    let file = dir.join(name);
+    let tone = (0..4800).map(|i| (i as f32 * 0.05).sin() * 0.3).collect();
+    innards_dsp::Sample::mono(name, 48_000.0, tone).save_wav(&file).expect("wav");
+    file
+}
+
+#[test]
+fn a_pad_takes_a_sound_from_the_browser_the_disk_and_the_list() {
+    let mut s = Stage::new(true);
+    let kit = innards_devices::patch("kit").expect("kit");
+    let track = s.track;
+    let kit = s.shell.desk.edit("Kit", |p| p.set_instrument(track, &kit));
+    s.shell.desk.edit("Sounds", innards_content::factory::fill);
+    s.settle();
+    let on = |s: &Stage, key: u8| -> Vec<innards_dsp::Zone> {
+        let d = s.shell.desk.p.device(kit).expect("kit").1;
+        let pads = d.patch.nodes.iter().find(|n| n.label == "pads").expect("pads");
+        let innards_engine::NodeKind::Prim(innards_engine::Prim::Kernel(k)) = &pads.kind else { panic!() };
+        k.config.zones.iter().filter(|z| z.lo == key).cloned().collect()
+    };
+    assert!(on(&s, 38).len() > 1, "layers to replace");
+    let was = s.shell.desk.p.clone();
+    // From the browser.
+    let clap = crate::parts::payload::SamplePayload("factory/drums/eight/clap".into());
+    let snare = s.at("pad D2");
+    s.h.settle(&mut Shelf(&mut s.shell, clap.clone()), 100);
+    s.h.drag(vec2(720.0, 210.0), snare);
+    s.h.settle(&mut Shelf(&mut s.shell, clap), 900);
+    let z = on(&s, 38);
+    assert_eq!((z.len(), z[0].sample.as_str(), z[0].vel_lo, z[0].root), (1, "factory/drums/eight/clap", 0.0, 38.0));
+    s.undone(&was);
+    s.settle();
+    // From the disk; a second file goes onto the next key.
+    let dir = std::env::temp_dir().join(format!("innards-pads-{}", std::process::id()));
+    let files = vec![wav(&dir, "door.wav"), wav(&dir, "cup.wav")];
+    s.h.move_to(snare).event(innards_ui::Event::FilesDropped(files));
+    s.settle();
+    assert_eq!((on(&s, 38)[0].sample.as_str(), on(&s, 39)[0].sample.as_str()), ("door", "cup"));
+    assert_eq!(s.shell.desk.p.tracks.len(), was.tracks.len(), "not also onto the song");
+    assert!(s.shell.desk.p.samples.get("door").is_some());
+    // From the list: try some, one step.
+    s.h.right_click(s.at("pad D2"));
+    s.settle();
+    s.h.click(s.at("Replace sound…"));
+    s.settle();
+    s.h.type_text("cowbell");
+    s.settle();
+    s.h.key("enter");
+    s.settle();
+    let first = on(&s, 38)[0].sample.clone();
+    assert!(first.contains("cowbell"), "{first}");
+    s.picture("pick-a-sound");
+    s.h.key("down");
+    s.settle();
+    s.h.key("escape");
+    s.settle();
+    s.shell.desk.undo();
+    assert_eq!(on(&s, 38)[0].sample, "door");
+    // And from a file panel.
+    s.settle();
+    s.shell.answer(dir.join("cup.wav"));
+    s.h.right_click(s.at("pad D2"));
+    s.settle();
+    s.h.click(s.at("Sound from a file…"));
+    s.settle();
+    assert!(on(&s, 38)[0].sample.starts_with("cup"));
+    s.shell.desk.undo();
+    s.undone(&was);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn zones_are_moved_layered_and_added() {
+    let mut s = Stage::new(true);
+    let (track, zone) = (s.track, |lo: u8, hi: u8, name: &str| innards_dsp::Zone { lo, hi, root: lo as f32, sample: name.into(), ..Default::default() });
+    let patch = innards_devices::samplers::sampler("Two", vec![zone(36, 36, "low"), zone(48, 59, "high")]);
+    let id = s.shell.desk.edit("Two", |p| {
+        for n in ["low", "high"] {
+            p.samples.insert(n, Arc::new(innards_dsp::Sample::mono(n, 48_000.0, vec![0.3; 96_000])));
+        }
+        p.set_instrument(track, &patch)
+    });
+    s.settle();
+    s.h.click(s.at("Sounds on the keys"));
+    s.settle();
+    assert!(matches!(s.shell.desk.place(), Place::Zones { device, .. } if *device == id));
+    let zones = |s: &Stage| crate::parts::zones::Sampler::in_device(&s.shell.desk.p, id).expect("sampler").config(&s.shell.desk.p).expect("config").zones.clone();
+    let was = s.shell.desk.p.clone();
+    // To another key, with its pitch; then back in one step.
+    let (low, high) = (s.at("zone 0"), s.at("zone 1"));
+    let key = s.h.find("zone 1").expect("zone").w / 12.0;
+    s.h.drag(low, low + vec2(key * 2.0, 0.0));
+    s.settle();
+    assert_eq!((zones(&s)[0].lo, zones(&s)[0].hi, zones(&s)[0].root), (38, 38, 38.0));
+    s.undone(&was);
+    s.settle();
+    // Esc in the middle lets go of it, and stays here.
+    s.h.drag_hold(high, high + vec2(key * 3.0, 0.0));
+    s.settle();
+    assert_eq!(zones(&s)[1].lo, 51);
+    s.h.key("escape").release(innards_ui::MouseButton::Primary);
+    s.settle();
+    assert_eq!(zones(&s)[1].lo, 48);
+    assert!(matches!(s.shell.desk.place(), Place::Zones { .. }));
+    // The right edge.
+    let edge = s.h.find("zone 1").expect("zone");
+    let edge = vec2(edge.right() - 2.0, edge.center().y);
+    s.h.drag(edge, edge - vec2(key * 4.0, 0.0));
+    s.settle();
+    assert_eq!((zones(&s)[1].lo, zones(&s)[1].hi, zones(&s)[1].root), (48, 55, 48.0));
+    // A field takes the name of a key.
+    s.h.move_to(s.at("Highest key"));
+    s.settle();
+    s.h.type_text("F#3").key("enter");
+    s.settle();
+    assert_eq!(zones(&s)[1].hi, 54);
+    s.h.click(s.at("Backwards"));
+    s.settle();
+    assert!(zones(&s)[1].reverse);
+    // Soft and hard don't sound together.
+    s.h.click(s.at("Soft and hard"));
+    s.settle();
+    let z = zones(&s);
+    assert_eq!((z.len(), z[1].vel_hi, z[2].vel_hi), (3, 0.5, 1.0));
+    assert!(z[2].vel_lo > 0.5 && z[2].vel_lo < 0.51);
+    // A sound on a free key.
+    let dir = std::env::temp_dir().join(format!("innards-zones-{}", std::process::id()));
+    let free = low + vec2(key * 4.0, 0.0);
+    s.h.move_to(free).event(innards_ui::Event::FilesDropped(vec![wav(&dir, "door.wav")]));
+    s.settle();
+    let z = zones(&s);
+    assert_eq!((z.len(), z[3].sample.as_str(), z[3].lo, z[3].hi, z[3].root), (4, "door", 40, 40, 40.0));
+    s.picture("zones");
+    s.h.key("backspace");
+    s.settle();
+    assert_eq!(zones(&s).len(), 3);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_dropped_sound_goes_where_the_sampler_shows_it() {
+    let mut s = Stage::new(true);
+    let (track, zone) = (s.track, |lo, hi, name: &str| innards_dsp::Zone { lo, hi, sample: name.into(), ..Default::default() });
+    let patch = innards_devices::samplers::sampler("Two", vec![zone(0, 59, "low"), zone(60, 127, "high")]);
+    let id = s.shell.desk.edit("Two", |p| {
+        for n in ["low", "high"] {
+            p.samples.insert(n, Arc::new(innards_dsp::Sample::mono(n, 48_000.0, vec![0.3; 96_000])));
+        }
+        p.set_instrument(track, &patch)
+    });
+    s.settle();
+    let names = |s: &Stage| -> Vec<String> {
+        let d = s.shell.desk.p.device(id).expect("sampler").1;
+        let n = d.patch.nodes.iter().find(|n| n.label == "samples").expect("samples");
+        let innards_engine::NodeKind::Prim(innards_engine::Prim::Kernel(k)) = &n.kind else { panic!() };
+        k.config.zones.iter().map(|z| z.sample.clone()).collect()
+    };
+    // What was heard last is on show.
+    s.shell.desk.strike(track, innards_engine::Event::on(72, 0.8), 0.5);
+    for _ in 0..10 {
+        s.shell.desk.run(1.0 / 60.0);
+        s.h.frame(&mut s.shell);
+    }
+    let dir = std::env::temp_dir().join(format!("innards-zone-{}", std::process::id()));
+    let file = wav(&dir, "door.wav");
+    s.h.move_to(s.at("Samples")).event(innards_ui::Event::FilesDropped(vec![file]));
+    s.settle();
+    assert_eq!(names(&s), ["low", "door"]);
+    let _ = std::fs::remove_dir_all(dir);
 }

@@ -7,7 +7,7 @@ use innards_engine::{Event, NodeKind, Prim, patch_at, patch_at_mut};
 use innards_song::{Project, note_name};
 use innards_ui::theme;
 use innards_ui::widgets::{StepBars, step_numbers};
-use innards_ui::{Align, Cursor, Rect, Sense, Tip, Ui, rect};
+use innards_ui::{Align, Cursor, Icon, Rect, Response, Sense, Tip, Ui, rect};
 
 use super::super::Cx;
 use super::super::anatomy::{Section, Source};
@@ -15,6 +15,8 @@ use super::{State, chip_kind, knob, name, number, screen, telemetry};
 use crate::desk::{Desk, id_of};
 use crate::parts::drums::{self, Sound};
 use crate::parts::payload::SamplePayload;
+use crate::parts::pick::Wish;
+use crate::parts::zones::{self, At, Sampler, Seat};
 
 /// Settings of the section's chip.
 fn config<'a>(cx: &'a Cx, s: Option<&Source>) -> Option<&'a Config> {
@@ -25,15 +27,39 @@ fn config<'a>(cx: &'a Cx, s: Option<&Source>) -> Option<&'a Config> {
     }
 }
 
-fn change_config(desk: &mut Desk, cx: &Cx, s: &Section, what: &str, f: impl FnOnce(&mut Config)) {
-    let Some(c) = s.source.as_ref().and_then(|s| s.chip.clone()) else { return };
-    desk.rewire(what, cx.id, &c.path, |p| {
-        if let Some(n) = p.nodes.iter_mut().find(|n| n.id == c.node)
-            && let NodeKind::Prim(Prim::Kernel(k)) = &mut n.kind
-        {
-            f(&mut k.config);
+fn sampler(cx: &Cx, s: &Section) -> Option<Sampler> {
+    let c = s.source.as_ref()?.chip.as_ref()?;
+    Some(Sampler { device: cx.id, path: c.path.clone(), node: c.node })
+}
+
+/// Another sound can be dropped on `r`: from the browser or as a file.
+fn takes_sounds(ui: &mut Ui, desk: &mut Desk, to: &Seat, r: Rect) {
+    let target = ui.drop_target::<SamplePayload>("drop", r);
+    let files = ui.files_hovering() && ui.pointer().is_some_and(|p| r.contains(p));
+    if target.over.is_some() || files {
+        ui.p.stroke(r, theme::R_CONTROL, 1.5, theme::DYE);
+    }
+    if let Some(sound) = target.dropped.and_then(|p| zones::known(desk, &p.0)) {
+        zones::put(desk, to, &[sound]);
+    }
+    let files = ui.files_dropped_on(r);
+    if !files.is_empty() {
+        zones::put_files(desk, to, &files);
+    }
+}
+
+/// What can be done with the sound of a place, on right-click.
+fn sound_menu(ui: &mut Ui, desk: &mut Desk, resp: &Response, to: &Seat, r: Rect) {
+    let mut pick = false;
+    ui.context_menu(resp, |m| {
+        pick = m.item_with(Icon::Waveform, "Replace sound…", "");
+        if m.item_with(Icon::Folder, "Sound from a file…", "") {
+            desk.wants_file = Some(to.clone());
         }
     });
+    if pick {
+        desk.pick = Some(Wish { to: to.clone(), near: ui.p.to_window().apply_rect(r) });
+    }
 }
 
 fn sample_name(c: &Config) -> Option<&str> {
@@ -69,8 +95,11 @@ pub fn sample(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut S
         let sounding = st.key.and_then(|z| c.zones.get(z as usize)).map(|z| z.sample.as_str());
         sounding.or_else(|| sample_name(c)).map(str::to_string)
     });
+    // Of several, the one that was heard last and is shown.
+    let zones = config(cx, s.source.as_ref()).map_or(0, |c| c.zones.len());
+    let at = st.key.map(|z| z as usize).filter(|z| *z < zones).map_or(At::Whole, At::Zone);
     let Some(file) = file else {
-        drop_sample(ui, desk, cx, s, r);
+        swaps(ui, desk, cx, s, at, &resp, r);
         let line = rect(r.x, r.y, r.w, r.h);
         ui.p.text_in(line, Align::Center, "Drop a sound here", &theme::small());
         name(ui, r, &s.title);
@@ -109,24 +138,17 @@ pub fn sample(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut S
     if ui.p.text_width(short, &theme::number()) < r.w * 0.55 {
         number(ui, r, short);
     }
-    ui.tooltip(&resp, || Tip::new(short.to_string()).text("Drop another sound here to swap it."));
-    drop_sample(ui, desk, cx, s, r);
+    ui.tooltip(&resp, || {
+        let text = if zones > 1 { "One of the sounds in here. Drop another on it, or right-click." } else { "Drop another sound here to swap it, or right-click." };
+        Tip::new(short.to_string()).text(text)
+    });
+    swaps(ui, desk, cx, s, at, &resp, r);
 }
 
-fn drop_sample(ui: &mut Ui, desk: &mut Desk, cx: &Cx, s: &Section, r: Rect) {
-    let target = ui.drop_target::<SamplePayload>("drop", r);
-    if target.over.is_some() {
-        ui.p.stroke(r, theme::R_CONTROL, 1.5, theme::DYE);
-    }
-    if let Some(file) = target.dropped.map(|p| p.0.clone()) {
-        change_config(desk, cx, s, "Swap sound", |c| {
-            // The first zone takes it, or the whole instrument if simple.
-            match c.zones.first_mut() {
-                Some(z) if c.sample.is_none() => (z.sample, z.start, z.end) = (file, 0.0, 1.0),
-                _ => c.sample = Some(file),
-            }
-        });
-    }
+fn swaps(ui: &mut Ui, desk: &mut Desk, cx: &Cx, s: &Section, at: At, resp: &Response, r: Rect) {
+    let Some(to) = sampler(cx, s).map(|s| s.at(at)) else { return };
+    takes_sounds(ui, desk, &to, r);
+    sound_menu(ui, desk, resp, &to, r);
 }
 
 /// The key of every pad and what it is called, from the lowest up.
@@ -204,7 +226,11 @@ pub fn pads(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut Sta
                 p.text_in(rect(text.x, text.y, text.w, 12.0), Align::Right, &note_name(*key), &small.color(color.alpha(0.6)));
             }
         });
-        ui.tooltip(&resp, || Tip::new(label.clone()).value(note_name(*key)).text("Click to play."));
+        ui.tooltip(&resp, || Tip::new(label.clone()).value(note_name(*key)).text("Click to play. Drop a sound on it to swap it, or right-click."));
+        if let Some(to) = sampler(cx, s).map(|s| s.at(At::Pad(*key))) {
+            ui.scope(("pad", i), |ui| takes_sounds(ui, desk, &to, c));
+            sound_menu(ui, desk, &resp, &to, c);
+        }
     }
     if st.key != down {
         if let Some(k) = st.key {

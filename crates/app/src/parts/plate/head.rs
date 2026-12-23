@@ -10,6 +10,7 @@ use super::controls::clear;
 use super::{Act, Cx, Plate};
 use crate::desk::{Clipboard, Desk, id_of, name_after_sound};
 use crate::library::Saved;
+use crate::parts::zones::Sampler;
 
 const PICKER: innards_ui::Vec2 = innards_ui::Vec2 { x: 288.0, y: 372.0 };
 
@@ -31,14 +32,29 @@ pub struct State {
 #[derive(Default)]
 pub struct Keep {
     name: Option<String>,
+    /// What it is good for, what kind of thing it is, and its colour.
+    about: String,
+    category: String,
+    hue: f32,
     /// A device of the user's has that name: may it be replaced?
     replace: Option<Saved>,
+}
+
+/// Kinds of devices there are: of instruments, or of effects.
+fn kinds(effect: bool) -> Vec<&'static str> {
+    let all = crate::parts::catalogue::stock().iter().filter(|p| p.effect == effect).map(|p| p.category.as_str());
+    let mut v: Vec<&str> = all.collect();
+    v.sort_unstable();
+    v.dedup();
+    v
 }
 
 impl Keep {
     /// Ask next to `at`.
     pub fn ask(&mut self, ui: &mut Ui, d: &Device, at: Rect) {
         self.name = Some(d.preset.as_deref().map_or(d.name.clone(), proper_name));
+        let meta = &d.patch.meta;
+        (self.about, self.category, self.hue) = (meta.blurb.clone(), meta.category.clone(), meta.hue);
         let id = ui.id("save");
         ui.open_popup(id, at);
         ui.set_focus(TextField::new("save name").id(ui));
@@ -53,9 +69,10 @@ impl Keep {
             return;
         }
         let Some(name) = &mut self.name else { return };
-        let replace = &mut self.replace;
+        let effect = desk.p.device(device).is_some_and(|d| !d.1.patch.inputs.is_empty());
+        let (replace, about, category, hue) = (&mut self.replace, &mut self.about, &mut self.category, &mut self.hue);
         let (mut save, mut sure) = (false, false);
-        ui.popover(id, vec2(272.0, 116.0), Placement::Below, |ui, r| {
+        ui.popover(id, vec2(300.0, 306.0), Placement::Below, |ui, r| {
             let mut r = r;
             let line = r.take_top(16.0);
             r.take_top(4.0);
@@ -63,8 +80,26 @@ impl Keep {
             if t.changed() {
                 *replace = None;
             }
-            r.take_top(10.0);
-            let mut foot = r.take_top(28.0);
+            r.take_top(8.0);
+            TextArea::new("save about").placeholder("What is it good for? One sentence is enough.").show(ui, r.take_top(66.0), about);
+            r.take_top(8.0);
+            let mut row = r.take_top(28.0);
+            ui.p.text_in(row.take_left(48.0), Align::Left, "Kind", &theme::small());
+            let mut names = kinds(effect);
+            let mut i = names.iter().position(|n| n == category).unwrap_or(names.len());
+            let own = category.clone();
+            if i == names.len() {
+                names.push(if own.is_empty() { "None" } else { &own });
+            }
+            let shown: Vec<String> = names.iter().map(|n| crate::parts::title(n)).collect();
+            let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
+            if Dropdown::new("save kind").icon(crate::parts::category_icon(category)).show(ui, row, &mut i, &shown).edit.changed {
+                *category = names[i].to_string();
+            }
+            r.take_top(8.0);
+            let mut foot = r.take_bottom(28.0);
+            r.take_bottom(8.0);
+            HuePicker::new("save colour").show(ui, r, hue);
             if let Some(old) = replace {
                 let text = ui.p.ellipsize(&format!("You already have “{}”. Replace it?", old.name), &theme::small(), line.w);
                 ui.p.text_in(line, Align::Left, &text, &theme::small().color(theme::WARN));
@@ -88,7 +123,10 @@ impl Keep {
             ui.request_redraw();
         }
         if sure {
-            let Some(d) = desk.p.device(device).map(|d| d.1.clone()) else { return };
+            let Some(mut d) = desk.p.device(device).map(|d| d.1.clone()) else { return };
+            let meta = &mut std::sync::Arc::make_mut(&mut d.patch).meta;
+            meta.blurb = about.trim().to_string();
+            (meta.category, meta.hue) = (category.clone(), *hue);
             match desk.library.save_device(&d, name) {
                 Ok(s) => {
                     // What had no name of its own has one now.
@@ -176,6 +214,9 @@ pub fn device_menu(m: &mut Menu, desk: &Desk, id: u64) -> Option<Act> {
         }
     };
     item(m, Icon::DiveIn, "Open the wiring", "cmd+down", Act::Open);
+    if Sampler::in_device(&desk.p, id).is_some() {
+        item(m, Icon::Piano, "Sounds on the keys", "", Act::Zones);
+    }
     if desk.p.device(id).is_some_and(|(t, _)| t.instrument.as_ref().is_some_and(|i| i.id != id)) {
         item(m, Icon::Layers, "Move into the voice", "", Act::Inside);
     }
@@ -213,6 +254,12 @@ impl Plate {
         let open = x.take_right(24.0);
         if Button::icon(Icon::DiveIn).id("open").tip_key("Open the wiring", "Or double-click the plate.", "cmd+down").show(ui, open).clicked {
             act = Some(Act::Open);
+        }
+        if Sampler::in_device(&desk.p, id).is_some() {
+            let b = Button::icon(Icon::Piano).id("zones").tip("Sounds on the keys", "Which sound plays on which key, and how hard it is struck for it.");
+            if b.show(ui, x.take_right(24.0)).clicked {
+                act = Some(Act::Zones);
+            }
         }
         let more = x.take_right(24.0);
         let menu = ui.id("menu");

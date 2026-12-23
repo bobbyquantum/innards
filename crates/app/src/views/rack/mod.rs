@@ -354,6 +354,11 @@ impl Rack {
                 self.last = Some(id);
             }
             Act::Grab => ui.start_drag(DeviceMove(id), d.name, theme::hue(desk.p.track(track).map_or(0.0, |t| t.hue))),
+            Act::Zones => {
+                if let Some(s) = crate::parts::zones::Sampler::in_device(&desk.p, id) {
+                    dive(ui, desk, crate::views::zones::place(&s), view);
+                }
+            }
             Act::Open => dive(ui, desk, Place::Patch { device: id, path: vec![] }, view),
             Act::Duplicate => chain::duplicate(desk, id),
             Act::Copy => chain::copy(desk, id),

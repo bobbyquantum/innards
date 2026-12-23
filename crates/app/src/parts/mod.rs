@@ -1,5 +1,6 @@
 //! Pieces that several views share.
 
+pub mod bounce;
 pub mod catalogue;
 pub mod drums;
 pub mod ear;
@@ -10,12 +11,14 @@ pub mod miniature;
 pub mod nodeface;
 pub mod payload;
 pub mod peaks;
+pub mod pick;
 pub mod schematic;
 pub mod plate;
 pub mod supply;
 pub mod synonyms;
 pub mod thumb;
 pub mod xray;
+pub mod zones;
 
 use innards_song::{MASTER, Track, TrackKind};
 use innards_ui::theme::{self, Hue, NEUTRAL};
@@ -64,7 +67,7 @@ pub fn place_hue(desk: &Desk, place: &Place) -> Hue {
     let track = match place {
         Place::Clip(c) => desk.p.clip(*c).map(|c| c.0),
         Place::Track(t) => desk.p.track(*t),
-        Place::Patch { device, .. } | Place::Circuit { device, .. } => desk.p.device(*device).map(|d| d.0),
+        Place::Patch { device, .. } | Place::Circuit { device, .. } | Place::Zones { device, .. } => desk.p.device(*device).map(|d| d.0),
         _ => None,
     };
     track.map_or(NEUTRAL, |t| hue_of(t))
@@ -157,6 +160,7 @@ pub fn place_name(desk: &Desk, place: &Place) -> String {
             Some((last, up)) => node_label(desk, *d, up, *last),
         },
         Place::Circuit { device: d, path, node } => node_label(desk, *d, path, *node),
+        Place::Zones { .. } => "Sounds on the keys".into(),
         Place::Sample(s) => sample_name(s),
     }
 }
@@ -176,6 +180,7 @@ pub fn place_icon(desk: &Desk, place: &Place) -> Icon {
         Place::Track(_) => Icon::Fx,
         Place::Patch { .. } => Icon::Cable,
         Place::Circuit { .. } => Icon::Circuit,
+        Place::Zones { .. } => Icon::Piano,
         Place::Sample(_) => Icon::Waveform,
     }
 }
