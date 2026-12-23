@@ -135,7 +135,6 @@ impl Composer {
 
     /// Put a factory sample (`"factory/fx/whoosh"`) on an audio track, `bars` long.
     pub fn sample(&mut self, track: u64, bar: f64, bars: f64, sample: &str, gain_db: f32) -> u64 {
-        assert!(crate::factory::exists(sample), "no factory sample `{sample}`");
         let id = self.p.fresh_id();
         let b = self.p.bar() as f64;
         let c = Clip {

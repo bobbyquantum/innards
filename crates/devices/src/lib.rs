@@ -26,6 +26,7 @@ pub mod effects;
 pub mod keys;
 pub mod samplers;
 pub mod synths;
+pub mod voice;
 
 #[derive(Clone, Copy)]
 pub struct DeviceDef {
@@ -58,6 +59,7 @@ impl Preset {
 /// Every family's table.
 const FAMILIES: &[&[DeviceDef]] = &[
     synths::DEVICES,
+    voice::DEVICES,
     keys::DEVICES,
     acoustic::DEVICES,
     drums::KITS,

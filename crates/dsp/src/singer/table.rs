@@ -17,11 +17,9 @@ static INDEX: Mutex<Option<HashMap<Syllable, u32>>> = Mutex::new(None);
 
 /// Number of a syllable, the same every time in one process. Host thread
 /// only (locks and allocates). Ids are not stable between runs: save the
-/// lyrics, not the ids. When the table is full, new syllables become 0, "ah".
+/// lyrics, not the ids. 0 is never given out, it stands for "no lyric". When
+/// the table is full, new syllables become 0.
 pub fn intern(s: &Syllable) -> u32 {
-    if *s == PLAIN {
-        return 0;
-    }
     let mut guard = INDEX.lock().unwrap_or_else(PoisonError::into_inner);
     let map = guard.get_or_insert_with(HashMap::new);
     if let Some(id) = map.get(s) {
@@ -48,7 +46,7 @@ mod tests {
 
     #[test]
     fn round_trips_and_deduplicates() {
-        assert_eq!(intern(&Syllable::AH), 0);
+        assert_ne!(intern(&Syllable::AH), 0, "a written ah is not the same as no lyric");
         let s = line("interning works from several threads interning");
         let ids: Vec<u32> = s.iter().map(intern).collect();
         assert_eq!(ids[0], ids[ids.len() - 3]);

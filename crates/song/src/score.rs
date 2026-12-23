@@ -5,7 +5,7 @@ use std::sync::Arc;
 use innards_dsp::{Sample, math};
 use innards_engine::{Curve, Event, ParamSpec};
 
-use crate::model::{Content, Lane, Project, Target, Tick, Track};
+use crate::model::{Content, Lane, Note, PPQ, Project, Target, Tick, Track};
 use crate::tempo::TempoMap;
 
 pub struct Score {
@@ -42,6 +42,9 @@ pub struct Region {
     pub fade_out: f64,
     pub reverse: bool,
 }
+
+/// Notes this close in time can be one chord.
+const TOGETHER: Tick = PPQ / 16;
 
 /// Where an automation value goes.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -125,16 +128,7 @@ fn notes(t: &Track, s: &mut TrackScore) {
     let mut all = Vec::new();
     for c in clips {
         let Some(notes) = c.notes() else { continue };
-        let mut order: Vec<usize> = (0..notes.len()).collect();
-        order.sort_by_key(|&i| (notes[i].start, notes[i].key));
-        let words: Vec<&str> = order.iter().map(|&i| notes[i].lyric.as_str()).collect();
-        let sung = words.iter().any(|w| !w.is_empty());
-        let mut syllable = vec![0u32; notes.len()];
-        if sung {
-            for (&i, id) in order.iter().zip(innards_dsp::syllable_ids(&words)) {
-                syllable[i] = id;
-            }
-        }
+        let syllable = syllables(notes);
         for (on, off, i) in c.sounding() {
             let n = &notes[i];
             let key = (n.key as i32 + c.transpose as i32).clamp(0, 127) as u8;
@@ -166,6 +160,44 @@ fn notes(t: &Track, s: &mut TrackScore) {
         };
         (*tick, rank)
     });
+}
+
+/// What each note sings. The notes of a chord sing the same words together,
+/// so a choir's lyric reads as one line; a chord note with words of its own
+/// sings those in place of the others'.
+fn syllables(notes: &[Note]) -> Vec<u32> {
+    let mut out = vec![0; notes.len()];
+    if notes.iter().all(|n| n.lyric.is_empty()) {
+        return out;
+    }
+    let mut order: Vec<usize> = (0..notes.len()).collect();
+    order.sort_by_key(|&i| (notes[i].start, notes[i].key));
+    // Players roll chords a little: notes still belong together when they
+    // start almost at once and overlap.
+    let mut chords: Vec<Vec<usize>> = Vec::new();
+    for i in order {
+        match chords.last_mut() {
+            Some(c) if notes[i].start - notes[c[0]].start <= TOGETHER && notes[i].start < notes[c[0]].end() => c.push(i),
+            _ => chords.push(vec![i]),
+        }
+    }
+    let words = |c: &Vec<usize>| c.iter().map(|&i| notes[i].lyric.as_str()).find(|l| !l.is_empty()).unwrap_or("");
+    let mut line: Vec<&str> = chords.iter().map(words).collect();
+    let shared = innards_dsp::syllable_ids(&line);
+    for (at, chord) in chords.iter().enumerate() {
+        for &i in chord {
+            let own = notes[i].lyric.as_str();
+            out[i] = if own.is_empty() || own == line[at] {
+                shared[at]
+            } else {
+                let others = std::mem::replace(&mut line[at], own);
+                let id = innards_dsp::syllable_ids(&line)[at];
+                line[at] = others;
+                id
+            };
+        }
+    }
+    out
 }
 
 /// Fade where a loop starts over, against clicks.
