@@ -5,6 +5,8 @@
 //! * [`choral`] — a section or a whole choir, chords welcome
 //! * [`popvox`] — a tuned pop lead with harmonies, doubles and echo throws
 //! * [`talkbox`] — a synth that speaks
+//! * [`anatomy`] — a singer in pieces: words, cords and throat with wires
+//!   in between, to bend and to steal from
 //!
 //! All of them are built around the `singer` kernel, which sings with
 //! look-ahead: it needs to know a note 0.24 s before it sounds, so that
@@ -13,6 +15,7 @@
 
 use crate::DeviceDef;
 
+mod anatomy;
 mod choral;
 mod parts;
 mod popvox;
@@ -22,4 +25,4 @@ mod talkbox;
 #[cfg(test)]
 mod tests;
 
-pub const DEVICES: &[DeviceDef] = &[singer::DEF, singer::LIVE, choral::DEF, popvox::DEF, talkbox::DEF];
+pub const DEVICES: &[DeviceDef] = &[singer::DEF, singer::LIVE, choral::DEF, popvox::DEF, talkbox::DEF, anatomy::DEF];

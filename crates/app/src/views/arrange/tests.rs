@@ -510,6 +510,55 @@ fn track_menu() {
 }
 
 #[test]
+fn automation_is_found_from_the_track_head() {
+    let mut p = fixture::song();
+    let id = p.tracks[2].id;
+    for target in [Target::Gain, Target::Pan, Target::Bend] {
+        let l = p.track_mut(id).unwrap().lane_mut(target);
+        l.points = vec![Point::new(0.0, 0.0), Point::new(8.0, 1.0)];
+    }
+    let name = p.tracks[2].name.clone();
+    let mut t = Test::new(p);
+    let lanes = |t: &Test| t.page.view.layout.row(id).unwrap().lanes.len();
+    assert_eq!(lanes(&t), 0);
+    let button = t.rect(&format!("automation {name}"));
+    assert!(button.right() < t.rect(&format!("mute {name}")).x + 1.0);
+    t.click(button.center());
+    // All at once, in view, on the track that is now selected.
+    assert_eq!(lanes(&t), 3);
+    assert_eq!(t.page.desk.sel.track, Some(id));
+    let (row, seen) = (t.page.view.layout.row(id).unwrap().clone(), t.page.view.layout.lanes);
+    assert!(row.main.y >= seen.y - 1.0 && row.lanes[0].bottom() <= seen.bottom() + 1.0, "{row:?} {seen:?}");
+    t.click(t.rect(&format!("automation {name}")).center());
+    assert_eq!(lanes(&t), 0);
+    // Asked for from elsewhere, the lane itself comes into view.
+    t.page.view.zoom = 1.6;
+    t.page.desk.edit("Show", |p| p.track_mut(id).unwrap().show_automation = true);
+    t.page.desk.show_lane = Some((id, Some(Target::Bend)));
+    t.go();
+    let r = t.page.view.layout.row(id).unwrap().lanes[2];
+    let seen = t.page.view.layout.lanes;
+    assert!(r.y >= seen.y - 1.0 && r.bottom() <= seen.bottom() + 1.0, "{r:?} {seen:?}");
+}
+
+#[test]
+fn a_fader_in_a_track_head_is_automated_from_its_menu() {
+    let mut p = fixture::song();
+    let id = p.tracks[2].id;
+    p.track_mut(id).unwrap().height = 90.0;
+    let name = p.tracks[2].name.clone();
+    let mut t = Test::new(p);
+    let at = t.rect(&format!("volume {name}")).center();
+    t.h.right_click(at);
+    t.go();
+    t.h.click_on("Automate");
+    t.go();
+    let track = t.p().track(id).unwrap();
+    assert!(track.show_automation);
+    assert_eq!(track.lane(&Target::Gain).unwrap().points.len(), 1);
+}
+
+#[test]
 fn automation_by_hand() {
     let mut p = fixture::song();
     let id = p.tracks[2].id;

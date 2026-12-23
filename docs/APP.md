@@ -18,6 +18,13 @@ for state.
   user's library, one locked folder per running program. Gone after saving or
   quitting; what a crash leaves behind is offered at the next start. A sound
   being recorded is written beside it as it comes.
+* `desk/moves.rs` — hands on knobs. A control that is moved with `desk.drag` or
+  `desk.turn` is held until `desk.seal()`: so long its lane is kept from the
+  engine, and the hand is heard. During a recording what the hand does is
+  written into the lane, thinned out, in place of what was there; all moves and
+  notes of a recording are one undo step. More than three knobs of a device at
+  once is a preset and not a hand. Mod wheel, pitch bend and pressure of a
+  keyboard are written the same way.
 * `take.rs` — from recorded events or sound to clips: latency, loops, count-in.
 * `tape.rs` — the way of the microphone's sound: the audio callback fills a
   queue, a thread empties it into memory and the recovery folder, and keeps the
@@ -30,6 +37,10 @@ for state.
   otherwise, or if the folder is gone, nothing is written and the shell asks.
 * `audio.rs` — speakers, microphone, MIDI keyboards. A thread looks for
   keyboards that come and go, and lets go of the keys of those that went.
+* `parts/lanes/` — automation, for every view that shows it: drawing (`mod.rs`),
+  gestures (`edit.rs`), the list to choose a control from (`picker.rs`), and
+  what a fader or knob shows of its lane (`knob.rs`). `desk.show_lane` brings a
+  lane into view in the arrangement.
 * `parts/*.rs` — pieces that several views share: faceplate, section
   views (envelope, filter, scope…), waveform cache, note thumbnails, meters.
   `nodeface/layouts.rs` finds places for patches without any on a thread of its
@@ -68,9 +79,15 @@ A view never opens another one directly; it calls `desk.dive(Place::…)`,
   with markers, tempo and loop range, playhead with afterglow. Everything you
   expect: move, copy (⌥-drag), resize, loop-extend, split, join, duplicate, mute,
   rename, transpose, rubber band, snap, zoom to pointer, follow.
+  The curve button on each head shows how many controls of the track are
+  automated and opens their lanes (also `a`); folded, they shimmer through the
+  clips.
 * **roll** — piano roll / drum grid / lyrics / velocity and per-clip tools
   (quantise, humanise, swing, legato, scale lock, chords stamp, strum, invert,
   reverse, stretch). Notes ignite when played.
+  The strip under the notes shows velocity or any fader or knob of the track:
+  what is automated already is one click away, "Automate a knob" lists the rest.
+  It is the lane of the arrangement, over the time of the clip.
 * **mixer** — channel strips with inserts, sends, pan, width, fader, meters with
   peak hold, goniometer/spectrum of the selected or master channel.
 * **rack** (dock "devices" and Place::Track) — faceplates in a row, each a
@@ -98,6 +115,8 @@ A view never opens another one directly; it calls `desk.dive(Place::…)`,
   "burnt" warnings, stock variations.
 * **sample** — waveform editor: trim, normalise, fade, reverse, slice at onsets,
   loop points, root key, stretch/pitch, "make instrument", "slice to pads".
+  "Sing this with a voice" and "Make notes from this" (also in the menu of audio
+  clips) work in the background: `sung.rs`, `Desk::hear`.
 * **palette** — ⌘K: every command, device, preset, song, track by name.
 
 ## Checking

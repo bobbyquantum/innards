@@ -14,6 +14,7 @@ pub mod recovery;
 mod saving;
 pub mod shell;
 pub mod shot;
+pub mod sung;
 #[cfg(test)]
 mod stress;
 mod take;

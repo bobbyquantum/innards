@@ -63,7 +63,9 @@ sounds come from this program, including the samples and the singers.
 ![A song in the studio](docs/pictures/song.jpg)
 
 * **Arranging**: note, audio and bus tracks, clips, loops, markers, tempo
-  changes, automation of any knob, recording with a count-in, 500 steps of undo.
+  changes, recording with a count-in, 500 steps of undo.
+* **Automation** of any fader or knob: drawn under the track or under the notes,
+  or recorded by turning the knob while the song runs.
 * **Notes**: piano roll, drum grid, step input, scales and chords, humanise,
   swing, bends and slides per note, and lyrics written on the notes.
 * **120 devices** (listed by `innards devices`): synths, electric pianos,

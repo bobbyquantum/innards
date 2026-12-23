@@ -236,7 +236,7 @@ fn run(shell: &mut Shell, view: &mut Headless, seconds: f32) {
         view.frame(shell as &mut dyn App);
     }
     // Pictures of songs, opening and exporting happen in the background.
-    while !shell.settled() || shell.desk.opening().is_some() || shell.desk.exporting().is_some() {
+    while !shell.settled() || shell.desk.opening().is_some() || shell.desk.exporting().is_some() || shell.desk.hearing().is_some() {
         std::thread::sleep(std::time::Duration::from_millis(10));
         view.frame(shell as &mut dyn App);
     }
