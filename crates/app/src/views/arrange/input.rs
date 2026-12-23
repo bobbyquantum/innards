@@ -87,6 +87,17 @@ fn length_text(p: &Project, t: Tick) -> String {
     format!("{text} {unit}{}", if text == "1" { "" } else { "s" })
 }
 
+/// What shift-clicking `id` adds: the clip, and all between it and the
+/// nearest one on its track that is selected. A second click on one of them
+/// takes it out again, so every choice can be made.
+fn up_to(p: &Project, chosen: &BTreeSet<u64>, id: u64) -> Vec<u64> {
+    let Some((track, clip)) = p.clip(id) else { return vec![] };
+    let others = track.clips.iter().filter(|c| chosen.contains(&c.id));
+    let nearest = others.min_by_key(|c| (c.start - clip.start).abs()).map_or(clip.start, |c| c.start);
+    let (a, b) = (nearest.min(clip.start), nearest.max(clip.start));
+    track.clips.iter().filter(|c| (a..=b).contains(&c.start)).map(|c| c.id).collect()
+}
+
 impl Arrange {
     /// What the pointer is on, or was on when the button went down.
     pub(super) fn hover(&self) -> Hit {
@@ -253,8 +264,12 @@ impl Arrange {
                 self.split(desk, &ids, at);
             }
             Hit::Clip { id, .. } if press.shift => {
-                let had = desk.sel.clips.remove(&id);
-                desk.sel.clips.extend((!had).then_some(id));
+                let more = up_to(&desk.p, &desk.sel.clips, id);
+                if desk.sel.clips.contains(&id) {
+                    desk.sel.clips.remove(&id);
+                } else {
+                    desk.sel.clips.extend(more);
+                }
             }
             Hit::Clip { id, .. } => {
                 desk.sel.clips = [id].into();

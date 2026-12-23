@@ -318,6 +318,20 @@ fn cutting_in_two_and_joining() {
 }
 
 #[test]
+fn shift_selects_everything_up_to_the_click() {
+    let mut p = fixture::song();
+    let bar = p.bar();
+    let track = p.add_track("Beat", innards_song::TrackKind::Instrument, 0.3);
+    let ids: Vec<u64> = (0..5).map(|i| p.add_notes(track, i * bar, bar, "Beat", vec![])).collect();
+    let mut t = Test::new(p);
+    t.click(t.clip_rect(ids[1]).center());
+    t.with(SHIFT, |t| t.click(t.clip_rect(ids[4]).center()));
+    assert_eq!(t.page.desk.sel.clips, ids[1..].iter().copied().collect());
+    t.with(SHIFT, |t| t.click(t.clip_rect(ids[2]).center()));
+    assert_eq!(t.page.desk.sel.clips, [ids[1], ids[3], ids[4]].into());
+}
+
+#[test]
 fn keys_work_on_the_selection() {
     let mut t = Test::new(fixture::song());
     let bar = t.p().bar();
