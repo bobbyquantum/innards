@@ -43,6 +43,16 @@ pub trait Kernel: Send {
     fn telemetry(&self, _out: &mut [f32]) -> usize {
         0
     }
+
+    /// This kernel replaces `old` after its configuration was edited: take
+    /// over whatever state still makes sense, so the sound doesn't jump.
+    /// Real-time rules apply. Find out what `old` is with [`Self::as_any`].
+    fn adopt(&mut self, _old: &dyn Kernel) {}
+
+    /// For [`Self::adopt`]: kernels that can hand over state return themselves.
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        None
+    }
 }
 
 /// How a port or parameter should be presented.

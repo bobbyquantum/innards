@@ -1,5 +1,6 @@
 //! Building the native instance behind a `Kernel` or `Circuit` node.
 
+use innards_circuit::{Circuit, CircuitSim};
 use innards_dsp::kernel::Silence;
 use innards_dsp::{Kernel, MakeCtx};
 
@@ -12,7 +13,49 @@ pub(crate) fn make(p: &Prim, ctx: &MakeCtx) -> Box<dyn Kernel> {
             Some(d) => (d.make)(ctx, &spec.config),
             None => Box::new(Silence),
         },
+        Prim::Circuit { circuit, oversample } => simulate(circuit, *oversample, ctx),
         _ => Box::new(Silence),
+    }
+}
+
+/// Circuits that can't be simulated are silent; the bench shows why.
+fn simulate(c: &Circuit, oversample: u32, ctx: &MakeCtx) -> Box<dyn Kernel> {
+    match CircuitSim::new(c, ctx.sample_rate, oversample) {
+        Ok(sim) => Box::new(CircuitKernel(sim)),
+        Err(_) => Box::new(Silence),
+    }
+}
+
+/// Telemetry, as far as it fits: voltage of every net, then the main
+/// current through every part, then the recent peak voltage of every net.
+struct CircuitKernel(CircuitSim);
+
+impl Kernel for CircuitKernel {
+    fn process(&mut self, inputs: &[&[f32]], outputs: &mut [&mut [f32]]) {
+        self.0.process(inputs, outputs);
+    }
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+    fn latency(&self) -> usize {
+        self.0.latency()
+    }
+    fn telemetry(&self, out: &mut [f32]) -> usize {
+        let all = [self.0.net_voltages(), self.0.part_currents(), self.0.net_peaks()];
+        let mut n = 0;
+        for (o, x) in out.iter_mut().zip(all.into_iter().flatten()) {
+            *o = *x;
+            n += 1;
+        }
+        n
+    }
+    fn adopt(&mut self, old: &dyn Kernel) {
+        if let Some(old) = old.as_any().and_then(|o| o.downcast_ref::<CircuitKernel>()) {
+            self.0.copy_state_from(&old.0);
+        }
+    }
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
     }
 }
 

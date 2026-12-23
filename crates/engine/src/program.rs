@@ -259,6 +259,8 @@ pub struct Program {
     pub(crate) migrate_from: u64,
     pub(crate) migrate_map: Vec<(u32, u32)>,
     pub(crate) migrate_kernels: Vec<(u32, u32)>,
+    /// Edited chips: the new one may take over state from the old.
+    pub(crate) adopt_kernels: Vec<(u32, u32)>,
 }
 
 impl std::fmt::Debug for Program {

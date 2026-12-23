@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use innards_dsp::testkit::{pitch, rms};
 
@@ -470,4 +471,47 @@ fn layout_flows_left_to_right_without_overlaps() {
         }
     }
     check(&demo_instrument(&lib, Variant::Feedback));
+}
+
+#[test]
+fn circuits_run_as_nodes_and_survive_component_changes() {
+    use innards_circuit::{PartKind, stock};
+    // Find a passive stock circuit with one audio input and drive DC-free
+    // audio through it, changing a resistor while it plays.
+    let c = stock::all().into_iter().find(|c| c.category == "Passive").expect("a passive circuit").circuit;
+    let build = |c: innards_circuit::Circuit| {
+        let c = Arc::new(c);
+        let mut b = PatchBuilder::new("t");
+        let x = b.input("left");
+        let first = c.inputs()[0].name.clone();
+        let k = b.circuit("board", &c, 2, &[(&first, x)]);
+        b.output("left", k.first());
+        b.build()
+    };
+    let (mut h, mut e) = Host::new(&build(c.clone()), CompileOptions::new(SR, 1), VoiceMode::poly(1)).unwrap();
+    assert!(h.latency() > 0);
+    let input = innards_dsp::testkit::sine(110.0, 0.2, SR, 9600);
+    let mut run = |e: &mut Engine| {
+        let mut out = vec![0.0; 9600];
+        e.process(&Clock::default(), &[&input], &[], &mut [&mut out]);
+        out
+    };
+    let a = run(&mut e);
+    assert!(rms(&a[4800..]) > 1e-3, "{}", rms(&a));
+    let mut edited = c.clone();
+    for p in &mut edited.parts {
+        if let PartKind::Resistor(r) = &mut p.kind {
+            *r *= 1.02;
+        }
+    }
+    h.load(&build(edited)).unwrap();
+    let b = run(&mut e);
+    let step = |x: &[f32]| x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+    assert!((b[0] - a[9599]).abs() < step(&a[4800..]) * 3.0, "{} → {}", a[9599], b[0]);
+    // The simulator's insides are visible.
+    let key = node_key(0, find_by_labels(&build(c), "board").unwrap().1);
+    h.watch(&[key]);
+    run(&mut e);
+    let mut v = [0.0; WATCH_LEN];
+    assert!(h.read_watch(0, &mut v) > 4);
 }
