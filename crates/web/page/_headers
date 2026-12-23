@@ -1,5 +1,8 @@
-# For Cloudflare; other servers may ignore this file.
+# For Cloudflare; `cargo web serve` reads it, too. Other servers have to be told
+# the last two in their own way, or browsers share no memory between threads.
 /*
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: no-referrer
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp

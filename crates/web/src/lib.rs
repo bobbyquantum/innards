@@ -156,6 +156,12 @@ pub fn calm() -> Option<f32> {
     audio::calm()
 }
 
+/// Help the thread that makes the sound, for ever.
+#[wasm_bindgen]
+pub fn help() {
+    innards_song::help()
+}
+
 /// What the user wants: 0 leaves it to the page, 1 is full quality and 2 the
 /// light one.
 #[wasm_bindgen]
@@ -197,11 +203,12 @@ pub fn work_on(ms: f64, all: bool) -> bool {
 #[wasm_bindgen]
 impl Studio {
     /// Needs the files that were [`restore`]d. `command_key`: shortcuts use
-    /// that instead of ctrl.
+    /// that instead of ctrl. `helpers` threads will [`help`].
     #[allow(clippy::too_many_arguments)]
-    pub async fn open(canvas: HtmlCanvasElement, services: Services, w: u32, h: u32, scale: f32, sample_rate: f32, command_key: bool, demos: String) -> Result<Studio, JsError> {
+    pub async fn open(canvas: HtmlCanvasElement, services: Services, w: u32, h: u32, scale: f32, sample_rate: f32, helpers: usize, command_key: bool, demos: String) -> Result<Studio, JsError> {
         serve(services, command_key);
         audio::set_sample_rate(sample_rate);
+        audio::set_helpers(helpers);
         know(&demos);
         innards::parts::nodeface::layouts::in_background();
         // Everything stays on this thread.
@@ -233,6 +240,11 @@ impl Studio {
         self.title = w.title.or(self.title.take());
         (self.cursor, self.typing) = (w.cursor, w.typing);
         w.next
+    }
+
+    /// Is a song playing, as far as can be heard?
+    pub fn is_playing(&self) -> bool {
+        self.page.app.desk.playing()
     }
 
     /// Milliseconds that the graphics needed for the last picture.

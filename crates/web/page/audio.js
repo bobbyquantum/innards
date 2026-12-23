@@ -1,6 +1,6 @@
 // The browser's side of the sound: maker.js makes it, sound.js plays it.
 
-import { Maker } from './maker.js';
+import { FarMaker, Maker } from './maker.js';
 
 const LIGHT = 32000;
 const FULL = 48000; // more is only more work
@@ -11,8 +11,9 @@ const REFERENCE = 0.75;
 const WEAK = 1.7;
 
 export class Sound {
-  constructor(api, { silent, slow }) {
-    Object.assign(this, { api, silent, slow });
+  // `lead` is the thread that makes the sound; without one the page does.
+  constructor(api, { silent, slow, lead }) {
+    Object.assign(this, { api, silent, slow, lead });
     this.onneed = () => {};
   }
 
@@ -27,7 +28,7 @@ export class Sound {
       this.context.close();
       this.context = new AudioContext({ latencyHint: 'interactive', sampleRate: FULL });
     }
-    this.maker = new Maker(this.api, this.rate, this.slow);
+    this.maker = this.lead ? new FarMaker(this.lead, this.rate, this.slow) : new Maker(this.api, this.rate, this.slow);
   }
 
   get light() {
@@ -46,12 +47,11 @@ export class Sound {
       outputChannelCount: [2],
       processorOptions: { silent: this.silent },
     });
-    maker.connect(this.node.port, () => this.onneed());
-    context.onstatechange = () => {
-      maker.running = context.state === 'running';
-      maker.delay = context.outputLatency;
-    };
+    context.onstatechange = () => maker.tell(context.state === 'running', context.outputLatency);
     context.onstatechange();
+    const { port1, port2 } = new MessageChannel();
+    this.node.port.postMessage(port1, [port1]);
+    maker.connect(port2, () => this.onneed());
     this.node.connect(context.destination);
   }
 

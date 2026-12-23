@@ -7,7 +7,12 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
-use std::thread::{JoinHandle, Thread};
+
+#[cfg_attr(target_family = "wasm", path = "pool/crew_web.rs")]
+mod crew;
+use crew::Crew;
+#[cfg(target_family = "wasm")]
+pub use crew::help;
 
 /// Work that can be run from several threads at once.
 pub(crate) trait Jobs: Sync {
@@ -41,8 +46,7 @@ struct Round {
 
 pub(crate) struct Pool {
     shared: Arc<Round>,
-    threads: Vec<Thread>,
-    joins: Vec<JoinHandle<()>>,
+    crew: Crew,
 }
 
 impl Pool {
@@ -56,16 +60,8 @@ impl Pool {
             quit: AtomicBool::new(false),
             live: AtomicBool::new(false),
         });
-        let joins: Vec<_> = (0..helpers)
-            .filter_map(|i| {
-                let s = shared.clone();
-                std::thread::Builder::new()
-                    .name(format!("innards-dsp-{i}"))
-                    .spawn(move || helper(&s))
-                    .ok()
-            })
-            .collect();
-        Self { shared, threads: joins.iter().map(|j| j.thread().clone()).collect(), joins }
+        let crew = Crew::hire(helpers, &shared);
+        Self { shared, crew }
     }
 
     /// From now on this is for a sound card, not for a file.
@@ -94,9 +90,7 @@ impl Pool {
         s.next.store(0, Ordering::Relaxed);
         s.jobs.store(&mut fat, Ordering::SeqCst);
         if n > 1 {
-            for t in self.threads.iter().take(n - 1) {
-                t.unpark();
-            }
+            self.crew.wake(n - 1);
         }
         work(s, jobs, n, round);
         for d in &s.done[..n] {
@@ -110,10 +104,7 @@ impl Pool {
 impl Drop for Pool {
     fn drop(&mut self) {
         self.shared.quit.store(true, Ordering::SeqCst);
-        self.threads.iter().for_each(|t| t.unpark());
-        for j in self.joins.drain(..) {
-            let _ = j.join();
-        }
+        self.crew.leave();
     }
 }
 

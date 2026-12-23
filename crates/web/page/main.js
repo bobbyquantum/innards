@@ -3,12 +3,13 @@
 // pictures, then everything else. See docs/WEB.md.
 //
 // For tests: `?silent` does everything but give sound to the speakers, and
-// `?slow=2` takes twice the time for everything, like a device half as fast.
+// `?slow=2` takes twice the time for everything, like a device half as fast,
+// and `?alone` does without threads.
 
-import init, * as innards from './innards.js';
 import { Services } from './services.js';
 import { Sound } from './audio.js';
 import { burn } from './maker.js';
+import { hire, share } from './threads.js';
 import { Pace } from './pace.js';
 import { Store } from './store.js';
 
@@ -18,6 +19,8 @@ const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 const seconds = () => performance.now() / 1000;
 const options = new URLSearchParams(location.search);
 const slow = Number(options.get('slow')) || 1;
+
+let innards; // the program, for one thread or for several
 
 // ---- the cover ----
 
@@ -70,8 +73,8 @@ function alone() {
 }
 
 // The program, compiled while it comes in.
-async function load() {
-  const answer = await fetch('innards_bg.wasm');
+async function load(folder) {
+  const answer = await fetch(`${folder}/innards_bg.wasm`);
   if (!answer.ok) throw new Error(`innards_bg.wasm: ${answer.status}`);
   const all = Number(document.querySelector('meta[name=size]')?.content) || 1e7;
   let have = 0;
@@ -93,17 +96,18 @@ class Program {
   times = { frames: [], slowest: 0, drawing: 0, working: 0 };
   pace = new Pace();
 
-  async open(module, demos) {
-    this.sound = new Sound(innards, { silent: options.has('silent'), slow });
-    this.services = new Services(module, () => this.soon());
-    this.store = await Store.open();
+  async open(program, crew, demos) {
+    this.sound = new Sound(innards, { silent: options.has('silent'), slow, lead: crew.lead });
+    this.services = new Services(innards, program, () => this.soon());
+    this.store = await Store.open(innards);
     progress(0.95);
     this.sound.choose(innards.quality());
     this.studio = await innards.Studio.open(
-      film, this.services, ...this.size(), this.sound.rate, mac, demos,
+      film, this.services, ...this.size(), this.sound.rate, crew.helpers, mac, demos,
     );
     await this.sound.open();
     this.sound.onneed = () => this.turn();
+    setInterval(() => this.turn(), 50);
     this.held = new Map();
     this.next = 0; // when to draw again
     this.shown = 0;
@@ -156,9 +160,8 @@ class Program {
       const more = maker.pump();
       const { full } = maker;
       const busy = full < 0.5 || this.work(full > 0.9 ? 8 : 3, full > 0.9);
-      this.store.fetch().then(() => this.busy || this.go());
+      this.store.fetch().then((some) => some && this.go());
       if (this.studio.is_woken()) this.soon();
-      this.busy = busy;
       if (more || (busy && full >= 0.5)) this.go();
     });
   }
@@ -204,7 +207,7 @@ class Program {
     if (innards.quality() !== this.sound.quality) this.reopen();
     const now = seconds();
     // Pictures take what the sound leaves.
-    const gap = this.pace.gap(innards.calm() !== undefined, maker.share, maker.full);
+    const gap = this.pace.gap(this.studio.is_playing(), maker.share, maker.full);
     if (now + 0.004 < Math.max(this.next, this.shown + gap)) return this.later(gap);
     const start = performance.now();
     this.studio.resize(...this.size());
@@ -454,11 +457,20 @@ async function start() {
     return stop('innards is open already', 'It runs in another tab or window of this browser. Two at once would write over each other’s songs.', 'Try again', () => location.reload());
   }
   say('innards', 'A music studio you can open all the way down.');
-  const [module, demos] = await Promise.all([load(), fetch('demos.txt').then((a) => (a.ok ? a.text() : ''))]);
-  await init({ module_or_path: module });
+  const memory = options.has('alone') ? undefined : share();
+  const folder = memory ? './threads' : '.';
+  const glue = `${folder}/innards.js`;
+  const [module, api, demos] = await Promise.all([
+    load(folder),
+    import(glue),
+    fetch('demos.txt').then((a) => (a.ok ? a.text() : '')),
+  ]);
+  innards = api;
+  await innards.default({ module_or_path: module, memory });
   progress(0.9);
+  const crew = await hire(module, memory);
   const program = new Program();
-  await program.open(module, demos);
+  await program.open({ glue, module, shared: !!memory }, crew, demos);
   progress(1);
   requestAnimationFrame(() => cover.classList.add('gone'));
   film.focus({ preventScroll: true });

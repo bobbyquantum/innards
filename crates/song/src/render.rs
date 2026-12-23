@@ -21,6 +21,7 @@ pub struct RenderOptions {
     pub tail: f32,
     /// Also collect every track's post-fader output.
     pub stems: bool,
+    /// In a browser there are none for this.
     pub helpers: usize,
 }
 
@@ -179,7 +180,7 @@ impl Rendering {
         let started = Instant::now();
         let mut p = p.clone();
         p.loop_on = false;
-        let (mut studio, audio) = Studio::new(o.sample_rate, o.helpers);
+        let (mut studio, audio) = Studio::new(o.sample_rate, if innards_host::WEB { 0 } else { o.helpers });
         studio.sync(&p);
         let errors = p
             .all_tracks()

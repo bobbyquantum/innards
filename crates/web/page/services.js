@@ -1,13 +1,12 @@
 // What the program asks of the page; see crates/web/src/services.rs.
 
-import * as innards from './innards.js';
-
 const DRAWN = 4; // characters are drawn that much larger, and then averaged
 const LONG = 20000; // ms after which helpers without work leave
 
 export class Services {
-  constructor(module, ondone) {
-    this.module = module;
+  constructor(api, program, ondone) {
+    this.api = api;
+    this.program = program; // for helpers
     this.ondone = ondone; // something is there for the program to go on with
     this.canvas = new OffscreenCanvas(256, 256);
     this.pen = this.canvas.getContext('2d', { willReadFrequently: true });
@@ -33,7 +32,7 @@ export class Services {
     input.accept = song ? '.zip' : '.wav,audio/wav';
     const tell = async () => {
       const file = input.files[0];
-      innards.chosen(file && (await this.bring(file)));
+      this.api.chosen(file && (await this.bring(file)));
       this.ondone();
     };
     input.onchange = tell;
@@ -56,7 +55,7 @@ export class Services {
         return path;
       }
       const f = entry instanceof File ? entry : await new Promise((ok, no) => entry.file(ok, no));
-      return innards.bring(path, new Uint8Array(await f.arrayBuffer())) ? path : undefined;
+      return this.api.bring(path, new Uint8Array(await f.arrayBuffer())) ? path : undefined;
     };
     return copy(file, top).catch(() => undefined);
   }
@@ -73,10 +72,10 @@ export class Services {
   hire() {
     const worker = new Worker('helper.js', { type: 'module' });
     const h = { worker, name: null };
-    worker.postMessage({ module: this.module });
+    worker.postMessage(this.program);
     worker.onmessage = ({ data }) => {
       h.name = null;
-      innards.sound_made(data.name, data.sound);
+      this.api.sound_made(data.name, data.sound);
       this.next(h);
       this.ondone();
     };
@@ -84,8 +83,8 @@ export class Services {
     worker.onerror = () => {
       this.helpers.splice(this.helpers.indexOf(h), 1);
       worker.terminate();
-      if (h.name) innards.sound_made(h.name);
-      if (!this.helpers.length) this.wanted.splice(0).forEach((n) => innards.sound_made(n));
+      if (h.name) this.api.sound_made(h.name);
+      if (!this.helpers.length) this.wanted.splice(0).forEach((n) => this.api.sound_made(n));
       this.ondone();
     };
     this.helpers.push(h);

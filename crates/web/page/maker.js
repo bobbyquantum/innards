@@ -13,11 +13,13 @@ const CALM = 3; // seconds after the last change
 const TIGHT = 0.5; // share of the time from which on it is worth the trouble
 const MINUTE = 60; // heavy passages come back
 const PATIENCE = 60; // ms at a time
+const BREATH = 25; // ms for others after that
 
 export class Maker {
   // `api` is the program; `slow` makes it that many times slower, for tests.
-  constructor(api, rate, slow) {
-    Object.assign(this, { api, rate, slow });
+  // `alone`: the thread has nothing else to do.
+  constructor(api, rate, slow, alone) {
+    Object.assign(this, { api, rate, slow, alone });
     this.running = false;
     this.ahead = LEAST;
     this.sent = 0; // frames
@@ -41,6 +43,10 @@ export class Maker {
       this.clock = [at, performance.now() / 1000];
       onneed();
     };
+  }
+
+  tell(running, delay) {
+    Object.assign(this, { running, delay });
   }
 
   // The time of what is played now, on the clock of the sound.
@@ -115,20 +121,58 @@ export class Maker {
     this.behind = this.ready() > this.ahead / 2 ? 0 : this.behind;
     this.revise();
     const goal = this.goal();
-    let more = this.ready() < goal;
-    while (more) {
+    while (this.ready() < goal) {
       this.piece();
       // The rest is no hurry: others may have their turn in between.
       if (this.ready() >= this.ahead) break;
       // Too slow for this song: the interface has to live, too.
       if (performance.now() - start > PATIENCE) {
-        this.rest = performance.now() + 25;
         this.behind++;
-        return false;
+        if (!this.alone) this.rest = performance.now() + BREATH;
+        return this.alone;
       }
     }
-    more = this.ready() < goal;
-    return more;
+    return this.ready() < goal;
+  }
+
+  // What the page knows about a maker on another thread.
+  news() {
+    const { played, sent, late, missing, behind, share, ahead } = this;
+    const [at, then] = this.clock;
+    return { played, sent, late, missing, behind, busy: share, ahead, clock: [at, then + performance.timeOrigin / 1000] };
+  }
+}
+
+// A maker on another thread, as the page sees it. It never needs the page's
+// time.
+export class FarMaker extends Maker {
+  constructor(thread, rate, slow) {
+    super(undefined, rate, slow);
+    this.thread = thread;
+    this.busy = 0;
+  }
+
+  connect(port) {
+    this.port = port;
+    const { thread, rate, slow, running, delay } = this;
+    thread.onmessage = ({ data }) => {
+      data.clock[1] -= performance.timeOrigin / 1000;
+      Object.assign(this, data);
+    };
+    thread.postMessage({ rate, slow, port, running, delay }, [port]);
+  }
+
+  tell(running, delay) {
+    super.tell(running, delay);
+    if (this.port) this.thread.postMessage({ running, delay });
+  }
+
+  get full() {
+    return 1;
+  }
+
+  pump() {
+    return false;
   }
 }
 

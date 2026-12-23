@@ -47,7 +47,8 @@ shader would have to be made and looked at twice.
 Beside that, single files have a second version for the web, named `…_web.rs`:
 the typeface, the clipboard, the audio output, the file panels.
 
-**One thread does everything.** `page/main.js` shares out its time: first
+**One thread can do everything**, and does where the browser has no others to
+offer (see [Several threads](#several-threads)). `page/main.js` shares out its time: first
 sound, then pictures, then the work that would have threads on a computer
 (`innards_host::work`). That work waits in a queue, and between two frames the
 page does some of it, less when there is little sound ready. A piece of work
@@ -167,27 +168,33 @@ gaps in a browser. The page says so once, and the interface stays usable.
 
 ## Several threads
 
-They would take:
+Where the browser shares memory between threads, the engine works as on a
+Mac: one thread makes the sound (`page/crew.js`) and up to three help it. The page
+keeps the pictures, the edits and the work beside them. A slow picture can't
+stop the sound any more, and heavy songs get more than one core.
 
-* pages with the headers `Cross-Origin-Opener-Policy: same-origin` and
-  `Cross-Origin-Embedder-Policy: require-corp`, or there is no shared memory;
-* a standard library built with atomics: `-Z build-std`, so nightly Rust and the
-  `rust-src` component. Stable Rust has none for this target;
-* an instance of the module in the AudioWorklet, on the same memory as the page,
-  with its stack and thread-local storage set up by hand, and one more for each
-  helper of the engine;
-* an audio side that never waits. The main thread of a page may not block
-  on a lock, and the memory allocator has one. The engine doesn't allocate
-  while it plays, but what it hands back has to be freed elsewhere, as it is now.
-
-They would bring:
-
-* sound that doesn't depend on what the page does, with some 20 ms instead of
-  100 between a key and its sound;
-* songs that need more than one core (see the numbers above);
-* the queue in `innards_host::work` as real threads again.
-
-Halfway there, without any of this: the whole engine in a worker of its own that posts
-blocks to the worklet. That frees the sound from the pictures, but
-`Studio` and `AudioSide` share memory today, so meters, signals on
-the cables and edits would all need messages.
+* `cargo web` compiles the program twice. `dist/innards_bg.wasm` is for one
+  thread, `dist/threads/` for several; a visitor loads one of them. The second
+  has atomic operations and shared memory, for which Rust's own library has to be
+  built from source: `-Z build-std` with `RUSTC_BOOTSTRAP=1`, for this one build,
+  and the component `rust-src`. Without that component `cargo web` says so and
+  builds the first only, and the page does without threads.
+* Browsers share memory only on pages that come with the headers
+  `Cross-Origin-Opener-Policy: same-origin` and
+  `Cross-Origin-Embedder-Policy: require-corp`, for the page and for every script
+  of it. They are in `page/_headers`. Without them, or without a thread
+  that starts, one thread does everything, as described above. `?alone` in the
+  address asks for that.
+* All threads run the same module on the same memory, each with its own stack and
+  thread-local storage (`wasm-bindgen` sees to that). `page/maker.js` is the
+  same on either side; `FarMaker` is what the page sees of the other thread.
+* `Studio` stays with the page. A new `AudioSide` goes through a queue to the
+  thread that makes the sound (`audio_web.rs`), and pools hire their helpers
+  through another one (`pool/crew_web.rs`), since only a page can start
+  threads. Commands, meters and scopes go through the atomics and queues that
+  both sides have always shared.
+* A page's own thread may not wait: a lock that another thread holds would end the
+  program. So whatever the page and the engine share must be free of locks. The
+  memory allocator spins instead.
+* Exports and the work of `innards_host::work` stay on the page's thread, and
+  factory sounds are made in memory of their own, as with one thread.

@@ -26,6 +26,8 @@ pub use model::{
     Strip, Target, Tick, Track, TrackKind, beats,
 };
 pub use render::{Files, Outcome, Part, RenderOptions, Rendered, Rendering, render, render_into};
+#[cfg(target_family = "wasm")]
+pub use pool::help;
 pub use rig::{AudioSide, MAX_FRAMES};
 pub use innards_engine::Event;
 pub use model::{MASTER, NOTE_NAMES, note_name, proper_name};

@@ -27,47 +27,104 @@ fn main() -> Result<()> {
     }
 }
 
+/// The program comes twice: browsers that share memory between threads get
+/// the second one.
+#[derive(Clone, Copy, PartialEq)]
+enum Threads {
+    One,
+    Many,
+}
+
+impl Threads {
+    /// Where it lies in `dist/`.
+    fn folder(self) -> &'static str {
+        match self {
+            Threads::One => ".",
+            Threads::Many => "threads",
+        }
+    }
+}
+
 fn build(root: &Path, dist: &Path) -> Result<()> {
-    let wasm = compile(root)?;
+    let mut wasm = vec![(Threads::One, compile(root, Threads::One)?)];
+    if has_library_source() {
+        wasm.push((Threads::Many, compile(root, Threads::Many)?));
+    } else {
+        println!("Only for one thread: the other needs `rustup component add rust-src`");
+    }
     let _ = fs::remove_dir_all(dist);
     fs::create_dir_all(dist)?;
-    Bindgen::new().input_path(&wasm).web(true)?.typescript(false).out_name("innards").generate(dist)?;
+    for (threads, wasm) in &wasm {
+        let to = dist.join(threads.folder());
+        Bindgen::new().input_path(wasm).web(true)?.typescript(false).out_name("innards").generate(to)?;
+    }
     let page = root.join("crates/web/page");
     for f in fs::read_dir(&page)? {
         let f = f?.path();
         fs::copy(&f, dist.join(f.file_name().context("a file has a name")?))?;
     }
     fs::write(dist.join("demos.txt"), demos::describe())?;
-    says_nothing_of_home(dist)?;
+    let files = files(dist)?;
+    says_nothing_of_home(&files)?;
     tell_size(dist)?;
-    for f in fs::read_dir(dist)? {
-        let f = f?;
-        println!("{:>9}  {}", f.metadata()?.len(), f.file_name().to_string_lossy());
+    for f in files {
+        println!("{:>9}  {}", fs::metadata(&f)?.len(), f.strip_prefix(dist)?.display());
     }
     println!("Built {}", dist.display());
     Ok(())
 }
 
-fn compile(root: &Path) -> Result<PathBuf> {
+fn files(dir: &Path) -> Result<Vec<PathBuf>> {
+    let mut all = Vec::new();
+    for f in fs::read_dir(dir)? {
+        let f = f?.path();
+        if f.is_dir() {
+            all.extend(files(&f)?);
+        } else {
+            all.push(f);
+        }
+    }
+    Ok(all)
+}
+
+/// Rust's own library comes compiled for one thread. For several it has to
+/// be built from source, which is a component of its own.
+fn has_library_source() -> bool {
+    let out = Command::new("rustc").args(["--print", "sysroot"]).output();
+    let root = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    Path::new(&root).join("lib/rustlib/src/rust/library/std/Cargo.toml").exists()
+}
+
+/// Most memory that threads can share. Browsers want to know in advance.
+const MOST_MEMORY: u32 = 2 << 30;
+
+fn compile(root: &Path, threads: Threads) -> Result<PathBuf> {
     let target = env::var_os("INNARDS_WASM_TARGET").map_or_else(|| root.join("target/web"), PathBuf::from);
+    // Not to build everything anew each time.
+    let target = target.join(threads.folder());
     let cargo = env::var_os("CARGO").unwrap_or("cargo".into());
     // Messages about mistakes name source files. Whoever opens the page needn't
     // know where they lie on the computer that built it. These flags replace
     // the ones in .cargo/config.toml, so the vectors are named again.
     let home = env::home_dir().context("no home folder")?;
     let cache = env::var_os("CARGO_HOME").map_or_else(|| home.join(".cargo"), PathBuf::from);
-    let flags = [
+    let mut flags = vec![
         "-Ctarget-feature=+simd128".to_string(),
         format!("--remap-path-prefix={}=home", home.display()),
         format!("--remap-path-prefix={}=cargo", cache.display()),
         format!("--remap-path-prefix={}=innards", root.display()),
     ];
-    let done = Command::new(cargo)
-        .current_dir(root)
-        .args(["build", "--release", "-p", "innards-web", "--target", TARGET])
-        .env("CARGO_TARGET_DIR", &target)
-        .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"))
-        .status()?;
+    let mut build = Command::new(cargo);
+    build.current_dir(root).args(["build", "--release", "-p", "innards-web", "--target", TARGET]);
+    if threads == Threads::Many {
+        flags.push("-Ctarget-feature=+atomics,+bulk-memory,+mutable-globals".into());
+        let link = ["--shared-memory", "--import-memory", "--export=__wasm_init_tls", "--export=__tls_size", "--export=__tls_align", "--export=__tls_base"];
+        flags.extend(link.map(|a| format!("-Clink-arg={a}")));
+        flags.push(format!("-Clink-arg=--max-memory={MOST_MEMORY}"));
+        // Stable Rust lets nobody build its library, except like this.
+        build.args(["-Z", "build-std=std,panic_abort"]).env("RUSTC_BOOTSTRAP", "1");
+    }
+    let done = build.env("CARGO_TARGET_DIR", &target).env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f")).status()?;
     ensure!(done.success(), "the page doesn't compile (is the target there? rustup target add {TARGET})");
     Ok(target.join(TARGET).join("release/innards_web.wasm"))
 }
@@ -82,12 +139,11 @@ fn tell_size(dist: &Path) -> Result<()> {
 }
 
 /// The page may go anywhere, so nothing in it may tell whose computer made it.
-fn says_nothing_of_home(dist: &Path) -> Result<()> {
+fn says_nothing_of_home(files: &[PathBuf]) -> Result<()> {
     let home = env::home_dir().context("no home folder")?;
     let home = home.to_string_lossy();
-    for f in fs::read_dir(dist)? {
-        let f = f?.path();
-        let found = fs::read(&f)?.windows(home.len()).any(|w| w == home.as_bytes());
+    for f in files {
+        let found = fs::read(f)?.windows(home.len()).any(|w| w == home.as_bytes());
         ensure!(!found, "{} contains the path of your home folder", f.display());
     }
     Ok(())

@@ -4,8 +4,6 @@
 //
 // `about` has size and time of each file, `data` its contents.
 
-import * as innards from './innards.js';
-
 const SMALL = 1 << 18; // as in crates/host/src/disk.rs
 
 const done = (r) => new Promise((ok, no) => {
@@ -16,8 +14,9 @@ const done = (r) => new Promise((ok, no) => {
 
 export class Store {
   // Without a storage (private windows of some browsers) nothing is kept.
-  static async open() {
+  static async open(api) {
     const store = new Store();
+    store.api = api;
     try {
       const ask = indexedDB.open('innards', 1);
       ask.onupgradeneeded = () => {
@@ -41,13 +40,13 @@ export class Store {
       const { size, modified } = all[i];
       const away = size > SMALL && path.endsWith('.wav');
       const data = away ? undefined : await done(t.objectStore('data').get(path));
-      innards.restore(path, size, modified, data);
+      this.api.restore(path, size, modified, data);
     }));
   }
 
   // Copy what has changed. Tells what went wrong, if anything did.
   async save() {
-    const changes = innards.changes();
+    const changes = this.api.changes();
     if (!changes.length || !this.db) return;
     this.busy = (this.busy ?? 0) + 1;
     try {
@@ -67,7 +66,7 @@ export class Store {
       }
       t.commit?.();
       await done(t);
-      put.forEach(([path, modified]) => innards.stored(path, modified));
+      put.forEach(([path, modified]) => this.api.stored(path, modified));
       if (put.some(([path]) => path.startsWith('/songs/'))) this.stay();
     } catch (e) {
       return e;
@@ -82,11 +81,13 @@ export class Store {
     this.asked = true;
   }
 
-  // Bring back what the program wants to read.
+  // Bring back what the program wants to read. True if there was anything.
   async fetch() {
-    await Promise.all(innards.asked().map(async (path) => {
+    const asked = this.api.asked();
+    await Promise.all(asked.map(async (path) => {
       const get = () => done(this.db.transaction('data').objectStore('data').get(path));
-      innards.arrived(path, await get().catch(() => undefined));
+      this.api.arrived(path, await get().catch(() => undefined));
     }));
+    return asked.length > 0;
   }
 }

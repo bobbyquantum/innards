@@ -1,9 +1,12 @@
 //! Sound in a browser. The page asks for it piece by piece ([`fill`]) and
-//! hands it to its audio thread; there is no sound card to look after.
+//! hands it to its audio thread; there is no sound card to look after. Where
+//! the browser has threads with shared memory, one of its own calls
+//! [`fill`] and everything beside it, and others help the engine.
 
 use std::cell::{Cell, RefCell};
 
 use anyhow::{Result, bail};
+use crossbeam_queue::SegQueue;
 use innards_song::{AudioSide, LiveSender, MAX_FRAMES, Studio};
 
 use crate::library::Library;
@@ -38,17 +41,37 @@ impl Quality {
 thread_local! {
     /// The page's sample rate; known before the program starts.
     static RATE: Cell<f32> = const { Cell::new(48_000.0) };
+    /// Threads that help the engine.
+    static HELPERS: Cell<usize> = const { Cell::new(0) };
+    /// For the thread that makes the sound.
     static PLAYING: RefCell<Option<AudioSide>> = const { RefCell::new(None) };
 }
+
+/// Engines on their way to the thread that makes the sound. The page's own
+/// thread may not wait for a lock.
+static NEXT: SegQueue<AudioSide> = SegQueue::new();
 
 pub fn set_sample_rate(hz: f32) {
     RATE.set(hz);
 }
 
+pub fn set_helpers(n: usize) {
+    HELPERS.set(n);
+}
+
+fn with_playing<T>(f: impl FnOnce(Option<&mut AudioSide>) -> T) -> T {
+    PLAYING.with_borrow_mut(|a| {
+        while let Some(next) = NEXT.pop() {
+            *a = Some(next);
+        }
+        f(a.as_mut())
+    })
+}
+
 /// The next piece of sound, of any length. `now` and `heard` tell when it is
 /// made and when it will be heard, in seconds on the page's audio clock.
 pub fn fill(now: f64, heard: f64, left: &mut [f32], right: &mut [f32]) {
-    PLAYING.with_borrow_mut(|a| match a {
+    with_playing(|a| match a {
         Some(a) => {
             a.set_clock(now, heard);
             for (l, r) in left.chunks_mut(MAX_FRAMES).zip(right.chunks_mut(MAX_FRAMES)) {
@@ -64,12 +87,12 @@ pub fn fill(now: f64, heard: f64, left: &mut [f32], right: &mut [f32]) {
 
 /// See [`AudioSide::revise`].
 pub fn revise(spare: usize) -> usize {
-    PLAYING.with_borrow_mut(|a| a.as_mut().map_or(0, |a| a.revise(spare)))
+    with_playing(|a| a.map_or(0, |a| a.revise(spare)))
 }
 
 /// See [`AudioSide::calm`].
 pub fn calm() -> Option<f32> {
-    PLAYING.with_borrow(|a| a.as_ref().and_then(AudioSide::calm))
+    with_playing(|a| a.and_then(|a| a.calm()))
 }
 
 pub struct Speakers {
@@ -94,9 +117,9 @@ pub fn has_output() -> bool {
 
 impl Speakers {
     pub fn open() -> Result<(Studio, Speakers)> {
-        let (studio, mut audio) = Studio::new(RATE.get(), 0);
+        let (studio, mut audio) = Studio::new(RATE.get(), HELPERS.get());
         audio.go_live();
-        PLAYING.set(Some(audio));
+        NEXT.push(audio);
         Ok((studio, Speakers { device: "This browser".into() }))
     }
 

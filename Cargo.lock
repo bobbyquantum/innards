@@ -1410,6 +1410,7 @@ dependencies = [
  "innards",
  "innards-content",
  "innards-host",
+ "innards-song",
  "innards-ui",
  "js-sys",
  "wasm-bindgen",

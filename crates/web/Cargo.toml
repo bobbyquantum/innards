@@ -15,6 +15,7 @@ doctest = false
 innards = { path = "../app" }
 innards-content.workspace = true
 innards-host.workspace = true
+innards-song.workspace = true
 innards-ui.workspace = true
 js-sys = "0.3.107"
 wasm-bindgen = "=0.2.130"

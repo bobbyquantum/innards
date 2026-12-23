@@ -19,7 +19,10 @@ class Player extends AudioWorkletProcessor {
     this.level = 0; // comes back slowly after a gap
     this.last = [0, 0];
     this.calls = 0;
-    this.port.onmessage = ({ data }) => (Array.isArray(data) ? this.take(data) : this.drop(data));
+    this.port.onmessage = ({ data: maker }) => {
+      this.maker = maker;
+      maker.onmessage = ({ data }) => (Array.isArray(data) ? this.take(data) : this.drop(data));
+    };
   }
 
   take(piece) {
@@ -66,7 +69,7 @@ class Player extends AudioWorkletProcessor {
       this.dry = true;
       this.level = 0;
     }
-    if (++this.calls % TELL_EVERY === 0) this.port.postMessage([this.played, this.late, this.missing, currentTime]);
+    if (++this.calls % TELL_EVERY === 0) this.maker?.postMessage([this.played, this.late, this.missing, currentTime]);
     return true;
   }
 
