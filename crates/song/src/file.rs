@@ -29,9 +29,14 @@ struct Saved<'a> {
 
 #[derive(Deserialize)]
 struct Loaded {
-    version: u32,
     samples: Vec<SampleDef>,
     project: Project,
+}
+
+/// Read before anything else: the rest may have changed in a newer version.
+#[derive(Deserialize)]
+struct OnlyVersion {
+    version: u32,
 }
 
 #[derive(Deserialize)]
@@ -39,8 +44,9 @@ struct OnlyDevices {
     devices: BTreeMap<String, DeviceDef>,
 }
 
+/// What a project file says about a sample.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-struct SampleDef {
+pub struct SampleDef {
     name: String,
     /// File below `samples/`; `None` for factory content.
     file: Option<String>,
@@ -93,13 +99,15 @@ pub fn to_text(p: &Project) -> Result<String, String> {
         .iter()
         .map(|(name, s)| SampleDef {
             name: name.clone(),
-            file: (!name.starts_with(FACTORY)).then(|| file_name(name)),
+            file: (!name.starts_with(FACTORY)).then(|| file_name(name, s)),
             root: s.root,
             loop_points: s.loop_points,
             slices: s.slices.clone(),
             bpm: s.bpm,
         })
         .collect();
+    // What couldn't be found stays mentioned, to be found another time.
+    samples.extend(p.missing.iter().filter(|d| p.samples.get(&d.name).is_none()).cloned());
     samples.sort_by(|a, b| a.name.cmp(&b.name));
     let saved = Saved { version: VERSION, devices: lib.finish(), samples, project: p };
     KEYS.set(keys);
@@ -108,12 +116,16 @@ pub fn to_text(p: &Project) -> Result<String, String> {
     text.map_err(|e| e.to_string())
 }
 
-/// Parse a project. `sample` supplies audio by (name, file below `samples/`).
+/// Parse a project. Samples that can't be had end up in
+/// [`Project::missing`]. `sample` supplies audio by (name, file below `samples/`).
 pub fn from_text(
     text: &str,
     mut sample: impl FnMut(&str, Option<&str>) -> Option<Arc<Sample>>,
 ) -> Result<Project, String> {
     let err = |e: ron::error::SpannedError| format!("damaged project file: {e}");
+    if ron::from_str::<OnlyVersion>(text).map_err(err)?.version > VERSION {
+        return Err("this project was made with a newer version of innards".into());
+    }
     let devices = ron::from_str::<OnlyDevices>(text).map_err(err)?.devices;
     let mut reader = LibraryReader::new(&devices);
     let mut patches = BTreeMap::new();
@@ -124,12 +136,13 @@ pub fn from_text(
     let loaded = ron::from_str::<Loaded>(text);
     PATCHES.take();
     let loaded = loaded.map_err(err)?;
-    if loaded.version > VERSION {
-        return Err("this project was made with a newer version".into());
-    }
     let mut p = loaded.project;
+    p.repair();
     for d in &loaded.samples {
-        let Some(s) = sample(&d.name, d.file.as_deref()) else { continue };
+        let Some(s) = sample(&d.name, d.file.as_deref()) else {
+            p.missing.push(d.clone());
+            continue;
+        };
         let s = if d.file.is_some() {
             let mut s = (*s).clone();
             s.name = d.name.clone();
@@ -146,24 +159,45 @@ pub fn from_text(
     Ok(p)
 }
 
-/// Write the project folder. Replaces `project.ron` atomically.
+/// Write the project folder. Whatever goes wrong on the way, the project
+/// that was there before can still be opened: new samples go to files of
+/// their own, and `project.ron` is replaced last and at once.
 pub fn save(p: &Project, dir: &Path) -> Result<(), String> {
     let text = to_text(p)?;
-    let err = |e: std::io::Error| e.to_string();
     let samples = dir.join("samples");
-    std::fs::create_dir_all(&samples).map_err(err)?;
+    std::fs::create_dir_all(&samples).map_err(|e| e.to_string())?;
     for (name, s) in p.samples.iter().filter(|(n, _)| !n.starts_with(FACTORY)) {
-        let path = samples.join(file_name(name));
-        // Samples are immutable; an existing file of the right size is ours.
+        let path = samples.join(file_name(name, s));
+        // The name tells the contents; the size, whether they are complete.
         let bytes = (s.len() * s.channels.len() * 4) as u64;
         if std::fs::metadata(&path).is_ok_and(|m| m.len() >= bytes && m.len() < bytes + 256) {
             continue;
         }
-        s.save_wav(&path)?;
+        replace(&path, |tmp| s.save_wav(tmp))?;
     }
-    let tmp = dir.join("project.ron.tmp");
-    std::fs::write(&tmp, text).map_err(err)?;
-    std::fs::rename(&tmp, dir.join("project.ron")).map_err(err)
+    write_text(&dir.join("project.ron"), &text)
+}
+
+/// Replace a text file at once: afterwards there is the old one or the new
+/// one, never half of it.
+pub fn write_text(path: &Path, text: &str) -> Result<(), String> {
+    replace(path, |tmp| std::fs::write(tmp, text).map_err(|e| e.to_string()))
+}
+
+/// Let `write` make a file beside `path`, then put it in its place.
+pub fn replace(path: &Path, write: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = Path::new(&tmp);
+    let done = write(tmp).and_then(|_| {
+        let put = || std::fs::File::open(tmp)?.sync_all().and_then(|_| std::fs::rename(tmp, path));
+        put().map_err(|e: std::io::Error| e.to_string())
+    });
+    if done.is_err() {
+        // On a full disk every bit counts.
+        let _ = std::fs::remove_file(tmp);
+    }
+    done
 }
 
 /// Read a project folder. `factory` supplies generated samples by name.
@@ -175,18 +209,210 @@ pub fn load(dir: &Path, mut factory: impl FnMut(&str) -> Option<Arc<Sample>>) ->
     })
 }
 
-/// A safe, unique file name for a sample.
-/// Something was saved under this sample name in a project folder. Names of
-/// new samples should avoid it: files are taken to be up to date.
-pub fn has_sample_file(dir: &Path, name: &str) -> bool {
-    dir.join("samples").join(file_name(name)).exists()
-}
+/// Longest part of a sample's name in its file name, in bytes: file systems
+/// allow 255 in all.
+const NAME_BYTES: usize = 120;
 
-fn file_name(name: &str) -> String {
-    let clean: String = name
+/// A file name for a sample that no other sample has, neither one of another
+/// name nor another sound of the same name.
+fn file_name(name: &str, s: &Sample) -> String {
+    let mut clean: String = name
         .chars()
         .map(|c| if c.is_alphanumeric() || "-_ ".contains(c) { c } else { '_' })
         .collect();
-    let hash = name.bytes().fold(0xcbf2_9ce4u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
-    format!("{clean}-{hash:08x}.wav")
+    clean.truncate(clean.floor_char_boundary(NAME_BYTES));
+    let mix = |h: u64, x: u32| (h ^ x as u64).wrapping_mul(0x0000_0100_0000_01b3);
+    let start = name.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| mix(h, b as u32));
+    let start = mix(mix(start, s.sample_rate.to_bits()), s.channels.len() as u32);
+    let hash = s.channels.iter().flatten().fold(start, |h, x| mix(h, x.to_bits()));
+    format!("{clean}-{hash:016x}.wav")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use innards_engine::PatchBuilder;
+
+    use super::*;
+    use crate::model::*;
+
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("innards-file-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            Folder(dir)
+        }
+    }
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn tone(level: f32) -> Arc<Sample> {
+        Arc::new(Sample::mono("x", 48_000.0, vec![level; 1000]))
+    }
+
+    /// One audio clip that plays the sample `take`.
+    fn song(level: f32) -> Project {
+        let mut p = Project::new("song", 120.0);
+        let t = p.add_track("a", TrackKind::Audio, 0.0);
+        let id = p.fresh_id();
+        let content = Content::Audio(AudioClip { sample: "take".into(), ..Default::default() });
+        p.track_mut(t).unwrap().clips.push(Arc::new(Clip { id, content, ..Default::default() }));
+        p.samples.insert("take", tone(level));
+        p
+    }
+
+    fn level(dir: &Path) -> f32 {
+        load(dir, |_| None).unwrap().samples.get("take").unwrap().left()[500]
+    }
+
+    #[test]
+    fn another_sound_of_the_same_name_and_length_is_saved() {
+        let dir = Folder::new("same-name");
+        save(&song(0.25), &dir.0).unwrap();
+        save(&song(0.5), &dir.0).unwrap();
+        assert_eq!(level(&dir.0), 0.5);
+    }
+
+    #[test]
+    fn a_failed_save_leaves_the_old_project_as_it_was() {
+        let dir = Folder::new("failed");
+        save(&song(0.25), &dir.0).unwrap();
+        // Something in the way of `project.ron`, after the samples.
+        std::fs::create_dir(dir.0.join("project.ron.tmp")).unwrap();
+        assert!(save(&song(0.5), &dir.0).is_err());
+        assert_eq!(level(&dir.0), 0.25);
+        std::fs::remove_dir(dir.0.join("project.ron.tmp")).unwrap();
+        // A folder that can't be written to.
+        let samples = dir.0.join("samples");
+        let set = |read_only| {
+            for d in [&samples, &dir.0] {
+                let mut m = std::fs::metadata(d).unwrap().permissions();
+                std::os::unix::fs::PermissionsExt::set_mode(&mut m, if read_only { 0o555 } else { 0o755 });
+                std::fs::set_permissions(d, m).unwrap();
+            }
+        };
+        set(true);
+        let r = save(&song(0.75), &dir.0);
+        set(false);
+        assert!(r.is_err());
+        assert_eq!(level(&dir.0), 0.25);
+        save(&song(0.5), &dir.0).unwrap();
+        assert_eq!(level(&dir.0), 0.5);
+        assert!(!dir.0.join("project.ron.tmp").exists());
+    }
+
+    #[test]
+    fn half_written_samples_are_written_again() {
+        let dir = Folder::new("half");
+        save(&song(0.25), &dir.0).unwrap();
+        for f in std::fs::read_dir(dir.0.join("samples")).unwrap() {
+            std::fs::write(f.unwrap().path(), b"RIFF").unwrap();
+        }
+        save(&song(0.25), &dir.0).unwrap();
+        assert_eq!(level(&dir.0), 0.25);
+    }
+
+    #[test]
+    fn missing_samples_are_reported_and_not_forgotten() {
+        let dir = Folder::new("missing");
+        save(&song(0.25), &dir.0).unwrap();
+        let (here, away) = (dir.0.join("samples"), dir.0.join("elsewhere"));
+        std::fs::rename(&here, &away).unwrap();
+        let p = load(&dir.0, |_| None).unwrap();
+        assert_eq!(p.missing.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["take"]);
+        save(&p, &dir.0).unwrap();
+        std::fs::remove_dir_all(&here).unwrap();
+        std::fs::rename(&away, &here).unwrap();
+        assert_eq!(level(&dir.0), 0.25);
+    }
+
+    #[test]
+    fn any_name_can_be_saved() {
+        let dir = Folder::new("names");
+        let mut p = song(0.25);
+        let long = "日本語 🥁 / : ".repeat(100);
+        p.name = long.clone();
+        p.tracks[0] = Arc::new(Track { name: long.clone(), ..(*p.tracks[0]).clone() });
+        for name in [long.as_str(), "", "..", "a/b", "a:b", "A/B", "nul\0\n"] {
+            p.samples.insert(name, tone(name.len() as f32));
+        }
+        save(&p, &dir.0).unwrap();
+        let q = load(&dir.0, |_| None).unwrap();
+        assert!(q.missing.is_empty());
+        for (name, s) in p.samples.iter() {
+            assert_eq!(q.samples.get(name).unwrap().left(), s.left(), "{name:?}");
+        }
+        assert_eq!((q.name.as_str(), q.tracks[0].name.as_str()), (long.as_str(), long.as_str()));
+    }
+
+    #[test]
+    fn files_of_a_newer_version_say_so() {
+        let text = format!("(version: {}, devices: \"something else\", project: Better(1))", VERSION + 1);
+        let e = from_text(&text, |_, _| None).unwrap_err();
+        assert!(e.contains("newer version"), "{e}");
+    }
+
+    /// A song with everything in it that a file can hold.
+    fn rich() -> Project {
+        let mut p = song(0.25);
+        let mut b = PatchBuilder::new("synth");
+        let (n, l) = (b.voice_note(), b.param("level", 0.25, 0.0, 1.0));
+        let y = b.mul(n, l);
+        let y = b.voice_sum(y);
+        b.output("left", y);
+        let synth = b.build();
+        let t = p.add_track("notes", TrackKind::Instrument, 0.5);
+        let d = p.set_instrument(t, &synth);
+        p.device_mut(d).unwrap().set("level", 0.5);
+        let c = p.add_notes(t, 960, 3840, "c", vec![Note::new(0.0, 1.0, 60, 0.5).lyric("la"), Note::new(1.0, 1.0, 72, 0.5).slide()]);
+        p.clip_mut(c).unwrap().loop_len = Some(1920);
+        let bus = p.add_track("bus", TrackKind::Bus, 0.7);
+        let t = p.track_mut(t).unwrap();
+        t.sends.push(Send { to: bus, gain_db: -6.0, pre: true });
+        t.lane_mut(Target::Send(0)).points = vec![Point::new(0.0, -12.0), Point::new(2.0, 0.0)];
+        t.lane_mut(Target::Param { device: d, name: "level".into() }).points = vec![Point::new(1.0, 1.0)];
+        p.tempo.push(crate::TempoPoint { tick: 1920, bpm: 90.0 });
+        p.markers.push(Marker { tick: 960, name: "b".into() });
+        p
+    }
+
+    /// Damage a file in every way a disk, an editor or a bug might: a
+    /// message or a song that plays, never a panic or a wait without end.
+    #[test]
+    fn damaged_files_never_do_harm() {
+        let text = to_text(&rich()).unwrap();
+        let try_it = |text: &str| {
+            let Ok(p) = from_text(text, |_, _| Some(tone(0.1))) else { return false };
+            let q = to_text(&p).unwrap();
+            assert!(from_text(&q, |_, _| Some(tone(0.1))).is_ok(), "can't be read again: {q}");
+            let o = crate::RenderOptions { helpers: 0, tail: 0.0, range: Some((0, 960)), ..Default::default() };
+            let r = crate::render(&p, &o, |_| true);
+            assert!(r.left.iter().chain(&r.right).all(|x| x.is_finite()));
+            true
+        };
+        assert!(try_it(&text));
+        for cut in (0..text.len()).step_by(37).filter(|i| text.is_char_boundary(*i)) {
+            assert!(!try_it(&text[..cut]), "cut at {cut}");
+        }
+        // Wrong numbers in place of the right ones.
+        let digits: Vec<(usize, usize)> = {
+            let b = text.as_bytes();
+            let number = |i: usize| b[i].is_ascii_digit() || b"-.".contains(&b[i]);
+            let starts = (1..b.len()).filter(|&i| number(i) && !number(i - 1) && !b[i - 1].is_ascii_alphabetic());
+            starts.map(|i| (i, (i..b.len()).find(|&j| !number(j)).unwrap_or(b.len()))).collect()
+        };
+        let mut opened = 0;
+        for (a, b) in digits {
+            for bad in ["0", "1", "-1", "NaN", "inf", "1e30", "255", "9223372036854775807", "-9223372036854775808"] {
+                opened += try_it(&format!("{}{bad}{}", &text[..a], &text[b..])) as usize;
+            }
+        }
+        assert!(opened > 200, "{opened}");
+    }
 }

@@ -42,6 +42,9 @@ pub struct Project {
     pub master: Arc<Track>,
     #[serde(skip)]
     pub samples: SamplePool,
+    /// Samples the file mentions that couldn't be found.
+    #[serde(skip)]
+    pub missing: Vec<crate::file::SampleDef>,
     pub next_id: u64,
 }
 
@@ -364,6 +367,7 @@ impl Default for Project {
                 ..Default::default()
             }),
             samples: SamplePool::default(),
+            missing: Vec::new(),
             next_id: MASTER + 1,
         }
     }
@@ -430,6 +434,35 @@ impl Project {
         self.tracks.iter_mut().find(|t| t.id == id).map(Arc::make_mut)
     }
 
+    /// Make a project from a file safe to work with, whatever was in it:
+    /// numbers that are numbers, times and ids that can be calculated with.
+    pub fn repair(&mut self) {
+        let fix = |t: &mut Tick| *t = (*t).clamp(-FAR, FAR);
+        self.tempo.retain(|t| t.bpm.is_finite());
+        for t in &mut self.tempo {
+            fix(&mut t.tick);
+            t.bpm = t.bpm.clamp(SLOWEST, FASTEST);
+        }
+        if self.tempo.is_empty() {
+            self.tempo.push(TempoPoint { tick: 0, bpm: 120.0 });
+        }
+        self.signature = (self.signature.0.max(1), self.signature.1.max(1));
+        fix(&mut self.loop_range.0);
+        fix(&mut self.loop_range.1);
+        self.markers.iter_mut().for_each(|m| fix(&mut m.tick));
+        Arc::make_mut(&mut self.master).id = MASTER;
+        let mut seen = std::collections::HashSet::from([MASTER]);
+        self.tracks.retain(|t| seen.insert(t.id));
+        for t in self.tracks.iter_mut().chain([&mut self.master]) {
+            Arc::make_mut(t).repair();
+        }
+        let ids = self.all_tracks().flat_map(|t| {
+            [t.id].into_iter().chain(t.devices().map(|d| d.id)).chain(t.clips.iter().map(|c| c.id))
+        });
+        let last = ids.max().unwrap_or(MASTER);
+        self.next_id = self.next_id.max(last.saturating_add(1));
+    }
+
     /// Remove a track and everything that refers to it.
     pub fn remove_track(&mut self, id: u64) {
         self.tracks.retain(|t| t.id != id);
@@ -444,7 +477,9 @@ impl Project {
                 if t.output == Some(id) {
                     t.output = None;
                 }
-                t.sends.retain(|s| s.to != id);
+                while let Some(i) = t.sends.iter().position(|s| s.to == id) {
+                    t.remove_send(i);
+                }
                 for d in t.instrument.iter_mut().chain(&mut t.inserts) {
                     if d.sidechain == Some(id) {
                         d.sidechain = None;
@@ -546,7 +581,54 @@ impl Project {
     }
 }
 
+/// Times further out than this (thousands of hours) are a mistake.
+const FAR: Tick = 1 << 40;
+/// Tempo range in beats per minute.
+pub const SLOWEST: f64 = 5.0;
+pub const FASTEST: f64 = 999.0;
+
 impl Track {
+    fn repair(&mut self) {
+        let sane = |x: &mut f32, low: f32, high: f32, or: f32| *x = if x.is_nan() { or } else { x.clamp(low, high) };
+        sane(&mut self.hue, 0.0, 1.0, 0.0);
+        sane(&mut self.height, 0.0, 2000.0, 72.0);
+        sane(&mut self.strip.gain_db, -200.0, 24.0, 0.0);
+        sane(&mut self.strip.pan, -1.0, 1.0, 0.0);
+        sane(&mut self.strip.width, 0.0, 2.0, 1.0);
+        for s in &mut self.sends {
+            sane(&mut s.gain_db, -200.0, 24.0, -200.0);
+        }
+        for l in &mut self.automation {
+            l.points.retain(|p| p.value.is_finite());
+            for p in &mut l.points {
+                p.tick = p.tick.clamp(-FAR, FAR);
+                sane(&mut p.bend, -1.0, 1.0, 0.0);
+            }
+            l.points.sort_by_key(|p| p.tick);
+        }
+        for d in self.instrument.iter_mut().chain(&mut self.inserts) {
+            d.params.retain(|_, v| v.is_finite());
+        }
+        self.clips.iter_mut().for_each(|c| Arc::make_mut(c).repair());
+    }
+
+    /// Remove a send, and with it its automation. Lanes of the sends after
+    /// it move along, since they go by position.
+    pub fn remove_send(&mut self, i: usize) {
+        if i >= self.sends.len() {
+            return;
+        }
+        self.sends.remove(i);
+        self.automation.retain(|l| l.target != Target::Send(i));
+        for l in &mut self.automation {
+            if let Target::Send(k) = &mut l.target
+                && *k > i
+            {
+                *k -= 1;
+            }
+        }
+    }
+
     /// Instrument first, then inserts.
     pub fn devices(&self) -> impl Iterator<Item = &Device> {
         self.instrument.iter().chain(&self.inserts)
@@ -580,6 +662,33 @@ impl Lane {
 }
 
 impl Clip {
+    fn repair(&mut self) {
+        self.start = self.start.clamp(-FAR, FAR);
+        self.len = self.len.clamp(1, FAR);
+        self.offset = self.offset.clamp(-FAR, FAR);
+        // A great many repeats of next to nothing would never finish.
+        self.loop_len = self.loop_len.filter(|l| *l >= PPQ / 64 && self.len / l < 1 << 16).map(|l| l.min(FAR));
+        self.transpose = self.transpose.clamp(-48, 48);
+        match &mut self.content {
+            Content::Notes(notes) => {
+                let fine = |n: &Note| {
+                    n.key < 128 && n.vel.is_finite() && (1..=FAR).contains(&n.len) && (-FAR..=FAR).contains(&n.start)
+                };
+                if !notes.iter().all(fine) {
+                    Arc::make_mut(notes).retain(fine);
+                }
+            }
+            Content::Audio(a) => {
+                let usual = AudioClip::default();
+                a.start = if a.start.is_finite() { a.start.clamp(-1e6, 1e6) } else { usual.start };
+                a.rate = if a.rate.is_finite() { a.rate.clamp(0.01, 100.0) } else { usual.rate };
+                a.gain_db = if a.gain_db.is_finite() { a.gain_db.clamp(-200.0, 60.0) } else { usual.gain_db };
+                a.fade_in = if a.fade_in.is_finite() { a.fade_in.max(0.0) } else { usual.fade_in };
+                a.fade_out = if a.fade_out.is_finite() { a.fade_out.max(0.0) } else { usual.fade_out };
+            }
+        }
+    }
+
     pub fn end(&self) -> Tick {
         self.start + self.len
     }
