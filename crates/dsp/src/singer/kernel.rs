@@ -46,6 +46,7 @@ pub const DEFS: &[KernelDef] = &[KernelDef {
         port("ring", 0.3, 0.0, 1.0, "singer's formant: gathers F3–F5 so the voice carries over a band"),
         port("scoop", 0.35, 0.0, 1.0, "slides into notes, overshoot on jumps; 0 for hard-tuned vocals"),
         port("mouth", 3.0, 0.0, 5.0, "vowel of notes without a lyric: 0 mm, 1 ooh, 2 oh, 3 ah, 4 eh, 5 ee; moves smoothly in between"),
+        port("room", 0.0, 0.0, 0.2, "s a word is over before its note is, look-ahead only: for the first consonants of another singer who takes over"),
     ],
     outputs: &["out", "pitch"],
     telemetry: "0 phone index, 1 sung MIDI note, 2–6 F1–F5 in Hz, 7 voicing, 8 breath noise, 9 hiss, \
@@ -73,7 +74,8 @@ mod inp {
     pub const RING: usize = 15;
     pub const SCOOP: usize = 16;
     pub const MOUTH: usize = 17;
-    pub const COUNT: usize = 18;
+    pub const ROOM: usize = 18;
+    pub const COUNT: usize = 19;
 }
 
 /// Input values at one control tick.
@@ -243,6 +245,8 @@ struct Singer {
     level_wait: usize,
     held: super::score::Target,
     effort: f32,
+    /// The `gender` input, gliding.
+    body: f32,
     sung: f32,
     formants: [f32; FORMANTS],
     /// The mouth never stands quite still either: log2 of F1 and F2.
@@ -360,6 +364,7 @@ impl Singer {
             level_wait: 0,
             held: held(table::get(0)),
             effort: 0.5,
+            body: 0.0,
             sung: 60.0,
             formants: [0.0; FORMANTS],
             sway: [0.0; 2],
@@ -470,8 +475,12 @@ impl Singer {
             let at = (self.tick - ticks_ago as i64).max(self.phrase).max(0);
             &self.ring[at as usize % n]
         };
-        let now = *seen(self.look);
+        let mut now = *seen(self.look);
         let soon = seen(self.look - self.lead.min(self.look))[inp::NOTE];
+        // Nobody changes size at once; the tract would ring.
+        let k = if self.stage == Stage::Silent { 1.0 } else { smooth_coef(0.04, 1.0 / self.dt) };
+        self.body += k * (now[inp::GENDER] - self.body);
+        now[inp::GENDER] = self.body;
         self.schedule(&now);
         self.advance();
         self.shape_mouth(now[inp::MOUTH]);
@@ -550,6 +559,8 @@ impl Singer {
                 self.next.clear();
                 self.next.onset(next.syllable, None);
                 wait = wait.min(self.secs(next.at - self.tick) - self.next.lead() / speed - own);
+            } else if c[inp::ROOM] > 0.0 && !self.free && !self.syl.open {
+                wait = wait.min(self.secs(e.at - self.tick) - c[inp::ROOM] - own);
             }
         }
         if wait.max(self.fair(e.at)) > 0.0 {

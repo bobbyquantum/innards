@@ -512,3 +512,22 @@ fn settings_count_from_the_note_on() {
     };
     assert_eq!(sing(-1.0), sing(0.6));
 }
+
+/// A knob turned under a held note, or a singer swapped between two notes,
+/// must not make the tube ring.
+#[test]
+fn a_body_that_changes_does_not_burst() {
+    let id = intern(&syllabify("ah")[0]) as f32;
+    let n = 72_000;
+    for port in ["gender", "tension", "brightness", "ring", "breath"] {
+        for (a, b) in [(-0.4, 0.5), (0.5, -0.4), (0.0, 0.08), (0.08, 0.0)] {
+            let mut k = make("singer", &Config { mode: 1, ..Config::default() }, SR, &SamplePool::default());
+            let steps: Vec<f32> = (0..n).map(|i| if i / 9_600 % 2 == 0 { a } else { b }).collect();
+            let gate: Vec<f32> = (0..n).map(|i| if i > 100 { 1.0 } else { 0.0 }).collect();
+            let y = run("singer", k.as_mut(), &[("gate", &gate), (port, &steps), ("syllable", &[id]), ("note", &[55.0])], n).swap_remove(0);
+            let (all, usual) = (peak(part(&y, 0.43, 1.5)), peak(part(&y, 0.32, 0.43)));
+            println!("{port} {a} {b}: {:.1} dB", db(all) - db(usual));
+            assert!(all < 2.0 * usual, "{port} from {a} to {b}: {all} against {usual}");
+        }
+    }
+}

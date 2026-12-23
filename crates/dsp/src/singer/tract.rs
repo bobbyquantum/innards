@@ -18,6 +18,9 @@ const STAGES: usize = 44;
 /// Their spacing for an average man.
 pub const SPACING: f32 = 1000.0;
 
+/// Seconds it takes to exchange the neutral tube for another.
+const CHANGE: f32 = 0.012;
+
 /// Losses of the neutral tube's resonances: growing, uneven, as in a throat.
 fn neutral_bw(k: usize) -> f32 {
     let k = k as f32;
@@ -66,26 +69,30 @@ impl Neutral {
         self.edge = [0.0; 2];
     }
 
+    /// Resonances below Nyquist for a size.
+    fn count(size: f32, sr: f32) -> usize {
+        let step = SPACING * size;
+        (0..STAGES).take_while(|k| (*k as f32 + 0.5) * step < 0.5 * sr - 0.15 * step).count().max(FORMANTS)
+    }
+    fn is_empty(&self) -> bool {
+        self.edge == [0.0; 2] && self.v.iter().chain(&self.u).all(|x| *x == 0.0)
+    }
+
     /// The one resonance that is about to cross Nyquist fades out as a pair
-    /// of real poles, so that the size can change without steps in the treble.
+    /// of real poles, so that the size can change without steps in the
+    /// treble. Only for a tube without sound in it.
     fn resize(&mut self, size: f32, sr: f32) {
         let ny = 0.5 * sr;
         let step = SPACING * size;
         let at = |k: usize| (k as f32 + 0.5) * step;
-        let count = (0..STAGES).take_while(|k| at(*k) < ny - 0.15 * step).count().max(FORMANTS);
+        let count = Self::count(size, sr);
         let beyond = ((at(count) - ny) / step + 0.15).clamp(0.0, 1.0);
         self.edge_pole = (1.0 - beyond) * (-PI * neutral_bw(count) / sr).exp();
-        let moved = self.used != count;
         for i in 0..count {
             // Alternately from the bottom and the top, which cut and boost
             // the extreme highs, to stay near level all along the way.
             let k = if i % 2 == 0 { i / 2 } else { count - 1 - i / 2 };
             [self.cos[i], self.sin[i], self.gain[i]] = rotation(at(k), neutral_bw(k), sr);
-            if moved {
-                // Stages change places: start them where the slow part of
-                // the signal would have them.
-                self.u[i] = self.v[i] * (1.0 - self.cos[i]) / self.sin[i];
-            }
         }
         self.used = count;
         for a in [&mut self.u, &mut self.v, &mut self.gain, &mut self.cos, &mut self.sin] {
@@ -263,9 +270,16 @@ pub struct Tract {
     /// Size the neutral tube was computed for.
     size: f32,
     tube: Neutral,
+    /// A tube with other stages that will take over: it first hears the
+    /// voice for a while, then fades in.
+    coming: Neutral,
+    /// Samples until it has, 0 if there is none.
+    change: usize,
     sections: Sections,
     /// The neutral resonances that the formants replace.
     replaced: [(f32, f32); FORMANTS],
+    /// Size they were computed for.
+    fits: f32,
     leak: f32,
     noise: [Svf; 2],
     noise_gain: [f32; 2],
@@ -279,10 +293,13 @@ impl Tract {
         flat.set(3500.0, 5000.0, sr);
         Self {
             sr,
-            size: 0.0,
+            size: 1e-3,
             tube: Neutral::new(),
+            coming: Neutral::new(),
+            change: 0,
             sections: Sections::default(),
             replaced: [(1.0, 1.0); FORMANTS],
+            fits: 0.0,
             // While the glottis is open the first formant loses energy into
             // the trachea: up to 60 Hz more bandwidth.
             leak: PI * 60.0 / sr,
@@ -295,6 +312,7 @@ impl Tract {
 
     pub fn clear(&mut self) {
         self.tube.clear();
+        self.change = 0;
         self.noise.iter_mut().for_each(Svf::clear);
         self.sections.clear();
         self.flat.clear();
@@ -303,10 +321,13 @@ impl Tract {
     /// Take on a new shape over the next `n` samples.
     pub fn set(&mut self, s: &Shape, n: f32) {
         let sr = self.sr;
-        if (s.size - self.size).abs() > 1e-3 {
-            self.size = s.size;
-            self.tube.resize(s.size, sr);
-            self.replaced = std::array::from_fn(|i| prototype([(i as f32 + 0.5) * SPACING * s.size, neutral_bw(i)], sr));
+        if self.change == 0 && (s.size / self.size - 1.0).abs() > 0.004 {
+            self.resize(s.size);
+        }
+        // The formants stand in for resonances of the tube that is heard.
+        if self.fits != self.size && self.change as f32 <= CHANGE * sr / 3.0 {
+            self.fits = self.size;
+            self.replaced = std::array::from_fn(|i| prototype([(i as f32 + 0.5) * SPACING * self.size, neutral_bw(i)], sr));
         }
         for i in 0..FORMANTS {
             self.sections.glide(i, [s.freq[i].min(0.47 * sr), s.bw[i]], self.replaced[i], sr, n);
@@ -325,6 +346,21 @@ impl Tract {
             self.noise_gain[i] = gain * self.noise[i].k;
         }
         self.flat_gain = s.flat;
+    }
+
+    /// Exchange the neutral tube for one of another size. A step in the
+    /// coefficients of a tube that sounds would click, and its later stages
+    /// make such clicks up to 60 dB louder.
+    fn resize(&mut self, size: f32) {
+        if self.tube.is_empty() {
+            self.change = 0;
+            self.tube.resize(size, self.sr);
+        } else {
+            self.coming.clear();
+            self.coming.resize(size, self.sr);
+            self.change = (CHANGE * self.sr) as usize;
+        }
+        self.size = size;
     }
 
     /// Periodic keep-alive: recover from garbage, flush denormals.
@@ -352,7 +388,17 @@ impl Tract {
     /// glottis is open right now (0..1).
     #[inline]
     pub fn voice(&mut self, x: f32, open: f32) -> f32 {
-        let y = self.tube.tick(x);
+        let mut y = self.tube.tick(x);
+        if self.change > 0 {
+            let new = self.coming.tick(x);
+            self.change -= 1;
+            // Fades in during the last third.
+            let old = (self.change as f32 * 3.0 / (CHANGE * self.sr)).min(1.0);
+            y = new + old * (y - new);
+            if self.change == 0 {
+                std::mem::swap(&mut self.tube, &mut self.coming);
+            }
+        }
         let loss = 1.0 - self.leak * open;
         self.sections.s[0][0] *= loss;
         self.sections.s[1][0] *= loss;
