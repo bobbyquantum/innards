@@ -124,14 +124,14 @@ impl Geo {
     }
 }
 
-type Outlines = (Arc<Sample>, Vec<Arc<Peaks>>);
+type Outlines = Vec<Arc<Peaks>>;
 
 #[derive(Default)]
 pub struct SampleView {
     looks: HashMap<u64, Look>,
     /// Outlines of the sample shown last: one per channel, then all.
-    outlines: Option<Outlines>,
-    tracing: Option<(Arc<Sample>, Job<Vec<Arc<Peaks>>>)>,
+    outlines: Option<(Arc<Sample>, Outlines)>,
+    tracing: Option<(Arc<Sample>, Job<Outlines>)>,
     spectro: spectro::Spectro,
     curve: curve::Curve,
     player: player::Player,
@@ -522,7 +522,7 @@ impl SampleView {
 }
 
 /// One outline per channel, then one of all.
-fn outlines(s: &Arc<Sample>) -> Vec<Arc<Peaks>> {
+fn outlines(s: &Arc<Sample>) -> Outlines {
     let one = |c: &Vec<f32>| Arc::new(Peaks::new(&Arc::new(Sample::mono("", s.sample_rate, c.clone()))));
     let mut all: Vec<_> = s.channels.iter().map(one).collect();
     if all.len() > 1 {

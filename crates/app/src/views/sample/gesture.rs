@@ -200,7 +200,11 @@ impl SampleView {
             Zone::Fade { out } => {
                 let a = s.clip.as_ref().map(|c| if out { c.audio.fade_out } else { c.audio.fade_in });
                 let name = if out { "Fade out" } else { "Fade in" };
-                Tip::new(name).value(format!("{} s", clock(a.unwrap_or(0.0) as f64, 0.001))).text("Drag to change its length.")
+                Tip::new(name).value(format!("{} s", clock(a.unwrap_or(0.0) as f64, 0.001))).text(if s.clip.as_ref().is_some_and(|c| c.repeats) {
+                    "Drag to change its length. Heard at the ends of the whole clip, not at every repeat."
+                } else {
+                    "Drag to change its length."
+                })
             }
         };
         ui.tooltip(resp, || tip);

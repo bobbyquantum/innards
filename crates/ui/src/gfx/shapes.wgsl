@@ -237,7 +237,12 @@ fn columns(i: Inst, p: vec2f) -> vec4f {
     let fat = 0.5 / g.k;
     let top = min(y.x, y.y) - fat;
     let bottom = max(y.x, y.y) + fat;
-    let d = max((top - p.y) * steep.y, (p.y - bottom) * steep.x);
+    // Along a steep edge the distance is mostly sideways, but nothing reaches
+    // past the ends of the columns: peaks keep their true height.
+    let highest = mid - max(c0.y, c1.y) * half - fat;
+    let lowest = mid - min(c0.x, c1.x) * half + fat;
+    let slanted = max((top - p.y) * steep.y, (p.y - bottom) * steep.x);
+    let d = max(slanted, max(highest - p.y, p.y - lowest));
     let u = abs(p.y - (top + bottom) * 0.5) / max((bottom - top) * 0.5, 1.0);
     let c = mix(col1, col0, smoothstep(-0.25, 0.7, u));
     return vec4f(c.rgb, c.a * sides * coverage(d));

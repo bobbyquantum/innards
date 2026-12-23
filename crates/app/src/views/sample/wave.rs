@@ -103,7 +103,7 @@ impl SampleView {
         let r = geo.wave;
         let place = lanes(r, s, dim);
         // Behind other things, or in a flat strip, two channels are drawn as one.
-        let shown = if place.len() == 1 { &outlines[outlines.len() - 1..] } else { &outlines[..] };
+        let shown = if place.len() == 1 { &outlines[outlines.len() - 1..] } else { outlines };
         for (lane, peaks) in place.iter().zip(shown) {
             let Some(w) = &s.clip else {
                 trace(ui, s, geo, *lane, peaks, tall, None, bright);

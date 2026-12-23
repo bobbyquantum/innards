@@ -406,6 +406,19 @@ fn shift_click_extends_and_double_click_takes_a_slice() {
     assert_eq!(t.view().pick, Some((s.slices[i], s.slices[i + 1])));
 }
 
+#[test]
+fn the_menu_acts_on_the_selection() {
+    let mut t = Table::pool();
+    let n = t.sample().len();
+    t.select(20_000.0, 50_000.0);
+    let (a, b) = t.view().pick.expect("selected");
+    let p = t.at(30_000.0, 0.4);
+    t.h.right_click(p);
+    t.run(20).picture("sample-menu");
+    t.press("Cut it out");
+    assert_eq!(t.sample().len(), n - (b - a));
+}
+
 fn wanted(name: &str) -> bool {
     std::env::var("ONLY").is_ok_and(|o| o.split(',').any(|o| name.contains(o)))
 }
