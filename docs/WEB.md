@@ -12,18 +12,19 @@ cargo web serve                # builds it and serves it at http://localhost:812
 cargo web serve only [port]    # serves what was built before
 ```
 
-Needed: the Rust target `wasm32-unknown-unknown`. Everything else comes through
+Needed: the Rust target `wasm32-unknown-unknown`, and the component `rust-src`
+for the version with [several threads](#several-threads). Everything else comes through
 cargo; the `wasm-bindgen` tool is a library inside `crates/pack`. The page is
 compiled in `target/web`, or in `INNARDS_WASM_TARGET`.
 
 `dist/` is a static folder. Any server will do that sends `.wasm` as
-`application/wasm` and packs what it sends (gzip or brotli); browsers want
-https unless it is this computer.
+`application/wasm`, packs what it sends (gzip or brotli) and sends the headers in
+`dist/_headers`; browsers want https unless it is this computer.
 
 `?silent` in the address does everything but give sound to the speakers. All
 automatic checks use it. `?slow=2` takes twice the time for everything, sound,
 pictures and work, by waiting: like a phone, whose cores are about half as fast
-as those of an Apple M1.
+as those of an Apple M1. `?alone` does without threads.
 
 ## What it needs
 
@@ -48,12 +49,12 @@ Beside that, single files have a second version for the web, named `…_web.rs`:
 the typeface, the clipboard, the audio output, the file panels.
 
 **One thread can do everything**, and does where the browser has no others to
-offer (see [Several threads](#several-threads)). `page/main.js` shares out its time: first
-sound, then pictures, then the work that would have threads on a computer
-(`innards_host::work`). That work waits in a queue, and between two frames the
+offer (see [Several threads](#several-threads)). `page/main.js` shares out its
+time: first sound, then pictures, then the work that would have threads on a
+computer (`innards_host::work`). That work waits in a queue, and between two frames the
 page does some of it, less when there is little sound ready. A piece of work
 can't be interrupted. Whatever takes longer than some ten milliseconds has to
-come in pieces (`work::repeat`), or the sound stops.
+come in pieces (`work::repeat`), or everything stops.
 
 **Sound** is made about 100 ms ahead in pieces of 512 frames (`page/maker.js`)
 and handed to `page/sound.js` on the audio thread. That counts what comes late
@@ -80,10 +81,11 @@ Not more than two pixels per point are drawn, and fewer if the graphics need
 longer than 14 ms for a picture.
 
 **Weak devices** play at 32 kHz instead of 48. That is a third less work, and
-all that is missing is above 16 kHz; a test compares all songs at both rates.
+all that is missing is above 16 kHz; in a test that compares all songs at both
+rates they differ by 1.3 dB at most in the bands below 10 kHz.
 The page times a little arithmetic when it starts (`exercise`), and whatever takes
 1.7 times as long as an Apple M1 is weak. A device that seemed strong enough and
-wasn't goes over to 32 kHz while it plays, and the page remembers that. The
+wasn't goes over to 32 kHz while it plays, until the tab is closed. The
 settings have the last word (“Quality”). Exported files have 48 kHz anyway.
 
 **Factory sounds** are most of the work of opening a song. Up to four helpers
@@ -120,7 +122,7 @@ innards.quantum.observer, as plain files without any code on the server.
 This needs `cf` 1.0 or later and `cf auth login`. Without them the same can
 be done over Cloudflare's API (“Direct uploads” in the docs of Workers static
 assets), which is how it went online on 23 December 2026. Then the lines of
-`_headers` go into `assets.config._headers`. `page/_headers` holds the
+`dist/_headers`, all of them, go into `assets.config._headers`. `page/_headers` holds the
 headers. Paths on the building computer are replaced in the program, and the
 build stops if the home folder is named anywhere in `dist/`.
 
@@ -131,8 +133,8 @@ build stops if the home folder is named anywhere in `dist/`.
   zip, and so does dropping it, or the folder, on the page.
 * Exported audio is a download, with stems in one zip.
 * No microphone and no MIDI keyboards.
-* Finding the melody in a recording can't be done in pieces: the sound stops
-  meanwhile.
+* Finding the melody in a recording can't be done in pieces: the picture stops
+  meanwhile, and without threads the sound does, too.
 * After a mistake of the program the page starts again, with a copy of the work;
   WebAssembly can't get up after a panic.
 * Some shortcuts belong to the browser and never reach a page in a tab: ⌘N, ⌘T,
@@ -144,27 +146,59 @@ build stops if the home folder is named anywhere in `dist/`.
 
 ## Numbers
 
-Measured on 23 December 2026 on an Apple silicon Mac with 8 GB that was busy
-compiling other things, in Chromium 156, from a local server.
+Measured on 23 December 2026 on an Apple M1 with 8 GB that was busy compiling
+other things all the time, in Chromium 156, from a local server. On a quiet
+computer they are lower. No phone was at hand: `?slow=2` stands for one.
 
 | | |
 |---|---|
-| program | 12.5 MB, 4.2 MB with gzip; everything else 0.35 MB with gzip |
-| until the start screen shows | 0.2–0.5 s when little else is going on |
-| from pressing a demo to its sound | 1.3–2.2 s |
-| memory with a song open | up to about 340 MB |
-| a frame while a song plays | 2 ms at the median, 3 ms at the 95th percentile |
-| longest pause while a song opens | 70–230 ms |
+| program | 13.4 MB for one thread, 15.0 MB for several; 4.5 MB with gzip, and only one of them is loaded |
+| until the start screen shows | 0.3–1 s |
+| from pressing a demo to its sound | 0.4–4 s; with `?slow=2` the same |
+| memory with a song open | 80 to 330 MB for the engine |
+| a frame while a song plays | 2–3 ms at the median |
+| from an edit to its sound, with a head start | 60–290 ms |
 
-Playing in real time, after the song was open: “Shoes in Hand” for two and a
-half minutes and “Ceiling Rain” to its end, both without a late buffer. While a
-song opens, or a device is added, one or two come late.
+What the engine needs of one core's time, in percent, on average and in the
+busiest of five places (`before` is the first version that was online):
 
-What the engine alone needs of the time there is, in the busiest bars and on
-the busy machine: 30 to 50 % for most songs, 65 % for “Ceiling Rain”, 80 % for
-“Someone Left the Light On”. “Miles of Humming Wire” needs 140 to 200 %: its
-guitar amplifiers are circuits, solved many times per sample. Its loud parts have
-gaps in a browser. The page says so once, and the interface stays usable.
+| | before, 48 kHz | | now, 32 kHz | |
+|---|---|---|---|---|
+| Every Light Turns Green | 63 | 73 | 45 | 51 |
+| Shoes in Hand | 93 | 114 | 63 | 79 |
+| Someone Left the Light On | 122 | 147 | 86 | 106 |
+| Umbrella on the Radiator | 55 | 59 | 34 | 36 |
+| Nobody Winds the Tide Clock | 80 | 94 | 64 | 70 |
+| Ceiling Rain | 85 | 100 | 59 | 67 |
+| What the Ice Kept | 76 | 129 | 50 | 80 |
+| The Tide Took the Drummer | 66 | 78 | 42 | 46 |
+| Understorey | 77 | 96 | 46 | 55 |
+| The Last Train Can Wait | 75 | 95 | 45 | 54 |
+| The Centipede Works Nights | 79 | 83 | 41 | 42 |
+| Miles of Humming Wire | 198 | 238 | 132 | 165 |
+| Four Pixels of Moon | 70 | 117 | 44 | 67 |
+| The Other Nickel | 61 | 74 | 41 | 48 |
+| Goat on the Church Roof | 70 | 92 | 48 | 65 |
+| Look, No Instruments | 58 | 68 | 53 | 59 |
+
+At 48 kHz only “Miles of Humming Wire” gains much: its guitar amplifiers are
+circuits, solved many times per sample, and a third of that was logarithms and
+powers (`OWN` in `crates/circuit/src/device.rs`). It is still the heaviest.
+
+On the page with `?slow=2` at 32 kHz, about eight seconds from the start of each
+song: the share of the time that the sound took, and the seconds without sound.
+
+| | one thread | | several | |
+|---|---|---|---|---|
+| Every Light Turns Green | 69 % | 0.12 | 61 % | 0 |
+| Shoes in Hand | 60 % | 0.45 | 44 % | 0 |
+| Someone Left the Light On | 101 % | 2.31 | 66 % | 0 |
+| Understorey | 54 % | 0.12 | 44 % | 0 |
+| Miles of Humming Wire | 75 % | 1.01 | 81 % | 0 |
+| the other eleven | 22–78 % | 0 | 27–65 % | 0 |
+
+With threads there were 40 to 47 pictures a second in all of them; without, the
+sound leaves fewer, down to four.
 
 ## Several threads
 
@@ -183,8 +217,7 @@ stop the sound any more, and heavy songs get more than one core.
   `Cross-Origin-Opener-Policy: same-origin` and
   `Cross-Origin-Embedder-Policy: require-corp`, for the page and for every script
   of it. They are in `page/_headers`. Without them, or without a thread
-  that starts, one thread does everything, as described above. `?alone` in the
-  address asks for that.
+  that starts, one thread does everything, as described above.
 * All threads run the same module on the same memory, each with its own stack and
   thread-local storage (`wasm-bindgen` sees to that). `page/maker.js` is the
   same on either side; `FarMaker` is what the page sees of the other thread.

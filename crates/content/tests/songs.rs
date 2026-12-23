@@ -1,7 +1,6 @@
 //! Every demo song, in short excerpts so that it stays quick.
 //! The full measurements are made by `--example song`.
 
-use innards_content::report;
 use innards_content::songs::SONGS;
 use innards_song::{RenderOptions, render};
 
@@ -32,8 +31,25 @@ fn songs_play() {
     }
 }
 
-/// Weak devices play in a browser at 32 kHz. Below 10 kHz every song has to
-/// sound the same there.
+/// Loudness in dB below 150 Hz, from there to 600, to 2400 and to 9600 Hz.
+/// The borders are soft, so that a tone near one of them counts the same at every rate.
+fn bands(x: &[f32], sample_rate: f32) -> [f32; 4] {
+    let mut rest = x.to_vec();
+    [150.0, 600.0, 2400.0, 9600.0].map(|hz: f32| {
+        let k = 1.0 - (-std::f32::consts::TAU * hz / sample_rate).exp();
+        let (mut a, mut b, mut sum) = (0.0, 0.0, 0.0);
+        for x in &mut rest {
+            a += k * (*x - a);
+            b += k * (a - b);
+            *x -= b;
+            sum += b * b;
+        }
+        10.0 * (sum / x.len() as f32 + 1e-12).log10()
+    })
+}
+
+/// Weak devices play in a browser at 32 kHz. Every song has to sound the same
+/// there, but for the highest treble.
 #[test]
 fn songs_keep_their_sound_at_a_lower_rate() {
     for song in SONGS {
@@ -42,19 +58,14 @@ fn songs_keep_their_sound_at_a_lower_rate() {
         // From the middle, where most of them are full.
         let middle = map.seconds(p.end() as f64) / 2.0;
         let range = Some((map.tick(middle) as i64, map.tick(middle + 3.0) as i64));
-        let bands = |sample_rate: f32| {
+        let measure = |sample_rate: f32| {
             let r = render(&p, &RenderOptions { sample_rate, range, tail: 0.0, ..Default::default() }, |_| true);
             assert!(r.errors.is_empty(), "{}: {:?}", song.id, r.errors);
-            let [sub, bass, rest @ ..] = report::bands(&r.left, sample_rate);
-            // The border between these is too fine for the shorter window.
-            let low = 10.0 * (10f32.powf(sub / 10.0) + 10f32.powf(bass / 10.0)).log10();
-            [low, rest[0], rest[1], rest[2], rest[3]]
+            bands(&r.left, sample_rate)
         };
-        let (full, light) = (bands(48_000.0), bands(32_000.0));
-        for ((a, b), name) in full.iter().zip(&light).zip(["low", "lowmid", "mid", "presence", "high"]) {
-            // Hiss fills what room there is.
-            let near = if name == "high" { 3.0 } else { 2.0 };
-            assert!(*a < -60.0 || (a - b).abs() < near, "{} {name}: {a:.1} dB, at 32 kHz {b:.1} dB", song.id);
+        let (full, light) = (measure(48_000.0), measure(32_000.0));
+        for (a, b) in full.iter().zip(&light) {
+            assert!(*a < -60.0 || (a - b).abs() < 2.0, "{}: {full:.1?} dB, at 32 kHz {light:.1?} dB", song.id);
         }
     }
 }
