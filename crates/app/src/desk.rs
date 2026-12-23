@@ -111,6 +111,8 @@ enum Sound {
 
 pub struct Desk {
     pub p: Project,
+    /// Counts opened projects, for views that start afresh with each.
+    pub songs: u64,
     history: History,
     saved: u64,
     pub path: Option<PathBuf>,
@@ -172,6 +174,7 @@ impl Desk {
     fn with(studio: Studio, sound: Sound, library: Library) -> Self {
         Self {
             p: Project::default(),
+            songs: 0,
             history: History::default(),
             saved: 0,
             path: None,
@@ -475,6 +478,11 @@ impl Desk {
         self.recording.is_some()
     }
 
+    /// The track being recorded on and where the recording began.
+    pub fn recording_on(&self) -> Option<(u64, Tick)> {
+        self.recording.as_ref().map(|t| (t.track, t.from))
+    }
+
     /// Record notes into the selected instrument track, or the microphone
     /// into the selected audio track, from the cursor on.
     pub fn record(&mut self) {
@@ -631,6 +639,7 @@ impl Desk {
     pub fn open(&mut self, p: Project, path: Option<PathBuf>) {
         self.studio.stop();
         self.p = p;
+        self.songs += 1;
         if let Some(dir) = &path {
             self.library.remember(dir);
         }

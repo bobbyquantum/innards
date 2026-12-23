@@ -1,0 +1,685 @@
+//! Arrangement: the whole song as tracks over time.
+//!
+//! * [`layout`] — where everything is.
+//! * [`ops`] — edits as plain functions on a project.
+//! * [`gesture`] — drags, previewed on a copy until the button is released.
+//! * [`input`] — what the pointer does on the stage.
+//! * [`acts`] — commands and context menus.
+//! * [`ruler`], [`heads`], [`clips`], [`lanes`] — drawing and their controls.
+
+mod acts;
+mod clips;
+mod gesture;
+mod heads;
+mod input;
+mod lanes;
+mod layout;
+mod light;
+mod ops;
+mod ruler;
+
+use std::collections::BTreeSet;
+
+use innards_song::{MASTER, PPQ, Project, Tick};
+use innards_ui::theme;
+use innards_ui::widgets::{Axis, Button, playhead};
+use innards_ui::{Align, Icon, Id, Paint, Rect, Sense, Stroke, Ui, Vec2, ease_out_expo, rect, vec2};
+
+use crate::desk::{Desk, Grid, id_of};
+use clips::{Pictures, Scene};
+use gesture::{Gesture, Press};
+use input::Hit;
+use lanes::Chosen;
+use layout::{Class, Layout, Row, Time};
+
+/// Pixels per quarter note.
+const ZOOM: std::ops::RangeInclusive<f64> = 0.15..=900.0;
+const GLIDE_SECONDS: f64 = 0.3;
+
+/// What is being renamed in place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Named {
+    Track(u64),
+    Clip(u64),
+    Marker(usize),
+}
+
+pub struct Arrange {
+    /// Counts quarter notes.
+    axis: Axis,
+    /// Where the view comes from while it glides to `axis`, and since when.
+    glide: Option<(Axis, f64)>,
+    scroll: f32,
+    /// Vertical zoom.
+    zoom: f32,
+    head_w: f32,
+    /// The grid follows the zoom.
+    adaptive: bool,
+    /// The song shown last, to start afresh with another.
+    song: Option<u64>,
+    /// The user scrolled away from the playhead.
+    strayed: bool,
+    /// The view before zooming to fit.
+    back: Option<(Axis, f32, f32)>,
+
+    gesture: Option<Gesture>,
+    press: Option<(Press, Hit)>,
+    /// Under the pointer.
+    hot: Hit,
+    /// Where something held over the stage would go.
+    aim: Option<input::Aim>,
+    /// The sample being dragged in.
+    held: Option<(String, std::sync::Arc<innards_dsp::Sample>)>,
+    /// What the context menu is about.
+    menu_on: (Hit, Tick),
+    rename: Option<(Named, String)>,
+    chosen: Chosen,
+    /// When a point was added by a click, so that the second click of a
+    /// double-click doesn't remove it.
+    added: f64,
+    /// When clips were last moved or transposed by key.
+    nudged: f64,
+    /// Track whose colour is being chosen.
+    dyeing: u64,
+    /// The window in the overview being dragged.
+    pull: Option<ruler::Pull>,
+    /// Until when tracks slide to new places instead of jumping.
+    sliding: f64,
+
+    pics: Pictures,
+    light: light::Light,
+    /// As drawn last, for file drops.
+    layout: Layout,
+    time: Time,
+}
+
+impl Default for Arrange {
+    fn default() -> Self {
+        let axis = Axis::new(24.0, *ZOOM.start(), *ZOOM.end());
+        Self {
+            axis,
+            glide: None,
+            scroll: 0.0,
+            zoom: 1.0,
+            head_w: 236.0,
+            adaptive: true,
+            song: None,
+            strayed: false,
+            back: None,
+            gesture: None,
+            press: None,
+            hot: Hit::Nothing,
+            aim: None,
+            held: None,
+            menu_on: (Hit::Nothing, 0),
+            rename: None,
+            chosen: Chosen::default(),
+            added: -1.0,
+            nudged: -1.0,
+            dyeing: 0,
+            pull: None,
+            sliding: -1.0,
+            pics: Pictures::default(),
+            light: light::Light::default(),
+            layout: Layout::default(),
+            time: Time { x: 0.0, w: 1.0, axis },
+        }
+    }
+}
+
+/// End of everything in the song, at least a few bars.
+fn song_end(p: &Project) -> Tick {
+    let marks = p.markers.iter().map(|m| m.tick).max().unwrap_or(0);
+    let points = p.all_tracks().flat_map(|t| &t.automation).filter_map(|l| l.points.last()).map(|q| q.tick).max();
+    p.end().max(marks).max(points.unwrap_or(0)).max(p.bar() * 8)
+}
+
+impl Arrange {
+    pub fn show(&mut self, ui: &mut Ui, desk: &mut Desk, r: Rect) {
+        if r.w < 80.0 || r.h < 80.0 {
+            return;
+        }
+        self.pics.tidy();
+        self.light.listen(desk);
+        let mut below = r;
+        let top = below.take_top(ruler::height(&desk.p));
+        self.head_w = self.head_w.clamp(150.0, (r.w * 0.5).max(150.0));
+        if self.song != Some(desk.songs) {
+            self.start_afresh(desk, below);
+        }
+        self.follow(ui, desk);
+
+        let lay = self.lay_out(&desk.p, below);
+        let stage = ui.interact(ui.id("stage"), lay.stage(), Sense::CLICK | Sense::DRAG | Sense::SCROLL);
+        self.navigate(ui, desk, &lay);
+        let lay = self.lay_out(&desk.p, below);
+        let time = self.now_shown(ui, lay.lanes);
+        self.stage_input(ui, desk, &lay, &time, &stage);
+        self.carry_on(ui, desk, &lay, &time);
+        self.stage_menu(ui, desk, &stage);
+        self.commands(ui, desk);
+        let dropped = self.drops(ui, desk, &lay, &time);
+
+        // From here on only the outcome of the gesture is drawn.
+        let (p, selected) = self.preview(desk, dropped);
+        let mut lay = self.lay_out(&p, below);
+        self.slide(ui, &mut lay);
+        let time = self.now_shown(ui, lay.lanes);
+        ui.p.fill(lay.stage(), 0.0, theme::FILM.alpha(0.25));
+        self.draw_stage(ui, desk, &p, &lay, &time, &selected);
+        self.heads(ui, desk, &p, &lay);
+        self.ruler(ui, desk, &p, top, &time);
+        self.rename_clip(ui, desk, &p, &lay, &time);
+        self.draw_playhead(ui, desk, &lay, &time);
+        self.empty(ui, desk, &p, &lay);
+        self.edge_of_heads(ui, r);
+        (self.layout, self.time) = (lay, time);
+    }
+
+    /// Track and time at a point of the window.
+    pub fn at(&self, desk: &Desk, p: Vec2) -> Option<(Option<u64>, Tick)> {
+        let l = &self.layout;
+        if !l.heads.union(l.lanes).contains(p) {
+            return None;
+        }
+        let track = l.row_at(p.y).filter(|r| r.class != Class::Master).map(|r| r.track);
+        let tick = if p.x < l.lanes.x { desk.cursor } else { self.grid(desk).snap(self.time.tick(p.x) as Tick).max(0) };
+        Some((track.filter(|t| desk.p.track(*t).is_some()), tick))
+    }
+
+    fn start_afresh(&mut self, desk: &Desk, below: Rect) {
+        *self = Self { head_w: self.head_w, adaptive: self.adaptive, ..Self::default() };
+        self.song = Some(desk.songs);
+        let lay = self.lay_out(&desk.p, below);
+        let n = desk.p.tracks.len();
+        if n > 0 {
+            // Few tracks fill the height, many are made lower.
+            let fixed = lay.add.h + lay.buses.map_or(0.0, |b| b.h);
+            self.zoom = ((lay.lanes.h - fixed) / (lay.height - fixed).max(1.0)).clamp(0.62, 1.35);
+        }
+        self.axis.fit(lay.lanes.w - 24.0, 0.0, song_end(&desk.p) as f64 / PPQ as f64);
+        // Long songs start at a zoom where one can still read them.
+        let least = 7.0 * PPQ as f64 / desk.p.bar() as f64;
+        self.axis.scale = self.axis.scale.max(least);
+    }
+
+    fn lay_out(&self, p: &Project, below: Rect) -> Layout {
+        Layout::new(p, below, self.head_w, self.zoom, self.scroll.round())
+    }
+
+    /// The part of the song on screen, which may still be gliding.
+    fn now_shown(&mut self, ui: &mut Ui, lanes: Rect) -> Time {
+        let mut axis = self.axis;
+        if let Some((from, since)) = self.glide {
+            let t = ((ui.time() - since) / GLIDE_SECONDS) as f32;
+            if t < 1.0 {
+                let e = ease_out_expo(t.max(0.0)) as f64;
+                let w = lanes.w.max(1.0) as f64;
+                let mix = |a: f64, b: f64| a + (b - a) * e;
+                axis.start = mix(from.start, axis.start);
+                let end = mix(from.start + w / from.scale, self.axis.start + w / self.axis.scale);
+                axis.scale = w / (end - axis.start).max(1e-6);
+                ui.request_redraw();
+            } else {
+                self.glide = None;
+            }
+        }
+        Time { x: lanes.x, w: lanes.w, axis }
+    }
+
+    /// Go somewhere smoothly.
+    fn glide_to(&mut self, ui: &mut Ui, to: Axis) {
+        let from = self.now_shown(ui, self.layout.lanes).axis;
+        self.axis = to;
+        self.glide = Some((from, ui.time()));
+        ui.request_redraw();
+    }
+
+    // ---- getting around ------------------------------------------------------
+
+    fn navigate(&mut self, ui: &mut Ui, desk: &Desk, lay: &Layout) {
+        let Some(at) = ui.pointer() else { return self.keep_inside(desk, lay) };
+        let ids = [ui.id("stage"), ui.id("heads"), ui.id("bars"), ui.id("marks"), ui.id("overview"), ui.id("tempo")];
+        let (mut d, mut pinch) = (Vec2::ZERO, 1.0);
+        for id in ids {
+            d += ui.scroll_on(id);
+            pinch *= ui.pinch_on(id);
+        }
+        d += ui.middle_drag(ids[0]);
+        if d != Vec2::ZERO || pinch != 1.0 {
+            let mods = ui.mods();
+            let x = (at.x - lay.lanes.x).max(0.0);
+            if mods.cmd || pinch != 1.0 {
+                let k = pinch * if mods.cmd { (d.y * 0.006).exp() } else { 1.0 };
+                self.zoom_time(x, k);
+            } else if mods.alt {
+                let zoom = (self.zoom * (d.y * 0.005).exp()).clamp(0.3, 3.0);
+                let y = at.y - lay.lanes.y;
+                self.scroll = (self.scroll + y) * zoom / self.zoom - y;
+                self.zoom = zoom;
+            } else {
+                if mods.shift && d.x == 0.0 {
+                    d = vec2(d.y, 0.0);
+                }
+                if d.x != 0.0 {
+                    self.settle();
+                    self.axis.scroll(d.x);
+                }
+                self.scroll -= d.y;
+            }
+            self.back = None;
+            self.strayed |= d.x != 0.0 || pinch != 1.0 || mods.cmd;
+            ui.request_redraw();
+        }
+        self.keep_inside(desk, lay);
+    }
+
+    /// Direct movement ends a glide where it was going.
+    fn settle(&mut self) {
+        self.glide = None;
+    }
+
+    fn zoom_time(&mut self, x: f32, k: f32) {
+        self.settle();
+        self.axis.zoom_at(x, k);
+    }
+
+    fn keep_inside(&mut self, desk: &Desk, lay: &Layout) {
+        let end = song_end(&desk.p) as f64 / PPQ as f64;
+        // Room after the end to work in, more when zoomed in.
+        let room = (lay.lanes.w as f64 * 0.75 / self.axis.scale).max(16.0);
+        self.axis.limit(lay.lanes.w, 0.0, end + room);
+        let depth = Layout::new(&desk.p, lay.heads.union(lay.floor), self.head_w, self.zoom, 0.0).depth();
+        self.scroll = self.scroll.clamp(0.0, depth);
+    }
+
+    fn follow(&mut self, ui: &mut Ui, desk: &Desk) {
+        if !desk.follow || !desk.playing() {
+            self.strayed = false;
+            return;
+        }
+        let w = self.layout.lanes.w;
+        if w <= 0.0 || self.gesture.is_some() {
+            return;
+        }
+        let now = desk.now() / PPQ as f64;
+        let x = self.axis.px(now);
+        let seen = (0.0..w).contains(&x);
+        if self.strayed {
+            // Pick it up again when it comes by.
+            self.strayed = !(seen && x < w * 0.85);
+            return;
+        }
+        let bars = w as f64 / self.axis.scale * PPQ as f64 / desk.p.bar() as f64;
+        let mut to = self.axis;
+        if bars < 2.5 {
+            // Too close for turning pages: the film runs past the playhead.
+            to.start = (now - w as f64 * 0.35 / to.scale).max(0.0);
+            let far = (to.start - self.axis.start).abs() * to.scale;
+            if far > w as f64 * 0.3 && self.glide.is_none() {
+                self.glide_to(ui, to);
+            } else if self.glide.is_none() || far < 40.0 {
+                self.axis = to;
+            }
+        } else if !(0.0..w * 0.94).contains(&x) {
+            to.start = (now - w as f64 * 0.06 / to.scale).max(0.0);
+            self.glide_to(ui, to);
+        }
+    }
+
+    /// Bring a stretch of time into view if it isn't.
+    fn reveal(&mut self, ui: &mut Ui, a: Tick, b: Tick) {
+        let w = self.layout.lanes.w;
+        let (x0, x1) = (self.axis.px(a as f64 / PPQ as f64), self.axis.px(b as f64 / PPQ as f64));
+        if x0 >= 0.0 && x1 <= w || w <= 0.0 {
+            return;
+        }
+        let mut to = self.axis;
+        let by = if x0 < 0.0 || x1 - x0 > w { x0 - w * 0.1 } else { x1 - w * 0.9 };
+        to.start = (to.start + by as f64 / to.scale).max(0.0);
+        self.glide_to(ui, to);
+    }
+
+    /// Show a range, or go back if it is already shown.
+    fn zoom_to(&mut self, ui: &mut Ui, desk: &Desk, a: Tick, b: Tick, tracks: bool) {
+        if let Some((axis, zoom, scroll)) = self.back.take() {
+            (self.zoom, self.scroll) = (zoom, scroll);
+            return self.glide_to(ui, axis);
+        }
+        self.back = Some((self.axis, self.zoom, self.scroll));
+        let w = self.layout.lanes.w;
+        let (a, b) = (a as f64 / PPQ as f64, b as f64 / PPQ as f64);
+        let mut to = self.axis;
+        let margin = 24.0 * (b - a) / w.max(1.0) as f64;
+        to.fit(w, (a - margin).max(0.0), b + margin);
+        if tracks {
+            let l = Layout::new(&desk.p, self.layout.heads.union(self.layout.floor), self.head_w, 1.0, 0.0);
+            let fixed = l.add.h + l.buses.map_or(0.0, |b| b.h);
+            self.zoom = ((l.lanes.h - fixed) / (l.height - fixed).max(1.0)).clamp(0.3, 1.35);
+            self.scroll = 0.0;
+        }
+        self.glide_to(ui, to);
+    }
+
+    /// The grid things snap to now.
+    fn grid(&self, desk: &Desk) -> Grid {
+        if !desk.grid.on || !self.adaptive {
+            return desk.grid;
+        }
+        let bar = desk.p.bar();
+        let wide = |t: &Tick| *t as f64 / PPQ as f64 * self.axis.scale >= 14.0;
+        let fine = [PPQ / 8, PPQ / 4, PPQ / 2, PPQ, bar].into_iter().find(wide);
+        let coarse = || (1..10).map(|i| bar << i).find(wide).unwrap_or(bar * 512);
+        Grid { step: fine.unwrap_or_else(coarse), on: true }
+    }
+
+    /// Tracks changing places glide there.
+    fn slide(&mut self, ui: &mut Ui, lay: &mut Layout) {
+        if matches!(self.gesture, Some(Gesture::Reorder { .. })) {
+            self.sliding = ui.time() + 0.4;
+        }
+        let on = ui.time() < self.sliding;
+        let origin = lay.lanes.y - self.scroll.round();
+        for row in lay.rows.iter_mut().filter(|r| r.class != Class::Master) {
+            let id = track_id(ui, row.track, "y");
+            let to = row.main.y - origin;
+            if !on {
+                ui.set_animation(id, to);
+                continue;
+            }
+            let by = vec2(0.0, ui.animate(id, to) - to);
+            row.main = row.main.translate(by);
+            row.lanes.iter_mut().for_each(|l| *l = l.translate(by));
+        }
+    }
+
+    // ---- the outcome of a gesture ----------------------------------------------
+
+    fn preview(&self, desk: &Desk, dropped: Option<input::Dropping>) -> (Project, BTreeSet<u64>) {
+        let mut p = desk.p.clone();
+        let mut selected = desk.sel.clips.clone();
+        if let Some(g) = &self.gesture
+            && let Some(s) = g.apply(&mut p)
+        {
+            selected = s;
+        }
+        if let Some(d) = dropped {
+            selected = [d.apply(&mut p)].into();
+        }
+        (p, selected)
+    }
+
+    // ---- drawing -----------------------------------------------------------------
+
+    fn draw_stage(&mut self, ui: &mut Ui, desk: &Desk, p: &Project, lay: &Layout, time: &Time, selected: &BTreeSet<u64>) {
+        let tempo = p.tempo_map();
+        let playing = desk.playing().then(|| desk.now());
+        let scene = Scene { p, tempo: &tempo, time: *time, playing };
+        let any_solo = p.tracks.iter().any(|t| t.strip.solo);
+        ui.clip(lay.lanes, 0.0, |ui| {
+            self.grid_lines(ui, desk, lay.lanes, time);
+            for row in lay.rows.iter().filter(|r| r.class != Class::Master) {
+                if row.all().intersects(lay.lanes) {
+                    self.draw_row(ui, desk, &scene, row, selected, any_solo);
+                }
+            }
+            self.draw_take(ui, desk, lay, time);
+        });
+        let floor = rect(lay.lanes.x, lay.floor.y, lay.lanes.w, lay.floor.h);
+        ui.clip(floor, 0.0, |ui| {
+            ui.p.fill(floor, 0.0, theme::PLATE.alpha(0.8));
+            self.grid_lines(ui, desk, floor, time);
+            for row in lay.rows.iter().filter(|r| r.class == Class::Master) {
+                self.draw_row(ui, desk, &scene, row, selected, any_solo);
+            }
+        });
+        let stage = lay.stage();
+        ui.clip(stage, 0.0, |ui| self.draw_ranges(ui, desk, p, stage, time));
+        self.draw_band(ui, lay, time);
+        self.draw_hints(ui, desk, p, lay, time);
+    }
+
+    fn grid_lines(&self, ui: &mut Ui, desk: &Desk, r: Rect, time: &Time) {
+        let bar = desk.p.bar();
+        let beat = bar / desk.p.signature.0.max(1) as Tick;
+        let wide = |t: Tick, px: f32| time.width(t) >= px;
+        let hair = ui.p.hair();
+        let grid = self.grid(desk);
+        // Coarsest first; each finer kind is fainter.
+        let bars = (0..12).map(|i| bar << i).find(|t| wide(*t, 9.0)).unwrap_or(bar << 12);
+        let mut steps = vec![(bars, 0.42)];
+        if wide(beat, 11.0) {
+            steps.push((beat, 0.24));
+        }
+        if grid.on && grid.step < beat && wide(grid.step, 9.0) {
+            steps.push((grid.step, 0.14));
+        }
+        let (from, to) = time.visible();
+        for (k, (step, alpha)) in steps.iter().enumerate() {
+            let mut t = (from.max(0.0) as Tick).div_euclid(*step) * step;
+            while (t as f64) <= to {
+                let coarser = steps[..k].iter().any(|s| t % s.0 == 0);
+                if !coarser {
+                    // Every fourth line of the coarsest kind stands out.
+                    let a = if k == 0 && t % (step * 4) == 0 { 0.75 } else { *alpha };
+                    ui.p.vline(time.px(t), r.y, r.bottom(), hair, theme::EDGE.alpha(a));
+                }
+                t += step;
+            }
+        }
+        // Before the beginning there is nothing.
+        let zero = time.px(0);
+        if zero > r.x {
+            ui.p.fill(rect(r.x, r.y, zero - r.x, r.h), 0.0, theme::FILM.alpha(0.6));
+        }
+    }
+
+    fn draw_row(&mut self, ui: &mut Ui, desk: &Desk, s: &Scene, row: &Row, selected: &BTreeSet<u64>, any_solo: bool) {
+        let Some(t) = s.p.track(row.track).cloned() else { return };
+        let hue = if row.class == Class::Master { theme::NEUTRAL } else { theme::hue(t.hue) };
+        let hair = ui.p.hair();
+        if desk.sel.track == Some(t.id) {
+            ui.p.fill(row.all(), 0.0, hue.base.alpha(0.035));
+        }
+        let heard = !t.strip.mute && (!any_solo || t.strip.solo || row.class != Class::Track);
+        if row.class != Class::Track {
+            self.light.draw(ui, row, &s.time, hue, heard);
+        } else {
+            let rows = self.pics.rows(&t);
+            let body = row.body();
+            let lifted = self.gesture.as_ref().is_some_and(|g| matches!(g, Gesture::Move { .. }));
+            // Selected clips last, so that their edges are complete.
+            for pass in [false, true] {
+                for c in t.clips.iter().filter(|c| selected.contains(&c.id) == pass && s.time.sees(c.start, c.end())) {
+                    let r = clips::place(c, &s.time, body);
+                    let look = clips::Look {
+                        hue,
+                        rows,
+                        selected: pass,
+                        heard,
+                        hover: self.hovered_zone(c.id),
+                        lifted: lifted && pass,
+                        nameless: self.rename.as_ref().is_some_and(|n| n.0 == Named::Clip(c.id)),
+                    };
+                    clips::draw(ui, &mut self.pics, s, c, r, &look);
+                    if cfg!(test) {
+                        ui.name(&format!("clip {}", c.id), r);
+                    }
+                }
+            }
+        }
+        for (i, r) in row.lanes.iter().enumerate() {
+            self.draw_lane(ui, desk, s, &t, i, *r, heard);
+        }
+        ui.p.hline(row.main.x, row.main.right(), row.bottom() - hair, hair, theme::EDGE.alpha(0.8));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_lane(&mut self, ui: &mut Ui, desk: &Desk, s: &Scene, t: &innards_song::Track, i: usize, r: Rect, heard: bool) {
+        let hue = if t.id == MASTER { theme::NEUTRAL } else { theme::hue(t.hue) };
+        let hair = ui.p.hair();
+        ui.p.fill(r, 0.0, theme::FILM.alpha(0.45));
+        ui.p.hline(r.x, r.right(), r.y, hair, theme::EDGE.alpha(0.55));
+        // The clips as a faint backdrop.
+        for c in t.clips.iter().filter(|c| s.time.sees(c.start, c.end())) {
+            let c = clips::place(c, &s.time, r.inset_xy(0.0, 3.0));
+            ui.p.fill(c, 2.0, hue.ink.alpha(0.38));
+        }
+        let Some(l) = t.automation.get(i) else { return lanes::draw_empty(ui, r) };
+        let mine = self.chosen.track == t.id && self.chosen.lane == i;
+        let mut flag = None;
+        if let Some(Gesture::Points { track, lane, edit }) = &self.gesture
+            && (*track, *lane) == (t.id, i)
+        {
+            flag = lanes_flag(desk, *track, *lane, edit);
+        }
+        let hover = match self.hover() {
+            Hit::Lane { track, lane, grab } if (track, lane) == (t.id, i) => Some(grab),
+            _ => None,
+        };
+        let look = lanes::Look {
+            hue,
+            time: s.time,
+            playing: s.playing.filter(|_| heard),
+            hover,
+            chosen: mine.then_some(&self.chosen.ticks),
+            flag,
+        };
+        lanes::draw(ui, t, l, r, &look);
+        if let Some(Gesture::Points { track, lane, edit: gesture::PointEdit::Choose { from, to } }) = &self.gesture
+            && (*track, *lane) == (t.id, i)
+        {
+            let (a, b) = (s.time.pxf(from.min(*to)), s.time.pxf(from.max(*to)));
+            ui.p.plate(rect(a, r.y + 2.0, b - a, r.h - 4.0), 2.0, theme::DYE.alpha(0.08), 1.0, theme::DYE.alpha(0.6));
+        }
+    }
+
+    /// Notes or sound being recorded right now.
+    fn draw_take(&self, ui: &mut Ui, desk: &Desk, lay: &Layout, time: &Time) {
+        let Some((track, from)) = desk.recording_on() else { return };
+        let Some(row) = lay.row(track) else { return };
+        let b = row.body();
+        let (x0, x1) = (time.px(from), time.pxf(desk.now()));
+        if x1 > x0 {
+            let r = rect(x0, b.y, x1 - x0, b.h);
+            let fill = Paint::horizontal(theme::DYE.alpha(0.10), theme::DYE.alpha(0.24));
+            ui.p.fill(r, theme::R_CONTROL, fill);
+            ui.p.stroke(r, theme::R_CONTROL, 1.0, theme::DYE.alpha(0.8));
+        }
+    }
+
+    fn draw_playhead(&self, ui: &mut Ui, desk: &Desk, lay: &Layout, time: &Time) {
+        let x = time.pxf(desk.now());
+        let r = lay.stage();
+        if x >= r.x - 1.0 && x <= r.right() + 80.0 {
+            playhead(&mut ui.p, r, x, if desk.playing() { 72.0 } else { 0.0 });
+        }
+    }
+
+    fn rename_clip(&mut self, ui: &mut Ui, desk: &mut Desk, p: &Project, lay: &Layout, time: &Time) {
+        let Some((Named::Clip(id), _)) = self.rename else { return };
+        let place = p.clip(id).and_then(|(t, c)| Some(clips::place(c, time, lay.row(t.id)?.body())));
+        let Some(r) = place.filter(|r| r.intersects(lay.lanes)) else {
+            self.rename = None;
+            return;
+        };
+        let x = (r.x + 6.0).max(lay.lanes.x + 6.0);
+        self.rename_here(ui, desk, Named::Clip(id), rect(x, r.y + 2.0, (r.right() - x - 6.0).max(90.0), 16.0));
+    }
+
+    /// An empty song invites to begin.
+    fn empty(&mut self, ui: &mut Ui, desk: &mut Desk, p: &Project, lay: &Layout) {
+        if !p.tracks.is_empty() || self.aim.is_some() {
+            return;
+        }
+        let c = lay.lanes.center();
+        let box_ = Rect::from_center(c - vec2(0.0, 10.0), 460.0f32.min(lay.lanes.w - 24.0), 150.0);
+        ui.p.icon(Icon::Synth, vec2(c.x, box_.y + 22.0), 34.0, theme::BONE_DIM);
+        let line = rect(box_.x, box_.y + 50.0, box_.w, 22.0);
+        ui.p.text_in(line, Align::Center, "Start with a sound", &theme::title());
+        let line = rect(box_.x, box_.y + 74.0, box_.w, 18.0);
+        let text = "Or double-click anywhere to draw a clip, or drop audio here.";
+        ui.p.text_in(line, Align::Center, text, &theme::body().size(12.5).color(theme::BONE_DIM));
+        let mut run = None;
+        let buttons = [("Add an instrument", Icon::Piano, "Add instrument track"), ("Open the browser", Icon::Search, "Browser")];
+        let widths = buttons.map(|b| Button::new(b.0).with_icon(b.1).width(ui, theme::H_CONTROL));
+        let mut x = c.x - (widths[0] + widths[1] + 10.0) * 0.5;
+        for (i, (text, icon, act)) in buttons.into_iter().enumerate() {
+            let b = Button::new(text).with_icon(icon);
+            let r = rect(x, box_.y + 108.0, widths[i], theme::H_CONTROL);
+            if (if i == 0 { b.primary() } else { b }).show(ui, r).clicked {
+                run = Some(acts::Act::Shell(act));
+            }
+            x += widths[i] + 10.0;
+        }
+        if let Some(a) = run {
+            self.run(ui, desk, a);
+        }
+    }
+
+    /// Loop range and swept time, over all tracks.
+    fn draw_ranges(&self, ui: &mut Ui, desk: &Desk, p: &Project, r: Rect, time: &Time) {
+        let hair = ui.p.hair();
+        if p.loop_on {
+            for t in [p.loop_range.0, p.loop_range.1] {
+                ui.p.vline(time.px(t), r.y, r.bottom(), hair, theme::BONE.alpha(0.28));
+            }
+        }
+        for m in &p.markers {
+            ui.p.line(vec2(time.px(m.tick), r.y), vec2(time.px(m.tick), r.bottom()), Stroke::new(hair, theme::BONE.alpha(0.2)).dashed(2.0, 4.0));
+        }
+        if let Some((a, b)) = desk.sel.range.filter(|_| !matches!(self.gesture, Some(Gesture::Band { .. }))) {
+            let (x0, x1) = (time.px(a), time.px(b));
+            ui.p.fill(rect(x0, r.y, x1 - x0, r.h), 0.0, theme::DYE.alpha(0.045));
+            for x in [x0, x1] {
+                ui.p.vline(x, r.y, r.bottom(), hair, theme::DYE.alpha(0.55));
+            }
+        }
+        // Where paste, split and play happen, if the playhead is elsewhere.
+        if (desk.now() - desk.cursor as f64).abs() > 1.0 {
+            let x = time.px(desk.cursor);
+            ui.p.line(vec2(x, r.y), vec2(x, r.bottom()), Stroke::new(1.0, theme::BONE.alpha(0.3)).dashed(3.0, 3.0));
+        }
+    }
+
+    fn draw_band(&self, ui: &mut Ui, lay: &Layout, time: &Time) {
+        let Some(Gesture::Band { from, to, .. }) = &self.gesture else { return };
+        let y = |v: f32| v - self.scroll + lay.lanes.y;
+        let a = vec2(time.pxf(from.0), y(from.1));
+        let b = vec2(time.pxf(to.0), y(to.1));
+        let r = Rect::from_points(a, b).intersect(lay.lanes);
+        ui.p.plate(r, 2.0, theme::DYE.alpha(0.07), 1.0, theme::DYE.alpha(0.75));
+    }
+
+    fn edge_of_heads(&mut self, ui: &mut Ui, r: Rect) {
+        let gap = rect(r.x + self.head_w - 2.0, r.y, 4.0, r.h);
+        let most = (r.w * 0.5).max(150.0);
+        innards_ui::widgets::splitter(ui, "heads", gap, &mut self.head_w, 150.0..=most, false);
+    }
+}
+
+/// Readout beside the point being moved.
+fn lanes_flag(desk: &Desk, track: u64, lane: usize, edit: &gesture::PointEdit) -> Option<(Tick, f32)> {
+    use gesture::PointEdit;
+    let t = desk.p.track(track)?;
+    let l = t.automation.get(lane)?;
+    let spec = lanes::spec(t, &l.target)?;
+    match edit {
+        PointEdit::Move { lead, by, .. } => {
+            let q = l.points.get(*lead)?;
+            Some(((q.tick + by.0).max(0), (spec.to_unit(q.value) + by.1).clamp(0.0, 1.0)))
+        }
+        PointEdit::Add { tick, unit } => Some((*tick, *unit)),
+        PointEdit::Free { last, .. } => Some((last.0 as Tick, last.1)),
+        PointEdit::Scale { held, pivot, edge, by } => {
+            let q = l.points.get(*held.first()?)?;
+            Some((q.tick, (pivot + (edge - pivot) * by).clamp(0.0, 1.0)))
+        }
+        _ => None,
+    }
+}
+
+/// Stable id for things of a track.
+fn track_id(ui: &Ui, track: u64, what: &str) -> Id {
+    ui.id(id_of(&(track, what)))
+}

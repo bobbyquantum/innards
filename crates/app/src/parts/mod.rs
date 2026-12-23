@@ -2,6 +2,8 @@
 
 pub mod catalogue;
 pub mod ear;
+pub mod payload;
+pub mod peaks;
 pub mod thumb;
 
 use innards_song::TrackKind;

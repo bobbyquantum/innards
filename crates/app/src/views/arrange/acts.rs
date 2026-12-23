@@ -1,0 +1,683 @@
+//! Everything one can do to the arrangement by shortcut, palette or context
+//! menu. All of them go through [`Act`], so names and keys are the same
+//! everywhere.
+
+use std::collections::BTreeSet;
+
+use innards_song::{Content, MASTER, Marker, PPQ, Project, Target, Tick, Track, TrackKind};
+use innards_ui::widgets::{Menu, MenuRow};
+use innards_ui::{Command, Icon, Key, Response, Ui, theme};
+
+use super::gesture::sort_markers;
+use super::input::Hit;
+use super::lanes::{self, Grab};
+use super::layout::Layout;
+use super::{Arrange, Named, ops, song_end};
+use crate::desk::{Clipboard, Desk, Place, id_of};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Act {
+    Cut,
+    Copy,
+    Paste,
+    Duplicate,
+    Delete,
+    SelectAll,
+    Split,
+    Join,
+    MuteClips,
+    RenameClip,
+    LoopClips,
+    Reverse,
+    /// Grid steps or bars.
+    Nudge(Tick, bool),
+    Transpose(i8),
+    LoopSelection,
+    InsertTime,
+    DeleteTime,
+    MuteTrack,
+    SoloTrack,
+    ShowAutomation,
+    StepTrack(i32),
+    RenameTrack,
+    DuplicateTrack,
+    DeleteTrack,
+    AddMarker,
+    StepMarker(i32),
+    ToggleGrid,
+    ZoomAll,
+    ZoomSelection,
+    Zoom(f32),
+    // Only in menus:
+    PasteAt(Tick),
+    SplitAt(Tick),
+    MarkerAt(Tick),
+    ClipAt(Tick),
+    SelectTrackClips,
+    Open,
+    OpenTrack,
+    Output(Option<u64>),
+    Shell(&'static str),
+    Lane(LaneAct),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LaneAct {
+    Add(Target),
+    Remove,
+    Clear,
+    TurnOff,
+    Straight,
+    Hold,
+}
+
+/// Name, category, shortcut, icon, whether it repeats.
+type Row = (Act, &'static str, &'static str, &'static str, Icon, bool);
+
+/// What has a shortcut or is worth listing in the palette.
+const ACTS: &[Row] = &[
+    (Act::Cut, "Cut clips", "Edit", "cmd+x", Icon::Cut, false),
+    (Act::Copy, "Copy clips", "Edit", "cmd+c", Icon::Copy, false),
+    (Act::Paste, "Paste clips", "Edit", "cmd+v", Icon::Paste, false),
+    (Act::Duplicate, "Duplicate clips", "Edit", "cmd+d", Icon::Duplicate, true),
+    (Act::Delete, "Delete selection", "Edit", "backspace", Icon::Trash, false),
+    (Act::SelectAll, "Select all clips", "Edit", "cmd+a", Icon::Pointer, false),
+    (Act::Split, "Split at playhead", "Clip", "s", Icon::Scissors, false),
+    (Act::Join, "Join clips", "Clip", "j", Icon::Link, false),
+    (Act::MuteClips, "Mute clips", "Clip", "0", Icon::Mute, false),
+    (Act::RenameClip, "Rename clip", "Clip", "cmd+r", Icon::Pencil, false),
+    (Act::LoopClips, "Repeat clip content", "Clip", "", Icon::Loop, false),
+    (Act::Nudge(-1, false), "Move clips left", "Clip", "left", Icon::ChevronLeft, true),
+    (Act::Nudge(1, false), "Move clips right", "Clip", "right", Icon::ChevronRight, true),
+    (Act::Nudge(-1, true), "Move clips a bar left", "Clip", "shift+left", Icon::ChevronLeft, true),
+    (Act::Nudge(1, true), "Move clips a bar right", "Clip", "shift+right", Icon::ChevronRight, true),
+    (Act::Transpose(1), "Transpose up", "Clip", "alt+up", Icon::Note, true),
+    (Act::Transpose(-1), "Transpose down", "Clip", "alt+down", Icon::Note, true),
+    (Act::Transpose(12), "Transpose an octave up", "Clip", "alt+shift+up", Icon::Note, true),
+    (Act::Transpose(-12), "Transpose an octave down", "Clip", "alt+shift+down", Icon::Note, true),
+    (Act::LoopSelection, "Loop the selection", "Transport", "cmd+l", Icon::Loop, false),
+    (Act::InsertTime, "Insert time", "Song", "cmd+alt+i", Icon::Clock, false),
+    (Act::DeleteTime, "Delete time", "Song", "cmd+shift+backspace", Icon::Clock, false),
+    (Act::MuteTrack, "Mute track", "Track", "m", Icon::Mute, false),
+    (Act::SoloTrack, "Solo track", "Track", "shift+s", Icon::Solo, false),
+    (Act::ShowAutomation, "Show automation", "Track", "a", Icon::Automation, false),
+    (Act::StepTrack(-1), "Previous track", "Track", "up", Icon::ChevronUp, true),
+    (Act::StepTrack(1), "Next track", "Track", "down", Icon::ChevronDown, true),
+    (Act::RenameTrack, "Rename track", "Track", "", Icon::Pencil, false),
+    (Act::DuplicateTrack, "Duplicate track", "Track", "cmd+shift+d", Icon::Duplicate, false),
+    (Act::DeleteTrack, "Delete track", "Track", "cmd+backspace", Icon::Trash, false),
+    (Act::AddMarker, "Add marker", "Song", "n", Icon::Marker, false),
+    (Act::StepMarker(-1), "Previous marker", "Transport", "[", Icon::ChevronLeft, true),
+    (Act::StepMarker(1), "Next marker", "Transport", "]", Icon::ChevronRight, true),
+    (Act::ToggleGrid, "Snap to grid", "View", "g", Icon::Magnet, false),
+    (Act::ZoomAll, "Show the whole song", "View", "z", Icon::Fit, false),
+    (Act::ZoomSelection, "Zoom to selection", "View", "shift+z", Icon::Fit, false),
+    (Act::Zoom(1.3), "Zoom in", "View", "cmd+=", Icon::ZoomIn, true),
+    (Act::Zoom(1.0 / 1.3), "Zoom out", "View", "cmd+-", Icon::ZoomOut, true),
+];
+
+/// Shortcut of an act, for tooltips and menus.
+pub fn keys_of(act: &Act) -> &'static str {
+    ACTS.iter().find(|a| a.0 == *act).map_or("", |a| a.3)
+}
+
+/// A menu row for an act.
+fn row(m: &mut Menu, out: &mut Option<Act>, act: Act, text: &str, enabled: bool) {
+    let found = ACTS.iter().find(|a| a.0 == act);
+    let row = MenuRow { text, shortcut: found.map_or("", |a| a.3), icon: found.map(|a| a.4), disabled: !enabled, ..Default::default() };
+    if m.row(row) {
+        *out = Some(act);
+    }
+}
+
+fn check(m: &mut Menu, out: &mut Option<Act>, act: Act, text: &str, on: bool) {
+    let shortcut = keys_of(&act);
+    if m.row(MenuRow { text, shortcut, checked: Some(on), ..Default::default() }) {
+        *out = Some(act);
+    }
+}
+
+/// Seconds after which a nudge is a new undo step.
+const NUDGE_PAUSE: f64 = 0.8;
+
+impl Arrange {
+    fn can(&self, desk: &Desk, act: &Act) -> bool {
+        let clips = !desk.sel.clips.is_empty();
+        let track = desk.sel.track.and_then(|t| desk.p.track(t));
+        match act {
+            Act::Cut | Act::Copy | Act::Duplicate | Act::MuteClips | Act::RenameClip | Act::LoopClips | Act::Nudge(..) | Act::Transpose(_) => clips,
+            Act::Join => desk.sel.clips.len() > 1,
+            Act::Delete => clips || !self.chosen.ticks.is_empty(),
+            Act::Paste | Act::PasteAt(_) => matches!(desk.clipboard, Clipboard::Clips(_)),
+            Act::DeleteTime => desk.sel.range.is_some(),
+            Act::LoopSelection => clips || desk.sel.range.is_some(),
+            Act::MuteTrack | Act::ShowAutomation => track.is_some(),
+            Act::RenameTrack | Act::SoloTrack | Act::DuplicateTrack | Act::DeleteTrack => track.is_some_and(|t| t.id != MASTER),
+            Act::StepMarker(_) => !desk.p.markers.is_empty(),
+            Act::StepTrack(_) => !desk.p.tracks.is_empty(),
+            _ => true,
+        }
+    }
+
+    pub(super) fn commands(&mut self, ui: &mut Ui, desk: &mut Desk) {
+        let mut run = None;
+        for (act, name, category, keys, icon, repeats) in ACTS {
+            let mut c = Command::new(name).category(category).icon(*icon).enabled(self.can(desk, act));
+            if !keys.is_empty() {
+                c = c.shortcut(keys);
+            }
+            if *repeats {
+                c = c.repeats();
+            }
+            if ui.command(c) {
+                run = Some(act.clone());
+            }
+        }
+        // The other delete key.
+        let delete = Command::new("Delete forward").shortcut("delete").hidden().enabled(self.can(desk, &Act::Delete));
+        if ui.command(delete) {
+            run = Some(Act::Delete);
+        }
+        if let Some(a) = run {
+            self.run(ui, desk, a);
+        }
+        if ui.key_pressed(Key::Escape) && self.let_go(desk) {
+            ui.consume_key(Key::Escape);
+        }
+    }
+
+    /// Esc: forget what is selected, one thing after the other.
+    fn let_go(&mut self, desk: &mut Desk) -> bool {
+        if !self.chosen.ticks.is_empty() {
+            self.chosen.ticks.clear();
+        } else if desk.sel.range.is_some() || !desk.sel.clips.is_empty() {
+            desk.sel.range = None;
+            desk.sel.clips.clear();
+        } else {
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn run(&mut self, ui: &mut Ui, desk: &mut Desk, act: Act) {
+        if !self.can(desk, &act) {
+            return;
+        }
+        let ids = desk.sel.clips.clone();
+        let track = desk.sel.track.unwrap_or(0);
+        match act {
+            Act::Cut => {
+                copy(desk);
+                desk.edit("Cut clips", |p| ops::remove(p, &ids));
+                desk.sel.clips.clear();
+            }
+            Act::Copy => copy(desk),
+            Act::Paste => self.paste(ui, desk, desk.cursor),
+            Act::PasteAt(t) => self.paste(ui, desk, t),
+            Act::Duplicate => {
+                let swept = desk.sel.range.map(|(a, b)| b - a);
+                let new = desk.edit("Duplicate clips", |p| match swept {
+                    Some(len) => ops::shift(p, &ids, len, ops::Across::Same, true),
+                    None => ops::duplicate(p, &ids),
+                });
+                desk.sel.range = desk.sel.range.map(|(a, b)| (b, b + b - a));
+                desk.sel.clips = new;
+                self.show_clips(ui, desk);
+            }
+            Act::Delete => self.delete(desk, &ids),
+            Act::SelectAll => {
+                desk.sel.clips = desk.p.tracks.iter().flat_map(|t| &t.clips).map(|c| c.id).collect();
+                desk.sel.range = None;
+            }
+            Act::SelectTrackClips => {
+                desk.sel.clips = desk.p.track(track).iter().flat_map(|t| &t.clips).map(|c| c.id).collect();
+            }
+            Act::Split => self.split_here(desk),
+            Act::SplitAt(t) => self.split(desk, &ids, t),
+            Act::Join => match ops::join(&mut desk.p.clone(), &ids) {
+                Ok(id) => {
+                    let _ = desk.edit("Join clips", |p| ops::join(p, &ids));
+                    desk.sel.clips = [id].into();
+                }
+                Err(why) => desk.complain(why),
+            },
+            Act::MuteClips => desk.edit("Mute clips", |p| ops::toggle_mute(p, &ids)),
+            Act::LoopClips => {
+                let looped = ids.iter().filter_map(|c| desk.p.clip(*c)).all(|c| c.1.loop_len.is_some());
+                desk.edit("Repeat content", |p| if looped { ops::unloop(p, &ids) } else { ops::make_loop(p, &ids) });
+            }
+            Act::Reverse => desk.edit("Reverse", |p| reverse(p, &ids)),
+            Act::Nudge(n, bar) => {
+                let grid = self.grid(desk);
+                let step = if bar { desk.p.bar() } else if grid.on { grid.step } else { PPQ / 16 };
+                self.repeatable(ui, desk, "Move clips", |p| {
+                    ops::shift(p, &ids, n * step, ops::Across::Same, false);
+                });
+                self.show_clips(ui, desk);
+            }
+            Act::Transpose(by) => self.repeatable(ui, desk, "Transpose", |p| ops::transpose(p, &ids, by)),
+            Act::LoopSelection => {
+                let range = desk.sel.range.or_else(|| ops::extent(&desk.p, &ids));
+                if let Some(r) = range {
+                    desk.edit("Set loop range", |p| (p.loop_range, p.loop_on) = (r, true));
+                }
+            }
+            Act::InsertTime => {
+                let (a, b) = desk.sel.range.unwrap_or((desk.cursor, desk.cursor + desk.p.bar()));
+                desk.edit("Insert time", |p| ops::insert_time(p, a, b - a));
+                desk.sel.clips.clear();
+            }
+            Act::DeleteTime => {
+                if let Some((a, b)) = desk.sel.range.take() {
+                    desk.edit("Delete time", |p| ops::delete_time(p, a, b));
+                    desk.sel.clips.clear();
+                }
+            }
+            Act::OpenTrack => {
+                let r = self.layout.row(track).map(|r| r.main).unwrap_or(self.layout.lanes);
+                crate::parts::dive(ui, desk, Place::Track(track), r);
+            }
+            Act::Open => {
+                if let Some(&c) = ids.first() {
+                    let r = self.clip_rect(desk, c).unwrap_or(self.layout.lanes);
+                    crate::parts::dive(ui, desk, Place::Clip(c), r);
+                }
+            }
+            Act::ClipAt(t) => {
+                let t = t / desk.p.bar() * desk.p.bar();
+                let hue = desk.next_hue();
+                let bar = desk.p.bar();
+                let id = desk.edit("New clip", |p| ops::draw_clip(p, Some(track), t, t + bar, hue));
+                desk.sel.clips = [id].into();
+            }
+            Act::Shell(name) => {
+                let found = ui.commands().iter().find(|c| c.name == name).map(|c| c.id);
+                if let Some(id) = found {
+                    ui.invoke(id);
+                }
+            }
+            Act::Lane(a) => self.lane_act(desk, a),
+            Act::AddMarker => self.add_marker(ui, desk, if desk.playing() { desk.now() as Tick } else { desk.cursor }),
+            Act::MarkerAt(t) => self.add_marker(ui, desk, t),
+            Act::RenameClip => {
+                if let Some((id, name)) = ids.first().and_then(|c| desk.p.clip(*c)).map(|c| (c.1.id, c.1.name.clone())) {
+                    self.start_rename(ui, Named::Clip(id), name);
+                }
+            }
+            Act::ToggleGrid => desk.grid.on = !desk.grid.on,
+            Act::ZoomAll => {
+                let end = song_end(&desk.p);
+                self.zoom_to(ui, desk, 0, end, true);
+            }
+            Act::ZoomSelection => {
+                let range = desk.sel.range.or_else(|| ops::extent(&desk.p, &ids)).or(Some(desk.p.loop_range).filter(|r| r.1 > r.0));
+                if let Some((a, b)) = range {
+                    self.zoom_to(ui, desk, a, b, false);
+                }
+            }
+            Act::Zoom(k) => {
+                let mut to = self.axis;
+                let x = to.px(desk.now() / PPQ as f64);
+                let w = self.layout.lanes.w;
+                to.zoom_at(if (0.0..w).contains(&x) { x } else { w * 0.5 }, k);
+                self.back = None;
+                self.glide_to(ui, to);
+            }
+            Act::StepMarker(by) => step_marker(desk, by),
+            _ => self.track_act(ui, desk, track, act),
+        }
+    }
+
+    fn track_act(&mut self, ui: &mut Ui, desk: &mut Desk, track: u64, act: Act) {
+        let change = |desk: &mut Desk, name: &str, f: &dyn Fn(&mut Track)| {
+            desk.edit(name, |p| {
+                if let Some(t) = p.track_mut(track) {
+                    f(t);
+                }
+            })
+        };
+        match act {
+            Act::MuteTrack => change(desk, "Mute track", &|t| t.strip.mute = !t.strip.mute),
+            Act::SoloTrack => change(desk, "Solo track", &|t| t.strip.solo = !t.strip.solo),
+            Act::ShowAutomation => change(desk, "Show automation", &|t| t.show_automation = !t.show_automation),
+            Act::Output(to) => change(desk, "Set output", &|t| t.output = to),
+            Act::RenameTrack => {
+                let name = desk.p.track(track).map(|t| t.name.clone()).unwrap_or_default();
+                self.start_rename(ui, Named::Track(track), name);
+            }
+            Act::DuplicateTrack => {
+                if let Some(new) = desk.edit("Duplicate track", |p| ops::duplicate_track(p, track)) {
+                    desk.select_track(new);
+                }
+            }
+            Act::DeleteTrack => {
+                let next = beside(&self.layout, track, 1).or_else(|| beside(&self.layout, track, -1));
+                desk.edit("Delete track", |p| p.remove_track(track));
+                desk.sel.track = None;
+                desk.sel.clips.retain(|c| desk.p.clip(*c).is_some());
+                if let Some(t) = next.filter(|t| *t != MASTER) {
+                    desk.select_track(t);
+                }
+            }
+            Act::StepTrack(by) => {
+                let first = self.layout.rows.first().map(|r| r.track);
+                if let Some(t) = beside(&self.layout, track, by).or(first.filter(|_| track == 0)) {
+                    desk.select_track(t);
+                    self.show_row(t);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn lane_act(&mut self, desk: &mut Desk, act: LaneAct) {
+        if let LaneAct::Add(target) = act {
+            let Some(track) = desk.sel.track else { return };
+            desk.edit("Add automation", |p| {
+                if let Some(t) = p.track_mut(track) {
+                    t.show_automation = true;
+                    t.lane_mut(target);
+                }
+            });
+            return;
+        }
+        let Hit::Lane { track, lane, grab } = self.menu_on.0 else { return };
+        self.change_lane(desk, track, lane, grab, act);
+    }
+
+    pub(super) fn change_lane(&mut self, desk: &mut Desk, track: u64, lane: usize, grab: Grab, act: LaneAct) {
+        let name = match act {
+            LaneAct::Remove => "Remove automation",
+            LaneAct::Clear => "Clear automation",
+            _ => "Change automation",
+        };
+        desk.edit(name, |p| {
+            let Some(t) = p.track_mut(track).filter(|t| lane < t.automation.len()) else { return };
+            if act == LaneAct::Remove {
+                t.automation.remove(lane);
+                return;
+            }
+            let l = &mut t.automation[lane];
+            let at = match grab {
+                Grab::Point(i) | Grab::Segment(i) => l.points.get_mut(i),
+                _ => None,
+            };
+            match (act, at) {
+                (LaneAct::Clear, _) => l.points.clear(),
+                (LaneAct::TurnOff, _) => l.off = !l.off,
+                (LaneAct::Straight, Some(q)) => (q.bend, q.hold) = (0.0, false),
+                (LaneAct::Hold, Some(q)) => q.hold = !q.hold,
+                _ => {}
+            }
+        });
+        self.chosen.ticks.clear();
+    }
+
+    /// Repeats of the same within a short time are one undo step.
+    fn repeatable(&mut self, ui: &Ui, desk: &mut Desk, name: &str, f: impl FnOnce(&mut Project)) {
+        if ui.time() - self.nudged > NUDGE_PAUSE {
+            desk.seal();
+        }
+        self.nudged = ui.time();
+        desk.drag(name, id_of(&(name, "repeat")), f);
+    }
+
+    fn delete(&mut self, desk: &mut Desk, ids: &BTreeSet<u64>) {
+        if self.chosen.ticks.is_empty() {
+            desk.edit("Delete clips", |p| ops::remove(p, ids));
+            desk.sel.clips.clear();
+            return;
+        }
+        let c = std::mem::take(&mut self.chosen);
+        desk.edit("Delete points", |p| {
+            if let Some(l) = p.track_mut(c.track).and_then(|t| t.automation.get_mut(c.lane)) {
+                l.points.retain(|q| !c.ticks.contains(&q.tick));
+            }
+        });
+    }
+
+    fn paste(&mut self, ui: &mut Ui, desk: &mut Desk, at: Tick) {
+        let Clipboard::Clips(held) = desk.clipboard.clone() else { return };
+        let onto = desk.sel.track;
+        let new = desk.edit("Paste clips", |p| ops::paste(p, &held, at, onto));
+        if new.is_empty() {
+            desk.undo();
+            return desk.complain("There is no track these clips fit on");
+        }
+        desk.sel.clips = new;
+        // Paste again to continue.
+        if let Some((_, end)) = ops::extent(&desk.p, &desk.sel.clips) {
+            if desk.playing() { desk.cursor = end } else { desk.locate(end) }
+        }
+        self.show_clips(ui, desk);
+    }
+
+    pub(super) fn split(&mut self, desk: &mut Desk, ids: &BTreeSet<u64>, at: Tick) {
+        let cuts = ids.iter().filter_map(|c| desk.p.clip(*c)).any(|c| c.1.start < at && c.1.end() > at);
+        if cuts {
+            desk.sel.clips = desk.edit("Split clip", |p| ops::split(p, ids, at));
+        }
+    }
+
+    /// Split what is selected, or everything on the selected track.
+    fn split_here(&mut self, desk: &mut Desk) {
+        let mut ids = desk.sel.clips.clone();
+        if ids.is_empty() {
+            ids = desk.sel.track.and_then(|t| desk.p.track(t)).iter().flat_map(|t| &t.clips).map(|c| c.id).collect();
+        }
+        if let Some((a, b)) = desk.sel.range {
+            desk.sel.clips = desk.edit("Split clips", |p| {
+                ops::split(p, &ids, b);
+                ops::split(p, &ids, a)
+            });
+            return;
+        }
+        let at = if desk.playing() { self.grid(desk).snap(desk.now() as Tick) } else { desk.cursor };
+        if !ids.iter().filter_map(|c| desk.p.clip(*c)).any(|c| c.1.start < at && c.1.end() > at) {
+            return desk.notice("Put the playhead inside a clip to split it");
+        }
+        self.split(desk, &ids, at);
+    }
+
+    fn add_marker(&mut self, ui: &mut Ui, desk: &mut Desk, at: Tick) {
+        let at = at.max(0);
+        if desk.p.markers.iter().any(|m| m.tick == at) {
+            return;
+        }
+        let name = format!("Part {}", desk.p.markers.len() + 1);
+        desk.edit("Add marker", |p| {
+            p.markers.push(Marker { tick: at, name: name.clone() });
+            sort_markers(&mut p.markers);
+        });
+        if let Some(i) = desk.p.markers.iter().position(|m| m.tick == at) {
+            self.start_rename(ui, Named::Marker(i), name);
+        }
+    }
+
+    /// Scroll to the selected clips.
+    fn show_clips(&mut self, ui: &mut Ui, desk: &Desk) {
+        if let Some((a, b)) = ops::extent(&desk.p, &desk.sel.clips) {
+            self.reveal(ui, a, b);
+        }
+    }
+
+    fn show_row(&mut self, track: u64) {
+        let l = &self.layout;
+        let Some(r) = l.row(track).filter(|r| r.track != MASTER) else { return };
+        if r.main.y < l.lanes.y {
+            self.scroll -= l.lanes.y - r.main.y;
+        } else if r.bottom() > l.lanes.bottom() {
+            self.scroll += r.bottom() - l.lanes.bottom();
+        }
+    }
+
+    fn clip_rect(&self, desk: &Desk, clip: u64) -> Option<innards_ui::Rect> {
+        let (t, c) = desk.p.clip(clip)?;
+        let row = self.layout.row(t.id)?;
+        Some(super::clips::place(c, &self.time, row.body()).intersect(self.layout.stage()))
+    }
+
+    // ---- context menus ----------------------------------------------------------------
+
+    pub(super) fn stage_menu(&mut self, ui: &mut Ui, desk: &mut Desk, stage: &Response) {
+        let mut out = None;
+        let (hit, at) = self.menu_on;
+        ui.context_menu(stage, |m| match hit {
+            Hit::Clip { id, .. } => self.clip_menu(m, desk, id, at, &mut out),
+            Hit::Lane { track, lane, grab } => self.lane_menu(m, desk, track, lane, grab, &mut out),
+            Hit::Empty(track) => self.space_menu(m, desk, track, at, &mut out),
+            Hit::Nothing => {}
+        });
+        if let Some(a) = out {
+            self.run(ui, desk, a);
+        }
+    }
+
+    fn clip_menu(&self, m: &mut Menu, desk: &Desk, id: u64, at: Tick, out: &mut Option<Act>) {
+        let Some((_, c)) = desk.p.clip(id) else { return };
+        let notes = c.notes().is_some();
+        let cuts = c.start < at && at < c.end();
+        row(m, out, Act::Open, if notes { "Open notes" } else { "Open audio" }, true);
+        row(m, out, Act::RenameClip, "Rename", true);
+        m.separator();
+        for (act, text) in [(Act::Cut, "Cut"), (Act::Copy, "Copy"), (Act::Duplicate, "Duplicate"), (Act::Delete, "Delete")] {
+            row(m, out, act, text, true);
+        }
+        m.separator();
+        row(m, out, Act::SplitAt(at), "Split here", cuts);
+        row(m, out, Act::Join, "Join", desk.sel.clips.len() > 1);
+        check(m, out, Act::LoopClips, "Repeat content", c.loop_len.is_some());
+        check(m, out, Act::MuteClips, "Mute", c.muted);
+        if let Content::Audio(a) = &c.content {
+            check(m, out, Act::Reverse, "Reverse", a.reverse);
+        } else {
+            m.submenu("Transpose", |m| {
+                for (n, text) in [(12, "Octave up"), (1, "Semitone up"), (-1, "Semitone down"), (-12, "Octave down")] {
+                    row(m, out, Act::Transpose(n), text, true);
+                }
+            });
+        }
+        m.separator();
+        row(m, out, Act::LoopSelection, "Loop this part", true);
+        row(m, out, Act::ZoomSelection, "Zoom to selection", true);
+    }
+
+    fn space_menu(&self, m: &mut Menu, desk: &Desk, track: Option<u64>, at: Tick, out: &mut Option<Act>) {
+        let t = track.and_then(|t| desk.p.track(t));
+        if t.is_some_and(|t| t.kind == TrackKind::Instrument) {
+            row(m, out, Act::ClipAt(at), "New clip here", true);
+        }
+        row(m, out, Act::PasteAt(at), "Paste here", self.can(desk, &Act::Paste));
+        if t.is_some_and(|t| !t.clips.is_empty()) {
+            row(m, out, Act::SelectTrackClips, "Select all clips of this track", true);
+        }
+        row(m, out, Act::MarkerAt(at), "Add marker here", true);
+        m.separator();
+        let swept = desk.sel.range.is_some();
+        row(m, out, Act::InsertTime, if swept { "Insert this much time" } else { "Insert a bar at the cursor" }, true);
+        row(m, out, Act::DeleteTime, "Delete this time", swept);
+        row(m, out, Act::LoopSelection, "Loop this part", self.can(desk, &Act::LoopSelection));
+        m.separator();
+        add_rows(m, out);
+    }
+
+    fn lane_menu(&self, m: &mut Menu, desk: &Desk, track: u64, lane: usize, grab: Grab, out: &mut Option<Act>) {
+        let Some(t) = desk.p.track(track) else { return };
+        let Some(l) = t.automation.get(lane) else { return };
+        if let Grab::Point(i) | Grab::Segment(i) = grab
+            && let Some(q) = l.points.get(i)
+        {
+            check(m, out, Act::Lane(LaneAct::Hold), "Hold until the next point", q.hold);
+            row(m, out, Act::Lane(LaneAct::Straight), "Straighten", q.hold || q.bend != 0.0);
+        }
+        row(m, out, Act::Delete, "Delete chosen points", !self.chosen.ticks.is_empty());
+        m.separator();
+        check(m, out, Act::Lane(LaneAct::TurnOff), "Turn off", l.off);
+        row(m, out, Act::Lane(LaneAct::Clear), "Clear", !l.points.is_empty());
+        row(m, out, Act::Lane(LaneAct::Remove), "Remove lane", true);
+        m.separator();
+        m.submenu("Add lane for", |m| {
+            if let Some(target) = lanes::menu(m, &desk.p, t) {
+                *out = Some(Act::Lane(LaneAct::Add(target)));
+            }
+        });
+    }
+
+    /// Menu of a track's head. The first value picked is an act, the second
+    /// says that the colour is to be chosen.
+    pub(super) fn track_menu(&self, m: &mut Menu, desk: &Desk, t: &Track, out: &mut Option<Act>) -> bool {
+        let master = t.id == MASTER;
+        let mut colour = false;
+        row(m, out, Act::OpenTrack, "Open devices", true);
+        if !master {
+            row(m, out, Act::RenameTrack, "Rename", true);
+            colour = m.row(MenuRow { text: "Colour…", hue: Some(theme::hue(t.hue)), ..Default::default() });
+            row(m, out, Act::DuplicateTrack, "Duplicate", true);
+            row(m, out, Act::DeleteTrack, "Delete", true);
+        }
+        m.separator();
+        check(m, out, Act::MuteTrack, "Mute", t.strip.mute);
+        if !master {
+            check(m, out, Act::SoloTrack, "Solo", t.strip.solo);
+            m.submenu("Output", |m| {
+                check(m, out, Act::Output(None), "Master", t.output.is_none());
+                for b in desk.p.valid_outputs(t.id).into_iter().filter(|b| *b != MASTER).filter_map(|b| desk.p.track(b)) {
+                    check(m, out, Act::Output(Some(b.id)), &b.name, t.output == Some(b.id));
+                }
+            });
+        }
+        m.separator();
+        check(m, out, Act::ShowAutomation, "Show automation", t.show_automation);
+        m.submenu("Automate", |m| {
+            if let Some(target) = lanes::menu(m, &desk.p, t) {
+                *out = Some(Act::Lane(LaneAct::Add(target)));
+            }
+        });
+        colour
+    }
+}
+
+/// The kinds of tracks one can add.
+pub fn add_rows(m: &mut Menu, out: &mut Option<Act>) {
+    for (icon, text, name, key) in [
+        (Icon::Piano, "Instrument track", "Add instrument track", "cmd+t"),
+        (Icon::Waveform, "Audio track", "Add audio track", "cmd+shift+t"),
+        (Icon::Mixer, "Bus", "Add bus", "cmd+alt+t"),
+    ] {
+        if m.item_with(icon, text, key) {
+            *out = Some(Act::Shell(name));
+        }
+    }
+}
+
+/// The row `by` further down, if any.
+fn beside(lay: &Layout, track: u64, by: i32) -> Option<u64> {
+    let i = lay.rows.iter().position(|r| r.track == track)? as i32 + by;
+    usize::try_from(i).ok().and_then(|i| lay.rows.get(i)).map(|r| r.track)
+}
+
+fn copy(desk: &mut Desk) {
+    let mut held = ops::clips(&desk.p, &desk.sel.clips);
+    let first = held.first().map_or(0, |c| c.1.start);
+    held.iter_mut().for_each(|c| c.1.start -= first);
+    desk.clipboard = Clipboard::Clips(held);
+}
+
+fn reverse(p: &mut Project, ids: &BTreeSet<u64>) {
+    for id in ids {
+        if let Some(Content::Audio(a)) = p.clip_mut(*id).map(|c| &mut c.content) {
+            a.reverse = !a.reverse;
+        }
+    }
+}
+
+fn step_marker(desk: &mut Desk, by: i32) {
+    let now = if desk.playing() { desk.now() as Tick } else { desk.cursor };
+    // Going back while it plays: a little after a marker still counts as at it.
+    let slack = if desk.playing() { PPQ } else { 0 };
+    let marks = desk.p.markers.iter().map(|m| m.tick);
+    let to = if by > 0 { marks.filter(|t| *t > now).min() } else { marks.filter(|t| *t < now - slack).max().or(Some(0)) };
+    if let Some(t) = to {
+        desk.locate(t);
+    }
+}
