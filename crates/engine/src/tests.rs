@@ -202,6 +202,29 @@ fn unison_stacks_detuned_voices() {
 }
 
 #[test]
+fn parts_of_a_chord_keep_their_voices() {
+    let p = note_times_gate();
+    let chord = |old: &[u8], new: &[u8], frame: u32| -> Vec<Timed> {
+        let off = old.iter().map(|k| Timed { frame, event: Event::off(*k) });
+        off.chain(new.iter().map(|k| Timed { frame, event: Event::on(*k, 1.0) })).collect()
+    };
+    for legato in [true, false] {
+        let mode = VoiceMode { legato, ..VoiceMode::poly(8).unison(2, 0.0) };
+        let (h, mut e) = Host::new(&p, CompileOptions::new(SR, 1), mode).unwrap();
+        run(&mut e, 100, &chord(&[], &[40, 60], 0));
+        let out = run(&mut e, 100, &chord(&[40, 60], &[62, 43], 50));
+        assert_eq!((out[49], out[50], out[99]), (200.0, 210.0, 210.0));
+        assert_eq!(h.sounding_voices(), if legato { 4 } else { 8 });
+        // One part too many gets voices of its own; a later note is a new one.
+        run(&mut e, 100, &chord(&[43, 62], &[45, 60, 64], 50));
+        assert_eq!(h.sounding_voices(), if legato { 6 } else { 14 });
+        run(&mut e, 100, &chord(&[45], &[], 50));
+        assert_eq!(run(&mut e, 100, &chord(&[], &[45], 50))[99], 169.0 * 2.0);
+        assert_eq!(h.sounding_voices(), if legato { 8 } else { 16 });
+    }
+}
+
+#[test]
 fn released_voices_go_to_sleep_and_wake_up() {
     let lib = Library::new();
     let (h, mut e) = host(&demo_instrument(&lib, Variant::Classic), 8);
