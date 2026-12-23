@@ -1,7 +1,7 @@
 //! Plucked string: a waveguide loop with separate control of the decay of the
 //! fundamental and of the highs, stiffness, plucking point and body.
 
-use super::line::{Line, Loss, MIN_DELAY, allpass_delay};
+use super::line::{Doze, Line, Loss, MIN_DELAY, allpass_delay};
 use super::modes::{Modes, Strike, fall};
 use crate::kernel::{Config, Kernel, KernelDef, MakeCtx, Rng, port};
 use crate::osc::LEVEL;
@@ -76,6 +76,9 @@ pub const DEF: KernelDef = KernelDef {
 
 const HOP: u32 = 16;
 const STAGES: usize = 4;
+const LONG_HOP: u32 = 12 * HOP;
+/// A change of loop length, in frames, that has to be hidden.
+const JUMP: f32 = 0.75;
 
 /// (Hz, T60 seconds, gain) of the resonances that make a body.
 type Body = [(f32, f32, f32); 8];
@@ -180,6 +183,7 @@ struct PluckedString {
     trig: Edge,
     body: BodyFilter,
     dc: DcBlock,
+    doze: Doze,
 }
 
 impl PluckedString {
@@ -212,6 +216,7 @@ impl PluckedString {
             trig: Edge::default(),
             body: BodyFilter::new(cfg.mode as usize, sr),
             dc: DcBlock::new(sr),
+            doze: Doze::default(),
         }
     }
 
@@ -245,16 +250,37 @@ impl PluckedString {
         let c = -(stiff.sqrt() * 0.85).min(most * 0.9);
         let comp = loss.delay(w) + STAGES as f32 * allpass_delay(c, w);
         let to = [loss.a, gain, c, comp];
+        self.count = HOP;
         if self.fresh {
             [self.loss, self.gain, self.disp, self.comp] = to;
             self.slope = [0.0; 4];
             self.d = period - comp;
             self.fresh = false;
         } else {
-            let k = 1.0 / HOP as f32;
+            // Lifting or lowering a damper changes the length of the loop by
+            // many frames. Getting there in no time would tear the wave.
+            if (comp - self.comp).abs() > JUMP {
+                self.count = LONG_HOP;
+            }
+            let k = 1.0 / self.count as f32;
             let now = [self.loss, self.gain, self.disp, self.comp];
             self.slope = std::array::from_fn(|j| (to[j] - now[j]) * k);
         }
+    }
+
+    /// Forget everything that moves.
+    fn silence(&mut self) {
+        self.line.clear();
+        self.lp = 0.0;
+        self.ap = [0.0; STAGES];
+        self.count = 0;
+        self.fresh = true;
+        self.fade = 0.0;
+        self.strike = Strike::default();
+        self.burst = 0.0;
+        self.burst_lp = [0.0; 2];
+        self.body.clear();
+        self.dc.clear();
     }
 
     fn pluck(&mut self, inp: &[&[f32]], i: usize) {
@@ -287,9 +313,12 @@ impl Kernel for PluckedString {
         let most = self.line.max_delay();
         for i in 0..out[0].len() {
             let hit = self.trig.rise(inp[1][i]);
+            if self.doze.sleeps(hit || inp[4][i] != 0.0) {
+                out[0][i] = 0.0;
+                continue;
+            }
             if self.count == 0 || hit {
                 self.control(inp, i);
-                self.count = HOP;
             }
             if hit {
                 self.pluck(inp, i);
@@ -302,7 +331,7 @@ impl Kernel for PluckedString {
 
             let period = self.sr / fin(inp[0][i], 18.0, 0.2 * self.sr);
             let d = (period - self.comp).max(MIN_DELAY).min(most);
-            if self.fade <= 0.0 && (d - self.d).abs() > 0.04 * self.d {
+            if self.fade <= 0.0 && (d - self.d).abs() > JUMP.min(0.04 * self.d) {
                 self.old = self.d;
                 self.fade = 1.0;
             }
@@ -341,24 +370,19 @@ impl Kernel for PluckedString {
                 self.line.add(1.0 + point.clamp(0.01, 0.99) * d, -x);
             }
             let v = self.dc.next(y);
-            out[0][i] = self.body.next(v, fin(inp[12][i], 0.0, 1.0));
+            let v = self.body.next(v, fin(inp[12][i], 0.0, 1.0));
+            out[0][i] = v;
+            if self.doze.hear(v.abs().max(y.abs()), d) {
+                self.silence();
+            }
         }
     }
 
     fn reset(&mut self) {
         self.rng = Rng::new(self.seed);
-        self.line.clear();
-        self.lp = 0.0;
-        self.ap = [0.0; STAGES];
-        self.count = 0;
-        self.fresh = true;
-        self.fade = 0.0;
-        self.strike = Strike::default();
-        self.burst = 0.0;
-        self.burst_lp = [0.0; 2];
+        self.silence();
         self.trig = Edge::default();
-        self.body.clear();
-        self.dc.clear();
+        self.doze = Doze::default();
     }
 
     fn telemetry(&self, out: &mut [f32]) -> usize {
@@ -385,6 +409,24 @@ mod tests {
         let mut v = vec![("trig", t.as_slice())];
         v.extend_from_slice(inputs);
         run("string", k.as_mut(), &v, n).remove(0)
+    }
+
+    #[test]
+    fn plucked_again_without_a_tear() {
+        let n = 24_000;
+        // The sharpest corner of the wave.
+        let snap = |x: &[f32]| x.windows(3).fold(0.0f32, |m, w| m.max((w[2] - 2.0 * w[1] + w[0]).abs()));
+        // Muted before the second pluck or not, on the same pitch or a little off.
+        for (muted, second) in [(false, 98.0), (true, 98.0), (false, 97.0), (true, 97.0), (true, 110.0)] {
+            let mut t = vec![0.0; n];
+            (t[0], t[4320]) = (1.0, 1.0);
+            let gate: Vec<f32> = (0..n).map(|i| !(muted && (2880..4320).contains(&i)) as u8 as f32).collect();
+            let hz: Vec<f32> = (0..n).map(|i| if i < 4320 { 98.0 } else { second }).collect();
+            let mut k = make("string", &Config::default(), SR, &SamplePool::default());
+            let x = run("string", k.as_mut(), &[("trig", &t), ("gate", &gate), ("hz", &hz), ("noise", &[0.0]), ("body", &[0.0])], n).remove(0);
+            let (first, again) = (snap(&x[..2880]), snap(&x[2880..]));
+            assert!(again < first * 1.8, "muted {muted}, then {second} Hz: {again} against {first}");
+        }
     }
 
     #[test]
@@ -479,6 +521,23 @@ mod tests {
         assert!(ring > -45.0);
         println!("vibrato hiss {:.0} dB", db(hiss));
         assert!(db(hiss) < -75.0);
+    }
+
+    #[test]
+    fn sleeps_in_silence_and_wakes_unchanged() {
+        let n = 96_000;
+        let (mut t, mut late) = (vec![0.0; n], vec![0.0; n]);
+        (t[0], t[90_000], late[90_000]) = (1.0, 1.0, 1.0);
+        let gate: Vec<f32> = (0..n).map(|i| !(4000..80_000).contains(&i) as u8 as f32).collect();
+        // No randomness, or the second pluck could not equal a first one.
+        let play = |t: &[f32]| {
+            let mut k = make("string", &Config::default(), SR, &SamplePool::default());
+            run("string", k.as_mut(), &[("trig", t), ("gate", &gate), ("noise", &[0.0])], n).remove(0)
+        };
+        let (x, fresh) = (play(&t), play(&late));
+        assert!(peak(&x[..4000]) > 0.05);
+        assert!(x[60_000..90_000].iter().all(|v| *v == 0.0), "still computing");
+        assert!(x[90_000..].iter().zip(&fresh[90_000..]).all(|(a, b)| a == b));
     }
 
     #[test]

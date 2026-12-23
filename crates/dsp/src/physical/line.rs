@@ -141,6 +141,37 @@ pub(crate) fn allpass_delay(c: f32, w: f32) -> f32 {
     }) / w
 }
 
+/// Notices when a loop has nothing left to say, so that strings and pipes
+/// nobody plays cost nothing.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Doze {
+    quiet: f32,
+    asleep: bool,
+}
+
+impl Doze {
+    /// Well below what 24 bits can hold.
+    const SILENCE: f32 = 1e-7;
+
+    /// True while there is nothing to compute. `driven`: something excites
+    /// the loop right now.
+    #[inline(always)]
+    pub fn sleeps(&mut self, driven: bool) -> bool {
+        if driven {
+            *self = Self::default();
+        }
+        self.asleep
+    }
+    /// Listen to the loop. Returns true once, when it has been silent for a
+    /// few turns of `period` samples: time to clear out what is left.
+    #[inline(always)]
+    pub fn hear(&mut self, x: f32, period: f32) -> bool {
+        self.quiet = if x.abs() < Self::SILENCE { self.quiet + 1.0 } else { 0.0 };
+        self.asleep = self.quiet > 3.0 * period + 64.0;
+        self.asleep
+    }
+}
+
 /// Holds a self-oscillating model on pitch. The frequency such a loop settles
 /// at depends on how hard it is driven; this listens to the output against a
 /// reference at the wanted frequency and trims the loop length by the drift

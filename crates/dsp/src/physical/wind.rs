@@ -4,7 +4,7 @@
 //! where it is played. How hard it is played changes the pitch such a loop
 //! settles at, so every one carries a [`Tuner`] that keeps it honest.
 
-use super::line::{Line, Loss, MIN_DELAY, Tuner};
+use super::line::{Doze, Line, Loss, MIN_DELAY, Tuner};
 use super::string::BodyFilter;
 use crate::kernel::{Config, Kernel, KernelDef, MakeCtx, Rng, port};
 use crate::osc::LEVEL;
@@ -133,6 +133,7 @@ fn telemetry(out: &mut [f32], v: f32, t: &Tuner) -> usize {
 
 struct Bow {
     sr: f32,
+    doze: Doze,
     seed: u64,
     rng: Rng,
     neck: Line,
@@ -152,6 +153,7 @@ impl Bow {
         // Body numbers are shared with `string`; its small body is a violin.
         Self {
             sr: c.sample_rate,
+            doze: Doze::default(),
             seed,
             rng: Rng::new(seed),
             neck: Line::new(longest),
@@ -166,11 +168,29 @@ impl Bow {
     }
 }
 
+impl Bow {
+    /// Forget everything that moves.
+    fn silence(&mut self) {
+        self.neck.clear();
+        self.bridge.clear();
+        self.damp.y = 0.0;
+        self.tuner.clear();
+        self.body.clear();
+        self.dc.clear();
+        self.noise = 0.0;
+        self.speed = 0.0;
+    }
+}
+
 impl Kernel for Bow {
     fn process(&mut self, inp: &[&[f32]], out: &mut [&mut [f32]]) {
         for i in 0..out[0].len() {
             let f = fin(inp[0][i], 20.0, 0.1 * self.sr) / self.sr;
             let bow = fin(inp[1][i], 0.0, 1.0);
+            if self.doze.sleeps(bow > 0.0) {
+                out[0][i] = 0.0;
+                continue;
+            }
             let pressure = fin(inp[2][i], 0.0, 1.0);
             let damping = fin(inp[4][i], 0.0, 1.0);
             let cut = (9000.0 - 6500.0 * damping) / self.sr;
@@ -196,19 +216,17 @@ impl Kernel for Bow {
             self.speed = string;
             self.tuner.next(from_bridge, f);
             let y = self.dc.next(from_bridge) * (0.35 + 0.65 * bow);
-            out[0][i] = self.body.next(y, fin(inp[6][i], 0.0, 1.0)) * BOW_GAIN;
+            let y = self.body.next(y, fin(inp[6][i], 0.0, 1.0)) * BOW_GAIN;
+            out[0][i] = y;
+            if self.doze.hear(y.abs().max(string.abs()), 1.0 / f) {
+                self.silence();
+            }
         }
     }
     fn reset(&mut self) {
         self.rng = Rng::new(self.seed);
-        self.neck.clear();
-        self.bridge.clear();
-        self.damp.y = 0.0;
-        self.tuner.clear();
-        self.body.clear();
-        self.dc.clear();
-        self.noise = 0.0;
-        self.speed = 0.0;
+        self.doze = Doze::default();
+        self.silence();
     }
     fn telemetry(&self, out: &mut [f32]) -> usize {
         telemetry(out, self.speed, &self.tuner)
@@ -219,6 +237,7 @@ const BOW_GAIN: f32 = LEVEL * 4.7;
 
 struct Reed {
     sr: f32,
+    doze: Doze,
     seed: u64,
     rng: Rng,
     a: Line,
@@ -236,6 +255,7 @@ impl Reed {
         let seed = lane_seed(c);
         Self {
             sr: c.sample_rate,
+            doze: Doze::default(),
             seed,
             rng: Rng::new(seed),
             a: Line::new(c.sample_rate / 20.0),
@@ -250,11 +270,29 @@ impl Reed {
     }
 }
 
+impl Reed {
+    /// Forget everything that moves.
+    fn silence(&mut self) {
+        self.a.clear();
+        self.b.clear();
+        self.damp.y = 0.0;
+        self.tuner.clear();
+        self.dc.clear();
+        self.noise = 0.0;
+        self.hum = 0.0;
+        self.p = 0.0;
+    }
+}
+
 impl Kernel for Reed {
     fn process(&mut self, inp: &[&[f32]], out: &mut [&mut [f32]]) {
         for i in 0..out[0].len() {
             let f = fin(inp[0][i], 25.0, 0.08 * self.sr) / self.sr;
             let breath = fin(inp[1][i], 0.0, 1.0);
+            if self.doze.sleeps(breath > 0.0) {
+                out[0][i] = 0.0;
+                continue;
+            }
             let stiff = fin(inp[3][i], 0.0, 1.0);
             let damping = fin(inp[4][i], 0.0, 1.0);
             let cut = (6500.0 - 4700.0 * damping) / self.sr;
@@ -283,19 +321,17 @@ impl Kernel for Reed {
             self.a.push((press - diff * gate - back).clamp(-8.0, 8.0));
             self.p = inside;
             self.tuner.next(inside, f);
-            out[0][i] = self.dc.next(inside) * REED_GAIN;
+            let y = self.dc.next(inside) * REED_GAIN;
+            out[0][i] = y;
+            if self.doze.hear(y.abs().max(inside.abs()), 1.0 / f) {
+                self.silence();
+            }
         }
     }
     fn reset(&mut self) {
         self.rng = Rng::new(self.seed);
-        self.a.clear();
-        self.b.clear();
-        self.damp.y = 0.0;
-        self.tuner.clear();
-        self.dc.clear();
-        self.noise = 0.0;
-        self.hum = 0.0;
-        self.p = 0.0;
+        self.doze = Doze::default();
+        self.silence();
     }
     fn telemetry(&self, out: &mut [f32]) -> usize {
         telemetry(out, self.p, &self.tuner)
@@ -306,6 +342,7 @@ const REED_GAIN: f32 = LEVEL * 2.0;
 
 struct Flute {
     sr: f32,
+    doze: Doze,
     seed: u64,
     rng: Rng,
     bore: Line,
@@ -323,6 +360,7 @@ impl Flute {
         let seed = lane_seed(c);
         Self {
             sr: c.sample_rate,
+            doze: Doze::default(),
             seed,
             rng: Rng::new(seed),
             bore: Line::new(c.sample_rate / 20.0),
@@ -337,11 +375,29 @@ impl Flute {
     }
 }
 
+impl Flute {
+    /// Forget everything that moves.
+    fn silence(&mut self) {
+        self.bore.clear();
+        self.jet.clear();
+        self.damp.y = 0.0;
+        self.tuner.clear();
+        self.dc.clear();
+        self.out_dc.clear();
+        self.noise = 0.0;
+        self.p = 0.0;
+    }
+}
+
 impl Kernel for Flute {
     fn process(&mut self, inp: &[&[f32]], out: &mut [&mut [f32]]) {
         for i in 0..out[0].len() {
             let f = fin(inp[0][i], 25.0, 0.08 * self.sr) / self.sr;
             let breath = fin(inp[1][i], 0.0, 1.0);
+            if self.doze.sleeps(breath > 0.0) {
+                out[0][i] = 0.0;
+                continue;
+            }
             let loose = fin(inp[2][i], 0.0, 1.0);
             let damping = fin(inp[3][i], 0.0, 1.0);
             let cut = (7000.0 - 5000.0 * damping) / self.sr;
@@ -365,19 +421,17 @@ impl Kernel for Flute {
                 .push((flow.clamp(-1.0, 1.0) + 0.5 * back).clamp(-4.0, 4.0));
             self.p = back;
             self.tuner.next(back, f);
-            out[0][i] = self.out_dc.next(back) * (0.1 + 0.9 * breath) * FLUTE_GAIN;
+            let y = self.out_dc.next(back) * (0.1 + 0.9 * breath) * FLUTE_GAIN;
+            out[0][i] = y;
+            if self.doze.hear(y.abs().max(back.abs()), 1.0 / f) {
+                self.silence();
+            }
         }
     }
     fn reset(&mut self) {
         self.rng = Rng::new(self.seed);
-        self.bore.clear();
-        self.jet.clear();
-        self.damp.y = 0.0;
-        self.tuner.clear();
-        self.dc.clear();
-        self.out_dc.clear();
-        self.noise = 0.0;
-        self.p = 0.0;
+        self.doze = Doze::default();
+        self.silence();
     }
     fn telemetry(&self, out: &mut [f32]) -> usize {
         telemetry(out, self.p, &self.tuner)
@@ -487,6 +541,13 @@ mod tests {
             let (l, dc) = (db(rms(&x[60_000..])), mean(&x[60_000..]));
             println!("{kind}: {early:.1} cents 150 ms after a jump, {l:.1} dB, dc {dc:.4}");
             assert!(early.abs() < 8.0 && (l + 12.0).abs() < 2.5 && dc.abs() < 0.01);
+        }
+        // Costs nothing while nobody plays, and still speaks afterwards.
+        for (kind, port) in [("bow", "bow"), ("reed", "breath"), ("flute", "breath")] {
+            let v: Vec<f32> = (0..48_000).map(|i| if i < 24_000 { 0.0 } else { 0.7 }).collect();
+            let (x, _) = play(kind, &[(port, &v)], 48_000);
+            assert!(x[1000..24_000].iter().all(|v| *v == 0.0), "{kind}");
+            assert!(db(rms(&x[40_000..])) > -20.0, "{kind}");
         }
         // Lets go when the player stops.
         for (kind, port) in [("bow", "bow"), ("reed", "breath"), ("flute", "breath")] {
