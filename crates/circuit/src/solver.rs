@@ -33,6 +33,17 @@ const INPUT_LIMIT: f32 = 100.0;
 /// A thermal whisper on the inputs, relative to full scale (−160 dB), so
 /// that resonant circuits have something to start oscillating from.
 const NOISE: f64 = 1e-8;
+/// A circuit that nobody plays costs nothing: with silent inputs, untouched
+/// pots, outputs below this level (−90 dB) and no voltage inside moving by
+/// more than `STILL` volts for `REST_SECONDS`, it is frozen until something
+/// happens. The wait is long enough for an oscillator to grow out of the
+/// noise.
+const HUSH: f32 = 3e-5;
+const STILL: f64 = 5e-4;
+const REST_SECONDS: f32 = 1.0;
+/// Frame within a probe period at which stillness is looked at a second
+/// time, so that no oscillation in step with the period goes unnoticed.
+const SECOND_LOOK: usize = 23;
 
 /// What Newton's method has been up to since the last `reset`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -49,6 +60,25 @@ pub struct NewtonStats {
     pub unconverged: u64,
     /// Times the state went bad and was restored.
     pub recoveries: u64,
+}
+
+/// Is there anything to compute?
+#[derive(Clone, Debug, Default)]
+struct Rest {
+    /// Something happened on an input or output since the last look.
+    stirred: bool,
+    /// Looks in a row that found nothing moving.
+    calm: u32,
+    /// … after which the circuit is frozen.
+    patience: u32,
+    /// Voltages at the start of the calm.
+    since: Vec<f64>,
+}
+
+impl Rest {
+    fn frozen(&self) -> bool {
+        self.calm > self.patience
+    }
 }
 
 impl NewtonStats {
@@ -74,6 +104,8 @@ struct Out {
     /// DC blocker's estimate, volts × gain.
     dc: f64,
     filters: [Halfband; 3],
+    /// The latest output.
+    last: f32,
 }
 
 /// One running circuit. Build it on the host thread; [`process`] and
@@ -118,6 +150,7 @@ pub struct CircuitSim {
     terminal_sums: Vec<f64>,
     volts: Vec<f32>,
     peaks: Vec<f32>,
+    rest: Rest,
     terminal_amps: Vec<f32>,
     part_amps: Vec<f32>,
 }
@@ -218,6 +251,7 @@ impl CircuitSim {
                 gain: o.gain,
                 ac: o.ac,
                 dc: 0.0,
+                last: 0.0,
                 filters: halfbands,
             })
             .collect();
@@ -248,6 +282,11 @@ impl CircuitSim {
             terminal_sums: vec![0.0; sys.terminals],
             volts: vec![0.0; netlist.count],
             peaks: vec![0.0; netlist.count],
+            rest: Rest {
+                patience: (2.0 * REST_SECONDS * sample_rate / PROBE_FRAMES as f32) as u32,
+                since: vec![0.0; sys.states.len()],
+                ..Default::default()
+            },
             terminal_amps: vec![0.0; sys.terminals],
             part_amps: vec![0.0; circuit.parts.len()],
             part_terminal,
@@ -270,6 +309,7 @@ impl CircuitSim {
         self.recent_recoveries = 0;
         self.noise = 1;
         self.primed = false;
+        self.rest.calm = 0;
         self.rest_filters();
         self.probe();
     }
@@ -310,6 +350,11 @@ impl CircuitSim {
         &self.terminal_amps
     }
 
+    /// Has the circuit come to rest, so that running it is free?
+    pub fn at_rest(&self) -> bool {
+        self.rest.frozen()
+    }
+
     pub fn newton_stats(&self) -> NewtonStats {
         self.core.stats
     }
@@ -329,17 +374,65 @@ impl CircuitSim {
             None => inputs.iter().map(|i| i.len()).min().unwrap_or(0),
         };
         for n in 0..frames {
+            if self.rest.frozen() {
+                if !self.touched(inputs, n) {
+                    self.hold(outputs, n);
+                    continue;
+                }
+                self.rest.calm = 0;
+            }
             self.follow_pots(inputs, n);
             self.frame(inputs, n);
             for (k, o) in outputs.iter_mut().enumerate() {
                 o[n] = if k < self.outs.len() { self.collect(k) } else { 0.0 };
             }
             self.probe_wait += 1;
-            if self.probe_wait >= PROBE_FRAMES {
+            if self.probe_wait == SECOND_LOOK {
+                self.look();
+            } else if self.probe_wait >= PROBE_FRAMES {
                 self.probe_wait = 0;
+                self.look();
                 self.checkpoint();
                 self.probe();
             }
+        }
+    }
+
+    /// Does anything on the inputs ask for the circuit to run?
+    #[inline(always)]
+    fn touched(&self, inputs: &[&[f32]], n: usize) -> bool {
+        let at = |port: usize| inputs.get(port).and_then(|i| i.get(n)).copied();
+        (0..self.ups.len()).any(|k| at(k).is_some_and(|s| s != 0.0))
+            || self.pots.iter().any(|p| at(p.port).is_some_and(|v| unit(v, p.at) != p.at))
+    }
+
+    /// One frame of a circuit at rest.
+    #[inline(always)]
+    fn hold(&mut self, outputs: &mut [&mut [f32]], n: usize) {
+        for (k, o) in outputs.iter_mut().enumerate() {
+            o[n] = self.outs.get(k).map_or(0.0, |out| out.last);
+        }
+        self.probe_wait += 1;
+        if self.probe_wait >= PROBE_FRAMES {
+            self.probe_wait = 0;
+            for (p, v) in self.peaks.iter_mut().zip(&self.volts) {
+                *p = (*p * 0.985).max(v.abs());
+            }
+        }
+    }
+
+    /// Notice whether the circuit has come to rest.
+    fn look(&mut self) {
+        let core = &self.core;
+        let volts = &core.y[core.np..][..core.ns];
+        let rest = &mut self.rest;
+        let still = !rest.stirred && volts.iter().zip(&rest.since).all(|(v, s)| (v - s).abs() < STILL);
+        rest.stirred = false;
+        if still {
+            rest.calm += 1;
+        } else {
+            rest.calm = 0;
+            rest.since.copy_from_slice(volts);
         }
     }
 
@@ -349,6 +442,7 @@ impl CircuitSim {
         let u0 = self.core.np + self.core.ns;
         for (k, up) in self.ups.iter_mut().enumerate() {
             let s = inputs.get(k).and_then(|i| i.get(n)).copied().unwrap_or(0.0);
+            self.rest.stirred |= s != 0.0;
             let s = if s.is_finite() { s.clamp(-INPUT_LIMIT, INPUT_LIMIT) } else { 0.0 };
             self.noise = self.noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             let s = s as f64 + NOISE * (self.noise as i32 as f64 / 2_147_483_648.0);
@@ -400,7 +494,11 @@ impl CircuitSim {
             y
         };
         let y = (y * out.gain) as f32;
-        if y.is_finite() { y.clamp(-1e4, 1e4) } else { 0.0 }
+        let y = if y.is_finite() { y.clamp(-1e4, 1e4) } else { 0.0 };
+        // Only what passes a DC blocker can be told from a resting voltage.
+        self.rest.stirred |= if out.ac { y.abs() > HUSH } else { (y - out.last).abs() > HUSH };
+        out.last = y;
+        y
     }
 
     /// Move pots towards their ports and correct the matrix.
@@ -414,6 +512,7 @@ impl CircuitSim {
             if gap == 0.0 {
                 continue;
             }
+            self.rest.stirred = true;
             pot.at = if gap.abs() < 1e-6 || !self.primed {
                 target
             } else {
@@ -582,6 +681,7 @@ impl CircuitSim {
             }
         }
         self.noise = old.noise;
+        self.rest.calm = 0;
         self.primed = old.primed;
         self.core.save(&mut self.last_good);
     }
