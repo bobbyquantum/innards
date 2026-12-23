@@ -148,13 +148,13 @@ pub fn presets() -> Vec<Preset> {
     let p = Preset::new;
     vec![
         p("frozen breath", &["pad", "still"], &[("position", 0.55), ("drift", 0.05), ("size", 0.35), ("density", 30.0), ("shimmer", 0.02), ("hall", 0.5)]),
-        p("glitter", &["bright", "sparse"], &[("tune", 12.0), ("size", 0.05), ("density", 11.0), ("spray", 0.6), ("shape", 0.05), ("octaves", 0.35), ("attack", 0.01), ("echo", 0.5), ("hall", 0.6), ("spread", 1.0), ("level", 3.0)]),
+        p("glitter", &["bright", "sparse"], &[("tune", 12.0), ("size", 0.05), ("density", 11.0), ("spray", 0.6), ("shape", 0.05), ("octaves", 0.35), ("attack", 0.01), ("echo", 0.5), ("hall", 0.6), ("spread", 1.0), ("level", 2.0)]),
         p("slow time", &["evolving", "pad"], &[("position", 0.02), ("travel", 0.15), ("drift", 0.0), ("size", 0.25), ("density", 28.0), ("attack", 0.8), ("release", 2.5)]),
         p("swarm", &["dense", "eerie"], &[("shimmer", 0.75), ("density", 60.0), ("size", 0.11), ("spray", 0.4), ("cutoff", 5000.0), ("drift", 0.5), ("hall", 0.45), ("level", -1.0)]),
-        p("geiger", &["clicks", "rhythmic"], &[("size", 0.012), ("density", 9.0), ("scatter", 1.0), ("shape", 0.0), ("spray", 0.3), ("spread", 1.0), ("attack", 0.002), ("release", 0.2), ("echo", 0.35), ("hall", 0.2), ("level", 6.0)]),
+        p("geiger", &["clicks", "rhythmic"], &[("size", 0.012), ("density", 9.0), ("scatter", 1.0), ("shape", 0.0), ("spray", 0.3), ("spread", 1.0), ("attack", 0.002), ("release", 0.2), ("echo", 0.35), ("hall", 0.2), ("level", 2.5)]),
         p("robot throat", &["buzzing", "tonal"], &[("scatter", 0.0), ("density", 82.0), ("size", 0.014), ("spray", 0.001), ("drift", 0.4), ("drift rate", 0.5), ("spread", 0.1), ("shimmer", 0.0), ("attack", 0.01), ("release", 0.2), ("hall", 0.1), ("echo", 0.0), ("cutoff", 6000.0), ("level", 0.0)]),
         p("backwards rain", &["reverse", "ambient"], &[("backwards", 1.0), ("shape", 0.95), ("size", 0.45), ("density", 9.0), ("spray", 0.5), ("hall", 0.7), ("octaves", 0.15), ("level", 0.0)]),
-        p("deep field", &["dark", "drone"], &[("tune", -12.0), ("cutoff", 1200.0), ("resonance", 0.25), ("size", 0.6), ("density", 16.0), ("attack", 1.5), ("release", 5.0), ("hall", 0.9), ("drift", 0.6), ("drift rate", 0.05), ("level", 3.0)]),
+        p("deep field", &["dark", "drone"], &[("tune", -12.0), ("cutoff", 1200.0), ("resonance", 0.25), ("size", 0.6), ("density", 16.0), ("attack", 1.5), ("release", 5.0), ("hall", 0.9), ("drift", 0.6), ("drift rate", 0.05), ("level", 2.0)]),
         p("tape rewind", &["moving", "strange"], &[("travel", -1.0), ("position", 0.95), ("drift", 0.0), ("size", 0.09), ("density", 40.0), ("scatter", 0.3), ("attack", 0.02), ("shimmer", 0.15)]),
     ]
 }

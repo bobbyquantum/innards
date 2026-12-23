@@ -164,14 +164,14 @@ pub fn presets() -> Vec<Preset> {
     let p = Preset::new;
     vec![
         p("dusty fingers", &["hip hop", "lo-fi"], &[("tune", -3.0), ("crush", 0.35), ("cutoff", 7000.0), ("drive", 0.25), ("press", 0.4)]),
-        p("tight chops", &["dry", "short"], &[("decay", 0.42), ("snap", 0.2), ("press", 0.3), ("drive", 0.15), ("level", 1.5)]),
-        p("double time", &["fast", "jungle"], &[("tune", 5.0), ("press", 0.55), ("drive", 0.3), ("room", 0.12)]),
+        p("tight chops", &["dry", "short"], &[("decay", 0.42), ("snap", 0.2), ("press", 0.3), ("drive", 0.15), ("level", 0.0)]),
+        p("double time", &["fast", "jungle"], &[("tune", 5.0), ("press", 0.55), ("drive", 0.3), ("room", 0.12), ("level", -1.0)]),
         p("dice", &["random", "glitch"], &[("chance", 0.6), ("decay", 0.7), ("room", 0.1)]),
-        p("submerged", &["dark", "filter"], &[("cutoff", 480.0), ("resonance", 0.35), ("snap", 0.35), ("touch", 0.8), ("press", 0.75), ("drive", 0.3), ("level", 1.0)]),
-        p("backbone", &["heavy", "slow"], &[("tune", -7.0), ("press", 0.75), ("drive", 0.5), ("room", 0.25), ("level", -1.0)]),
+        p("submerged", &["dark", "filter"], &[("cutoff", 480.0), ("resonance", 0.35), ("snap", 0.35), ("touch", 0.8), ("press", 0.75), ("drive", 0.3), ("level", -3.5)]),
+        p("backbone", &["heavy", "slow"], &[("tune", -7.0), ("press", 0.75), ("drive", 0.5), ("room", 0.25), ("level", -2.0)]),
         p("blown fuse", &["distorted", "hard"], &[("drive", 0.95), ("crush", 0.5), ("press", 0.4), ("level", -1.0)]),
         p("other side", &["dub", "wet"], &[("swap", 4.0), ("snap", -0.4), ("cutoff", 3000.0), ("room", 0.8), ("start", 0.1), ("level", 2.0)]),
-        p("stuck needle", &["repeat", "glitch"], &[("repeat", 1.0), ("repeat length", 0.125), ("press", 0.4)]),
-        p("tin can", &["thin", "small"], &[("tune", 12.0), ("crush", 0.6), ("decay", 0.5), ("cutoff", 9000.0), ("press", 0.45), ("level", 1.5)]),
+        p("stuck needle", &["repeat", "glitch"], &[("repeat", 1.0), ("repeat length", 0.125), ("press", 0.4), ("level", -2.0)]),
+        p("tin can", &["thin", "small"], &[("tune", 12.0), ("crush", 0.6), ("decay", 0.5), ("cutoff", 9000.0), ("press", 0.45), ("level", -1.5)]),
     ]
 }

@@ -166,7 +166,7 @@ pub fn presets() -> Vec<Preset> {
         p("dying batteries", &["slow", "broken"], &[("inertia", 2.2), ("wow", 0.8), ("wear", 0.75), ("fade out", 2.5), ("level", 2.0)]),
         p("found in the attic", &["lo-fi", "dusty"], &[("wear", 0.8), ("dust", 0.7), ("wow", 0.45), ("treble", 4500.0), ("hall", 0.1), ("level", 2.0)]),
         p("locked groove", &["loop", "rhythmic"], &[("length", 0.3), ("splice", 0.004), ("start", 0.12), ("inertia", 0.02), ("hall", 0.08), ("wow", 0.1)]),
-        p("murmur", &["dark", "drone"], &[("speed", 0.25), ("keyboard", 0.0), ("treble", 900.0), ("splice", 0.4), ("hall", 0.9), ("fade in", 2.5), ("fade out", 6.0), ("wear", 0.5), ("level", 2.0)]),
+        p("murmur", &["dark", "drone"], &[("speed", 0.25), ("keyboard", 0.0), ("treble", 900.0), ("splice", 0.4), ("hall", 0.9), ("fade in", 2.5), ("fade out", 6.0), ("wear", 0.5), ("level", 1.0)]),
         p("double speed", &["bright", "playful"], &[("speed", 2.0), ("keyboard", 0.0), ("wear", 0.1), ("hall", 0.2), ("inertia", 0.05)]),
         p("two machines", &["dub", "echo"], &[("echo", 0.85), ("wear", 0.4), ("hall", 0.25), ("restart", 0.0), ("treble", 7000.0)]),
         p("crumbs", &["stutter", "glitch"], &[("length", 0.1), ("start", 0.4), ("splice", 0.002), ("inertia", 0.01), ("echo", 0.4), ("wear", 0.05), ("hall", 0.3)]),
