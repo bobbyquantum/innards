@@ -263,6 +263,7 @@ impl Roll {
             _ if self.prefs.pencil => "Drag to draw a note, as long as you like.",
             _ => "Double-click to add a note, or press B and draw.",
         };
+        let text = &ui.hands(text);
         let r = geo.grid;
         let line = rect(r.x, r.center().y - 10.0, r.w, 20.0);
         let st = theme::body().color(theme::BONE_DIM);

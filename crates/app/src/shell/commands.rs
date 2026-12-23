@@ -171,7 +171,7 @@ impl Shell {
         ] {
             if ui.command(v(name).shortcut(key)) {
                 self.desk.dock = dock;
-                self.dock_open = true;
+                (self.dock_open, self.paged) = (true, true);
                 self.desk.go([]);
             }
         }

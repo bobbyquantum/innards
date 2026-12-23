@@ -13,6 +13,13 @@ const TEXTS: [(&str, &str, &str); 4] = [
     ("Play it yourself", "Turns your letter keys into a piano for the selected track.", "cmd+shift+k"),
     ("Do anything", "Every command, device and song by name.", "cmd+k"),
 ];
+/// The same for fingers.
+const TOUCH: [&str; 4] = [
+    TEXTS[0].1,
+    "Tap anything twice to look inside: a clip, a device, the parts in it. Hold a finger on it to move it, or for its menu.",
+    "Shows a keyboard for the selected track.",
+    TEXTS[3].1,
+];
 
 #[derive(Default)]
 pub struct Steps {
@@ -107,19 +114,23 @@ impl Steps {
 /// One note below `near`; true if it was sent away.
 fn note(ui: &mut Ui, step: usize, near: Rect, age: f32) -> bool {
     let (title, text, key) = TEXTS[step];
+    let (text, key) = if ui.is_touch() { (TOUCH[step], "") } else { (text, key) };
     let st = theme::small().color(theme::BONE_DIM.mix(theme::BONE, 0.4));
     let w = 236.0;
     let lines = ui.p.wrap(text, &st, w - 28.0);
     let h = 46.0 + lines.len() as f32 * 16.0;
     let window = ui.window();
     let x = (near.center().x - w / 2.0).clamp(8.0, window.w - w - 8.0);
-    let r = rect(x, near.bottom() + 14.0 + 6.0 * (1.0 - age), w, h);
+    let above = near.bottom() + 14.0 + h > window.h;
+    let y = if above { near.y - 14.0 - h - 6.0 * (1.0 - age) } else { near.bottom() + 14.0 + 6.0 * (1.0 - age) };
+    let r = rect(x, y, w, h);
+    let wire = if above { (near.y - 3.0, r.bottom()) } else { (near.bottom() + 3.0, r.y) };
     let mut away = false;
     ui.overlay(layer::POPUP, |ui| {
         ui.opacity(age, |ui| {
             ui.interact(ui.id("note"), r, Sense::BLOCK);
             ui.p.frosted(r, theme::R_PLATE, theme::PLATE_HI.alpha(0.82), theme::BONE_FAINT);
-            pointer(ui, near.center().x.clamp(r.x + 16.0, r.right() - 16.0), near.bottom() + 3.0, r.y);
+            pointer(ui, near.center().x.clamp(r.x + 16.0, r.right() - 16.0), wire.0, wire.1);
             let mut x = r.inset_xy(14.0, 0.0);
             x.skip_top(9.0);
             let mut head = x.take_top(20.0);

@@ -430,7 +430,7 @@ fn notes(ui: &mut Ui, pics: &mut Pictures, s: &Scene, c: &Clip, r: Rect, look: &
     let time = &s.time;
     let Some(pic) = pics.note_pic(c) else { return };
     if pic.marks.is_empty() {
-        let text = "Double-click to write notes";
+        let text = &ui.hands("Double-click to write notes");
         if r.w > 170.0 && r.h > 16.0 && c.notes().is_some_and(|n| n.is_empty()) {
             ui.p.text_in(r, Align::Center, text, &theme::small().color(theme::BONE_DIM.alpha(0.8)));
         }

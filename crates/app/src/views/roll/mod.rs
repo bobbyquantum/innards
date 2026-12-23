@@ -216,7 +216,7 @@ impl Roll {
         let Some(s) = Scene::of(&desk.p, clip) else { return };
         let geo = self.look(ui, desk, &s, place, &plan, face);
         if std::mem::take(&mut self.want_fit) {
-            self.fit(&s, plan.grid.w, plan.grid.h, place, face, plan.small);
+            self.fit(&s, plan.grid.w, plan.grid.h, place, face, plan.small, ui.is_touch());
             ui.request_redraw();
         }
         self.step_input(desk, &s);
@@ -424,7 +424,7 @@ impl Roll {
     fn find_keyboard(&mut self, ui: &mut Ui, desk: &Desk, r: Rect, head: Option<Rect>) -> bool {
         let mut touched = false;
         let down = ui.pointer_down();
-        if head.is_none() {
+        if head.is_none() || desk.dock_alone {
             self.keyboard = true;
         } else if down && !self.was_down && !ui.any_popup_open() && !desk.is_aside(ui.pointer()) {
             let inside = |p| r.contains(p) || head.is_some_and(|h| h.contains(p));
@@ -471,7 +471,7 @@ impl Roll {
         });
         if !look.fitted[which] {
             look.fitted[which] = true;
-            look.y[which] = fit_rows(look.y[which], s, &rows, grid.h, plan.small);
+            look.y[which] = fit_rows(look.y[which], s, &rows, grid.h, plan.small, ui.is_touch());
         }
         if let Some((x, y)) = look.goal {
             let k = 1.0 - (-18.0 * ui.dt() as f64).exp();
@@ -540,7 +540,8 @@ impl Roll {
     }
 
     /// Show the whole loop or clip with all its notes.
-    fn fit(&mut self, s: &Scene, plan_w: f32, plan_h: f32, place: Id, face: Face, small: bool) {
+    #[allow(clippy::too_many_arguments)]
+    fn fit(&mut self, s: &Scene, plan_w: f32, plan_h: f32, place: Id, face: Face, small: bool, finger: bool) {
         let which = (face == Face::Drums) as usize;
         let rows = self.rows(s, face);
         let Some(look) = self.looks.get_mut(&place) else { return };
@@ -549,7 +550,7 @@ impl Roll {
         let pad = 28.0;
         x.scale = ((plan_w - pad) as f64 / (b - a).max(1) as f64).clamp(x.min_scale, x.max_scale);
         x.start = a as f64 - 0.5 * pad as f64 / x.scale;
-        let y = fit_rows(look.y[which], s, &rows, plan_h, small);
+        let y = fit_rows(look.y[which], s, &rows, plan_h, small, finger);
         look.goal = Some((x, y));
     }
 
@@ -620,19 +621,24 @@ fn plays_low(t: &innards_song::Track) -> bool {
     t.instrument.as_ref().is_some_and(device)
 }
 
-/// All rows that have notes, at a comfortable height.
-fn fit_rows(mut y: Axis, s: &Scene, rows: &Rows, h: f32, small: bool) -> Axis {
+/// All rows that have notes, at a comfortable height: more for a finger.
+fn fit_rows(mut y: Axis, s: &Scene, rows: &Rows, h: f32, small: bool, finger: bool) -> Axis {
     if rows.drums() {
         let n = rows.count().max(1) as f64;
-        y.scale = (h as f64 / n).clamp(if small { 16.0 } else { 22.0 }, if small { 30.0 } else { 64.0 });
-        y.start = 0.0;
+        let least = if finger { 26.0 } else if small { 16.0 } else { 22.0 };
+        y.scale = (h as f64 / n).clamp(least, if small { 30.0 } else { 64.0 });
+        // If there isn't room for all, those that are played.
+        let last = s.notes.iter().filter_map(|n| rows.row(n.key)).max().filter(|_| finger);
+        let seen = h as f64 / y.scale;
+        y.start = last.map_or(0.0, |l| (l as f64 + 1.5 - seen).min(n - seen).max(0.0));
         return y;
     }
     let lo = s.notes.iter().map(|n| n.key).min();
     let hi = s.notes.iter().map(|n| n.key).max();
     let middle = harmony::nearest_tone(s.key, if plays_low(&s.track) { 36 } else { 60 }, 0);
     let (lo, hi) = (lo.unwrap_or(middle.saturating_sub(5)) as f64, hi.unwrap_or(middle + 12) as f64 + 1.0);
-    y.scale = (h as f64 / (hi - lo + 5.0)).clamp(if small { 7.0 } else { 13.0 }, if small { 15.0 } else { 20.0 }).round();
+    let least = if finger { 14.0 } else if small { 7.0 } else { 13.0 };
+    y.scale = (h as f64 / (hi - lo + 5.0)).clamp(least, if small && !finger { 15.0 } else { 20.0 }).round();
     y.start = (lo + hi) / 2.0 - h as f64 / y.scale / 2.0;
     if (hi - lo) * y.scale > h as f64 {
         // Too much for the view: from the first notes on.

@@ -36,7 +36,7 @@ impl App for Page {
             }
             let at = rect(c.x + 50.0, c.y + 100.0, 200.0, 80.0);
             let r = ui.interact(ui.id("thing"), at, Sense::CLICK | Sense::DRAG);
-            self.thing = self.thing + r.drag;
+            self.thing += r.drag;
             self.copies |= r.dragging && ui.mods().alt;
             self.clicks += r.clicked as u32;
             self.doubles += r.double_clicked as u32;
@@ -221,6 +221,5 @@ fn high_menus_scroll() {
     assert!((0.0..400.0).contains(&at.y), "{at:?}");
     h.tap(at).frame(&mut app);
     h.frame(&mut app);
-    drop(app);
     assert_eq!(picked, 12);
 }

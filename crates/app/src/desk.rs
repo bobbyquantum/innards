@@ -213,6 +213,8 @@ pub struct Desk {
     /// Where tools for all views are: a press there leaves the keys with the
     /// view that has them.
     pub aside: Option<Rect>,
+    /// The dock has the whole stage, and so all the keys: on phones.
+    pub dock_alone: bool,
     pub metronome: bool,
     /// Bars of metronome before a recording starts, 0 to 2.
     count_in: u8,
@@ -342,6 +344,7 @@ impl Desk {
             clipboard: Clipboard::default(),
             follow: true,
             aside: None,
+            dock_alone: false,
             metronome: false,
             count_in: 0,
             cursor: 0,

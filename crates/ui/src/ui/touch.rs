@@ -12,6 +12,8 @@
 //!   with three redo.
 //! * Areas with [`Sense::FINGERS`] get every finger by itself: keyboards.
 
+use std::borrow::Cow;
+
 use crate::geom::{Rect, Vec2, vec2};
 use crate::gfx::layer;
 use crate::theme;
@@ -35,6 +37,35 @@ const GLIDE: f32 = 0.32;
 const STILL: f32 = 24.0;
 /// Two fingers that come closer or part by less than this don't zoom.
 const PINCH_SLOP: f32 = 14.0;
+
+/// The earlier ones contain some of the later ones.
+const WORDS: [(&str, &str); 25] = [
+    ("Double-click", "Double-tap"),
+    ("double-click", "double-tap"),
+    ("Right-click to", "Hold it to"),
+    ("right-click to", "hold it to"),
+    ("right-click.", "hold it."),
+    ("Right-click", "Hold"),
+    ("⌥-click", "tap with “Copy” on"),
+    ("Click ", "Tap "),
+    ("Click, ", "Tap, "),
+    (" click ", " tap "),
+    ("Click:", "Tap:"),
+    ("Rest the pointer", "Hold a finger"),
+    (", or press R to record", ""),
+    (", or press B and draw", ""),
+    (", or point at it and type", ""),
+    ("Hold ⌥", "Turn on “Copy”"),
+    ("hold ⌥", "turn on “Copy”"),
+    ("With ⌥", "With “Copy” on,"),
+    ("with ⌥", "with “Copy” on"),
+    ("with ⇧ or ⌘ for several", "with “Several” on for more than one"),
+    ("; ⇧ for fine steps", ""),
+    (", with ⇧ in finer steps", ""),
+    ("⌘-scroll or pinch", "Pinch"),
+    ("Scroll or drag", "Drag"),
+    ("scroll for its width; ", ""),
+];
 
 /// What a finger did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,6 +241,14 @@ impl Ui {
         self.fingers.type_into.take_if(|i| *i == id).is_some()
     }
 
+    /// Texts say what to do with a mouse; this is the same for fingers.
+    pub fn hands<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        if !self.fingers.on || !WORDS.iter().any(|w| text.contains(w.0)) {
+            return text.into();
+        }
+        WORDS.iter().fold(text.to_string(), |t, (mouse, finger)| t.replace(mouse, finger)).into()
+    }
+
     /// A mouse is in use.
     pub(crate) fn mouse_used(&mut self) {
         self.fingers.on = false;
@@ -342,7 +381,7 @@ impl Ui {
         let mut out = vec![Event::PointerMoved(start), Event::Button { button: MouseButton::Primary, pressed: true }];
         if !held && !sense.has(Sense::HANDLE_ONLY) {
             // Controls don't jump by the way it took to be sure.
-            self.fingers.shift = self.fingers.shift - d * (SLOP / d.len());
+            self.fingers.shift -= d * (SLOP / d.len());
         }
         out.push(Event::PointerMoved(at + self.fingers.shift));
         out
@@ -370,11 +409,7 @@ impl Ui {
                 }
                 out.extend(undo(f.most > 2));
             }
-            Doing::Two { zooming, .. } => {
-                if !zooming {
-                    f.throw(now);
-                }
-            }
+            Doing::Two { zooming: false, .. } => f.throw(now),
             _ => {}
         }
         f.doing = if f.down.is_empty() { Doing::Nothing } else { Doing::Spent };

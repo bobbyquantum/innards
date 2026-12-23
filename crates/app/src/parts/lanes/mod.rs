@@ -445,7 +445,7 @@ pub fn draw(ui: &mut Ui, t: &Track, l: &Lane, r: Rect, look: &Look) {
         if look.hover.is_some() && r.h >= 40.0 {
             let below = if y < r.center().y { y + 14.0 } else { y - 14.0 };
             let line = rect(r.x + 12.0, below - 8.0, r.w - 24.0, 16.0);
-            ui.p.text_in(line, innards_ui::Align::Left, "Drag to draw how it moves, double-click for a point", &theme::small());
+            ui.p.text_in(line, innards_ui::Align::Left, &ui.hands("Drag to draw how it moves, double-click for a point"), &theme::small());
         }
         return;
     }

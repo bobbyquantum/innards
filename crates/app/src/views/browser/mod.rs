@@ -192,7 +192,8 @@ impl Browser {
 
     fn search_field(&mut self, ui: &mut Ui, desk: &mut Desk, r: Rect) {
         let id = ui.id("search");
-        if std::mem::take(&mut self.find) {
+        // With fingers the keyboard would cover what there is to look at.
+        if std::mem::take(&mut self.find) && !ui.is_touch() {
             ui.set_focus(id);
         }
         let step = if ui.has_focus(id) { ui.take_raw_key(Key::Down) } else { false };

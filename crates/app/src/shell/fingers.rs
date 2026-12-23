@@ -4,6 +4,7 @@ use innards_song::Project;
 use innards_ui::{Event, Headless, Rect, Touch, Vec2, vec2};
 
 use super::Shell;
+use super::small::Shape;
 use crate::desk::{Desk, Dock};
 use crate::fixture;
 
@@ -149,11 +150,11 @@ fn a_fader_wins_over_scrolling() {
     g.go();
     assert_ne!(g.p().tracks[2].strip.gain_db, t.strip.gain_db);
     // Beside it the heads scroll or stay, but nothing changes.
-    let before = format!("{:?}", g.p().tracks.iter().map(|t| (t.id, t.strip.clone())).collect::<Vec<_>>());
+    let before = format!("{:?}", g.p().tracks.iter().map(|t| (t.id, t.strip)).collect::<Vec<_>>());
     let head = g.at(&format!("head {}", t.name));
     g.h.swipe(vec2(head.x + 30.0, head.y + 14.0), vec2(head.x + 30.0, head.y - 80.0), false);
     g.go();
-    assert_eq!(format!("{:?}", g.p().tracks.iter().map(|t| (t.id, t.strip.clone())).collect::<Vec<_>>()), before);
+    assert_eq!(format!("{:?}", g.p().tracks.iter().map(|t| (t.id, t.strip)).collect::<Vec<_>>()), before);
 }
 
 #[test]
@@ -184,4 +185,110 @@ fn chords_can_be_played_on_the_screen() {
     g.go();
     g.tap_on("Keys");
     assert!(g.h.find("keyboard").is_none());
+}
+
+/// Upright, on its side, and a small one.
+const PHONES: [(u32, u32); 3] = [(412, 915), (915, 412), (360, 780)];
+
+#[test]
+fn only_small_windows_are_for_phones() {
+    let shape = |w: f32, h: f32| Shape::of(Rect { x: 0.0, y: 0.0, w, h });
+    for (w, h) in [(900.0, 600.0), (820.0, 1180.0), (1180.0, 820.0), (744.0, 1133.0)] {
+        assert_eq!(shape(w, h), Shape::Full, "{w}x{h}");
+    }
+    assert_eq!(PHONES.map(|(w, h)| shape(w as f32, h as f32)), [Shape::Tall, Shape::Wide, Shape::Tall]);
+}
+
+#[test]
+fn on_a_phone_the_bar_leads_everywhere() {
+    for (w, h) in PHONES {
+        let mut g = Glass::new(fixture::song(), w, h);
+        let window = Rect { x: 0.0, y: 0.0, w: w as f32, h: h as f32 };
+        for name in ["Song", "Devices", "Clip", "Mixer", "Home", "Play / stop", "Undo", "Menu", "Several"] {
+            let r = g.at(name);
+            assert!(r.w >= 38.0 && r.h >= 38.0 && window.union(r) == window, "{name} in {w}x{h}: {r:?}");
+        }
+        for (page, there) in [("Devices", "rack"), ("Clip", "track choice"), ("Mixer", "channel Bass"), ("Song", "head Bass")] {
+            g.tap_on(page);
+            assert!(g.h.find(there).is_some(), "{page} in {w}x{h}");
+            assert_eq!(g.h.find("head Bass").is_some(), page == "Song", "one thing at a time");
+        }
+        g.tap_on("Home");
+        assert_eq!(g.shell.desk.depth().len(), 1);
+        g.tap_on("Mixer");
+        assert!(g.h.find("channel Bass").is_some(), "straight back in");
+    }
+}
+
+#[test]
+fn the_menu_of_a_phone_has_the_rest() {
+    for (w, h) in PHONES {
+        let mut g = Glass::new(fixture::song(), w, h);
+        g.tap_on("Menu");
+        let window = Rect { x: 0.0, y: 0.0, w: w as f32, h: h as f32 };
+        let all: Vec<_> = g.h.names().filter(|n| n.0.starts_with("menu ")).map(|n| (n.0.to_string(), n.1)).collect();
+        assert!(all.len() >= 6, "{all:?}");
+        for (name, r) in all {
+            assert!(r.h >= 36.0 && window.union(r) == window, "{name} in {w}x{h}: {r:?}");
+        }
+        g.tap_on("menu Settings");
+        assert!(g.h.find("menu Settings").is_none() && g.shell.dialogs.settings_open);
+        g.h.key("escape");
+        g.go();
+        g.tap_on("Menu").tap_on("menu Find…");
+        assert!(g.h.ui().is_typing(), "the search is open");
+    }
+}
+
+#[test]
+fn a_narrow_head_brings_out_its_controls() {
+    let mut g = Glass::new(fixture::song(), 412, 915);
+    assert!(g.h.find("mute Bass").is_none());
+    g.tap_on("head Bass");
+    for name in ["mute Bass", "solo Bass", "volume Bass"] {
+        let r = g.at(name);
+        assert!(r.h >= 36.0 && r.right() <= 412.0, "{name}: {r:?}");
+    }
+    g.tap_on("mute Bass");
+    assert!(g.p().tracks[0].strip.mute);
+    assert!(g.h.find("mute Bass").is_some(), "stays out");
+    // Beside it: away.
+    g.tap(vec2(300.0, 700.0));
+    assert!(g.h.find("mute Bass").is_none());
+}
+
+#[test]
+fn on_a_phone_the_editor_has_the_keys_to_itself() {
+    let mut g = Glass::new(fixture::song(), 412, 915);
+    let c = g.clip(2);
+    g.tap(c).tap_on("Clip");
+    let before = g.p().tracks[2].clips.len();
+    g.h.key("cmd+a");
+    g.go();
+    g.tap_on("Delete");
+    assert_eq!(g.p().tracks[2].clips.len(), before, "the clip stays");
+    assert!(g.p().tracks[2].clips[0].notes().is_some_and(|n| n.is_empty()), "its notes are gone");
+}
+
+#[test]
+fn texts_speak_of_what_is_there() {
+    let mut g = Glass::new(fixture::song(), 412, 915);
+    assert_eq!(g.h.ui().hands("Double-click to write notes here, or press R to record"), "Double-tap to write notes here");
+    assert_eq!(g.h.ui().hands("Click to hear it, right-click to automate it."), "Tap to hear it, hold it to automate it.");
+    g.h.move_to(vec2(200.0, 300.0));
+    g.go();
+    assert_eq!(g.h.ui().hands("Click to hear it."), "Click to hear it.");
+}
+
+#[test]
+fn a_knobs_curve_is_shown_in_the_song() {
+    let mut g = Glass::new(fixture::song(), 412, 915);
+    let t = g.p().tracks[0].id;
+    g.tap_on("Devices");
+    g.shell.desk.show_lane = Some((t, None));
+    g.go();
+    assert!(g.h.find("head Bass").is_some(), "the song");
+    g.h.key("cmd+3");
+    g.go();
+    assert!(g.h.find("channel Bass").is_some(), "the keys work as well");
 }

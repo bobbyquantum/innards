@@ -406,7 +406,7 @@ impl SampleView {
     /// In the dock, keys belong to the view that was clicked last.
     fn find_keyboard(&mut self, ui: &mut Ui, desk: &Desk, r: Rect, small: bool) {
         let down = ui.pointer_down();
-        if !small {
+        if !small || desk.dock_alone {
             self.keyboard = true;
         } else if !self.was_small {
             self.keyboard = false;

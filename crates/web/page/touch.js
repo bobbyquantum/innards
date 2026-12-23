@@ -50,7 +50,6 @@ export class Fingers {
       this.on = true;
       this.down.add(e.pointerId);
       program.sound.start();
-      film.setPointerCapture(e.pointerId);
       program.mods(e);
       tell(e, DOWN);
     });

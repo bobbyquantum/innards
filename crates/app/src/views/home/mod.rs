@@ -129,7 +129,9 @@ const GAP: f32 = 16.0;
 
 impl Plan {
     fn new(view: Vec2, starts: &[usize], back: bool, recent: usize, films: usize) -> Self {
-        let margin = (view.x * 0.045).clamp(28.0, 96.0);
+        // Phones have room for one thing beside another at most.
+        let slim = view.x < 560.0;
+        let margin = if slim { 16.0 } else { (view.x * 0.045).clamp(28.0, 96.0) };
         let w = view.x - 2.0 * margin;
         let size = (view.x * 0.056).clamp(48.0, 128.0).min(view.y * 0.115);
         let mut y = (view.y * 0.085).clamp(28.0, 110.0) + word::RISE * size;
@@ -143,11 +145,20 @@ impl Plan {
         row.extend(starts.iter().map(|i| Item::Start(*i)));
         row.push(Item::Open);
         let n = row.len() as f32;
-        let each = ((w - (n - 1.0) * 10.0) / n).min(252.0);
+        // In one row where there is room, else in as many as it takes.
+        let columns = match view.x {
+            _ if slim => 2.0,
+            x if x < 900.0 || view.y < 480.0 => ((w + 10.0) / 190.0).floor().min(n),
+            _ => n,
+        };
+        let each = ((w - (columns - 1.0) * 10.0) / columns).min(if slim { w } else { 252.0 });
+        // Phones: only what it is.
+        let h = if slim { 48.0 } else { START_H };
         for (i, item) in row.into_iter().enumerate() {
-            items.push((item, rect(margin + i as f32 * (each + 10.0), y, each, START_H)));
+            let (c, l) = (i % columns as usize, i / columns as usize);
+            items.push((item, rect(margin + c as f32 * (each + 10.0), y + l as f32 * (h + 10.0), each, h)));
         }
-        y += START_H + 40.0;
+        y += (n / columns).ceil() * (h + 10.0) + 30.0;
 
         let heading = |y: &mut f32| {
             let r = rect(margin, *y, w, 20.0);
@@ -159,10 +170,13 @@ impl Plan {
             recent_at = Some(heading(&mut y));
             let columns = (((w + 12.0) / 232.0) as usize).max(1);
             let each = (w - (columns - 1) as f32 * 12.0) / columns as f32;
-            for i in 0..recent.min(columns) {
-                items.push((Item::Recent(i), rect(margin + i as f32 * (each + 12.0), y, each, RECENT_H)));
+            // One below the other they would push the demos far away.
+            let rows = if columns == 1 { recent.min(3) } else { 1 };
+            for i in 0..recent.min(columns * rows) {
+                let at = vec2(margin + (i % columns) as f32 * (each + 12.0), y + (i / columns) as f32 * (RECENT_H + 12.0));
+                items.push((Item::Recent(i), rect(at.x, at.y, each, RECENT_H)));
             }
-            y += RECENT_H + 36.0;
+            y += rows as f32 * (RECENT_H + 12.0) + 24.0;
         }
         let mut films_at = None;
         if films > 0 {
@@ -292,8 +306,14 @@ impl Home {
         let base = content.min() + plan.base;
         self.word.show(ui, base, plan.size, theme::hue(LIGHT), plug, |d| b.output(now, d));
         let st = if content.w < 1200.0 { theme::title() } else { theme::large() };
-        let st = st.color(theme::BONE_DIM.mix(theme::BONE, 0.35));
-        ui.p.text_in(plan.tagline.translate(content.min()), Align::Left, "A music studio you can open all the way down.", &st);
+        let mut st = st.color(theme::BONE_DIM.mix(theme::BONE, 0.35));
+        let text = "A music studio you can open all the way down.";
+        let at = plan.tagline.translate(content.min());
+        // The narrowest phones.
+        while ui.p.text_width(text, &st) > at.w && st.size > 10.0 {
+            st = st.size(st.size - 0.5);
+        }
+        ui.p.text_in(at, Align::Left, text, &st);
     }
 
     fn headings(&self, ui: &mut Ui, content: Rect, plan: &Plan) {
@@ -301,7 +321,11 @@ impl Home {
             let mut r = at.translate(content.min());
             let w = ui.p.text_in(r, Align::Left, text, &theme::engraved().color(theme::BONE));
             r.take_left(w + 14.0);
-            let w = ui.p.text_in(r, Align::Left, more, &theme::small().color(theme::BONE_DIM));
+            // As much of it as there is room for.
+            let short = more.split_inclusive(". ").next().unwrap_or(more).trim_end();
+            let st = theme::small().color(theme::BONE_DIM);
+            let more = [more, short, ""].into_iter().find(|t| ui.p.text_width(t, &st) <= r.w - 14.0).unwrap_or("");
+            let w = ui.p.text_in(r, Align::Left, more, &st);
             r.take_left(w + 14.0);
             let hair = ui.p.hair();
             ui.p.hline(r.x, r.right(), r.center().y, hair, theme::EDGE);
@@ -437,7 +461,7 @@ impl Home {
             ui.p.text_in(line, Align::Left, &name, &theme::strong());
             x.skip_top(7.0);
             let st = theme::small().color(theme::BONE_DIM);
-            for l in ui.p.wrap(&what, &st, x.w).iter().take(2) {
+            for l in ui.p.wrap(&what, &st, x.w).iter().take((x.h / 16.0) as usize) {
                 let row = x.take_top(16.0);
                 let l = ui.p.ellipsize(l, &st, row.w);
                 ui.p.text_in(row, Align::Left, &l, &st);

@@ -86,6 +86,45 @@ A view never opens another one directly; it calls `desk.dive(Place::…)`,
 * **Browser drawer** (right, toggled by ⌘B): devices, presets, samples, demos;
   search on top; everything can be dragged to where it makes sense.
 
+## Fingers
+
+The whole program works by touch, in a browser on a tablet or phone. What
+fingers do becomes what a mouse and a trackpad would have done before any view
+sees it (`crates/ui/src/ui/touch.rs`), so there is one rule everywhere:
+
+* A tap is a click, two are a double-click.
+* **One finger scrolls, whatever it starts on.** Only controls (knobs, faders,
+  keys: `Sense::DRAG_NOW`) and handles (`Sense::GRIP`) follow it at once.
+* **Things are picked up by holding still** for 0.38 s: a ring closes around the
+  finger. Then dragging moves the thing, or on empty ground chooses with a
+  frame. Letting go without moving is a right-click.
+* Two fingers scroll and zoom at once; one above the other they zoom the height
+  of tracks and notes. A tap with two is undo, with three redo.
+* What is chosen shows its handles: the ends of clips, notes and blocks, fades,
+  curve points, sockets. A finger beside a small thing means that thing.
+* The strip at the edge (`shell/strip.rs`) has what takes a key elsewhere. It
+  runs the commands of the current view by their shortcuts, so a view gets its
+  "Duplicate" by declaring ⌘D. "Copy" and "Several" stand in for ⌥ and ⇧ while
+  they are on. "Keys" shows a keyboard that takes every finger.
+
+For a view this means: declare senses rightly, ask `ui.reach(px)` for how near
+counts as on it, `ui.row_height(px)` for rows, `ui.is_touch()` where something
+otherwise only shows under the pointer (a finger that is lifted points at
+nothing: `ui.pointer()` is `None`). `Sense::NUDGE` is for controls that scroll
+to change: fingers scroll what is behind them. `Sense::SIDEWAYS` and `UPRIGHT`
+let the other direction through. Texts are written for a mouse; tooltips and
+toasts turn "Double-click" into "Double-tap" by themselves, others do with
+`ui.hands(text)`.
+
+`shell/small.rs` is the frame on phones, for windows below 640 by 480: one thing
+at a time (song, devices, clip, mixer, home) with a bar at the bottom, or at the
+side when the phone lies. The arrangement has narrow heads there; a tap brings
+out the controls of a track. Anything larger has the full frame.
+
+`innards shot … --touch --size 412x915` shows it, with `--do tap:NAME`,
+`taps:NAME` (twice), `hold:NAME`, `finger:A>B` (a swipe), `pull:A>B` (hold, then
+drag); tests are in `shell/fingers.rs`.
+
 ## Views
 
 * **home** — first impression. The name, a live, slowly moving x-ray of a real

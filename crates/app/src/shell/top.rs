@@ -108,6 +108,13 @@ impl Shell {
     fn transport(&mut self, ui: &mut Ui, r: Rect, cells: usize) {
         let mut row = r.flow_x(3.0);
         let mut cell = |w: f32| row.next_centered(w, 30.0);
+        self.transport_buttons(ui, &mut cell);
+        cell(4.0);
+        self.readout(ui, cell(readout_w(cells)), cells);
+    }
+
+    /// `cell` gives the next place, so wide.
+    pub(super) fn transport_buttons(&mut self, ui: &mut Ui, cell: &mut dyn FnMut(f32) -> Rect) {
         let (playing, recording) = (self.desk.playing(), self.desk.is_recording());
 
         let b = Button::icon(Icon::Rewind).tip_key("To the start", "", "enter");
@@ -142,8 +149,6 @@ impl Shell {
         }
         let at = cell(COUNT_W - 3.0);
         self.count_in(ui, Rect { x: at.x - 3.0, ..at });
-        cell(4.0);
-        self.readout(ui, cell(readout_w(cells)), cells);
     }
 
     /// Beside the metronome: how many bars of it come before a recording.
@@ -176,7 +181,7 @@ impl Shell {
     }
 
     /// Where we are, how fast, in what time and key: one plate, four windows.
-    fn readout(&mut self, ui: &mut Ui, r: Rect, cells: usize) {
+    pub(super) fn readout(&mut self, ui: &mut Ui, r: Rect, cells: usize) {
         let hair = ui.p.hair();
         ui.p.plate(r, theme::R_CONTROL, theme::FILM.alpha(0.75), hair, theme::EDGE);
         let mut x = r;
@@ -194,7 +199,7 @@ impl Shell {
         }
     }
 
-    fn clock(&mut self, ui: &mut Ui, r: Rect) {
+    pub(super) fn clock(&mut self, ui: &mut Ui, r: Rect) {
         let t = self.desk.now().max(0.0);
         let (beats, unit) = self.desk.p.signature;
         let beat = PPQ as f64 * 4.0 / unit as f64;
@@ -404,7 +409,7 @@ impl Shell {
         }
     }
 
-    fn right_side(&mut self, ui: &mut Ui, mut r: Rect, home: bool, taken: f32) {
+    pub(super) fn right_side(&mut self, ui: &mut Ui, mut r: Rect, home: bool, taken: f32) {
         r.take_right(10.0);
         let icon = |r: &mut Rect| r.take_right(32.0).centered(30.0, 30.0);
         let b = Button::icon(Icon::Search).tip_key("Do anything", "Commands, devices, presets, songs by name.", "cmd+k");
@@ -457,7 +462,7 @@ impl Shell {
 
     /// How much of its time the sound engine needs. Quiet as long as all is
     /// well.
-    fn load(&mut self, ui: &mut Ui, r: Rect) {
+    pub(super) fn load(&mut self, ui: &mut Ui, r: Rect) {
         // The engine's number is a peak that falls slowly; only its steps
         // need smoothing, or short overloads would go unseen.
         let load = ui.animate_with(ui.id("load"), 0.0, self.desk.studio.load(), 12.0);
@@ -491,7 +496,7 @@ const COUNT_W: f32 = 25.0;
 /// Clock, tempo, signature, key.
 const CELLS: [f32; 4] = [104.0, 86.0, 48.0, 92.0];
 /// With the first `n` cells.
-fn readout_w(n: usize) -> f32 {
+pub(super) fn readout_w(n: usize) -> f32 {
     CELLS[..n].iter().sum()
 }
 /// Its buttons, the count-in and the readout.

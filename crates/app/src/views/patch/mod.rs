@@ -327,7 +327,7 @@ impl PatchView {
             let y0 = (top - 120.0).max(r.y + 60.0);
             let line = |y: f32| rect(r.x, y0 + 22.0 + y, r.w, 20.0);
             ui.p.text_in(line(-22.0), innards_ui::Align::Center, "Nothing in here yet", &theme::strong());
-            ui.p.text_in(line(2.0), innards_ui::Align::Center, "Double-click to add a part, then drag from socket to socket.", &theme::body().color(theme::BONE_DIM));
+            ui.p.text_in(line(2.0), innards_ui::Align::Center, &ui.hands("Double-click to add a part, then drag from socket to socket."), &theme::body().color(theme::BONE_DIM));
             let site = here.site();
             if site.root && site.instrument && here.patch().outputs.len() == 2 {
                 let b = rect(r.center().x - 105.0, y0 + 56.0, 210.0, 30.0);

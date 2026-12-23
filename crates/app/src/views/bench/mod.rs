@@ -373,7 +373,10 @@ impl Bench {
         let mut left = r.inset_xy(12.0, 8.0);
         let mut right = left;
         let mut tool = self.tool as usize;
-        let tools = left.take_left(140.0);
+        // Phones: signs without words.
+        let narrow = r.w < 560.0;
+        let button = |text: &'static str, icon| if narrow { Button::icon(icon).id(text) } else { Button::new(text).with_icon(icon) };
+        let tools = left.take_left(if narrow { 96.0 } else { 140.0 });
         if Segmented::new("tool").show(ui, tools, &mut tool, &[(Icon::Pointer, "Select"), (Icon::Pencil, "Wire")]).changed() {
             self.tool = if tool == 1 { Tool::Wire } else { Tool::Select };
             self.placing = None;
@@ -394,14 +397,14 @@ impl Bench {
         left.skip_left(12.0);
 
         let changed = *o.opened != *o.circuit;
-        let b = Button::new("Revert").with_icon(Icon::Undo).enabled(changed).tip("Revert", "Back to the circuit as it was when you opened the bench.");
+        let b = button("Revert", Icon::Undo).enabled(changed).tip("Revert", "Back to the circuit as it was when you opened the bench.");
         let w = b.width(ui, 28.0);
         if b.show(ui, right.take_right(w)).clicked {
             let as_opened = (*o.opened).clone();
             self.change(desk, o, "Revert circuit", as_opened);
         }
         right.take_right(8.0);
-        let b = Button::new("Stock circuits").with_icon(Icon::Circuit).tip("Stock circuits", "Put another circuit in this place, or add one beside it.");
+        let b = button("Stock circuits", Icon::Circuit).tip("Stock circuits", "Put another circuit in this place, or add one beside it.");
         let w = b.width(ui, 28.0);
         if b.show(ui, right.take_right(w)).clicked {
             self.gallery.open = true;
@@ -415,7 +418,8 @@ impl Bench {
             let text = if names.len() == 2 { "Edit both".to_string() } else { format!("Edit all {}", names.len()) };
             let list = names.join(", ");
             let tip = format!("Changes go to every copy of this circuit in the device: {list}. Switch off to change only this one.");
-            let b = Button::new(&text).with_icon(Icon::Link).on(self.both).tip("Identical boards", &tip);
+            let b = if narrow { Button::icon(Icon::Link).id("both") } else { Button::new(&text).with_icon(Icon::Link) };
+            let b = b.on(self.both).tip("Identical boards", &tip);
             let w = b.width(ui, 28.0);
             if b.show(ui, right.take_right(w)).clicked {
                 self.both = !self.both;

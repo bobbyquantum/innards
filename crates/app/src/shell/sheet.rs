@@ -16,6 +16,19 @@ const GESTURES: [(&str, &str); 7] = [
     ("Two fingers", "Move around"),
     ("Drop a WAV file", "Import it there"),
 ];
+/// The same for fingers.
+const FINGERS: [(&str, &str); 10] = [
+    ("Double-tap", "Look inside"),
+    ("Hold", "What can be done with it"),
+    ("Hold, then drag", "Move it"),
+    ("Swipe", "Move around"),
+    ("Drag a knob", "Turn it"),
+    ("Pinch", "Zoom time"),
+    ("Pinch upright", "Zoom height"),
+    ("Two fingers", "Move and zoom at once"),
+    ("Tap with two", "Undo"),
+    ("Tap with three", "Redo"),
+];
 /// Headings in reading order; others follow.
 const ORDER: [&str; 6] = ["Transport", "File", "Edit", "Track", "View", "App"];
 
@@ -43,8 +56,12 @@ fn groups(ui: &Ui) -> Vec<Group> {
     }
     let place = |g: &Group| ORDER.iter().position(|o| *o == g.name).unwrap_or(ORDER.len());
     out.sort_by_key(place);
-    let mouse = GESTURES.iter().map(|(k, t)| (k.to_string(), t.to_string())).collect();
-    out.push(Group { name: "Mouse and trackpad".into(), gestures: true, lines: mouse });
+    let hands = |all: &[(&str, &str)]| all.iter().map(|(k, t)| (k.to_string(), t.to_string())).collect();
+    if ui.is_touch() {
+        out.insert(0, Group { name: "Fingers".into(), gestures: true, lines: hands(&FINGERS) });
+    } else {
+        out.push(Group { name: "Mouse and trackpad".into(), gestures: true, lines: hands(&GESTURES) });
+    }
     out
 }
 
@@ -67,12 +84,22 @@ impl Shell {
         let mut open = self.dialogs.sheet_open;
         let w = ui.window();
         let size = vec2((w.w - 60.0).min(980.0), 0.0);
-        let n = if size.x > 860.0 { 3 } else { 2 };
-        let columns = if open { columns(groups(ui), n) } else { Vec::new() };
+        let n = match size.x {
+            x if x > 860.0 => 3,
+            x if x > 560.0 => 2,
+            _ => 1,
+        };
+        let mut all = if open { groups(ui) } else { Vec::new() };
+        if ui.is_touch() && self.shape != super::small::Shape::Full {
+            // Phones have no keys.
+            all.truncate(1);
+        }
+        let columns = columns(all, n);
         let tall = |c: &Vec<Group>| c.iter().map(|g| HEAD + LINE * g.lines.len() as f32).sum::<f32>();
         let content = columns.iter().map(tall).fold(0.0, f32::max);
         let size = vec2(size.x, (content + 86.0).min(w.h - 40.0));
-        let again = ui.modal("Keyboard shortcuts", size, &mut open, |ui, r| {
+        let title = if ui.is_touch() { "What fingers do" } else { "Keyboard shortcuts" };
+        let again = ui.modal(title, size, &mut open, |ui, r| {
             let again = ui.command(Command::new("Close shortcuts").shortcut("?").hidden());
             let area = innards_ui::widgets::ScrollArea::new("shortcuts");
             area.show(ui, r, |ui, r| {

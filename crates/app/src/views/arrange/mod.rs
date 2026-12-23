@@ -104,6 +104,11 @@ pub struct Arrange {
     /// Vertical zoom.
     zoom: f32,
     head_w: f32,
+    /// Heads with only a name, for narrow screens; the width of others.
+    narrow: bool,
+    wide_w: f32,
+    /// The track whose controls are out, beside its narrow head.
+    out: Option<u64>,
     /// The grid follows the zoom.
     adaptive: bool,
     /// The song shown last, to start afresh with another.
@@ -166,6 +171,9 @@ impl Default for Arrange {
             scroll: 0.0,
             zoom: 1.0,
             head_w: 236.0,
+            narrow: false,
+            wide_w: 236.0,
+            out: None,
             adaptive: true,
             song: None,
             strayed: false,
@@ -214,7 +222,13 @@ impl Arrange {
         self.light.listen(desk);
         let mut below = r;
         let top = below.take_top(ruler::height(&desk.p));
-        self.head_w = self.head_w.clamp(150.0, (r.w * 0.5).max(150.0));
+        self.narrow = r.w < 600.0;
+        if self.narrow {
+            self.head_w = heads::NARROW;
+        } else {
+            self.wide_w = self.wide_w.clamp(150.0, (r.w * 0.5).max(150.0));
+            self.head_w = self.wide_w;
+        }
         if self.song != Some(desk.songs) {
             self.opened.clear();
             self.blocks.clear();
@@ -277,7 +291,7 @@ impl Arrange {
     }
 
     fn start_afresh(&mut self, desk: &Desk, below: Rect) {
-        *self = Self { head_w: self.head_w, adaptive: self.adaptive, ..Self::default() };
+        *self = Self { head_w: self.head_w, narrow: self.narrow, wide_w: self.wide_w, adaptive: self.adaptive, ..Self::default() };
         self.song = Some(desk.songs);
         let lay = self.lay_out(&desk.p, below);
         let n = desk.p.tracks.len();
@@ -802,7 +816,7 @@ impl Arrange {
         let Some(r) = lay.row(t.id).map(|r| r.body()) else { return };
         ui.clip(lay.lanes, 0.0, |ui| {
             let line = rect(lay.lanes.x + 16.0, r.y, lay.lanes.w - 24.0, r.h);
-            ui.p.text_in(line, Align::Left, text, &theme::body().size(12.5).color(theme::BONE_DIM));
+            ui.p.text_in(line, Align::Left, &ui.hands(text), &theme::body().size(12.5).color(theme::BONE_DIM));
         });
     }
 
@@ -871,10 +885,13 @@ impl Arrange {
     }
 
     fn edge_of_heads(&mut self, ui: &mut Ui, r: Rect) {
+        if self.narrow {
+            return;
+        }
         // Left of the edge, to leave clips at the very beginning their own.
         let gap = rect(r.x + self.head_w - 3.0, r.y, 1.0, r.h);
         let most = (r.w * 0.5).max(150.0);
-        innards_ui::widgets::splitter(ui, "heads", gap, &mut self.head_w, 150.0..=most, false);
+        innards_ui::widgets::splitter(ui, "heads", gap, &mut self.wide_w, 150.0..=most, false);
     }
 }
 

@@ -76,6 +76,11 @@ impl Shell {
                 Tool::Keys(_) | Tool::Split => (false, command.is_some()),
             };
             let resp = cell_button(ui, cell, name, *icon, on, enabled);
+            match tool {
+                Tool::Piano => self.piano_at = Some(cell),
+                Tool::Find => self.search_at = Some(cell),
+                _ => {}
+            }
             ui.tooltip(&resp, || Tip::new(*name).text(*text));
             if !(resp.clicked && enabled) {
                 continue;

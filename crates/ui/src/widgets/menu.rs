@@ -319,12 +319,28 @@ impl Ui {
         if !known {
             self.open_modal(id);
         }
+        // Phones have less to give away, and narrow texts take more lines.
+        let small = self.window().w < size.x + 32.0 || self.window().h < size.y + 32.0;
+        let edge = if small { 16.0 } else { 24.0 };
+        let need = size.y - 48.0 - 34.0 + if self.window().w < size.x { 34.0 } else { 0.0 };
+        let size = if small { vec2(size.x, need + 34.0 + 2.0 * edge) } else { size };
         let out = self.modal_plate(id, size, None, |ui, r| {
-            let mut inner = r.inset(24.0);
+            let mut inner = r.inset(edge);
             let head = inner.take_top(20.0);
             ui.p.text_in(head, Align::Left, title, &theme::title());
             inner.take_top(14.0);
-            let out = ui.scope(title, |ui| f(ui, inner));
+            // What doesn't fit scrolls.
+            let out = ui.scope(title, |ui| {
+                if !small || need <= inner.h + 0.5 {
+                    return f(ui, inner);
+                }
+                let mut out = None;
+                crate::widgets::ScrollArea::new("dialog").show(ui, inner, |ui, content| {
+                    out = Some(f(ui, Rect { h: need, ..content }));
+                    vec2(content.w, need)
+                });
+                out.expect("the area shows its content")
+            });
             let cross = rect(r.right() - 44.0, head.center().y - 15.0, 30.0, 30.0);
             let b = Button::icon(Icon::Close).id((title, "close dialog")).ghost();
             (out, b.tip_key("Close", "", "esc").show(ui, cross).clicked)

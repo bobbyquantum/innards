@@ -11,6 +11,7 @@ mod keys;
 #[cfg_attr(target_family = "wasm", path = "panels_web.rs")]
 mod panels;
 mod sheet;
+mod small;
 mod steps;
 mod strip;
 mod stumble;
@@ -49,6 +50,10 @@ pub struct Shell {
     dock_h: Option<f32>,
     /// Where it begins, as last drawn.
     dock_at: Option<f32>,
+    /// How there is room for all this.
+    shape: small::Shape,
+    /// On phones: a page of the dock is shown, not the song.
+    paged: bool,
     pub browser_open: bool,
     pub browser_w: f32,
     travel: Travel,
@@ -66,6 +71,11 @@ pub struct Shell {
     play_at: Option<Rect>,
     piano_at: Option<Rect>,
     search_at: Option<Rect>,
+    /// The stage, and the part of it above the dock.
+    stage_at: Rect,
+    story_at: Rect,
+    /// Height of the bars at the bottom, for what floats there.
+    under: f32,
 }
 
 /// The way through the depths as last seen, and the move being animated.
@@ -137,6 +147,9 @@ impl Shell {
             play_at: None,
             piano_at: None,
             search_at: None,
+            stage_at: Rect::default(),
+            story_at: Rect::default(),
+            under: 0.0,
             desk,
             views: Views::default(),
             ear: Ear::default(),
@@ -150,6 +163,8 @@ impl Shell {
             dock_open: true,
             dock_h: None,
             dock_at: None,
+            shape: Default::default(),
+            paged: false,
             browser_open: false,
             browser_w: 300.0,
             travel: Travel::default(),
@@ -241,6 +256,9 @@ impl Shell {
 
     /// Arrangement and dock.
     fn song(&mut self, ui: &mut Ui, mut r: Rect) {
+        if self.shape != small::Shape::Full {
+            return self.small_song(ui, r);
+        }
         if !self.dock_open {
             // Its tabs stay: whoever closed it can see how to get it back.
             let bar = r.take_bottom(30.0);
@@ -344,6 +362,37 @@ impl Shell {
         self.steps.show(ui, &self.desk.library, &scene);
     }
 
+    fn full_frame(&mut self, ui: &mut Ui, mut r: Rect) {
+        let top = r.take_top(TOP_H);
+        if self.has_strip(ui) {
+            let at = r.take_bottom(strip::STRIP);
+            self.strip(ui, at, false);
+            ui.toast_floor(at.y);
+        }
+        if self.keys.on && ui.is_touch() && self.desk.depth().len() > 1 {
+            let at = r.take_bottom(keys::Keys::height(r));
+            self.keys.piano(ui, &self.desk, at);
+        }
+        self.under = ui.window().bottom() - r.bottom();
+        let rail = r.take_left(RAIL_W);
+        if self.browser_open && self.desk.depth().len() > 1 {
+            let drawer = r.take_right(self.browser_w);
+            let gap = r.take_right(5.0);
+            splitter(ui, "browser", gap, &mut self.browser_w, 220.0..=520.0, true);
+            ui.clip(drawer, 0.0, |ui| ui.scope("browser", |ui| self.views.browser.show(ui, &mut self.desk, drawer)));
+            if std::mem::take(&mut self.views.browser.leave) {
+                self.browser_open = false;
+                ui.request_redraw();
+            }
+        }
+        self.stage(ui, r);
+        #[cfg(test)]
+        assert!(!self.trip || self.desk.depth().len() < 3, "tripped");
+        self.rail(ui, rail);
+        self.top(ui, top);
+        (self.stage_at, self.story_at) = (r, self.song_room(r));
+    }
+
     fn notices(&mut self, ui: &mut Ui) {
         for n in std::mem::take(&mut self.desk.notices) {
             let kind = if n.bad { ToastKind::Error } else { ToastKind::Ok };
@@ -367,43 +416,24 @@ impl App for Shell {
         self.keys.play(ui, &self.desk);
         self.commands(ui);
 
-        let mut r = ui.window();
+        let r = ui.window();
         ui.p.film(r);
-        let top = r.take_top(TOP_H);
-        if self.has_strip(ui) {
-            let at = r.take_bottom(strip::STRIP);
-            self.strip(ui, at, false);
-            ui.toast_floor(at.y);
+        self.shape = small::Shape::of(r);
+        self.desk.dock_alone = self.shape != small::Shape::Full;
+        if self.desk.dock_alone {
+            self.small_frame(ui, r);
+        } else {
+            self.full_frame(ui, r);
         }
-        if self.keys.on && ui.is_touch() && self.desk.depth().len() > 1 {
-            let at = r.take_bottom(keys::Keys::height(r));
-            self.keys.piano(ui, &self.desk, at);
-        }
-        let rail = r.take_left(RAIL_W);
-        if self.browser_open && self.desk.depth().len() > 1 {
-            let drawer = r.take_right(self.browser_w);
-            let gap = r.take_right(5.0);
-            splitter(ui, "browser", gap, &mut self.browser_w, 220.0..=520.0, true);
-            ui.clip(drawer, 0.0, |ui| ui.scope("browser", |ui| self.views.browser.show(ui, &mut self.desk, drawer)));
-            if std::mem::take(&mut self.views.browser.leave) {
-                self.browser_open = false;
-                ui.request_redraw();
-            }
-        }
-        self.stage(ui, r);
-        #[cfg(test)]
-        assert!(!self.trip || self.desk.depth().len() < 3, "tripped");
-        self.rail(ui, rail);
-        self.top(ui, top);
         self.picker.show(ui, &mut self.desk);
-        let up = if self.desk.exporting().is_some() { 66.0 } else { 0.0 };
+        let up = self.under + if self.desk.exporting().is_some() { 66.0 } else { 0.0 };
         self.bouncer.show(ui, &mut self.desk, up);
         self.dialogs(ui);
         self.palette(ui);
         self.about(ui);
         // One thing at a time.
-        if !self.story(ui, self.song_room(r)) {
-            self.first_steps(ui, r);
+        if !self.story(ui, self.story_at) {
+            self.first_steps(ui, self.stage_at);
         }
         if let Some(at) = self.piano_at.filter(|_| self.desk.has_song()) {
             self.keys.lesson(ui, &self.desk, at);
