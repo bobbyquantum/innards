@@ -43,7 +43,7 @@ struct Nonlin {
 impl Fx<N> for Nonlin {
     fn new(c: &MakeCtx, _: &Config) -> Self {
         let sr = c.sample_rate;
-        let mut rng = Rng::new(0x80_5);
+        let mut rng = Rng::new(0x805);
         let ring = || Ring::seconds(1.5 + 0.25, sr);
         Self {
             sr,

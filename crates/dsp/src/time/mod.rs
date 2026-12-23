@@ -5,6 +5,7 @@ mod echo;
 mod ensemble;
 mod flanger;
 mod lofi;
+mod looper;
 mod multitap;
 pub(crate) mod parts;
 mod phaser;
@@ -31,6 +32,7 @@ pub const DEFS: &[KernelDef] = &[
     lofi::DEF,
     stutter::DEF,
     tapestop::DEF,
+    looper::DEF,
 ];
 
 #[cfg(test)]

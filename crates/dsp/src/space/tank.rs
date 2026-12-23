@@ -102,7 +102,7 @@ const fn signs(bits: u16) -> Lines {
 
 /// Next prime at or above `n`: lines without common factors never line up.
 fn prime(n: usize) -> usize {
-    let is = |n: usize| n > 1 && (2..).take_while(|d| d * d <= n).all(|d| n % d != 0);
+    let is = |n: usize| n > 1 && (2..).take_while(|d| d * d <= n).all(|d| !n.is_multiple_of(d));
     (n.max(2)..).find(|n| is(*n)).unwrap_or(n)
 }
 

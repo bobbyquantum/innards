@@ -244,3 +244,18 @@ fn convolution_can_be_shortened_and_named() {
     assert!((half / full - 0.5).abs() < 0.12);
     assert!(rms(&ir("convolve", &cfg("tin can"), &[], 1.0)[0]) > 0.0);
 }
+
+#[test]
+fn sample_rate_changes_nothing_audible() {
+    for sr in [44_100.0f32, 96_000.0] {
+        for (kind, want) in [("hall", 2.8f32), ("plate", 1.9), ("spring", 2.2)] {
+            let n = (3.5 * sr) as usize;
+            let mut x = vec![0.0; n];
+            x[0] = 1.0;
+            let mut k = make(kind, &Config::default(), sr, &SamplePool::default());
+            let h = run(kind, k.as_mut(), &[("left", &x), ("right", &x), ("mix", &[1.0])], n);
+            let rt = band_rt60(&h[0], 1000.0, sr);
+            assert!((rt / want - 1.0).abs() < 0.15, "{kind} at {sr}: {rt} s");
+        }
+    }
+}
