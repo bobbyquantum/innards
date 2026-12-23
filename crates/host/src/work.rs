@@ -13,6 +13,8 @@ use std::time::Duration;
 #[path = "queue.rs"]
 mod queue;
 #[cfg(target_family = "wasm")]
+pub(crate) use queue::add;
+#[cfg(target_family = "wasm")]
 pub use queue::{go_on, is_idle};
 
 /// What a piece of work that is done over and over wants next.
@@ -32,6 +34,19 @@ pub fn spawn(f: impl FnOnce() + Send + 'static) {
     std::thread::spawn(f);
     #[cfg(target_family = "wasm")]
     queue::add(Box::new(f));
+}
+
+/// Do something that somebody waits for and that goes much faster when other
+/// things have been made before. In a browser helpers of the page make them,
+/// several at once; a computer does it all here.
+pub fn spawn_after(needs: impl FnOnce() -> Vec<String>, f: impl FnOnce() + Send + 'static) {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let _ = needs;
+        std::thread::spawn(f);
+    }
+    #[cfg(target_family = "wasm")]
+    crate::web::make(needs(), Box::new(f));
 }
 
 /// Do something that would be nice to have.

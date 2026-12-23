@@ -2,17 +2,20 @@
 //! their own, and keeps them between runs.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use innards_host::{time::Instant, work::{self, Next}};
 use innards_song::Project;
 use innards_ui::{Color, Rect, TextureId, TextureKind, Ui, Waker, rect};
 
 use crate::library::Library;
 use crate::parts::miniature::{H, Miniature, W};
 
-const FILE: &str = "pictures.txt";
+/// Where the library keeps them: key, stamp and picture of each song.
+pub const FILE: &str = "pictures.txt";
 
 type Make = Box<dyn FnOnce() -> Option<Miniature> + Send>;
 
@@ -91,8 +94,9 @@ impl Minis {
         }
     }
 
-    /// Ask for the picture of a song. `stamp` changes when the song does.
-    pub fn want(&mut self, ui: &Ui, key: &str, stamp: u64, make: impl FnOnce() -> Option<Project> + Send + 'static) {
+    /// Ask for the picture of a song. `stamp` changes when the song does;
+    /// `dir` is where it has to be read.
+    pub fn want(&mut self, ui: &Ui, key: &str, stamp: u64, dir: Option<&Path>, make: impl FnOnce() -> Option<Project> + Send + 'static) {
         if !self.asked.insert((key.to_string(), stamp)) {
             return;
         }
@@ -104,11 +108,14 @@ impl Minis {
         // What only needs drawing goes first.
         match known {
             Some(mini) => q.jobs.push_front(Job { key: key.into(), stamp, make: Box::new(|| Some(mini)) }),
-            None => q.jobs.push_back(Job { key: key.into(), stamp, make: Box::new(|| Some(Miniature::of(&make()?))) }),
+            None => {
+                dir.into_iter().for_each(innards_host::fs::want);
+                q.jobs.push_back(Job { key: key.into(), stamp, make: Box::new(|| Some(Miniature::of(&make()?))) });
+            }
         }
         if !std::mem::replace(&mut q.running, true) {
             let (queue, tx, waker) = (self.queue.clone(), tx.clone(), ui.waker());
-            std::thread::spawn(move || work(&queue, &tx, &waker));
+            work::repeat(move || make_one(&queue, &tx, &waker));
         }
     }
 
@@ -136,31 +143,26 @@ impl Minis {
     }
 }
 
-fn work(queue: &Mutex<Queue>, tx: &Sender<Made>, waker: &Waker) {
-    loop {
-        let job = {
-            let Ok(mut q) = queue.lock() else { return };
-            if q.seen.is_some_and(|s| s.elapsed() > Duration::from_secs(2)) {
-                None
-            } else if let Some(j) = q.jobs.pop_front() {
-                Some(j)
-            } else {
-                q.running = false;
-                return;
-            }
-        };
-        let Some(Job { key, stamp, make }) = job else {
-            std::thread::sleep(Duration::from_millis(300));
-            continue;
-        };
-        let mini = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let m = make()?;
-            let picture = m.picture();
-            Some((m, picture))
-        }));
-        if tx.send(Made { key, stamp, mini: mini.ok().flatten() }).is_err() {
-            return;
+fn make_one(queue: &Mutex<Queue>, tx: &Sender<Made>, waker: &Waker) -> Next {
+    let Job { key, stamp, make } = {
+        let Ok(mut q) = queue.lock() else { return Next::Never };
+        if q.seen.is_some_and(|s| s.elapsed() > Duration::from_secs(2)) {
+            return Next::After(Duration::from_millis(300));
         }
-        waker.wake();
+        let Some(j) = q.jobs.pop_front() else {
+            q.running = false;
+            return Next::Never;
+        };
+        j
+    };
+    let mini = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let m = make()?;
+        let picture = m.picture();
+        Some((m, picture))
+    }));
+    if tx.send(Made { key, stamp, mini: mini.ok().flatten() }).is_err() {
+        return Next::Never;
     }
+    waker.wake();
+    Next::Now
 }

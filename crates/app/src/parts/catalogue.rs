@@ -49,7 +49,7 @@ pub fn stock() -> &'static [Product] {
 pub fn ready() -> Option<&'static [Product]> {
     static ASKED: OnceLock<()> = OnceLock::new();
     ASKED.get_or_init(|| {
-        std::thread::spawn(stock);
+        innards_host::work::spare(|| _ = stock());
     });
     SHELF.get().map(Vec::as_slice)
 }

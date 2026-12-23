@@ -5,10 +5,11 @@
 //! that can be played as slowly as you like, stopped and scrubbed.
 
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, channel};
 
 use innards_circuit::{Circuit, CircuitSim};
 use innards_dsp::fft::Fft;
+use innards_host::work;
 use innards_ui::Waker;
 
 use crate::parts::schematic::Moment;
@@ -111,7 +112,7 @@ pub enum Reply {
 
 /// The thread that does it.
 pub struct Twin {
-    orders: Sender<Order>,
+    orders: work::Worker<Order>,
     replies: Receiver<Reply>,
     /// Orders not answered yet.
     pub waiting: usize,
@@ -119,22 +120,18 @@ pub struct Twin {
 
 impl Twin {
     pub fn new(waker: Waker) -> Twin {
-        let (orders, inbox) = channel::<Order>();
         let (out, replies) = channel();
-        std::thread::spawn(move || {
-            let mut runner = Runner::default();
-            while let Ok(o) = inbox.recv() {
-                if out.send(runner.run(&o)).is_err() {
-                    break;
-                }
-                waker.wake();
-            }
+        let mut runner = Runner::default();
+        let orders = work::Worker::new(move |o: Order| {
+            let wanted = out.send(runner.run(&o)).is_ok();
+            waker.wake();
+            wanted
         });
         Twin { orders, replies, waiting: 0 }
     }
 
     pub fn order(&mut self, o: Order) {
-        if self.orders.send(o).is_ok() {
+        if self.orders.send(o) {
             self.waiting += 1;
         }
     }
@@ -143,7 +140,7 @@ impl Twin {
     pub fn collect(&mut self, patient: bool) -> Vec<Reply> {
         let mut out: Vec<Reply> = Vec::new();
         while self.waiting > 0 {
-            let next = if patient { self.replies.recv().ok() } else { self.replies.try_recv().ok() };
+            let next = if patient { work::wait(&self.replies).ok() } else { self.replies.try_recv().ok() };
             let Some(r) = next else { break };
             self.waiting -= 1;
             out.push(r);

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use innards_engine::file;
+use innards_host::fs;
 use innards_song::Device;
 use innards_dsp::words::plain;
 use innards_song::file::write_text;
@@ -26,8 +27,7 @@ pub struct Saved {
 impl Library {
     /// The user's own library.
     pub fn user() -> Self {
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-        Self { root: home.join("Library/Application Support/innards") }
+        Self { root: innards_host::home().join(if innards_host::WEB { "library" } else { "Library/Application Support/innards" }) }
     }
 
     /// Somewhere else (tests).
@@ -41,14 +41,13 @@ impl Library {
 
     /// Where new songs are saved unless the user picks another folder.
     pub fn songs_folder() -> PathBuf {
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-        home.join("Music/innards")
+        innards_host::home().join(if innards_host::WEB { "songs" } else { "Music/innards" })
     }
 
     /// The songs folder, made if needed so that file panels can start there.
     pub fn songs_dir(&self) -> PathBuf {
         let dir = Self::songs_folder();
-        let _ = std::fs::create_dir_all(&dir);
+        let _ = fs::create_dir_all(&dir);
         dir
     }
 
@@ -73,7 +72,7 @@ impl Library {
         let all = (2..).map(|i| format!("{clean} {i}"));
         let name = std::iter::once(clean.clone()).chain(all).find(|n| !taken.contains(&n.to_lowercase())).unwrap_or(clean);
         let dir = self.root.join("parts");
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let mut p = p.clone();
         p.name = name.clone();
         write_text(&dir.join(format!("{name}.device")), &file::save(&Arc::new(p)))?;
@@ -81,7 +80,7 @@ impl Library {
     }
 
     fn saved_in(dir: &Path) -> Vec<Saved> {
-        let mut v: Vec<Saved> = std::fs::read_dir(dir)
+        let mut v: Vec<Saved> = fs::read_dir(dir)
             .into_iter()
             .flatten()
             .flatten()
@@ -122,30 +121,30 @@ impl Library {
         let p = Arc::make_mut(&mut patch);
         p.name = new.name.clone();
         p.meta.voice = Some(d.voice);
-        std::fs::create_dir_all(self.devices_dir()).map_err(|e| plain(&e))?;
+        fs::create_dir_all(self.devices_dir()).map_err(|e| plain(&e))?;
         write_text(&new.path, &file::save(&patch))?;
         Ok(new)
     }
 
     pub fn load_device(&self, s: &Saved) -> Result<Arc<innards_engine::Patch>, String> {
-        file::load(&std::fs::read_to_string(&s.path).map_err(|e| plain(&e))?)
+        file::load(&fs::read_to_string(&s.path).map_err(|e| plain(&e))?)
     }
 
     /// A small text file of the library, empty if there is none.
     pub fn read(&self, name: &str) -> String {
-        std::fs::read_to_string(self.root.join(name)).unwrap_or_default()
+        fs::read_to_string(self.root.join(name)).unwrap_or_default()
     }
 
     /// Keep a small text file. Only for things that may get lost.
     pub fn write(&self, name: &str, text: &str) {
-        let _ = std::fs::create_dir_all(&self.root);
+        let _ = fs::create_dir_all(&self.root);
         let _ = write_text(&self.root.join(name), text);
     }
 
     /// Recently opened projects that still exist, latest first.
     pub fn recent(&self) -> Vec<PathBuf> {
-        let text = std::fs::read_to_string(self.root.join("recent.txt")).unwrap_or_default();
-        text.lines().map(PathBuf::from).filter(|p| p.join("project.ron").exists()).take(RECENT).collect()
+        let text = fs::read_to_string(self.root.join("recent.txt")).unwrap_or_default();
+        text.lines().map(PathBuf::from).filter(|p| fs::is_there(&p.join("project.ron"))).take(RECENT).collect()
     }
 
     pub fn remember(&self, project: &Path) {
@@ -155,7 +154,7 @@ impl Library {
         v.truncate(RECENT);
         let text: Vec<String> = v.iter().map(|p| p.display().to_string()).collect();
         // Losing this list is harmless.
-        let _ = std::fs::create_dir_all(&self.root);
+        let _ = fs::create_dir_all(&self.root);
         let _ = write_text(&self.root.join("recent.txt"), &text.join("\n"));
     }
 }

@@ -3,6 +3,7 @@
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
+use innards_host::work;
 use innards_ui::Waker;
 
 /// Something being made on another thread. Dropping it means nobody waits
@@ -24,7 +25,7 @@ pub enum Poll<T> {
 impl<T: Send + 'static> Job<T> {
     pub fn new(waker: Waker, now: f64, f: impl FnOnce() -> T + Send + 'static) -> Self {
         let (tx, rx) = channel();
-        std::thread::spawn(move || {
+        work::spawn(move || {
             let _ = tx.send(f());
             waker.wake();
         });
@@ -36,9 +37,9 @@ impl<T: Send + 'static> Job<T> {
     pub fn poll(&mut self, patient: bool) -> Poll<T> {
         let first = !std::mem::replace(&mut self.polled, true);
         if patient {
-            return self.rx.recv().map_or(Poll::Failed, Poll::Done);
+            return work::wait(&self.rx).map_or(Poll::Failed, Poll::Done);
         }
-        if first && let Ok(x) = self.rx.recv_timeout(Duration::from_millis(8)) {
+        if first && let Ok(x) = work::wait_for(&self.rx, Duration::from_millis(8)) {
             return Poll::Done(x);
         }
         match self.rx.try_recv() {

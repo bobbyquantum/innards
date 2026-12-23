@@ -3,17 +3,18 @@
 //! and writes them to a file in the recovery folder as they come, so that a
 //! take in progress outlives a crash.
 
-use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crossbeam_queue::ArrayQueue;
 use innards_dsp::words::plain;
+use innards_host::fs::{self, File};
+use innards_host::time::Instant;
+use innards_host::work::{self, Turning};
 use innards_song::Tick;
 use innards_song::file::write_text;
 use serde::{Deserialize, Serialize};
@@ -238,7 +239,7 @@ pub struct Tape {
     /// 48 kHz. What doesn't fit can't be saved with the song.
     most: usize,
     orders: Option<Sender<Order>>,
-    worker: Option<JoinHandle<Sound>>,
+    worker: Option<Turning<(Reel, Receiver<Order>)>>,
     spot: Option<Spot>,
 }
 
@@ -246,11 +247,8 @@ impl Tape {
     pub fn new(sample_rate: f32) -> Self {
         let head = Head::new(sample_rate);
         let (orders, rx) = channel();
-        let mut reel = Reel { head: head.clone(), sample_rate, take: Sound::default(), spot: None, safe: None, copy: None, told: None };
-        let worker = std::thread::spawn(move || {
-            while reel.turn(&rx) {}
-            reel.take
-        });
+        let reel = Reel { head: head.clone(), sample_rate, take: Sound::default(), spot: None, safe: None, copy: None, told: None };
+        let worker = Turning::start((reel, rx), |(reel, rx)| reel.turn(rx), EVERY);
         let most = innards_dsp::MOST_WAV as usize / 8 - 60 * sample_rate as usize;
         Self { head, sample_rate, most, orders: Some(orders), worker: Some(worker), spot: None }
     }
@@ -293,7 +291,7 @@ impl Tape {
     /// Takes a moment at most: the thread wakes up at once.
     fn stop(&mut self) -> Sound {
         self.orders = None;
-        self.worker.take().and_then(|w| w.join().ok()).unwrap_or_default()
+        self.worker.take().and_then(Turning::finish).map(|w| w.0.take).unwrap_or_default()
     }
 }
 
@@ -327,7 +325,7 @@ struct Backup {
 impl Reel {
     /// Returns `false` when it is over.
     fn turn(&mut self, orders: &Receiver<Order>) -> bool {
-        let on = match orders.recv_timeout(EVERY) {
+        let on = match work::listen(orders, EVERY) {
             Ok(Order::Keep(safe)) => {
                 self.safe = Some(safe);
                 true
@@ -388,7 +386,7 @@ impl Reel {
 
 /// The take that a crash has left in `dir`.
 pub fn read(dir: &Path) -> Option<(Heard, Spot)> {
-    let memo: Memo = ron::from_str(&std::fs::read_to_string(dir.join(MEMO)).ok()?).ok()?;
+    let memo: Memo = ron::from_str(&fs::read_to_string(dir.join(MEMO)).ok()?).ok()?;
     let mut file = std::io::BufReader::new(File::open(dir.join(FILE)).ok()?);
     let number = |b: &[u8]| b.try_into().map_or(0.0, f32::from_le_bytes);
     let clean = |x: f32| if x.is_finite() { x } else { 0.0 };
@@ -401,13 +399,13 @@ pub fn read(dir: &Path) -> Option<(Heard, Spot)> {
 
 /// Is there one? Without reading it.
 pub fn is_in(dir: &Path) -> bool {
-    dir.join(MEMO).exists() && std::fs::metadata(dir.join(FILE)).is_ok_and(|m| m.len() > 8000)
+    fs::is_there(&dir.join(MEMO)) && fs::metadata(dir.join(FILE)).is_ok_and(|m| m.len() > 8000)
 }
 
 /// Remove the take in `dir`: it is part of the project now, or not wanted.
 pub fn forget(dir: &Path) {
     for f in [MEMO, FILE] {
-        let _ = std::fs::remove_file(dir.join(f));
+        let _ = fs::remove_file(dir.join(f));
     }
 }
 

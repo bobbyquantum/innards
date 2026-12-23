@@ -10,14 +10,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::{Error, ErrorKind, Read, Result, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 pub use std::fs::TryLockError;
 
 use crate::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// Files up to this size always stay in memory.
+/// Files up to this size always stay in memory, and so does everything that
+/// isn't sound.
 pub const SMALL: u64 = 1 << 18;
+
+fn may_leave(p: &Path, len: u64) -> bool {
+    len > SMALL && p.extension().is_some_and(|e| e == "wav")
+}
 
 /// What is below these is never stored: files on their way in or out.
 pub const PASSING: [&str; 2] = ["/in", "/out"];
@@ -35,7 +40,14 @@ enum Data {
     Away(u64),
 }
 
-type Shared = Rc<RefCell<Node>>;
+/// Open files go along with work that would have a thread of its own on a
+/// computer.
+type Shared = Arc<Mutex<Node>>;
+
+fn look(f: &Shared) -> MutexGuard<'_, Node> {
+    f.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 
 #[derive(Default)]
 struct Disk {
@@ -43,6 +55,8 @@ struct Disk {
     folders: BTreeSet<PathBuf>,
     /// Not in storage as they are here.
     changed: BTreeSet<PathBuf>,
+    /// On their way to the storage.
+    unsafe_yet: BTreeSet<PathBuf>,
     /// Asked for and not there yet.
     waiting: BTreeSet<PathBuf>,
     /// The part of those that nobody has been told of.
@@ -100,10 +114,12 @@ impl Disk {
         }
         self.changed.insert(p.into());
         let f = self.files.entry(p.into()).or_insert_with(|| {
-            Rc::new(RefCell::new(Node { data: Data::Here(Vec::new()), modified: SystemTime::now(), locked: false }))
+            Arc::new(Mutex::new(Node { data: Data::Here(Vec::new()), modified: SystemTime::now(), locked: false }))
         });
-        f.borrow_mut().data = Data::Here(Vec::new());
-        f.borrow_mut().modified = SystemTime::now();
+        let mut node = look(f);
+        node.data = Data::Here(Vec::new());
+        node.modified = SystemTime::now();
+        drop(node);
         Ok(f.clone())
     }
 
@@ -173,7 +189,7 @@ impl File {
     }
 
     pub fn try_lock(&self) -> std::result::Result<(), TryLockError> {
-        if std::mem::replace(&mut self.node.borrow_mut().locked, true) {
+        if std::mem::replace(&mut look(&self.node).locked, true) {
             return Err(TryLockError::WouldBlock);
         }
         self.locks.set(true);
@@ -184,14 +200,14 @@ impl File {
 impl Drop for File {
     fn drop(&mut self) {
         if self.locks.get() {
-            self.node.borrow_mut().locked = false;
+            look(&self.node).locked = false;
         }
     }
 }
 
 impl Read for File {
     fn read(&mut self, out: &mut [u8]) -> Result<usize> {
-        let mut node = self.node.borrow_mut();
+        let mut node = look(&self.node);
         let rest = node.bytes()?.get(self.at..).unwrap_or(&[]);
         let n = rest.len().min(out.len());
         out[..n].copy_from_slice(&rest[..n]);
@@ -205,7 +221,7 @@ impl Write for File {
         if !self.writes {
             return no(ErrorKind::PermissionDenied);
         }
-        let mut node = self.node.borrow_mut();
+        let mut node = look(&self.node);
         node.modified = SystemTime::now();
         let data = node.bytes()?;
         if data.len() < self.at {
@@ -233,7 +249,7 @@ impl Seek for File {
         let at = match to {
             SeekFrom::Start(x) => x as i64,
             SeekFrom::Current(x) => self.at as i64 + x,
-            SeekFrom::End(x) => self.node.borrow().len() as i64 + x,
+            SeekFrom::End(x) => look(&self.node).len() as i64 + x,
         };
         if at < 0 {
             return no(ErrorKind::InvalidInput);
@@ -268,7 +284,10 @@ impl Metadata {
 pub fn metadata(p: impl AsRef<Path>) -> Result<Metadata> {
     let p = clean(p.as_ref());
     with(|d| match d.file(&p) {
-        Ok(f) => Ok(Metadata { len: f.borrow().len(), modified: Some(f.borrow().modified) }),
+        Ok(f) => {
+            let f = look(&f);
+            Ok(Metadata { len: f.len(), modified: Some(f.modified) })
+        }
         Err(_) if d.is_folder(&p) => Ok(Metadata { len: 0, modified: None }),
         Err(e) => Err(e),
     })
@@ -276,7 +295,7 @@ pub fn metadata(p: impl AsRef<Path>) -> Result<Metadata> {
 
 pub fn read(p: impl AsRef<Path>) -> Result<Vec<u8>> {
     let f = with(|d| d.file(&clean(p.as_ref())))?;
-    let data = f.borrow_mut().bytes()?.clone();
+    let data = look(&f).bytes()?.clone();
     Ok(data)
 }
 
@@ -379,10 +398,11 @@ pub enum Change {
 pub fn changes() -> Vec<Change> {
     with(|d| {
         let all = std::mem::take(&mut d.changed);
+        d.unsafe_yet.extend(all.iter().cloned());
         let stays = |p: &PathBuf| !PASSING.iter().any(|t| p.starts_with(t));
-        let look = |p: PathBuf| {
+        let change = |p: PathBuf| {
             let Some(f) = d.files.get(&p) else { return Some(Change::Remove(p)) };
-            let f = f.borrow();
+            let f = look(f);
             let at = f.modified.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64() * 1000.0;
             match &f.data {
                 Data::Here(x) => Some(Change::Put(p, x.clone(), at)),
@@ -391,7 +411,7 @@ pub fn changes() -> Vec<Change> {
                 Data::Away(_) => None,
             }
         };
-        all.into_iter().filter(stays).filter_map(look).collect()
+        all.into_iter().filter(stays).filter_map(change).collect()
     })
 }
 
@@ -402,15 +422,16 @@ pub fn stored(p: &Path, modified: f64) {
         if d.changed.contains(p) {
             return;
         }
+        d.unsafe_yet.remove(p);
         let Some(f) = d.files.get(p) else { return };
         // Somebody is reading or writing it.
-        if Rc::strong_count(f) > 1 {
+        if Arc::strong_count(f) > 1 {
             return;
         }
-        let mut f = f.borrow_mut();
+        let mut f = look(f);
         let at = f.modified.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64() * 1000.0;
         let n = f.len();
-        if n > SMALL && at == modified {
+        if may_leave(p, n) && at == modified {
             f.data = Data::Away(n);
         }
     });
@@ -426,7 +447,7 @@ pub fn restore(p: &Path, len: u64, modified: f64, data: Option<Vec<u8>>) {
         }
         let modified = UNIX_EPOCH + Duration::from_secs_f64(modified.max(0.0) / 1000.0);
         let data = data.map_or(Data::Away(len), Data::Here);
-        d.files.insert(p, Rc::new(RefCell::new(Node { data, modified, locked: false })));
+        d.files.insert(p, Arc::new(Mutex::new(Node { data, modified, locked: false })));
     });
 }
 
@@ -434,7 +455,7 @@ pub fn restore(p: &Path, len: u64, modified: f64, data: Option<Vec<u8>>) {
 pub fn fetch(p: &Path) {
     let p = clean(p);
     with(|d| {
-        let away = |f: &Shared| matches!(f.borrow().data, Data::Away(_));
+        let away = |f: &Shared| matches!(look(f).data, Data::Away(_));
         let new: Vec<_> = d.files.iter().filter(|(q, f)| q.starts_with(&p) && away(f)).map(|(q, _)| q.clone()).collect();
         for q in new {
             if d.waiting.insert(q.clone()) {
@@ -455,8 +476,8 @@ pub fn arrived(p: &Path, data: Option<Vec<u8>>) {
         d.waiting.remove(p);
         match data {
             Some(x) => {
-                if let Some(f) = d.files.get(p).filter(|f| matches!(f.borrow().data, Data::Away(_))) {
-                    f.borrow_mut().data = Data::Here(x);
+                if let Some(f) = d.files.get(p).filter(|f| matches!(look(f).data, Data::Away(_))) {
+                    look(f).data = Data::Here(x);
                 }
             }
             None => _ = d.files.remove(p),
@@ -468,6 +489,19 @@ pub fn is_waiting() -> bool {
     with(|d| !d.waiting.is_empty())
 }
 
+/// Whoever wanted files has read them: what the storage has, too, may go.
+pub fn let_go() {
+    with(|d| {
+        let kept = |p: &Path| d.changed.contains(p) || d.unsafe_yet.contains(p) || PASSING.iter().any(|t| p.starts_with(t));
+        for (p, f) in &d.files {
+            let n = look(f).len();
+            if may_leave(p, n) && Arc::strong_count(f) == 1 && !kept(p) {
+                look(f).data = Data::Away(n);
+            }
+        }
+    });
+}
+
 /// All files below a folder.
 pub fn all_below(p: &Path) -> Vec<PathBuf> {
     let p = clean(p);
@@ -476,7 +510,7 @@ pub fn all_below(p: &Path) -> Vec<PathBuf> {
 
 /// Bytes that contents of files take in memory.
 pub fn memory() -> u64 {
-    let here = |f: &Shared| if let Data::Here(x) = &f.borrow().data { x.len() as u64 } else { 0 };
+    let here = |f: &Shared| if let Data::Here(x) = &look(f).data { x.len() as u64 } else { 0 };
     with(|d| d.files.values().map(here).sum())
 }
 
@@ -525,7 +559,7 @@ mod tests {
     fn the_storage_gets_what_changed_and_big_files_leave() {
         create_dir_all("/s").unwrap();
         create_dir_all("/out").unwrap();
-        let (big, small) = (Path::new("/s/big"), Path::new("/s/small"));
+        let (big, small) = (Path::new("/s/big.wav"), Path::new("/s/small"));
         write(big, vec![7; SMALL as usize + 1]).unwrap();
         write("/s/small.tmp", "x").unwrap();
         rename("/s/small.tmp", small).unwrap();
@@ -538,7 +572,7 @@ mod tests {
                 Change::Remove(p) => (p.to_str().unwrap(), 0),
             })
             .collect();
-        assert_eq!(what, [("/s/big", SMALL as usize + 1), ("/s/small", 1), ("/s/small.tmp", 0)]);
+        assert_eq!(what, [("/s/big.wav", SMALL as usize + 1), ("/s/small", 1), ("/s/small.tmp", 0)]);
         assert!(changes().is_empty());
         for c in &first {
             if let Change::Put(p, _, at) = c {
@@ -553,6 +587,12 @@ mod tests {
         assert_eq!((asked(), asked()), (vec![big.to_path_buf()], vec![]));
         arrived(big, Some(vec![7; SMALL as usize + 1]));
         assert!(!is_waiting() && read(big).unwrap().len() as u64 == SMALL + 1);
+        let open = File::open(big).unwrap();
+        let_go();
+        assert!(read(big).is_ok());
+        drop(open);
+        let_go();
+        assert!(read(big).is_err() && read(small).is_ok());
         remove_dir_all("/s").unwrap();
         assert_eq!(changes().len(), 2);
     }

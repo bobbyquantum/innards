@@ -10,6 +10,7 @@ mod word;
 
 use std::path::{Path, PathBuf};
 
+use innards_content::factory;
 use innards_content::songs::{self, Song};
 use innards_song::Project;
 use innards_ui::theme::{self, Hue, NEUTRAL};
@@ -22,7 +23,8 @@ use crate::parts::miniature::{Miniature, duration};
 use backdrop::{Backdrop, Look};
 use films::Film;
 use minis::Minis;
-use starts::STARTS;
+pub use minis::FILE as PICTURES;
+pub use starts::STARTS;
 use word::Word;
 
 /// The signal in the word.
@@ -95,8 +97,8 @@ impl Recent {
 }
 
 fn modified(p: &Path) -> u64 {
-    let time = std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    time.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs())
+    let time = innards_host::fs::metadata(p).and_then(|m| m.modified()).ok();
+    time.and_then(|t| t.duration_since(innards_host::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs())
 }
 
 /// Something that can be chosen.
@@ -242,12 +244,14 @@ impl Home {
         let stamp = *STAMP.get_or_init(|| std::env::current_exe().map_or(0, |p| modified(&p)));
         for k in &self.recent.songs {
             let dir = k.path.clone();
-            let load = move || innards_song::file::load(&dir, innards_content::factory::get).ok();
-            self.minis.want(ui, &k.path.to_string_lossy(), k.stamp, load);
+            // A browser would stand still meanwhile.
+            let sound = if innards_host::WEB { factory::at_hand } else { factory::get };
+            let load = move || innards_song::file::load(&dir, sound).ok();
+            self.minis.want(ui, &k.path.to_string_lossy(), k.stamp, Some(&k.path), load);
         }
         for s in self.songs {
             let build: fn() -> Project = s.build;
-            self.minis.want(ui, s.id, stamp, move || Some(build()));
+            self.minis.want(ui, s.id, stamp, None, move || Some(build()));
         }
     }
 
@@ -408,7 +412,7 @@ impl Home {
         let (name, what, icon) = match item {
             Item::Start(i) => (STARTS[i].name, STARTS[i].what.to_string(), STARTS[i].icon),
             Item::Back => ("Keep going", format!("“{}” is still open.", desk.p.name), Icon::DiveIn),
-            _ => ("Open…", "A song from a folder.".to_string(), Icon::Folder),
+            _ => ("Open…", if innards_host::WEB { "A song you saved here, or a file." } else { "A song from a folder." }.to_string(), Icon::Folder),
         };
         ui.name(name, r);
         let key = match item {
