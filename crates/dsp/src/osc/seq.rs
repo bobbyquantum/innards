@@ -873,4 +873,24 @@ mod tests {
             assert!((0.45..0.99).contains(&o[0][12_000]) && (o[0][25_000] - 1.0).abs() < 0.03);
         }
     }
+
+    /// The shortcut of a click that has rung out gives the same sound, also
+    /// in the strikes after it.
+    #[test]
+    fn a_click_rests_unheard() {
+        let build = || make("click", &Config::default(), SR, &SamplePool::default());
+        let (mut plain, mut quick) = (build(), build());
+        let (mut heard, mut rested) = (0, 0);
+        for block in 0..1200 {
+            let trig = [(block % 400 == 3) as u8 as f32; 64];
+            let ports = [trig, [0.9; 64], [2500.0; 64], [0.02; 64], [0.5; 64]];
+            let ins: Vec<&[f32]> = ports.iter().map(|p| &p[..]).collect();
+            let (mut a, mut b) = ([1.0; 64], [1.0; 64]);
+            plain.process(&ins, &mut [&mut a]);
+            quick.process_steady(0b11111, &ins, &mut [&mut b]);
+            assert!(a.iter().zip(&b).all(|(x, y)| x == y), "block {block}");
+            if a.iter().all(|x| *x == 0.0) { rested += 1 } else { heard += 1 }
+        }
+        assert!(heard > 30 && rested > 600, "{heard} blocks heard, {rested} at rest");
+    }
 }
