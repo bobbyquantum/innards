@@ -313,6 +313,7 @@ impl PatchView {
     fn nodes(
         &mut self,
         ui: &mut Ui,
+        desk: &mut Desk,
         here: &Here,
         l: &mut Level,
         zoom: f32,
