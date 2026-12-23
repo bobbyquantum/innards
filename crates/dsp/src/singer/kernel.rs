@@ -12,7 +12,7 @@ use crate::math::{clean, db_to_gain, exp2, log2, note_to_hz, sin2pi, smooth_coef
 
 use super::glottis::{Glottis, LEVELS, Tone};
 use super::phone::Phone;
-use super::score::{Plan, Tracks, held, par::*};
+use super::score::{Plan, Seg, Tracks, held, par::*};
 use super::table;
 use super::text::Syllable;
 use super::tract::{FORMANTS, Rate, Shape, Tract, tube_gain};
@@ -24,8 +24,8 @@ pub const DEFS: &[KernelDef] = &[KernelDef {
     kind: "singer",
     title: "Singer",
     group: "voice",
-    doc: "A synthetic singer: English syllables on notes. `syllable` takes a number from the lyric table \
-          (0 = \"ah\"). Mode 0 plays live; mode 1 looks 0.24 s ahead (compensated latency) so that vowels \
+    doc: "A synthetic singer: English syllables on notes. `syllable` takes a number from the lyric table; \
+          0 means no lyric, then `mouth` picks the vowel. Mode 0 plays live; mode 1 looks 0.24 s ahead (compensated latency) so that vowels \
           land exactly on the beat, with consonants before it. Hold the gate and re-trigger for legato.",
     inputs: &[
         port("note", 60.0, 36.0, 84.0, "MIDI note, may glide"),
@@ -45,6 +45,7 @@ pub const DEFS: &[KernelDef] = &[KernelDef {
         port("drift", 0.35, 0.0, 1.0, "human imprecision: wandering pitch, level and voice size; 0 is a machine"),
         port("ring", 0.3, 0.0, 1.0, "singer's formant: gathers F3–F5 so the voice carries over a band"),
         port("scoop", 0.35, 0.0, 1.0, "slides into notes, overshoot on jumps; 0 for hard-tuned vocals"),
+        port("mouth", 3.0, 0.0, 5.0, "vowel of notes without a lyric: 0 mm, 1 ooh, 2 oh, 3 ah, 4 eh, 5 ee; moves smoothly in between"),
     ],
     outputs: &["out", "pitch"],
     telemetry: "0 phone index, 1 sung MIDI note, 2–6 F1–F5 in Hz, 7 voicing, 8 breath noise, 9 hiss, \
@@ -71,7 +72,8 @@ mod inp {
     pub const DRIFT: usize = 14;
     pub const RING: usize = 15;
     pub const SCOOP: usize = 16;
-    pub const COUNT: usize = 17;
+    pub const MOUTH: usize = 17;
+    pub const COUNT: usize = 18;
 }
 
 /// Input values at one control tick.
@@ -89,6 +91,8 @@ struct Event {
     at: i64,
     what: What,
     syllable: &'static Syllable,
+    /// No lyric: the vowel follows the `mouth` port.
+    free: bool,
     note: f32,
     vel: f32,
 }
@@ -99,6 +103,27 @@ enum Stage {
     Onset,
     Vowel,
     Coda,
+}
+
+/// The stations of the `mouth` port. `open` because an "oh" that lasts must
+/// not close towards its end.
+static MOUTHS: [Syllable; 6] = {
+    const fn hold(vowel: Phone) -> Syllable {
+        Syllable { vowel, open: true, ..Syllable::AH }
+    }
+    [hold(Phone::M), hold(Phone::UW), hold(Phone::OW), Syllable::AH, hold(Phone::EH), hold(Phone::IY)]
+};
+
+fn station(mouth: f32) -> &'static Syllable {
+    &MOUTHS[(mouth.round() as usize).min(MOUTHS.len() - 1)]
+}
+
+/// Targets of a vowel between two stations.
+fn between(mouth: f32) -> super::score::Target {
+    let i = (mouth as usize).min(MOUTHS.len() - 2);
+    let t = mouth - i as f32;
+    let (a, b) = (held(&MOUTHS[i]), held(&MOUTHS[i + 1]));
+    std::array::from_fn(|k| a[k] + t * (b[k] - a[k]))
 }
 
 /// Pending notes; more than fit in the look-ahead are dropped.
@@ -193,6 +218,9 @@ struct Singer {
     stage: Stage,
     syl: &'static Syllable,
     vowel_since: i64,
+    free: bool,
+    /// Where the mouth of a free vowel is heading.
+    mouth: f32,
     vel: f32,
     /// Sing this instead of the note port until the given tick.
     pinned: (f32, i64),
@@ -291,6 +319,7 @@ impl Singer {
                     at: 0,
                     what: What::Off,
                     syllable: table::get(0),
+                    free: true,
                     note: 60.0,
                     vel: 0.0,
                 }; 32],
@@ -304,6 +333,8 @@ impl Singer {
             stage: Stage::Silent,
             syl: table::get(0),
             vowel_since: 0,
+            free: true,
+            mouth: 3.0,
             vel: 0.8,
             pinned: (60.0, 0),
             tracks: Tracks::new(),
@@ -398,13 +429,15 @@ impl Singer {
         let loose = (input[inp::DRIFT] - 0.5).max(0.0) * 0.07;
         let late = loose * (0.6 * self.lag + 0.4 * self.rng.unit());
         let at = self.tick + self.look as i64 + (late / self.dt) as i64;
-        let syllable = table::get(input[inp::SYLLABLE] as u32);
+        let free = (input[inp::SYLLABLE] as u32) == 0;
+        let syllable = if free { station(input[inp::MOUTH]) } else { table::get(input[inp::SYLLABLE] as u32) };
         // A new lyric under a held note counts as a new note.
         let changed = self.was_gated && input[inp::SYLLABLE] != was[inp::SYLLABLE] && self.tick > 1;
         let e = Event {
             at,
             what: What::On,
             syllable,
+            free,
             note: input[inp::NOTE],
             vel: input[inp::VEL],
         };
@@ -421,6 +454,7 @@ impl Singer {
         let soon = self.ring[(slot + 1 + self.lead.min(n - 1)) % n][inp::NOTE];
         self.schedule(&now);
         self.advance();
+        self.shape_mouth(now[inp::MOUTH]);
         self.tracks.step(self.dt);
         self.sing(&now, soon);
     }
@@ -535,10 +569,30 @@ impl Singer {
             self.pinned = (e.note, e.at);
         }
         self.syl = e.syllable;
+        self.free = e.free;
+        self.mouth = MOUTHS.iter().position(|m| m == e.syllable).unwrap_or(3) as f32;
         self.held = held(e.syllable);
         self.vel = e.vel;
         self.begin(Stage::Onset);
         true
+    }
+
+    /// Let a held vowel without a lyric follow the `mouth` port.
+    fn shape_mouth(&mut self, mouth: f32) {
+        let due = self.tick % 16 == 0 && self.free && self.stage == Stage::Vowel;
+        if !due || (mouth - self.mouth).abs() < 0.004 {
+            return;
+        }
+        self.mouth = mouth;
+        self.syl = station(mouth);
+        self.held = between(mouth);
+        self.tracks.aim(&Seg {
+            phone: self.syl.vowel,
+            dur: f32::INFINITY,
+            move_: [0.07, 0.07, -1.0],
+            to: self.held,
+            fixed: true,
+        });
     }
 
     /// Put what must be sung to get to a new note into `next`.
@@ -854,7 +908,10 @@ impl Kernel for Singer {
     }
 
     fn telemetry(&self, out: &mut [f32]) -> usize {
-        let phone = self.plan.get(self.at).map_or(self.syl.vowel, |s| s.phone);
+        let phone = match self.plan.get(self.at) {
+            Some(s) if !(self.free && self.stage == Stage::Vowel) => s.phone,
+            _ => self.syl.vowel,
+        };
         let f = &self.formants;
         let t = &self.tracks;
         let v = [

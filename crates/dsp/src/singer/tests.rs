@@ -452,3 +452,30 @@ fn renders_repeat_exactly() {
     let mut again = || run("singer", k.as_mut(), &[("gate", &[1.0]), ("syllable", &[id])], 20_000);
     assert_eq!(first, again());
 }
+
+/// Without a lyric the mouth follows a knob, also while a note is held.
+#[test]
+fn a_note_without_lyric_follows_the_mouth() {
+    let n = 96_000;
+    let sing = |mouth: Vec<f32>| {
+        let mut k = make("singer", &Config { mode: 1, ..Config::default() }, SR, &SamplePool::default());
+        let fixed = [("note", [45.0]), ("gate", [1.0]), ("gender", [-0.5]), ("vibrato", [0.0]), ("drift", [0.0])];
+        let mut ins: Vec<(&str, &[f32])> = fixed.iter().map(|(n, v)| (*n, &v[..])).collect();
+        ins.push(("mouth", &mouth));
+        run("singer", k.as_mut(), &ins, n).swap_remove(0)
+    };
+    // (mouth, F1, F2) of an average man.
+    for (mouth, f1, f2) in [(1.0, 310.0, 890.0), (3.0, 730.0, 1100.0), (5.0, 280.0, 2250.0)] {
+        let x = sing(vec![mouth]);
+        let f = formants(part(&x, 0.8, 1.3));
+        println!("mouth {mouth}: {:?}", &f[..3]);
+        assert!((f[0].0 / f1).log2().abs() < 0.35 && f.iter().any(|f| (f.0 / f2).log2().abs() < 0.25), "{mouth}: {f:?}");
+    }
+    // A slow morph from ooh to ah ends as ah and never drops out.
+    let x = sing((0..n).map(|i| 1.0 + 2.0 * ((i as f32 - 40_000.0) / 24_000.0).clamp(0.0, 1.0)).collect());
+    let f = formants(part(&x, 1.7, 2.0));
+    assert!((f[0].0 / 730.0).log2().abs() < 0.35, "{f:?}");
+    let levels: Vec<f32> = part(&x, 0.7, 2.0).chunks(2400).map(rms).collect();
+    let (lo, hi) = levels.iter().fold((9.0f32, 0.0f32), |(l, h), v| (l.min(*v), h.max(*v)));
+    assert!(db(hi / lo) < 6.0, "{:.1} dB", db(hi / lo));
+}
