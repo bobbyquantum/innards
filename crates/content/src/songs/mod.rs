@@ -4,6 +4,7 @@ use innards_song::Project;
 
 mod ambient;
 mod cinema;
+mod dub;
 mod funk;
 mod jungle;
 mod lofi;
@@ -30,6 +31,7 @@ pub const SONGS: &[Song] = &[
     ambient::SONG,
     techno::SONG,
     cinema::SONG,
+    dub::SONG,
     jungle::SONG,
 ];
 
