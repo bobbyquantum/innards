@@ -64,6 +64,9 @@ impl Declick {
     pub fn jump(&mut self, old: f32, new: f32) {
         self.v += old - new;
     }
+    pub fn is_over(&self) -> bool {
+        self.v == 0.0
+    }
     #[inline(always)]
     pub fn next(&mut self) -> f32 {
         let v = self.v;

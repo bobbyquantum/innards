@@ -149,6 +149,19 @@ struct Click {
 }
 
 impl Kernel for Click {
+    fn process_steady(&mut self, _: u32, inp: &[&[f32]], out: &mut [&mut [f32]]) {
+        // Rung out, and nobody strikes: only the dice keep rolling.
+        if self.env == 0.0 && self.slip.is_over() && inp[0].iter().all(|t| *t <= 0.5) {
+            self.edge.rise(0.0);
+            self.last = 0.0;
+            out[0].iter_mut().for_each(|y| {
+                self.rng.next_u32();
+                *y = 0.0;
+            });
+        } else {
+            self.process(inp, out);
+        }
+    }
     fn process(&mut self, inp: &[&[f32]], out: &mut [&mut [f32]]) {
         for i in 0..out[0].len() {
             if self.edge.rise(inp[0][i]) {
