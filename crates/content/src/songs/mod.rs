@@ -1,0 +1,22 @@
+//! Demo songs. One module per song, each with a `SONG`.
+
+use innards_song::Project;
+
+#[derive(Clone, Copy)]
+pub struct Song {
+    /// Lower case, used on the command line.
+    pub id: &'static str,
+    pub title: &'static str,
+    pub style: &'static str,
+    /// One sentence for the start screen: what to listen for or open up.
+    pub blurb: &'static str,
+    pub hue: f32,
+    pub build: fn() -> Project,
+}
+
+/// In start screen order.
+pub const SONGS: &[Song] = &[];
+
+pub fn find(id: &str) -> Option<&'static Song> {
+    SONGS.iter().find(|s| s.id == id)
+}

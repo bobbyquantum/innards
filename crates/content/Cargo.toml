@@ -9,3 +9,4 @@ innards-devices.workspace = true
 innards-dsp.workspace = true
 innards-engine.workspace = true
 innards-song.workspace = true
+png = "0.18.1"

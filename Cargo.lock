@@ -833,6 +833,7 @@ dependencies = [
  "innards-dsp",
  "innards-engine",
  "innards-song",
+ "png",
 ]
 
 [[package]]

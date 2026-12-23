@@ -1,1 +1,14 @@
 //! Generated factory samples and demo songs.
+//!
+//! * [`factory`] — every factory sample is a recipe in Rust, rendered on
+//!   first use.
+//! * [`compose`] — a small language for writing songs in code.
+//! * [`songs`] — the demos.
+//! * [`report`] — "listening" by measurement: loudness, balance, spectrogram.
+
+pub mod compose;
+pub mod factory;
+pub mod report;
+pub mod songs;
+
+pub use compose::Composer;
