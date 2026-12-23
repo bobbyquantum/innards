@@ -35,8 +35,8 @@ pub const SONGS: &[Song] = &[
     cinema::SONG,
     dub::SONG,
     jungle::SONG,
-    chip::SONG,
     rock::SONG,
+    chip::SONG,
 ];
 
 pub fn find(id: &str) -> Option<&'static Song> {
