@@ -2,6 +2,7 @@
 
 use innards_song::Project;
 
+mod dub;
 mod lofi;
 
 #[derive(Clone, Copy)]
@@ -17,7 +18,7 @@ pub struct Song {
 }
 
 /// In start screen order.
-pub const SONGS: &[Song] = &[lofi::SONG];
+pub const SONGS: &[Song] = &[lofi::SONG, dub::SONG];
 
 pub fn find(id: &str) -> Option<&'static Song> {
     SONGS.iter().find(|s| s.id == id)
