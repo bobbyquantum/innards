@@ -403,6 +403,11 @@ impl Plan {
 
     fn approximant(&mut self, p: Phone, a: Around) {
         let mut t = posture(p, a.coda);
+        if !a.coda {
+            // The tongue body is already on its way to the vowel.
+            let v = log2(tract(a.vowel).male[1]);
+            t[F2] += (v - t[F2]) * if p == L { tune("lco", 0.0) } else { tune("rco", 0.0) };
+        }
         t[VOICE] = match p {
             L => tune("lav", 0.72),
             _ => 0.85,
@@ -410,6 +415,7 @@ impl Plan {
         // After a voiceless stop the breath already covered half of it.
         let clipped = a.left.is_some_and(|l| !l.voiced());
         let dur = match (p, clipped) {
+            (L, true) => tune("lclip", 42.0),
             (_, true) => 42.0,
             (L, _) => tune("lms", 68.0),
             _ => tune("rms", 72.0),
@@ -465,7 +471,7 @@ impl Plan {
         if p.voiced() {
             t[VOICE] = match p {
                 V => 0.55,
-                DH => 0.62,
+                DH => tune("dhv", 0.62),
                 _ => 0.42,
             };
             t[SHUT] = 0.35;
@@ -480,7 +486,7 @@ impl Plan {
             TH => 82.0,
             Z | ZH => 78.0,
             V => 58.0,
-            _ => 46.0,
+            _ => tune("dhms", 46.0),
         };
         let dur = dur * if cluster { 0.78 } else { 1.0 } * if a.coda && a.right.is_none() { 1.2 } else { 1.0 };
         let from = if a.left.is_some() { 30.0 } else { 0.0 };
@@ -514,6 +520,7 @@ impl Plan {
         let shut = match (a.left, voiced) {
             (None, _) => 5.0,
             (Some(l), _) if !sonorant(Some(l)) => 36.0,
+            _ if p == CH => tune("chshut", 54.0),
             (_, true) => tune("vshut", 46.0),
             _ => tune("ushut", 54.0),
         };
@@ -584,14 +591,14 @@ impl Plan {
         }
         t[BREATH] = tune("asp", 0.55);
         if r_blend {
-            t[HISS] = 0.2;
+            t[HISS] = tune("trh", 0.2);
         }
         let dur = match p {
             P => tune("pasp", 40.0),
             T => tune("tasp", 46.0),
             _ => tune("kasp", 52.0),
         };
-        let dur = if a.coda { dur * 0.6 } else { dur };
+        let dur = if a.coda { dur * 0.6 } else if r_blend { tune("trms", 46.0) } else { dur };
         self.push(p, dur, [dur * 1.3, 7.0, if r_blend { 6.0 } else { -1.0 }], t);
     }
 
@@ -601,7 +608,7 @@ impl Plan {
         t[..6].copy_from_slice(&after[..6]);
         t[HISS] = hiss_level(p);
         t[VOICE] = if p.voiced() { 0.3 } else { 0.0 };
-        self.push(p, if p.voiced() { 50.0 } else { 84.0 }, [20.0, 5.0, 1.0], t);
+        self.push(p, if p.voiced() { tune("jhms", 50.0) } else { tune("chms", 84.0) }, [20.0, 5.0, 1.0], t);
         t[HISS] *= 0.12;
         self.push(p, 14.0, [-1.0, 15.0, -1.0], t);
     }

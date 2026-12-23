@@ -328,6 +328,19 @@ fn levels_are_even() {
     }
 }
 
+/// No sound may burst out while formants, voice and noise change over.
+#[test]
+fn syllables_have_no_bumps() {
+    for c in ["P", "T", "K", "B", "D", "G", "S", "SH", "F", "CH", "JH", "HH", "Z", "M", "N", "L", "R", "W", "Y", "T R", "S T", "P L"] {
+        for v in [AA, IY, UW, EH] {
+            let x = plain(&[(0.3, 0.5, 50.0, &format!("[{c} {}]", v.name()))], &[]);
+            let vowel = peak(part(&x, 0.55, 0.75));
+            let all = peak(&x);
+            assert!(all < 2.0 * vowel, "{c} {}: {all} against {vowel}", v.name());
+        }
+    }
+}
+
 /// Voiced speech sound has almost nothing at 14–20 kHz, so a step anywhere
 /// would stand out there.
 #[test]
