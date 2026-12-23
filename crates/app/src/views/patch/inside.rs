@@ -600,10 +600,7 @@ pub fn obstacle(p: &Project, id: u64) -> Option<String> {
     if let Some(why) = first(&d.patch) {
         return say(why);
     }
-    match meeting(&synth.patch) {
-        Err(why) => Some(why),
-        Ok(_) => None,
-    }
+    meeting(&synth.patch).err()
 }
 
 /// Knobs get the settings they have as their resting place, so that presets

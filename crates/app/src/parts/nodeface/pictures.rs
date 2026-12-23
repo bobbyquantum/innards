@@ -258,7 +258,7 @@ impl Pic<'_> {
         let level = |i: usize| {
             let n = i as f32 + 1.0;
             let notch = 1.0 - comb * (0.5 + 0.5 * (TAU * (i as f32 / wide + slide)).cos());
-            10f32.powf(v("tilt") * n.log2() / 20.0) * if i % 2 == 0 { odd } else { even } * notch * (count - i as f32).clamp(0.0, 1.0)
+            10f32.powf(v("tilt") * n.log2() / 20.0) * if i.is_multiple_of(2) { odd } else { even } * notch * (count - i as f32).clamp(0.0, 1.0)
         };
         // In a small picture the first ones have to do.
         let n = (count.ceil() as usize).min((self.r.w / 3.0) as usize).max(1);

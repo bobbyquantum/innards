@@ -41,7 +41,7 @@ impl PatchView {
             // A cable under the pointer has a menu of its own.
             let mut empty = *bg;
             empty.secondary_clicked &= self.near_cable(l, l.pointer, zoom).is_none();
-            self.background_menu(ui, desk, here.device, here.path.is_empty(), here.root.inputs.len() == 2, &empty, todo);
+            self.background_menu(ui, desk, here, &empty, todo);
         }
         let busy = ui.pointer_down() || ui.any_popup_open();
         self.scope_tip(ui, desk, r, here, l, tip.filter(|_| !busy));
@@ -108,9 +108,10 @@ impl PatchView {
         }
     }
 
-    fn background_menu(&mut self, ui: &mut Ui, desk: &Desk, device: u64, root: bool, side: bool, bg: &Response, todo: &mut Vec<Do>) {
+    fn background_menu(&mut self, ui: &mut Ui, desk: &Desk, here: &Here, bg: &Response, todo: &mut Vec<Do>) {
+        let (root, side) = (here.path.is_empty(), here.root.inputs.len() == 2);
         let paste = matches!(desk.clipboard, crate::desk::Clipboard::Nodes(_));
-        let behind = if root { inside::behind(&desk.p, device) } else { Vec::new() };
+        let behind = if root { inside::behind(&desk.p, here.device) } else { Vec::new() };
         ui.context_menu(bg, |m| {
             if m.item_with(innards_ui::Icon::Plus, "Add part…", "a") {
                 todo.push(Do::Add);

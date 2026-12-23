@@ -69,6 +69,8 @@ A view never opens another one directly; it calls `desk.dive(Place::…)`,
 * **rack** (dock "devices" and Place::Track) — faceplates in a row, each a
   translucent plate over its living wiring. Presets, bypass, reorder by drag,
   side chain picker, dive.
+  A device that is held down for being far too loud says so here and in its
+  mixer channel, with the way to mend it (`patch/problems.rs`).
 * **patch** — the wiring: boxes and live cables. Add from a palette, wire by
   dragging, insert on cable, group into sub-patch / dissolve, rename, inspect a port
   (scope), expose a knob on the faceplate, fold. Broken wiring explains itself.
@@ -78,6 +80,12 @@ A view never opens another one directly; it calls `desk.dive(Place::…)`,
   patches for that are in `devices/src/blocks.rs`. Everyday words for parts are
   in `patch/words.rs`; `patch/craft.rs` builds whole devices by hand and counts
   the actions.
+  `patch/inside.rs` moves parts across the line where the voices are added up:
+  "Move into the voice" (on an effect in the rack and in the wiring of the synth)
+  gives every key its own copy, opened by that key's own envelope; "Take out of
+  the voice" makes all keys share one. Settings become the resting place of the
+  knobs, automation comes along, both are one undo step, and what can't be moved
+  says why.
 * **bench** — the circuit: schematic with live voltages and currents, component
   values by scroll/typing, add/rotate/delete/rewire parts, probe with a scope,
   "burnt" warnings, stock variations.
