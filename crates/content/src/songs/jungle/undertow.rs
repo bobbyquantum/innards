@@ -14,7 +14,7 @@ use innards_dsp::Config;
 use innards_engine::{ParamSpec, Patch, Sig, View, VoiceMode};
 
 pub fn undertow() -> Arc<Patch> {
-    let mut b = P::new("undertow");
+    let mut b = P::new("Undertow");
     b.meta("bass", "A reese with a river inside: one slow wave bends a faster one, and the bass pushes back.", 0.0);
     b.voice_mode(VoiceMode::mono(0.045, true));
 

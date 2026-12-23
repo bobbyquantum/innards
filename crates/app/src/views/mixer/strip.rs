@@ -156,7 +156,7 @@ pub fn sends(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, r: Rect, 
     if t.sends.len() < most.min(15) && t.id != MASTER {
         let row = rect(r.x, y, r.w, ROW);
         y += ROW;
-        let resp = add_row(ui, ("add send", t.id), row, "send");
+        let resp = add_row(ui, ("add send", t.id), row, "Send");
         ui.name(&format!("add send {}", t.name), row);
         ui.tooltip(&resp, || Tip::new("Send").text("Give part of the sound to a bus, for a shared reverb or echo."));
         let menu = ui.id(("send menu", t.id));

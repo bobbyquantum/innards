@@ -16,6 +16,13 @@ mod text_edit;
 mod text_field;
 mod values;
 
+/// With a capital first letter.
+pub fn sentence(text: &str) -> String {
+    let mut c = text.chars();
+    c.next()
+        .map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+}
+
 pub use button::{Button, CHIP_H, Chip, ChipResponse, Label, Segmented, Switch, Tabs};
 pub use curve::{
     Adsr, AdsrEditor, CurveEditor, CurvePoint, StepBars, bend, curve_value, draw_curve,

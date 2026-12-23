@@ -1,6 +1,7 @@
 //! The strip above the waveform and the controls below it.
 
-use innards_song::Content;
+use innards_song::file::FACTORY;
+use innards_song::{Content, proper_name};
 use innards_ui::theme;
 use innards_ui::widgets::{Button, NumberField, ScrollArea, Segmented, Slider, Switch, TextField, TextStatus, Unit, ValueRange, section};
 use innards_ui::{Align, Icon, Path, Rect, Tip, Ui, rect, vec2};
@@ -76,11 +77,11 @@ impl SampleView {
         }
         r.take_right(12.0);
 
-        let name = r.take_left(ui.p.text_width(s.title(), &theme::title()).clamp(60.0, r.w * 0.45) + 14.0);
+        let name = r.take_left(ui.p.text_width(&s.title(), &theme::title()).clamp(60.0, r.w * 0.45) + 14.0);
         match &s.clip {
             Some(w) => self.clip_name(ui, desk, s, w, name),
             None => {
-                ui.p.text_in(name, Align::Left, s.title(), &theme::title());
+                ui.p.text_in(name, Align::Left, &s.title(), &theme::title());
             }
         }
         r.skip_left(10.0);
@@ -90,8 +91,9 @@ impl SampleView {
             format!("{} kHz", (s.rate() / 100.0).round() / 10.0),
         ];
         facts.extend(s.sample.bpm.map(|b| format!("{} bpm", (b * 10.0).round() / 10.0)));
-        if s.clip.is_some() && s.title() != s.stem() {
-            facts.insert(0, format!("from “{}”", s.stem()));
+        let from = if s.name.starts_with(FACTORY) { proper_name(s.stem()) } else { s.stem().to_string() };
+        if s.clip.is_some() && !s.title().eq_ignore_ascii_case(&from) {
+            facts.insert(0, format!("from “{from}”"));
         }
         if self.prefs.pitch && !self.curve.working() && !self.curve.is_empty() {
             facts.push(format!("{:.0} cents off on average", self.curve.off));
@@ -114,7 +116,7 @@ impl SampleView {
         let id = field.id(ui);
         let mut text = std::mem::take(ui.state::<String>(id.with("text")));
         if !ui.has_focus(id) {
-            text = s.title().into();
+            text = s.title();
         }
         let out = field.show(ui, r, &mut text);
         ui.tooltip(&out.response, || Tip::new("Name of the clip").text("Click to change it."));

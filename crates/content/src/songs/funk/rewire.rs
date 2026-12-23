@@ -37,7 +37,7 @@ pub fn wah_per_key(clavi: &mut Device) {
     if let Some(s) = p.meta.sections.iter_mut().find(|s| s.title == "Wah") {
         s.source = Some("a wah for every key/pedal".into());
     }
-    clavi.name = "clavi, a wah for every key".into();
+    clavi.name = "Clavi, a wah for every key".into();
 }
 
 /// Gives `strum` a left hand. Funk guitar is one arm that never stops and
@@ -64,7 +64,7 @@ pub fn left_hand(guitar: &mut Device) {
     if let Some(s) = p.meta.sections.iter_mut().find(|s| s.title == "Strings") {
         s.params.extend(["loose fingers".into(), "lets go below".into()]);
     }
-    guitar.name = "strum with a left hand".into();
+    guitar.name = "Strum with a left hand".into();
 }
 
 fn fingers() -> Arc<Patch> {

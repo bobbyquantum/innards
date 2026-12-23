@@ -652,10 +652,10 @@ impl Browser {
             Thing::Device { preset, .. } => {
                 let p = device_of(thing);
                 let (name, blurb) = p.map_or(("", ""), |p| (&p.name, &p.blurb));
-                (preset.map_or(name.to_string(), |q| format!("{q}, {name}")), blurb.to_string())
+                (preset.map_or(name.to_string(), |q| format!("{}, {name}", innards_song::proper_name(q))), blurb.to_string())
             }
             Thing::Own { name, .. } => (name.clone(), "Your own device.".into()),
-            Thing::Sample(n) => (n.rsplit('/').next().unwrap_or(n).into(), seconds()),
+            Thing::Sample(n) => (crate::parts::sample_name(n), seconds()),
             Thing::File(p) | Thing::Folder(p) => (shelf::file_name(p), seconds()),
             Thing::Demo(id) => {
                 let s = self.songs.iter().find(|s| s.id == *id);

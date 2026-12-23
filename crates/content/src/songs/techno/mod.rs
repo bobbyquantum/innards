@@ -15,7 +15,7 @@ use innards_song::{Point, Project, Target};
 pub const SONG: Song = Song {
     id: "techno",
     title: "Ceiling Rain",
-    style: "acid techno",
+    style: "Acid techno",
     blurb: "One acid line, learned note by note, through a diode ladder with a few parts soldered in by hand: \
             open the track Line, then its filter.",
     hue: 0.33,

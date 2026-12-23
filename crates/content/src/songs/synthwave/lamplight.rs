@@ -21,7 +21,7 @@ fn secs(name: &str, default: f32, min: f32, max: f32, doc: &str) -> ParamSpec {
 }
 
 pub fn patch() -> Arc<Patch> {
-    let mut b = B::new("lamplight");
+    let mut b = B::new("Lamplight");
     b.meta(
         "synth",
         "A singing lead whose filter watches a hidden bell: every strike lights it up, like street lamps passing overhead.",

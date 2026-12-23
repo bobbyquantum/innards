@@ -208,7 +208,7 @@ impl Filter {
             }
         }
         for (g, rows) in groups {
-            out.push(Row::Heading { text: g.replace('/', ", "), count: rows.len(), more: None });
+            out.push(Row::Heading { text: innards_song::proper_name(&g.replace('/', ", ")), count: rows.len(), more: None });
             out.extend(rows);
         }
         if out.is_empty() {
@@ -289,7 +289,7 @@ fn product(p: &Product, expanded: Option<bool>) -> Row {
 fn preset(p: &Product, q: &(&'static str, &'static [&'static str]), depth: usize) -> Row {
     let thing = Thing::Device { id: p.id, preset: Some(q.0) };
     let detail = q.1.first().map_or(String::new(), |t| t.to_string());
-    Row::Thing { thing, text: q.0.into(), detail, depth, expanded: None, hue: Some(p.hue) }
+    Row::Thing { thing, text: innards_song::proper_name(q.0), detail, depth, expanded: None, hue: Some(p.hue) }
 }
 
 /// A preset outside of its device: says which one it belongs to.
@@ -309,7 +309,7 @@ fn own(s: &Saved) -> Row {
 
 fn sample(r: &factory::Recipe) -> Row {
     let thing = Thing::Sample(format!("{}{}", innards_song::file::FACTORY, r.name));
-    let text = r.name.rsplit('/').next().unwrap_or(r.name).to_string();
+    let text = innards_song::proper_name(r.name.rsplit('/').next().unwrap_or(r.name));
     // What the heading doesn't say already.
     let new = r.tags.iter().find(|t| !r.name.contains(t.trim_end_matches('s')));
     let detail = new.map_or(String::new(), |t| t.to_string());
@@ -320,7 +320,7 @@ fn sample(r: &factory::Recipe) -> Row {
 fn found_sample(r: &factory::Recipe) -> Row {
     match sample(r) {
         Row::Thing { thing, text, depth, expanded, hue, .. } => {
-            let detail = r.name.rsplit_once('/').map_or(String::new(), |g| g.0.replace('/', ", "));
+            let detail = r.name.rsplit_once('/').map_or(String::new(), |g| innards_song::proper_name(&g.0.replace('/', ", ")));
             Row::Thing { thing, text, detail, depth, expanded, hue }
         }
         other => other,
@@ -329,12 +329,12 @@ fn found_sample(r: &factory::Recipe) -> Row {
 
 fn pool_sample(name: &str) -> Row {
     let thing = Thing::Sample(name.into());
-    Row::Thing { thing, text: name.into(), detail: String::new(), depth: 0, expanded: None, hue: None }
+    Row::Thing { thing, text: crate::parts::sample_name(name), detail: String::new(), depth: 0, expanded: None, hue: None }
 }
 
 fn demo(s: &'static Song) -> Row {
     let thing = Thing::Demo(s.id);
-    Row::Thing { thing, text: s.title.into(), detail: s.style.into(), depth: 0, expanded: None, hue: Some(s.hue) }
+    Row::Thing { thing, text: s.title.into(), detail: innards_song::proper_name(s.style), depth: 0, expanded: None, hue: Some(s.hue) }
 }
 
 pub fn file_name(p: &std::path::Path) -> String {

@@ -24,6 +24,7 @@ pub mod check;
 pub mod drums;
 pub mod effects;
 pub mod keys;
+mod names;
 pub mod samplers;
 pub mod synths;
 pub mod voice;
@@ -81,7 +82,15 @@ pub fn patch(id: &str) -> Option<Arc<Patch>> {
     static BUILT: OnceLock<Mutex<HashMap<&'static str, Arc<Patch>>>> = OnceLock::new();
     let def = find(id)?;
     let mut built = BUILT.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    Some(built.entry(def.id).or_insert_with(|| (def.build)()).clone())
+    let build = || {
+        let mut p = (def.build)();
+        let name = names::name(def.id, &p.name);
+        if p.name != name {
+            Arc::make_mut(&mut p).name = name;
+        }
+        p
+    };
+    Some(built.entry(def.id).or_insert_with(build).clone())
 }
 
 /// Which stock device is this patch, if it hasn't been edited?

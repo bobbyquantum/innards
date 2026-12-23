@@ -1,7 +1,7 @@
 //! The top edge of a faceplate: power, name, presets, voices, side chain.
 
 use innards_devices::Preset;
-use innards_song::Device;
+use innards_song::{Device, proper_name};
 use innards_ui::widgets::*;
 use innards_ui::{Align, Edit, Icon, Id, Key, Placement, Rect, Sense, Tip, Ui, rect, theme, vec2};
 
@@ -168,7 +168,7 @@ impl Plate {
             });
         }
         if wish.save {
-            self.head.save = Some(d.preset.clone().unwrap_or(d.name.clone()));
+            self.head.save = Some(d.preset.as_deref().map_or(d.name.clone(), proper_name));
             let at = ui.id("save");
             ui.open_popup(at, r);
             ui.set_focus(TextField::new("save name").id(ui));
@@ -218,7 +218,7 @@ impl Plate {
         let known = current(cx.a, d);
         let edited = differs(d, cx.a, known);
         let text = match (&d.preset, edited) {
-            (Some(p), _) => p.clone(),
+            (Some(p), _) => proper_name(p),
             (None, false) => "Presets".into(),
             (None, _) => "Own setting".into(),
         };
@@ -328,10 +328,10 @@ impl Plate {
             let area = ScrollArea::new("rows").scroll_to((step != 0).then_some(to));
             list(ui, area, r, n, 26.0, |ui, i, row| {
                 let (name, detail, on) = match i.checked_sub(edge) {
-                    None => (stock[i].name, stock[i].tags.join(", "), d.preset.as_deref() == Some(stock[i].name)),
-                    Some(k) => (own[k].name.as_str(), "my own".to_string(), false),
+                    None => (proper_name(stock[i].name), stock[i].tags.join(", "), d.preset.as_deref() == Some(stock[i].name)),
+                    Some(k) => (own[k].name.clone(), "my own".to_string(), false),
                 };
-                let line = ListRow::new(name).id(("row", i)).detail(&detail).selected(on || i == head.row);
+                let line = ListRow::new(&name).id(("row", i)).detail(&detail).selected(on || i == head.row);
                 let line = if on { line.icon(Icon::Check) } else { line };
                 let resp = line.show(ui, row).response;
                 if resp.clicked {
@@ -488,9 +488,9 @@ fn about(desk: &Desk, cx: &Cx, d: &Device) -> Tip {
 /// Poly or mono, how many, stacked how, gliding or not.
 fn voices(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, d: &Device, r: Rect) {
     let mode = d.voice;
-    let mut text = if mode.voices == 1 { "mono".to_string() } else { format!("{} voices", mode.voices) };
+    let mut text = if mode.voices == 1 { "Mono".to_string() } else { format!("{} voices", mode.voices) };
     if mode.unison > 1 {
-        text = if mode.voices == 1 { format!("mono ×{}", mode.unison) } else { format!("{} ×{}", mode.voices, mode.unison) };
+        text = if mode.voices == 1 { format!("Mono ×{}", mode.unison) } else { format!("{} ×{}", mode.voices, mode.unison) };
     }
     let id = ui.id("voices");
     if Button::new(&text).id("voices button").ghost().tip("Voices", "How notes share the instrument.").show(ui, r).clicked {

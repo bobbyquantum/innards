@@ -28,7 +28,7 @@ use crate::compose::*;
 pub const SONG: Song = Song {
     id: "ambient",
     title: "Nobody Winds the Tide Clock",
-    style: "self-playing ambient",
+    style: "Self-playing ambient",
     blurb: "A harbour at night. Open the Short Hand: one held key goes in, and chaos, dice and a memory write the melody.",
     hue: 0.53,
     build,

@@ -88,7 +88,7 @@ fn follow(patch: &Arc<Patch>) -> Arc<Patch> {
 /// 2 : 3 : 4 : 5, so the ear hears a note although the lowest mode, an octave
 /// below it, is only a thud. The kernel does that when it is fully `loaded`.
 pub fn kettledrums() -> Arc<Patch> {
-    let mut b = PatchBuilder::new("kettledrums");
+    let mut b = PatchBuilder::new("Kettledrums");
     b.meta("drums", "Four copper kettles with pedals: struck skin, felt sticks and the air inside.", 0.06);
     b.voice_mode(VoiceMode::poly(6));
     let pct = |name: &str, at: f32, doc: &str| ParamSpec::new(name, at, 0.0, 1.0).unit(Unit::Percent).doc(doc);

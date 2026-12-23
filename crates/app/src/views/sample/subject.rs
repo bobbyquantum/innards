@@ -122,10 +122,10 @@ impl Subject {
         self.clip.as_ref().map(|c| c.id)
     }
     /// What the user calls it.
-    pub fn title(&self) -> &str {
+    pub fn title(&self) -> String {
         match &self.clip {
-            Some(c) if !c.name.is_empty() => &c.name,
-            _ => self.name.rsplit('/').next().unwrap_or(&self.name),
+            Some(c) if !c.name.is_empty() => c.name.clone(),
+            _ => crate::parts::sample_name(&self.name),
         }
     }
     /// A short name for things made from it.

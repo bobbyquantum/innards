@@ -18,7 +18,7 @@ use innards_engine::{NodeKind, ParamSpec, Patch, PatchBuilder, Unit, View};
 /// Squelch, rewired. Knobs as before, plus `growl`.
 pub fn leaky_squelch() -> Arc<Patch> {
     let mut p = (*innards_devices::patch("squelch").expect("stock device")).clone();
-    p.name = "leaky squelch".into();
+    p.name = "Leaky squelch".into();
     p.meta.blurb = "Squelch with a real diode ladder in its filter and two repairs nobody asked for: \
                     one keeps the bass, one makes it growl. Open filter, then ladder."
         .into();

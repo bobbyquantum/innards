@@ -37,6 +37,13 @@ pub fn place_hue(desk: &Desk, place: &Place) -> Hue {
     track.map_or(NEUTRAL, |t| theme::hue(t.hue))
 }
 
+/// What people call a sample: factory sounds are files in folders, but read
+/// as names; the user's own keep their spelling.
+pub fn sample_name(name: &str) -> String {
+    let last = name.rsplit('/').next().unwrap_or(name);
+    if name.starts_with(innards_song::file::FACTORY) { innards_song::proper_name(last) } else { last.into() }
+}
+
 pub fn place_name(desk: &Desk, place: &Place) -> String {
     let device = |d: &u64| desk.p.device(*d).map(|d| d.1);
     match place {
@@ -50,7 +57,7 @@ pub fn place_name(desk: &Desk, place: &Place) -> String {
             Some((last, up)) => node_label(desk, *d, up, *last),
         },
         Place::Circuit { device: d, path, node } => node_label(desk, *d, path, *node),
-        Place::Sample(s) => s.rsplit('/').next().unwrap_or(s).into(),
+        Place::Sample(s) => sample_name(s),
     }
 }
 

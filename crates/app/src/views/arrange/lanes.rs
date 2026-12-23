@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use innards_engine::{Hand, NodeKind, ParamSpec, Patch, Prim, Unit};
 use innards_song::score::{bend, gain_spec, hand_spec, pan_spec};
-use innards_song::{Device, Lane, Point, Project, Target, Tick, Track};
+use innards_song::{Device, Lane, Point, Project, Target, Tick, Track, proper_name};
 use innards_ui::theme::{self, Hue};
 use innards_ui::widgets::{Menu, value_flag};
 use innards_ui::{Icon, Rect, Stroke, Ui, Vec2, rect, vec2};
@@ -62,10 +62,6 @@ fn device_of(t: &Track, id: u64) -> Option<&Device> {
 
 /// What a lane is called: (knob, where it is).
 pub fn target_name(p: &Project, t: &Track, target: &Target) -> (String, String) {
-    let capital = |s: &str| {
-        let mut c = s.chars();
-        c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str())
-    };
     match target {
         Target::Gain => ("Volume".into(), String::new()),
         Target::Pan => ("Pan".into(), String::new()),
@@ -77,7 +73,7 @@ pub fn target_name(p: &Project, t: &Track, target: &Target) -> (String, String) 
             (format!("To {}", to.map_or("nowhere", |t| &t.name)), "Send".into())
         }
         Target::Param { device, name } => {
-            (capital(name), device_of(t, *device).map_or("Missing device".into(), |d| d.name.clone()))
+            (proper_name(name), device_of(t, *device).map_or("Missing device".into(), |d| d.name.clone()))
         }
     }
 }
@@ -425,7 +421,7 @@ fn knobs(m: &mut Menu, d: &Device, one: &mut impl FnMut(&mut Menu, Target, &str)
     for s in &sections {
         m.submenu(&s.title, |m| {
             for n in s.params.iter().filter(known) {
-                one(m, target(n), n);
+                one(m, target(n), &proper_name(n));
             }
         });
     }
@@ -433,10 +429,10 @@ fn knobs(m: &mut Menu, d: &Device, one: &mut impl FnMut(&mut Menu, Target, &str)
     let others: Vec<_> = specs.iter().filter(|s| !listed(&s.name)).collect();
     if others.len() > 18 {
         for (i, part) in others.chunks(18).enumerate() {
-            m.submenu(&format!("More {}", i + 1), |m| part.iter().for_each(|s| one(m, target(&s.name), &s.name)));
+            m.submenu(&format!("More {}", i + 1), |m| part.iter().for_each(|s| one(m, target(&s.name), &proper_name(&s.name))));
         }
     } else {
-        others.iter().for_each(|s| one(m, target(&s.name), &s.name));
+        others.iter().for_each(|s| one(m, target(&s.name), &proper_name(&s.name)));
     }
 }
 

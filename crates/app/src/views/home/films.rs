@@ -150,7 +150,8 @@ impl Film<'_> {
         let title = theme::title();
         let w = ui.p.text_in(line, Align::Left, self.song.title, &title);
         line.take_left(w + 10.0);
-        let (what, color) = if self.opening { ("Opening…", hue.base) } else { (self.song.style, theme::BONE_DIM) };
+        let style = innards_song::proper_name(self.song.style);
+        let (what, color) = if self.opening { ("Opening…", hue.base) } else { (&*style, theme::BONE_DIM) };
         if line.w > 50.0 {
             ui.p.text_in(line.translate(vec2(0.0, 1.5)), Align::Left, what, &theme::small().color(color));
         }

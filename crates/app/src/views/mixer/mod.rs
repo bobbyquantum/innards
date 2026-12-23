@@ -353,7 +353,7 @@ impl Mixer {
         let text = rect(r.x + 18.0, r.y, r.w - 22.0, r.h);
         let color = if d.bypass { theme::BONE_FAINT } else { theme::BONE.alpha(0.8 + 0.2 * hover) };
         ui.p.text_in(text, Align::Left, &d.name, &theme::small().color(color));
-        ui.tooltip(&resp, || Tip::new(d.name.clone()).value(d.preset.clone().unwrap_or_default()).text("Double-click for its wiring. Drag to move it, with ⌥ to copy."));
+        ui.tooltip(&resp, || Tip::new(d.name.clone()).value(d.preset.as_deref().map_or(String::new(), innards_song::proper_name)).text("Double-click for its wiring. Drag to move it, with ⌥ to copy."));
         if resp.pressed {
             self.chosen = vec![t.id];
             chain::select(desk, t.id, Some(d.id));

@@ -102,7 +102,7 @@ pub fn sample(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut S
         ui.p.with_glow(1.0, |p| p.vline(x, view.y, view.bottom(), 1.25, theme::BONE.alpha(0.4 + 0.6 * level.min(1.0))));
     }
     name(ui, r, &s.title);
-    let short = file.rsplit('/').next().unwrap_or(&file);
+    let short = &crate::parts::sample_name(&file);
     if ui.p.text_width(short, &theme::number()) < r.w * 0.55 {
         number(ui, r, short);
     }
@@ -132,7 +132,7 @@ pub fn pads(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut Sta
     let mut keys: Vec<(u8, String)> = Vec::new();
     for z in &zones {
         if !keys.iter().any(|k| k.0 == z.lo) {
-            let file = z.sample.rsplit('/').next().unwrap_or(&z.sample);
+            let file = crate::parts::sample_name(&z.sample);
             keys.push((z.lo, file.trim_end_matches(".wav").to_string()));
         }
     }

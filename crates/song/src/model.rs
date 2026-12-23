@@ -89,6 +89,17 @@ pub fn note_name(key: u8) -> String {
     format!("{}{}", NOTE_NAMES[key as usize % 12], key as i32 / 12 - 1)
 }
 
+/// A name as people see it: with a capital, without the dots of ids. Presets,
+/// samples and knobs are known by lower-case names, which stay as they are in
+/// files and code.
+pub fn proper_name(id: &str) -> String {
+    let spaced = |c: char| if matches!(c, '.' | '_') { ' ' } else { c };
+    // "No. 3" and "1.5" keep their dots.
+    let is_id = !id.contains(' ') && id.starts_with(|c: char| c.is_ascii_lowercase());
+    let mut c = id.chars().map(|c| if is_id { spaced(c) } else { c });
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Marker {
     pub tick: Tick,
@@ -633,7 +644,7 @@ impl Device {
     pub fn new(id: u64, patch: Arc<Patch>) -> Self {
         Self {
             id,
-            name: patch.name.clone(),
+            name: proper_name(&patch.name),
             voice: patch.meta.voice.unwrap_or_default(),
             patch,
             params: BTreeMap::new(),
