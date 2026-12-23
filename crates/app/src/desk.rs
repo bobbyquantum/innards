@@ -341,6 +341,7 @@ impl Desk {
         self.end_auditions(dt);
         self.follow_recording();
         self.follow_output(dt);
+        self.follow_midi();
         self.poll_jobs();
         self.autosave();
     }
@@ -452,7 +453,19 @@ impl Desk {
         }
     }
 
-    /// Reconnect to the (new) default output and look for MIDI devices.
+    /// Say what was plugged in or out.
+    fn follow_midi(&mut self) {
+        for n in self.midi.as_mut().map_or(Vec::new(), Midi::news) {
+            for name in n.came {
+                self.notice(format!("Connected {name}"));
+            }
+            for name in n.gone {
+                self.notice(format!("{name} was unplugged"));
+            }
+        }
+    }
+
+    /// Reconnect to the (new) default output.
     pub fn reopen_audio(&mut self) {
         if self.is_offline() {
             return;
@@ -466,7 +479,6 @@ impl Desk {
                 self.notice(format!("Playing through {}", out.device));
                 self.sound = Sound::Live(out);
                 self.change_studio(s);
-                self.midi = Some(Midi::open(self.studio.live_sender()));
             }
             Err(e) => {
                 self.change_studio(mute);
@@ -483,6 +495,9 @@ impl Desk {
         self.stop_recording();
         let (playing, at) = (self.playing(), self.studio.position());
         self.studio = new;
+        if let Some(m) = &self.midi {
+            m.aim(self.studio.live_sender());
+        }
         self.auditions.clear();
         self.held = [0.0; 128];
         self.sync();
