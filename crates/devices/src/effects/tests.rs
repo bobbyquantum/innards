@@ -626,6 +626,31 @@ fn master_respects_the_ceiling_and_gets_louder() {
     }
 }
 
+/// The blade belongs behind the tone stage. In front of it, the low cut turns
+/// flat tops into new peaks, which cost loudness.
+#[test]
+fn master_shaves_after_the_tone() {
+    let x = music(4.0);
+    let measure = |y: &Pair| (loudness(&y.0, &y.1, SR).integrated, innards_dsp::measure::true_peak(&y.0, &y.1));
+    let flat = [("glue", 0.0), ("density", 0.0), ("ceiling", -1.0)];
+    let inside = |push: f32, shave: f32| play("master", &[&flat[..], &[("loudness", push), ("shave", shave)]].concat(), &x);
+    let before = play("clip", &[("drive", 10.0), ("softness", 0.35), ("ceiling", -1.0), ("level match", 0.0)], &x);
+    let before = play("master", &[&flat[..], &[("loudness", 0.0)]].concat(), &before);
+    let (limited, shaved) = (measure(&inside(10.0, 0.0)), measure(&inside(10.0, 1.0)));
+    let before = measure(&before);
+    println!("limiter {limited:?}, shaved {shaved:?}, clipper in front {before:?}");
+    assert!(shaved.0 > before.0 + 0.7 && shaved.0 > limited.0 - 0.3);
+    assert!(shaved.1 < -0.8 && limited.1 < -0.8);
+    // Standing by, the blade is not there.
+    let quiet: Pair = (sine(12_000.0, 0.1, SR, frames(1.0)), sine(50.0, 0.1, SR, frames(1.0)));
+    let y = play("master", &[&flat[..], &[("loudness", 0.0), ("width", 1.0), ("mono below", 20.0)]].concat(), &quiet);
+    let half = frames(0.5);
+    for (y, hz) in [(&y.0, 12_000.0), (&y.1, 50.0)] {
+        let level = tone(&y[half..], hz, SR) / 0.1;
+        assert!((level - 1.0).abs() < 0.06, "{hz} Hz: {level}");
+    }
+}
+
 #[test]
 fn utility_does_the_small_jobs() {
     let n = frames(1.0);

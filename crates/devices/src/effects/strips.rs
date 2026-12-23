@@ -160,14 +160,26 @@ fn master_density() -> Arc<Patch> {
     finish(b)
 }
 
+/// The clipper works 18 dB further down than the knobs say: that leaves it
+/// room above the ceiling, so that it can stand by without touching anything.
+const SHAVE_ROOM: f32 = 18.0;
+
+/// First a blade, then a limiter, both after everything that filters: a filter
+/// behind a clipper turns its flat tops into new peaks, and the limiter would
+/// have to turn the whole mix down for them.
 fn master_loudness() -> Arc<Patch> {
     let mut b = PatchBuilder::new("loudness");
     let x = b.stereo_in();
-    let y = b.effect("limiter", "limiter", x, wires! {
-        "gain": db("loudness", 3.0, 0.0, 15.0, "Pushes the finished mix towards the ceiling."),
-        "ceiling": db("ceiling", -1.0, -6.0, 0.0, "The loudest any peak may get."),
-        "release": 0.09,
-    });
+    let push = b.knob(db("loudness", 3.0, 0.0, 15.0, "Pushes the finished mix towards the ceiling."));
+    let ceiling = b.knob(db("ceiling", -1.0, -6.0, 0.0, "The loudest any peak may get."));
+    let shave = b.knob(percent("shave", 0.0, "Who makes it loud: at 0 the limiter alone, smooth but softer on drums; up, peaks are shaved off first and hits stay hard."));
+    let down = b.offset(push, -SHAVE_ROOM);
+    let x = b.level("into the blade", x, down);
+    let above = b.span(shave, 0.0, -SHAVE_ROOM);
+    let edge = b.add(ceiling, above);
+    let edge = b.label(edge, "where the blade sits");
+    let y = b.effect("clipper", "clipper", x, wires! { "drive": 0.0, "ceiling": edge, "soft": 0.35 });
+    let y = b.effect("limiter", "limiter", y, wires! { "gain": SHAVE_ROOM, "ceiling": ceiling, "release": 0.09 });
     b.stereo_out(y);
     finish(b)
 }
@@ -187,7 +199,7 @@ pub fn master() -> Arc<Patch> {
     b.section("glue", View::Reduction, &["glue"], Some("glue stage/comp"));
     b.section("density", View::Bands, &["density"], Some("density stage/bands"));
     b.section("image", View::Knobs, &["width", "mono below"], None);
-    b.section("loudness", View::Reduction, &["loudness", "ceiling"], Some("loudness stage/limiter"));
+    b.section("loudness", View::Reduction, &["loudness", "ceiling", "shave"], Some("loudness stage/limiter"));
     finish(b)
 }
 
