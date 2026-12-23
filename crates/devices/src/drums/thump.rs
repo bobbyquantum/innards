@@ -298,7 +298,8 @@ fn hats() -> Arc<Patch> {
     let clang = b.sub(one, two);
     let clang = b.scale(clang, 1.1);
     let hiss = b.kernel("hiss", "noise", Config::default(), &[]);
-    let plate = b.mix(hiss.first(), clang, metal);
+    let hiss = b.scale(hiss.first(), 0.6);
+    let plate = b.mix(hiss, clang, metal);
     let plate = b.label(plate, "plate");
 
     let mut parts_of = Vec::new();
@@ -510,7 +511,7 @@ fn bus() -> Arc<Patch> {
 pub fn presets() -> Vec<Preset> {
     let p = Preset::new;
     vec![
-        p("soft machine", &["soft", "electronic"], &[("kick click", 0.1), ("kick dirt", 0.08), ("kick sweep", 0.25), ("kick decay", 0.4), ("wires", 0.4), ("crack", 0.15), ("snare decay", 0.14), ("hats", -4.0), ("hat tone", -0.35), ("metal", 0.2), ("clap tone", 900.0), ("drive", 0.0), ("room", 0.2), ("level", 1.0)]),
+        p("soft machine", &["soft", "electronic"], &[("kick click", 0.1), ("kick dirt", 0.08), ("kick sweep", 0.25), ("kick decay", 0.4), ("wires", 0.4), ("crack", 0.15), ("snare decay", 0.14), ("hats", -4.0), ("hat tone", -0.35), ("metal", 0.2), ("clap tone", 900.0), ("drive", 0.0), ("room", 0.2), ("glue", 0.35), ("level", -1.0)]),
         p("four walls", &["house", "warm"], &[("kick tune", 52.0), ("kick sweep", 0.5), ("kick decay", 0.42), ("kick dirt", 0.35), ("clap", 2.0), ("clap tail", 0.35), ("open decay", 0.38), ("glue", 0.45), ("hats", 1.0)]),
         p("sub bass hours", &["boom", "deep"], &[("kick tune", 41.0), ("kick decay", 2.2), ("kick sweep", 0.3), ("kick click", 0.45), ("kick dirt", 0.32), ("snare tune", 2.0), ("snare decay", 0.16), ("crack", 0.7), ("closed decay", 0.04), ("metal", 0.75), ("hat tone", 0.25), ("clap tail", 0.5), ("glue", 0.1)]),
         p("concrete", &["hard", "techno"], &[("kick tune", 47.0), ("kick sweep", 0.7), ("kick decay", 0.5), ("kick dirt", 0.85), ("drive", 0.45), ("glue", 0.5), ("room", 0.35), ("metal", 0.85), ("hats", -2.0), ("wires", 0.8), ("level", -4.0)]),

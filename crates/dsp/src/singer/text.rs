@@ -1,0 +1,904 @@
+//! English text to syllables: dictionary, morphology, letter-to-sound rules,
+//! syllable division and the assignment of a lyric line to notes.
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use super::phone::{Manner, Phone, Phone::*};
+
+/// Most phones on either side of a nucleus. Generous, because a whole word
+/// sung on one note packs its unstressed syllables in there too.
+pub const MAX_SIDE: usize = 10;
+
+/// A short inline list of phones, so a [`Syllable`] needs no heap.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Phones {
+    len: u8,
+    p: [Phone; MAX_SIDE],
+}
+
+impl Phones {
+    pub const EMPTY: Phones = Phones {
+        len: 0,
+        p: [AA; MAX_SIDE],
+    };
+    /// Anything past [`MAX_SIDE`] is dropped.
+    pub fn push(&mut self, p: Phone) {
+        if (self.len as usize) < MAX_SIDE {
+            self.p[self.len as usize] = p;
+            self.len += 1;
+        }
+    }
+}
+
+impl std::ops::Deref for Phones {
+    type Target = [Phone];
+    fn deref(&self) -> &[Phone] {
+        &self.p[..self.len as usize]
+    }
+}
+
+impl FromIterator<Phone> for Phones {
+    fn from_iter<T: IntoIterator<Item = Phone>>(it: T) -> Self {
+        let mut s = Self::EMPTY;
+        it.into_iter().for_each(|p| s.push(p));
+        s
+    }
+}
+
+/// What one note sings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Syllable {
+    pub onset: Phones,
+    /// The held sound: normally a vowel, but "mmm" holds an M.
+    pub vowel: Phone,
+    pub coda: Phones,
+    /// 1 stressed, 0 not.
+    pub stress: u8,
+    /// Continues the vowel of the note before (melisma): no new attack.
+    pub tie: bool,
+    /// The vowel goes on in the next note, which also has the coda.
+    pub open: bool,
+}
+
+impl Syllable {
+    /// "ah", what syllable number 0 sings.
+    pub const AH: Syllable = Syllable {
+        onset: Phones::EMPTY,
+        vowel: AA,
+        coda: Phones::EMPTY,
+        stress: 1,
+        tie: false,
+        open: false,
+    };
+    pub fn phones(&self) -> impl Iterator<Item = Phone> + '_ {
+        self.onset
+            .iter()
+            .chain(std::iter::once(&self.vowel))
+            .chain(self.coda.iter())
+            .copied()
+    }
+}
+
+/// Phonetic spelling that [`syllabify`] reads back, e.g. `HH AX L OW`.
+impl std::fmt::Display for Syllable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.tie {
+            write!(f, "- ")?;
+        }
+        for (i, p) in self.phones().enumerate() {
+            write!(f, "{}{}", if i > 0 { " " } else { "" }, p.name())?;
+        }
+        Ok(())
+    }
+}
+
+/// A phone of a word, before it is cut into syllables.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Tok {
+    p: Phone,
+    stress: bool,
+    /// An explicit syllable boundary comes before this phone.
+    cut: bool,
+}
+
+/// Number of words in the embedded dictionary.
+pub fn dictionary_len() -> usize {
+    dict().len()
+}
+
+fn dict() -> &'static HashMap<&'static str, &'static str> {
+    static D: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    D.get_or_init(|| {
+        let mut m = HashMap::new();
+        for line in include_str!("dict.txt").lines().filter(|l| !l.starts_with('#')) {
+            let mut w = line.split_whitespace();
+            while let (Some(k), Some(v)) = (w.next(), w.next()) {
+                m.entry(k).or_insert(v);
+            }
+        }
+        m
+    })
+}
+
+/// Read the one-character code. Unmarked words are stressed on their first
+/// full vowel.
+fn decode(code: &str) -> Vec<Tok> {
+    let mut out = Vec::new();
+    let mut stress = false;
+    for c in code.chars() {
+        if c == '\'' {
+            stress = true;
+        } else if let Some(p) = Phone::from_code(c) {
+            out.push(Tok {
+                p,
+                stress: stress && p.is_vowel(),
+                cut: false,
+            });
+            stress &= !p.is_vowel();
+        }
+    }
+    if !out.iter().any(|t| t.stress) {
+        let full = out.iter().position(|t| t.p.is_vowel() && t.p != AX);
+        if let Some(i) = full.or_else(|| out.iter().position(|t| t.p.is_vowel())) {
+            out[i].stress = true;
+        }
+    }
+    out
+}
+
+fn toks(phones: &[Phone]) -> impl Iterator<Item = Tok> + '_ {
+    phones.iter().map(|p| Tok {
+        p: *p,
+        stress: false,
+        cut: false,
+    })
+}
+
+/// Lower case, straight apostrophes, no other punctuation.
+fn normalise(word: &str) -> String {
+    word.chars()
+        .map(|c| if c == '’' || c == '‘' || c == '`' { '\'' } else { c })
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'à' | 'á' | 'â' | 'ä' => 'a',
+            'è' | 'é' | 'ê' | 'ë' => 'e',
+            'ì' | 'í' | 'î' | 'ï' => 'i',
+            'ò' | 'ó' | 'ô' | 'ö' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' => 'u',
+            'ñ' => 'n',
+            'ç' => 'c',
+            c => c,
+        })
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '\'')
+        .collect()
+}
+
+/// Phones of one word, best source first: dictionary, dictionary plus
+/// inflection, compound of two dictionary words, spelling rules.
+fn pronounce(word: &str) -> Vec<Tok> {
+    if let Some(t) = known(word) {
+        return t;
+    }
+    let bare: String = word.chars().filter(|c| *c != '\'').collect();
+    known(&bare)
+        .or_else(|| compound(&bare))
+        .unwrap_or_else(|| by_rules(&bare))
+}
+
+fn known(word: &str) -> Option<Vec<Tok>> {
+    dict().get(word).map(|c| decode(c)).or_else(|| inflected(word))
+}
+
+/// The dictionary form a suffix was added to: as is, with a dropped e, with
+/// a doubled consonant, or with y turned into i.
+fn stem(s: &str) -> Option<Vec<Tok>> {
+    let get = |w: &str| dict().get(w).map(|c| decode(c));
+    if s.len() < 2 {
+        return None;
+    }
+    let b = s.as_bytes();
+    let n = b.len();
+    get(s)
+        .or_else(|| get(&format!("{s}e")))
+        .or_else(|| if n > 3 && b[n - 1] == b[n - 2] { get(&s[..n - 1]) } else { None })
+        .or_else(|| s.strip_suffix('i').and_then(|r| get(&format!("{r}y"))))
+}
+
+fn inflected(word: &str) -> Option<Vec<Tok>> {
+    // Suffixes with a fixed sound.
+    const FIXED: [(&str, &[Phone]); 16] = [
+        ("ingly", &[IH, NG, L, IY]),
+        ("ing", &[IH, NG]),
+        ("in'", &[IH, N]),
+        ("ings", &[IH, NG, Z]),
+        ("lessly", &[L, AX, S, L, IY]),
+        ("fully", &[F, AX, L, IY]),
+        ("iness", &[IY, N, AX, S]),
+        ("ness", &[N, AX, S]),
+        ("less", &[L, AX, S]),
+        ("ful", &[F, AX, L]),
+        ("est", &[IH, S, T]),
+        ("ers", &[ER, Z]),
+        ("er", &[ER]),
+        ("ly", &[L, IY]),
+        ("'ll", &[AX, L]),
+        ("n't", &[AX, N, T]),
+    ];
+    let with = |mut t: Vec<Tok>, s: &[Phone]| {
+        t.extend(toks(s));
+        t
+    };
+    // Plurals, possessives and past tenses agree with the sound before.
+    for (suffix, stop) in [("'s", D), ("s'", D), ("es", D), ("s", D), ("ed", T), ("'d", T)] {
+        let Some(t) = word.strip_suffix(suffix).and_then(stem) else {
+            continue;
+        };
+        let last = t.last()?.p;
+        let tail: &[Phone] = if stop == D {
+            match last {
+                S | Z | SH | ZH | CH | JH => &[IH, Z],
+                p if p.voiced() => &[Z],
+                _ => &[S],
+            }
+        } else {
+            match last {
+                T | D => &[IH, D],
+                p if p.voiced() => &[D],
+                _ => &[T],
+            }
+        };
+        return Some(with(t, tail));
+    }
+    for (suffix, s) in FIXED {
+        if let Some(t) = word.strip_suffix(suffix).and_then(stem) {
+            return Some(with(t, s));
+        }
+    }
+    // Double inflections and prefixes, one level deep.
+    for (suffix, s) in [("ingly", &[IH, NG, L, IY][..]), ("edly", &[IH, D, L, IY])] {
+        if let Some(t) = word.strip_suffix(suffix).and_then(stem) {
+            return Some(with(t, s));
+        }
+    }
+    for (prefix, code) in [("un", "Vn"), ("re", "ri"), ("over", "ovR"), ("under", "VndR"), ("out", "Wt"), ("mis", "mIs")] {
+        let Some(rest) = word.strip_prefix(prefix).filter(|r| r.len() > 2) else {
+            continue;
+        };
+        if let Some(t) = dict().get(rest).map(|c| decode(c)).or_else(|| inflected(rest)) {
+            let mut v = decode(code);
+            v.iter_mut().for_each(|t| t.stress = false);
+            v.extend(t);
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// "starlight" → star + light. Both halves must be known and not tiny.
+fn compound(word: &str) -> Option<Vec<Tok>> {
+    if !word.is_ascii() || word.len() < 6 {
+        return None;
+    }
+    // Longest first half wins; the main stress stays there.
+    (3..=word.len() - 3).rev().find_map(|i| {
+        let (a, b) = word.split_at(i);
+        let mut v = known(a)?;
+        let mut t = known(b)?;
+        t.iter_mut().for_each(|t| t.stress = false);
+        t[0].cut = true;
+        v.extend(t);
+        Some(v)
+    })
+}
+
+struct Rule {
+    left: &'static [u8],
+    mid: &'static [u8],
+    right: &'static [u8],
+    out: &'static str,
+}
+
+fn rules() -> &'static Vec<Rule> {
+    static R: OnceLock<Vec<Rule>> = OnceLock::new();
+    R.get_or_init(|| {
+        include_str!("rules.txt")
+            .lines()
+            .filter(|l| !l.starts_with('#') || l.starts_with("#:") || l.starts_with("#[") || l.starts_with("#^"))
+            .filter_map(|l| {
+                let (ctx, out) = l.split_once(' ')?;
+                let (left, rest) = ctx.split_once('[')?;
+                let (mid, right) = rest.split_once(']')?;
+                Some(Rule {
+                    left: left.as_bytes(),
+                    mid: mid.as_bytes(),
+                    right: right.as_bytes(),
+                    out: if out == "-" { "" } else { out },
+                })
+            })
+            .collect()
+    })
+}
+
+fn vowel(c: u8) -> bool {
+    matches!(c, b'a' | b'e' | b'i' | b'o' | b'u' | b'y')
+}
+fn consonant(c: u8) -> bool {
+    c.is_ascii_lowercase() && !vowel(c)
+}
+
+/// Match context symbols outwards from the letters. `at` walks away from
+/// them in direction `dir`; the word is padded with `_`.
+fn context(w: &[u8], mut at: isize, dir: isize, pat: &[u8]) -> bool {
+    let get = |i: isize| if i < 0 { b'_' } else { w.get(i as usize).copied().unwrap_or(b'_') };
+    let mut i = 0;
+    while i < pat.len() {
+        let k = if dir > 0 { i } else { pat.len() - 1 - i };
+        match pat[k] {
+            b'#' => {
+                if !vowel(get(at)) {
+                    return false;
+                }
+                while vowel(get(at)) {
+                    at += dir;
+                }
+            }
+            b':' => {
+                while consonant(get(at)) {
+                    at += dir;
+                }
+            }
+            b'%' => {
+                let rest = &w[at.max(0) as usize..];
+                return [&b"e_"[..], b"es_", b"ed_", b"er_", b"ing_", b"ely_"].contains(&rest);
+            }
+            c => {
+                let g = get(at);
+                let ok = match c {
+                    b'^' => consonant(g),
+                    b'.' => b"bdvgjlmnrwz".contains(&g),
+                    b'+' => matches!(g, b'e' | b'i' | b'y'),
+                    b'&' => b"scgzxjh".contains(&g),
+                    c => c == g,
+                };
+                if !ok {
+                    return false;
+                }
+                at += dir;
+            }
+        }
+        i += 1;
+    }
+    true
+}
+
+fn by_rules(word: &str) -> Vec<Tok> {
+    let mut w = vec![b'_'];
+    w.extend(word.bytes().filter(u8::is_ascii_lowercase));
+    w.push(b'_');
+    let mut code = String::new();
+    let mut i = 1;
+    while i < w.len() - 1 {
+        let hit = rules().iter().find(|r| {
+            w[i..].starts_with(r.mid)
+                && context(&w, i as isize - 1, -1, r.left)
+                && context(&w, (i + r.mid.len()) as isize, 1, r.right)
+        });
+        match hit {
+            Some(r) => {
+                code.push_str(r.out);
+                i += r.mid.len();
+            }
+            None => i += 1,
+        }
+    }
+    let mut t: Vec<Tok> = decode(&code);
+    place_stress(word, &mut t);
+    t
+}
+
+/// Guess the stressed vowel of an unknown word and reduce the others.
+fn place_stress(word: &str, t: &mut [Tok]) {
+    let v: Vec<usize> = (0..t.len()).filter(|i| t[*i].p.is_vowel()).collect();
+    let n = v.len();
+    if n < 2 {
+        return;
+    }
+    let ends = |l: &[&str]| l.iter().any(|s| word.ends_with(s));
+    let begins = |l: &[&str]| l.iter().any(|s| word.starts_with(s));
+    let k = if ends(&["tion", "sion", "cian", "ic", "ics", "cious", "tious", "cial", "tial"]) {
+        n - 2
+    } else if ends(&["ity", "ify", "ical", "ian", "ious", "eous", "ogy", "aphy", "ually"]) {
+        n.saturating_sub(3)
+    } else if ends(&["ee", "eer", "ette", "oon", "ique", "esque", "ade"])
+        || (n == 2 && begins(&["be", "de", "re", "ex", "con", "com", "a", "un", "dis", "mis", "pre", "pro"]) && word.len() > 5)
+    {
+        n - 1
+    } else if n >= 4 {
+        n - 3
+    } else {
+        0
+    };
+    for (j, &i) in v.iter().enumerate() {
+        t[i].stress = j == k;
+        if j != k && j > 0 && matches!(t[i].p, AE | AA | AH | EH) {
+            t[i].p = AX;
+        } else if j != k && t[i].p == EH && i == 0 {
+            t[i].p = IH;
+        }
+    }
+}
+
+/// Consonants that may start an English syllable together.
+fn legal_onset(c: &[Phone]) -> bool {
+    match c {
+        [] => true,
+        [NG] => false,
+        [_] => true,
+        [S, P | T | K | M | N | W | L | F] => true,
+        [P | B | F | K | G, L | R] => true,
+        [T | D | TH | SH, R] => true,
+        [T | D | K | TH | G, W] => true,
+        [B | P | M | F | V | K | HH, Y] => true,
+        [S, P | K, L | R | Y] | [S, T, R] | [S, K, W] => true,
+        _ => false,
+    }
+}
+
+fn build(t: &[Tok]) -> Vec<Syllable> {
+    if t.is_empty() {
+        return Vec::new();
+    }
+    let mut nuclei: Vec<usize> = (0..t.len()).filter(|i| t[*i].p.is_vowel()).collect();
+    if nuclei.is_empty() {
+        // "mmm", "shh": hold the most sonorous sound there is.
+        let best = (0..t.len()).rev().max_by_key(|i| t[*i].p.sonority());
+        nuclei.extend(best);
+    }
+    // Where each syllable starts: as many consonants as English allows.
+    let mut starts = vec![0];
+    for w in nuclei.windows(2) {
+        let (a, b) = (w[0] + 1, w[1]);
+        let forced = (a..=b).find(|i| t[*i].cut);
+        let phones: Vec<Phone> = t[a..b].iter().map(|t| t.p).collect();
+        let k = (0..=phones.len()).find(|k| legal_onset(&phones[*k..])).unwrap_or(phones.len());
+        starts.push(forced.unwrap_or(a + k));
+    }
+    starts.push(t.len());
+    nuclei
+        .iter()
+        .enumerate()
+        .map(|(i, &n)| Syllable {
+            onset: t[starts[i]..n].iter().map(|t| t.p).collect(),
+            vowel: t[n].p,
+            coda: t[n + 1..starts[i + 1].max(n + 1)].iter().map(|t| t.p).collect(),
+            stress: t[n].stress as u8,
+            tie: false,
+            open: false,
+        })
+        .collect()
+}
+
+/// American flapping: "pretty" → "priddy", but not "button" or "return".
+fn flap(t: &mut [Tok]) {
+    for i in 1..t.len().saturating_sub(1) {
+        let before = t[i - 1].p.is_vowel() || t[i - 1].p == R;
+        let after = t[i + 1].p.is_vowel() && !t[i + 1].stress;
+        let button = t[i + 1].p == AX && t.get(i + 2).is_some_and(|t| t.p == N);
+        if t[i].p == T && before && after && !button && !t[i].cut {
+            t[i].p = DX;
+        }
+    }
+}
+
+/// `[HH AH0 L OW1]`: explicit phones. A `-`, `.` or `|` divides syllables.
+fn override_phones(body: &str) -> Vec<Tok> {
+    let mut out: Vec<Tok> = Vec::new();
+    let mut cut = false;
+    let body = body.trim_matches(|c| c == '[' || c == ']');
+    let spaced = body.replace(['-', '.', '|'], " | ").replace([',', '_', '/'], " ");
+    for w in spaced.split_whitespace() {
+        if w == "|" {
+            cut = true;
+        } else if let Some((p, s)) = Phone::parse(w) {
+            out.push(Tok {
+                p,
+                stress: s == Some(1),
+                cut: std::mem::take(&mut cut),
+            });
+        }
+    }
+    if !out.iter().any(|t| t.stress)
+        && let Some(i) = out.iter().position(|t| t.p.is_vowel() && t.p != AX)
+    {
+        out[i].stress = true;
+    }
+    out
+}
+
+/// The syllables of one word: `hello` → `HH AX`, `L OW`. Also accepts
+/// explicit phones, `[HH AX L OW]`. Empty for text without letters.
+pub fn syllabify(word: &str) -> Vec<Syllable> {
+    let word = word.trim();
+    if word.starts_with('[') {
+        return build(&override_phones(word));
+    }
+    let mut t = pronounce(&normalise(word));
+    flap(&mut t);
+    build(&t)
+}
+
+/// Split a lyric into words and bracketed overrides.
+fn words(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = text.trim();
+    while !rest.is_empty() {
+        let end = if rest.starts_with('[') {
+            rest.find(']').map_or(rest.len(), |i| i + 1)
+        } else {
+            rest.find(|c: char| c.is_whitespace() || c == '[').unwrap_or(rest.len())
+        };
+        out.push(&rest[..end]);
+        rest = rest[end..].trim_start();
+    }
+    out
+}
+
+fn is_hold(s: &str) -> bool {
+    s.chars().all(|c| matches!(c, '-' | '_' | '+' | '~' | '–' | '—') || c.is_whitespace())
+}
+
+/// Split a line of lyrics into one string per note, ready to be laid onto
+/// notes and handed to [`assign`]: whole words keep their spelling, longer
+/// ones become `hel-`, `lo`.
+pub fn split_line(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for w in words(line) {
+        if is_hold(w) {
+            out.push("-".into());
+            continue;
+        }
+        if w.starts_with('[') {
+            let s = syllabify(w);
+            out.extend(s.iter().map(|s| format!("[{s}]")));
+            continue;
+        }
+        let parts: Vec<&str> = w.split('-').filter(|p| !p.is_empty()).collect();
+        let pieces = if parts.len() > 1 {
+            parts.iter().map(|p| p.to_string()).collect()
+        } else {
+            hyphenate(w, syllabify(w).len())
+        };
+        let n = pieces.len();
+        out.extend(pieces.into_iter().enumerate().map(|(i, p)| if i + 1 < n { format!("{p}-") } else { p }));
+    }
+    out
+}
+
+/// Cut a word's spelling into `n` pieces with one vowel group each, as well
+/// as spelling allows. [`assign`] joins them again, so this is only looks.
+fn hyphenate(word: &str, n: usize) -> Vec<String> {
+    let c: Vec<char> = word.chars().collect();
+    let v = |ch: char| "aeiouyAEIOUY".contains(ch);
+    let mut cuts = Vec::new();
+    let mut i = 0;
+    while i < c.len() && !v(c[i]) {
+        i += 1;
+    }
+    while cuts.len() + 1 < n {
+        while i < c.len() && v(c[i]) {
+            i += 1;
+        }
+        let a = i;
+        while i < c.len() && !v(c[i]) {
+            i += 1;
+        }
+        if i >= c.len() || i == a {
+            break;
+        }
+        // One consonant goes to the next syllable, two are shared.
+        cuts.push(if i - a == 1 { a } else { a + (i - a) / 2 });
+    }
+    cuts.push(c.len());
+    let mut from = 0;
+    cuts.into_iter()
+        .map(|to| {
+            let s = c[from..to].iter().collect();
+            from = to;
+            s
+        })
+        .collect()
+}
+
+/// A line of lyrics as one syllable per note: [`split_line`], then
+/// [`assign`]. A lone `-` is a melisma, one more note on the vowel before it.
+pub fn line(text: &str) -> Vec<Syllable> {
+    let pieces = split_line(text);
+    assign(&pieces.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+/// Fold a word's syllables into one note: the stressed vowel is held, the
+/// rest becomes quick lead-in and lead-out.
+fn squeeze(syls: &[Syllable]) -> Syllable {
+    let Some(k) = syls.iter().position(|s| s.stress > 0).or(if syls.is_empty() { None } else { Some(0) }) else {
+        return Syllable::AH;
+    };
+    let before = syls[..k].iter().flat_map(|s| s.phones().collect::<Vec<_>>());
+    let after = syls[k + 1..].iter().flat_map(|s| s.phones().collect::<Vec<_>>());
+    Syllable {
+        onset: before.chain(syls[k].onset.iter().copied()).collect(),
+        coda: syls[k].coda.iter().copied().chain(after).collect(),
+        ..syls[k]
+    }
+}
+
+/// Rough number of sung vowels in a piece of spelling.
+fn vowel_groups(s: &str) -> usize {
+    let b = s.to_ascii_lowercase();
+    let b = b.as_bytes();
+    let n = (0..b.len()).filter(|&i| vowel(b[i]) && (i == 0 || !vowel(b[i - 1]))).count();
+    n.max(1)
+}
+
+/// Deal a word's syllables out to the notes its fragments are written on.
+fn deal(word: &str, fragments: &[String]) -> Vec<Syllable> {
+    let syls = syllabify(word);
+    let (m, n) = (syls.len(), fragments.len());
+    if m == n {
+        return syls;
+    }
+    if m > n {
+        // Some fragment carries several syllables ("beauti-", "ful").
+        let mut out = Vec::new();
+        let mut at = 0;
+        for (i, f) in fragments.iter().enumerate() {
+            let left = n - 1 - i;
+            let take = if left == 0 { m - at } else { vowel_groups(f).min(m - at - left) };
+            out.push(squeeze(&syls[at..at + take]));
+            at += take;
+        }
+        return out;
+    }
+    // More notes than syllables. "fi-re", "hou-r": the r becomes a syllable.
+    let mut out = syls;
+    if let Some(last) = out.last_mut()
+        && last.vowel.glide()
+        && last.coda.first() == Some(&R)
+    {
+        let rest = Syllable {
+            vowel: ER,
+            coda: last.coda[1..].iter().copied().collect(),
+            ..Syllable::AH
+        };
+        last.coda = Phones::EMPTY;
+        out.push(rest);
+    }
+    let silent_e = |f: &String| f.ends_with('e') && vowel_groups(f) == 1 && f.len() <= 3;
+    if out.len() < n && !out.is_empty() && !fragments[1..].iter().any(silent_e) {
+        // "ev-er-y": sing it as spelled.
+        let piece = |f: &String| match f.to_ascii_lowercase().as_str() {
+            "y" | "ey" | "ie" => squeeze(&build(&decode("i"))),
+            f => squeeze(&syllabify(f)),
+        };
+        return fragments.iter().map(piece).collect();
+    }
+    let hold = out.last().map_or(AA, |s| s.vowel);
+    while out.len() < n {
+        // Marked as ties; `link` moves the coda along.
+        out.push(Syllable {
+            vowel: hold,
+            tie: true,
+            stress: 0,
+            ..Syllable::AH
+        });
+    }
+    out
+}
+
+/// Turn holds (`None`) and ties into melismas: the coda and the end of the
+/// diphthong belong to the last note of the run.
+fn link(notes: Vec<Option<Syllable>>) -> Vec<Syllable> {
+    let mut out: Vec<Syllable> = Vec::with_capacity(notes.len());
+    for s in notes {
+        let tied = s.is_none_or(|s| s.tie);
+        match (tied, out.last_mut()) {
+            (true, Some(prev)) => {
+                let next = Syllable {
+                    onset: Phones::EMPTY,
+                    tie: true,
+                    open: false,
+                    ..*prev
+                };
+                prev.coda = Phones::EMPTY;
+                prev.open = true;
+                out.push(next);
+            }
+            (true, None) => out.push(Syllable::AH),
+            (false, _) => out.push(s.unwrap_or(Syllable::AH)),
+        }
+    }
+    out
+}
+
+/// One syllable per note from one lyric string per note.
+///
+/// * `-`, `_` or an empty string goes on with the vowel before (melisma).
+/// * `hel-`, `lo` is one word over two notes and pronounced as such, even
+///   with melisma notes in between.
+/// * A whole word (or several) on one note is squeezed into it.
+/// * `[HH AH L OW]` gives phones explicitly.
+pub fn assign(lyrics: &[&str]) -> Vec<Syllable> {
+    let mut out: Vec<Option<Syllable>> = vec![None; lyrics.len()];
+    // Notes that carry text, grouped into words.
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut joined = false;
+    for (i, l) in lyrics.iter().enumerate() {
+        let l = l.trim();
+        if is_hold(l) {
+            continue;
+        }
+        let bracket = l.starts_with('[');
+        match groups.last_mut() {
+            Some(g) if !bracket && (joined || l.starts_with('-')) => g.push(i),
+            _ => groups.push(vec![i]),
+        }
+        joined = !bracket && l.ends_with('-');
+    }
+    let mut the: Option<usize> = None;
+    for g in &groups {
+        let syls = if g.len() == 1 {
+            let mut all = Vec::new();
+            for w in words(lyrics[g[0]]) {
+                let whole = if w.starts_with('[') { w.to_string() } else { w.replace('-', "") };
+                all.extend(syllabify(&whole));
+            }
+            vec![squeeze(&all)]
+        } else {
+            let clean: Vec<String> = g.iter().map(|i| normalise(lyrics[*i])).collect();
+            deal(&clean.concat(), &clean)
+        };
+        // "the" is "thee" before a vowel.
+        if let (Some(t), Some(s)) = (the, syls.first())
+            && s.onset.is_empty()
+            && s.vowel.manner() == Manner::Vowel
+            && let Some(prev) = &mut out[t]
+        {
+            prev.vowel = IY;
+        }
+        the = (g.len() == 1 && normalise(lyrics[g[0]]) == "the").then_some(g[0]);
+        for (i, s) in g.iter().zip(syls) {
+            out[*i] = Some(s);
+        }
+    }
+    link(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn say(w: &str) -> String {
+        syllabify(w).iter().map(|s| s.to_string()).collect::<Vec<_>>().join(" . ")
+    }
+
+    #[test]
+    fn dictionary_is_sound() {
+        let mut n = 0;
+        let mut seen = std::collections::HashMap::new();
+        for line in include_str!("dict.txt").lines().filter(|l| !l.starts_with('#')) {
+            let w: Vec<&str> = line.split_whitespace().collect();
+            assert!(w.len().is_multiple_of(2), "odd line: {line}");
+            for p in w.chunks(2) {
+                for c in p[1].chars().filter(|c| *c != '\'') {
+                    assert!(Phone::from_code(c).is_some(), "{} has a bad code {c}", p[0]);
+                }
+                if let Some(old) = seen.insert(p[0], p[1]) {
+                    assert_eq!(old, p[1], "two readings of {}", p[0]);
+                }
+                let s = syllabify(p[0]);
+                assert!(!s.is_empty(), "{}", p[0]);
+                assert!(s.iter().filter(|s| s.stress > 0).count() == 1 || !s[0].vowel.is_vowel(), "{}: {}", p[0], say(p[0]));
+                let kept: usize = s.iter().map(|s| s.phones().count()).sum();
+                assert_eq!(kept, p[1].chars().filter(|c| *c != '\'').count(), "{}", p[0]);
+                n += 1;
+            }
+        }
+        assert!(n > 1500 && dictionary_len() > 1500, "{n}");
+    }
+
+    #[test]
+    fn words_come_out_right() {
+        for (w, want) in [
+            ("hello", "HH AX . L OW"),
+            ("Hello,", "HH AX . L OW"),
+            ("don’t", "D OW N T"),
+            ("loving", "L AH . V IH NG"),
+            ("kisses", "K IH . S IH Z"),
+            ("dreamed", "D R IY M D"),
+            ("jumped", "JH AH M P T"),
+            ("wanted", "W AA N . T IH D"),
+            ("cities", "S IH . DX IY Z"),
+            ("stopping", "S T AA . P IH NG"),
+            ("happier", "HH AE . P IY . ER"),
+            ("starlight", "S T AA R . L AY T"),
+            ("moonbeam", "M UW N . B IY M"),
+            ("pretty", "P R IH . DX IY"),
+            ("button", "B AH . T AX N"),
+            ("unloved", "AH N . L AH V D"),
+            ("mmm", "M"),
+            ("[HH AH0 L OW1]", "HH AX . L OW"),
+            ("[S T R EH NG - TH AX N]", "S T R EH NG . TH AX N"),
+            ("", ""),
+            ("...", ""),
+        ] {
+            assert_eq!(say(w), want, "{w}");
+        }
+    }
+
+    /// Words that are not in the dictionary, so the rules must do them.
+    #[test]
+    fn rules_handle_unknown_words() {
+        for (w, want) in [
+            ("grape", "G R EY P"),
+            ("sheen", "SH IY N"),
+            ("throng", "TH R AO NG"),
+            ("quake", "K W EY K"),
+            ("plight", "P L AY T"),
+            ("mope", "M OW P"),
+            ("scoop", "S K UW P"),
+            ("bleak", "B L IY K"),
+            ("knack", "N AE K"),
+            ("chirp", "CH ER P"),
+            ("elation", "IH . L EY . SH AX N"),
+            ("wretch", "R EH CH"),
+            ("phony", "F OW . N IY"),
+            ("fudge", "F AH JH"),
+            ("crumble", "K R AH M . B AX L"),
+        ] {
+            assert!(!dict().contains_key(w), "{w} is in the dictionary");
+            assert_eq!(say(w), want, "{w}");
+        }
+    }
+
+    #[test]
+    fn any_input_gives_something_sane() {
+        let mut rng = crate::Rng::new(3);
+        for _ in 0..20_000 {
+            let n = 1 + rng.next_u32() as usize % 14;
+            let w: String = (0..n)
+                .map(|_| b"abcdefghijklmnopqrstuvwxyz'-[]. 7"[rng.next_u32() as usize % 33] as char)
+                .collect();
+            for s in line(&w).iter().chain(&assign(&[&w, "-", &w])) {
+                assert!(s.phones().count() <= 2 * MAX_SIDE + 1);
+            }
+        }
+    }
+
+    fn sung(l: &[&str]) -> Vec<String> {
+        let s = assign(l);
+        assert_eq!(s.len(), l.len());
+        s.iter().map(|s| format!("{s}{}", if s.open { " >" } else { "" })).collect()
+    }
+
+    #[test]
+    fn notes_get_their_syllables() {
+        assert_eq!(sung(&["hel-", "lo"]), ["HH AX", "L OW"]);
+        assert_eq!(sung(&["hel", "-lo"]), ["HH AX", "L OW"]);
+        assert_eq!(sung(&["hold", "-", ""]), ["HH OW >", "- OW >", "- OW L D"]);
+        assert_eq!(sung(&["ev-", "-", "ery", "night"]), ["EH >", "- EH V", "R IY", "N AY T"]);
+        assert_eq!(sung(&["the", "end", "the", "sun"]), ["DH IY", "EH N D", "DH AX", "S AH N"]);
+        assert_eq!(sung(&["fire"]), ["F AY R"]);
+        assert_eq!(sung(&["fi-", "re"]), ["F AY", "ER"]);
+        assert_eq!(sung(&["beauti-", "ful"]), ["B Y UW DX AX", "F AX L"]);
+        assert_eq!(sung(&["hello"]), ["HH AX L OW"]);
+        assert_eq!(sung(&["ev-", "er-", "y"]), ["EH V", "ER", "IY"]);
+        assert_eq!(sung(&["-"]), ["AA"]);
+    }
+
+    #[test]
+    fn a_line_splits_into_notes() {
+        let l = split_line("Beautiful dreamer, hold - me [AA M]");
+        assert_eq!(l, ["Beau-", "ti-", "ful", "drea-", "mer,", "hold", "-", "me", "[AA M]"]);
+        assert_eq!(line("Beautiful dreamer").len(), 5);
+    }
+}

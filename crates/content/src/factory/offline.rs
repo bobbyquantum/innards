@@ -112,6 +112,9 @@ impl Stereo {
     pub fn len(&self) -> usize {
         self.l.len()
     }
+    pub fn is_empty(&self) -> bool {
+        self.l.is_empty()
+    }
     pub fn resize(&mut self, n: usize) {
         self.each(|c| c.resize(n, 0.0));
     }

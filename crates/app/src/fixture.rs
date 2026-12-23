@@ -1,0 +1,225 @@
+//! A small song that needs no stock devices or samples: for tests, and for
+//! pictures of views while content is being worked on.
+
+use std::sync::Arc;
+
+use innards_circuit::stock;
+use innards_dsp::{Config, Sample};
+use innards_engine::{Node, Patch, PatchBuilder, View, VoiceMode, layout};
+use innards_song::*;
+
+fn tidy(p: Arc<Patch>) -> Arc<Patch> {
+    let mut p = (*p).clone();
+    let size = |n: &Node| Some([150.0, 44.0 + 18.0 * n.kind.num_inputs().max(1) as f32]);
+    let places = layout(&p, &size, &|_, port, _| 40.0 + 18.0 * port as f32);
+    for n in &mut p.nodes {
+        n.pos = places.get(&n.id).copied();
+    }
+    Arc::new(p)
+}
+
+/// Two oscillators into a ladder filter, with an envelope for each.
+pub fn synth() -> Arc<Patch> {
+    let mut o = PatchBuilder::new("Oscillators");
+    let (hz, shape, detune) = (o.input("hz"), o.input("shape"), o.input("detune"));
+    let ratio = o.scale(detune, 1.0 / 12.0);
+    let ratio = o.exp2(ratio);
+    let other = o.mul(hz, ratio);
+    let a = o.kernel("one", "osc", Config::default(), &[("hz", hz), ("shape", shape)]);
+    let b = o.kernel("two", "osc", Config::default(), &[("hz", other), ("shape", shape)]);
+    let both = o.add(a.first(), b.first());
+    o.output("out", both);
+    let oscillators = tidy(o.build());
+
+    let mut b = PatchBuilder::new("Fixture");
+    b.meta("synth", "A plain subtractive synthesizer.", 0.555);
+    b.voice_mode(VoiceMode::poly(8));
+    let shape = b.param("shape", 2.0, 0.0, 3.0);
+    let detune = b.param("detune", 0.08, 0.0, 12.0);
+    let cutoff = b.param("cutoff", 900.0, 40.0, 16_000.0);
+    let resonance = b.param("resonance", 0.35, 0.0, 1.0);
+    let depth = b.param("env depth", 2.5, 0.0, 6.0);
+    let stage = |b: &mut PatchBuilder, n: &str, d: [f32; 4]| {
+        let names = ["attack", "decay", "sustain", "release"];
+        let sigs: Vec<_> = names
+            .iter()
+            .zip(d)
+            .map(|(s, d)| b.param(&format!("{n} {s}"), d, 0.001, if *s == "sustain" { 1.0 } else { 4.0 }))
+            .collect();
+        let (gate, trig) = (b.voice_gate(), b.voice_trigger());
+        let mut wires = vec![("gate", gate), ("trig", trig)];
+        wires.extend(names.iter().copied().zip(sigs));
+        b.kernel(&format!("{n} envelope"), "adsr", Config::default(), &wires).first()
+    };
+    let amp = stage(&mut b, "amp", [0.004, 0.4, 0.6, 0.3]);
+    let env = stage(&mut b, "filter", [0.002, 0.35, 0.2, 0.3]);
+    let note = b.voice_note();
+    let hz = b.offset(note, -69.0);
+    let hz = b.scale(hz, 1.0 / 12.0);
+    let hz = b.exp2(hz);
+    let hz = b.scale(hz, 440.0);
+    let osc = b.instance1("oscillators", &oscillators, &[hz, shape, detune]);
+    let lift = b.mul(env, depth);
+    let lift = b.exp2(lift);
+    let fc = b.mul(cutoff, lift);
+    let f = b.kernel("ladder", "ladder", Config::default(), &[("in", osc), ("cutoff", fc), ("resonance", resonance)]);
+    let velocity = b.voice_velocity();
+    let level = b.mul(amp, velocity);
+    let voice = b.mul(f.first(), level);
+    let sum = b.voice_sum(voice);
+    let level = b.param("level", 0.5, 0.0, 1.0);
+    let out = b.mul(sum, level);
+    b.output("left", out);
+    b.output("right", out);
+    b.section("Oscillators", View::Scope, &["shape", "detune"], Some("oscillators/one"));
+    b.section("Filter", View::Filter, &["cutoff", "resonance", "env depth"], None);
+    let four = |n: &str| ["attack", "decay", "sustain", "release"].map(|s| format!("{n} {s}"));
+    for (title, n) in [("Filter envelope", "filter"), ("Loudness", "amp")] {
+        let names = four(n);
+        b.section(title, View::Envelope, &names.each_ref().map(String::as_str), None);
+    }
+    b.section("Out", View::Knobs, &["level"], None);
+    tidy(b.build())
+}
+
+/// Both channels through a diode clipper.
+pub fn clipper() -> Arc<Patch> {
+    let c = Arc::new(stock::by_key("diode-clipper").map_or_else(Default::default, |c| c.circuit));
+    let mut b = PatchBuilder::new("Clipper");
+    b.meta("circuit", "Two diodes and a capacitor.", 0.18);
+    let inputs = c.inputs();
+    let audio = inputs.first().map_or(String::new(), |i| i.name.clone());
+    let knobs: Vec<_> =
+        inputs.iter().skip(1).map(|i| (i.name.clone(), b.param(&i.name.to_lowercase(), i.default, 0.0, 1.0))).collect();
+    for side in ["left", "right"] {
+        let x = b.input(side);
+        let mut wires = vec![(audio.as_str(), x)];
+        wires.extend(knobs.iter().map(|(n, s)| (n.as_str(), *s)));
+        let out = b.circuit(&format!("board {side}"), &c, 2, &wires).first();
+        b.output(side, out);
+    }
+    let names: Vec<_> = inputs.iter().skip(1).map(|i| i.name.to_lowercase()).collect();
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
+    b.section("Circuit", View::Circuit, &names, Some("board left"));
+    tidy(b.build())
+}
+
+/// Noise bursts, one bar long.
+fn hats(bpm: f64) -> Sample {
+    let sr = 48_000.0;
+    let step = (60.0 / bpm / 4.0 * sr as f64) as usize;
+    let mut seed = 1u32;
+    let x = (0..step * 16).map(|i| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let noise = seed as f32 / u32::MAX as f32 * 2.0 - 1.0;
+        let accent = if (i / step) % 4 == 2 { 0.5 } else { 0.2 };
+        noise * accent * (-((i % step) as f32) / 900.0).exp()
+    });
+    let mut s = Sample::mono("hats", sr, x.collect());
+    s.bpm = Some(bpm as f32);
+    s.slices = (0..16).map(|i| i * step).collect();
+    s
+}
+
+/// Four tracks, eight bars.
+pub fn song() -> Project {
+    let mut p = Project::new("Fixture", 112.0);
+    p.key = Key { root: 9, scale: 2 };
+    let bar = p.bar();
+    let (synth, clipper) = (synth(), clipper());
+    let note = Note::new;
+
+    let bass = p.add_track("Bass", TrackKind::Instrument, 0.555);
+    p.set_instrument(bass, &synth);
+    p.add_insert(bass, &clipper);
+    let line = [33, 33, 45, 33, 36, 33, 43, 40];
+    let notes = (0..32).map(|i| note(i as f64 * 0.5, 0.4, line[i % 8] + [0, 0, 5, 3][i / 8], 0.6 + 0.3 * (i % 2) as f32));
+    let id = p.add_notes(bass, 0, bar * 8, "Line", notes.collect());
+    if let Some(c) = p.clip_mut(id) {
+        c.loop_len = Some(bar * 4);
+    }
+
+    let chords = p.add_track("Chords", TrackKind::Instrument, 0.235);
+    let d = p.set_instrument(chords, &synth);
+    if let Some(d) = p.device_mut(d) {
+        d.params.extend([("amp attack".into(), 0.2), ("amp release".into(), 1.2), ("cutoff".into(), 500.0)]);
+    }
+    let each = [[57, 60, 64, 67], [57, 60, 65, 69], [55, 59, 62, 67], [53, 57, 60, 64]];
+    let notes = each.iter().enumerate().flat_map(|(i, c)| c.iter().map(move |k| note(i as f64 * 4.0, 3.8, *k, 0.5)));
+    p.add_notes(chords, 0, bar * 4, "Pads", notes.collect());
+    p.add_notes(chords, bar * 4, bar * 4, "Pads high", each[0].iter().map(|k| note(0.0, 16.0, k + 12, 0.4)).collect());
+
+    let tune = p.add_track("Lead", TrackKind::Instrument, 0.855);
+    p.set_instrument(tune, &synth);
+    let words = ["o-", "pen", "me", "up", "and", "look", "in-", "side"];
+    let keys = [69, 72, 76, 74, 72, 69, 67, 69];
+    let sung = keys.iter().zip(words).enumerate().map(|(i, (k, w))| note(i as f64 * 1.5, 1.3, *k, 0.8).lyric(w));
+    p.add_notes(tune, bar * 4, bar * 4, "Tune", sung.collect());
+
+    let hat = p.add_track("Hats", TrackKind::Audio, 0.425);
+    p.samples.insert("hats", Arc::new(hats(112.0)));
+    let id = p.fresh_id();
+    let content = Content::Audio(AudioClip { sample: "hats".into(), ..Default::default() });
+    let c = Clip { id, len: bar * 8, loop_len: Some(bar), name: "Hats".into(), content, ..Default::default() };
+    if let Some(t) = p.track_mut(hat) {
+        t.clips.push(Arc::new(c));
+    }
+    p.markers = vec![Marker { tick: 0, name: "Verse".into() }, Marker { tick: bar * 4, name: "Chorus".into() }];
+    p.loop_range = (0, bar * 8);
+    p.loop_on = true;
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Desk, Place, Shell};
+    use innards_ui::Headless;
+
+    #[test]
+    fn the_fixture_plays() {
+        let r = render(&song(), &RenderOptions { range: Some((0, 960 * 16)), ..Default::default() }, |_| true);
+        let rms = (r.left.iter().map(|x| x * x).sum::<f32>() / r.left.len() as f32).sqrt();
+        assert!((0.01..0.5).contains(&rms), "{rms}");
+    }
+
+    /// Every place can be drawn while playing, and dives come back up.
+    #[test]
+    fn every_place_draws() {
+        let mut desk = Desk::offline();
+        desk.open(song(), None);
+        let (track, d) = (desk.p.tracks[0].id, desk.p.tracks[0].instrument.as_ref().map_or(0, |d| d.id));
+        let (notes, audio) = (desk.p.tracks[0].clips[0].id, desk.p.tracks[3].clips[0].id);
+        let fx = desk.p.tracks[0].inserts[0].clone();
+        let board = fx.patch.nodes.iter().find(|n| n.label == "board left").map(|n| n.id).expect("board");
+        let osc = desk.p.tracks[0].instrument.as_ref().and_then(|d| d.patch.nodes.iter().find(|n| n.label == "oscillators"));
+        let osc = osc.map(|n| n.id).expect("oscillators");
+        let mut shell = Shell::new(desk);
+        let mut h = Headless::new(1200, 760, 1.0).expect("headless");
+        shell.desk.toggle_play();
+        let mut visit = |shell: &mut Shell, h: &mut Headless, places: Vec<Place>| {
+            shell.desk.go([]);
+            for p in places {
+                shell.desk.dive(p.clone());
+                assert_eq!(*shell.desk.place(), p);
+                for _ in 0..30 {
+                    shell.desk.run(1.0 / 60.0);
+                    h.frame(shell);
+                }
+            }
+            while shell.desk.depth().len() > 2 {
+                h.key("cmd+up").wait(500).frame(shell);
+            }
+        };
+        visit(&mut shell, &mut h, vec![Place::Mixer]);
+        visit(&mut shell, &mut h, vec![Place::Clip(notes)]);
+        visit(&mut shell, &mut h, vec![Place::Clip(audio), Place::Sample("hats".into())]);
+        let inside = |path| Place::Patch { device: d, path };
+        visit(&mut shell, &mut h, vec![Place::Track(track), inside(vec![]), inside(vec![osc])]);
+        let bench = Place::Circuit { device: fx.id, path: vec![], node: board };
+        visit(&mut shell, &mut h, vec![Place::Patch { device: fx.id, path: vec![] }, bench]);
+        assert_eq!(*shell.desk.place(), Place::Song);
+        h.key("cmd+up").wait(500).frame(&mut shell);
+        assert_eq!(*shell.desk.place(), Place::Home);
+    }
+}

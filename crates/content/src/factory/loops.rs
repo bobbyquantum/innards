@@ -466,7 +466,7 @@ fn glasshouse(name: &str) -> Sample {
     let notes = [62.0, 69.0, 74.0, 78.0, 73.0, 69.0, 66.0, 69.0, 59.0, 66.0, 71.0, 78.0, 74.0, 71.0, 66.0, 62.0];
     let line: Vec<Event> = (0..32)
         .filter(|i| i % 8 != 5)
-        .map(|i| (i as f32 * 0.25, 0.25, notes[i / 2 % 16 ^ (i & 1) * 2] + if i % 7 == 6 { 12.0 } else { 0.0 }, if i % 4 == 0 { 0.8 } else { 0.45 + 0.1 * (i % 3) as f32 }))
+        .map(|i| (i as f32 * 0.25, 0.25, notes[(i / 2 % 16) ^ ((i & 1) * 2)] + if i % 7 == 6 { 12.0 } else { 0.0 }, if i % 4 == 0 { 0.8 } else { 0.45 + 0.1 * (i % 3) as f32 }))
         .collect();
     phrase(
         name,

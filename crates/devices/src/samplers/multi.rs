@@ -142,7 +142,7 @@ fn filter(c: &Character) -> Arc<Patch> {
     let by_key = b.mul(from_c, follow);
     let soft = b.offset(vel, -0.8);
     let by_touch = b.mul(soft, touch);
-    let by_touch = b.scale(by_touch, 5.0);
+    let by_touch = b.scale(by_touch, 7.0);
     let octaves = b.sum(&[by_env, by_key, by_touch, wah]);
     let ratio = b.exp2(octaves);
     let hz = b.mul(cutoff, ratio);

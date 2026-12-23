@@ -21,7 +21,9 @@ use innards_engine::{Patch, VoiceMode};
 
 pub mod check;
 pub mod drums;
+pub mod effects;
 pub mod samplers;
+pub mod synths;
 
 #[derive(Clone, Copy)]
 pub struct DeviceDef {
@@ -52,7 +54,7 @@ impl Preset {
 }
 
 /// Every family's table.
-const FAMILIES: &[&[DeviceDef]] = &[drums::KITS, drums::MACHINES, samplers::DEVICES];
+const FAMILIES: &[&[DeviceDef]] = &[synths::DEVICES, drums::KITS, drums::MACHINES, samplers::DEVICES, effects::DEVICES];
 
 pub fn devices() -> impl Iterator<Item = &'static DeviceDef> {
     FAMILIES.iter().flat_map(|f| f.iter())

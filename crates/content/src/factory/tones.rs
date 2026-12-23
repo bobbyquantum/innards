@@ -63,7 +63,7 @@ const CHOIR: Section = Section {
 fn choir(name: &str, note: f32, vowel: fn(Partial) -> f32) -> Sample {
     // Low notes have few loud partials: more singers keep them steady.
     let c = Section { tone: vowel, players: if note < 58.0 { 11 } else { 7 }, ..CHOIR };
-    c.held(name, note, 3.2, |t| rise(t, 0.09), 0.75, 40 + note as u64, |_| {})
+    c.held(name, note, 3.2, |t| rise(t, 0.09), 40 + note as u64, |_| {})
 }
 
 // ---- strings ------------------------------------------------------------------------
@@ -92,7 +92,7 @@ pub const STRINGS: Section = Section {
 };
 
 fn strings(name: &str, note: f32) -> Sample {
-    STRINGS.held(name, note, 3.0, |t| 0.92 * rise(t, 0.075), 0.7, 60 + note as u64, |_| {})
+    STRINGS.held(name, note, 3.0, |t| 0.92 * rise(t, 0.075), 60 + note as u64, |_| {})
 }
 
 // ---- brass -----------------------------------------------------------------------------
@@ -123,7 +123,7 @@ fn blare(t: f32) -> f32 {
 }
 
 fn brass(name: &str, note: f32) -> Sample {
-    BRASS.held(name, note, 2.2, blare, 0.75, 80 + note as u64, |x| x.each(|c| warm(c, 3.0)))
+    BRASS.held(name, note, 2.2, blare, 80 + note as u64, |x| x.each(|c| warm(c, 3.0)))
 }
 
 /// A short unison with a drop at the end.
@@ -165,7 +165,7 @@ fn worn(x: &mut Stereo) {
 
 fn flute(name: &str, note: f32) -> Sample {
     // The breath hits the edge first: a chiff before the tone.
-    FLUTE.held(name, note, 3.0, |t| rise(t, 0.045) * (0.85 + 0.15 * (-t / 0.1).exp()), 0.7, 100 + note as u64, worn)
+    FLUTE.held(name, note, 3.0, |t| rise(t, 0.045) * (0.85 + 0.15 * (-t / 0.1).exp()), 100 + note as u64, worn)
 }
 
 // ---- strings under fingers ------------------------------------------------------------------------
@@ -207,7 +207,7 @@ pub fn upright_note(note: f32, seconds: f32, vel: f32, seed: u64) -> Stereo {
 
 fn upright(name: &str, note: f32) -> Sample {
     let mut x = upright_note(note, 3.2, 0.85, note as u64);
-    x.shape(|t| 1.0 - ((t - 2.2).max(0.0)).min(1.0).powi(2));
+    x.shape(|t| 1.0 - (t - 2.2).clamp(0.0, 1.0).powi(2));
     x.room(4.0, 0.3, 0.3, 0.08);
     rooted(name, note, x)
 }
@@ -246,7 +246,7 @@ fn keys(name: &str, note: f32) -> Sample {
     x.each(|c| warm(c, 3.0));
     x.filter(Filter::Low, 4800.0, 0.6);
     x.through("chorus", None, &[("rate", 0.5), ("depth", 0.3), ("voices", 2.0), ("mix", 0.35), ("tone", 5000.0)]);
-    x.shape(|t| 1.0 - ((t - 2.4).max(0.0)).min(1.0).powi(2));
+    x.shape(|t| 1.0 - (t - 2.4).clamp(0.0, 1.0).powi(2));
     rooted(name, note, x)
 }
 

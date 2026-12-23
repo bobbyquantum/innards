@@ -1,0 +1,26 @@
+//! A singing voice made only of arithmetic: English text becomes phones
+//! ([`text`]), phones become movements ([`score`]), and movements drive a
+//! model of the glottis ([`glottis`]) and the vocal tract ([`tract`]).
+//!
+//! Hosts turn lyrics into one [`Syllable`] per note with [`assign`], give
+//! each a number with [`intern`] and send that to the kernel's `syllable`
+//! port together with the note.
+
+mod glottis;
+mod kernel;
+mod offline;
+pub mod phone;
+pub mod presets;
+mod score;
+#[cfg(test)]
+mod tests;
+pub mod table;
+pub mod text;
+mod tract;
+
+pub use kernel::{DEFS, LOOK_AHEAD, phone_of};
+pub use offline::{sing, sing_with};
+pub use phone::Phone;
+pub use presets::{CHOIR, PRESETS, Preset, preset};
+pub use table::{get, intern};
+pub use text::{Syllable, assign, line, split_line, syllabify};

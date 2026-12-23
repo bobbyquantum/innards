@@ -32,7 +32,7 @@ anyhow = "1.0.105"
 # Signal code is unusable unoptimised, so dev builds are optimised too.
 [profile.dev]
 opt-level = 2
-debug = "line-tables-only"
+debug = false
 
 [profile.release]
 opt-level = 3

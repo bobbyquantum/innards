@@ -48,21 +48,18 @@ impl System {
         }
     }
     #[inline(always)]
-    fn slope(self, s: V, k: f64, force: f64) -> V {
+    fn slope(self, s: V, k: f64, rho: f64, force: f64) -> V {
         let [x, y, z] = s;
         match self {
             System::Rossler => {
                 let c = 2.6 + 6.0 * k;
                 [-y - z + force * 4.0, x + 0.2 * y, 0.2 + z * (x - c)]
             }
-            System::Lorenz => {
-                let rho = lorenz_rho(k);
-                [
-                    10.0 * (y - x) + force * 200.0,
-                    x * (rho - z) - y,
-                    x * y - 8.0 / 3.0 * z,
-                ]
-            }
+            System::Lorenz => [
+                10.0 * (y - x) + force * 200.0,
+                x * (rho - z) - y,
+                x * y - 8.0 / 3.0 * z,
+            ],
             System::Duffing => {
                 let drive = (0.2 + 0.3 * k) * z.cos() + force * 0.6;
                 [y, -0.3 * y + x - x * x * x + drive, 1.2]
@@ -75,14 +72,14 @@ impl System {
         }
     }
     /// Offsets and gains that centre x and y and bring them to about ±1.
-    fn output(self, s: V, k: f64) -> (f64, f64) {
+    fn output(self, s: V, k: f64, rho: f64) -> (f64, f64) {
         match self {
             System::Rossler => {
                 let g = 1.0 / (2.6 + 6.0 * k + 1.0);
                 (s[0] * g, s[1] * g)
             }
             System::Lorenz => {
-                let r = lorenz_rho(k);
+                let r = rho;
                 (s[0] / (0.7 * r.sqrt() + 0.28 * r), (s[2] - r) / (0.85 * r))
             }
             System::Duffing => (s[0], s[1] * 1.3),
@@ -101,6 +98,8 @@ struct Chaos {
     sys: System,
     s: V,
     s0: V,
+    /// `chaos` and the Lorenz ρ that belongs to it.
+    rho: (f64, f64),
     /// Slow level measurement, so every setting is equally loud.
     power: [f32; 2],
     /// DC blockers.
@@ -124,6 +123,7 @@ impl Chaos {
             sys,
             s: s0,
             s0,
+            rho: (f64::NAN, 0.0),
             power: [0.25; 2],
             dc: [(0.0, 0.0); 2],
             last: [0.0; 2],
@@ -132,12 +132,12 @@ impl Chaos {
 
     #[inline(always)]
     fn step(&mut self, h: f64, k: f64, force: f64) {
-        let s = self.s;
+        let (s, rho) = (self.s, self.rho.1);
         let at = |a: V, m: f64| -> V { std::array::from_fn(|i| s[i] + a[i] * m) };
-        let a = self.sys.slope(s, k, force);
-        let b = self.sys.slope(at(a, 0.5 * h), k, force);
-        let c = self.sys.slope(at(b, 0.5 * h), k, force);
-        let d = self.sys.slope(at(c, h), k, force);
+        let a = self.sys.slope(s, k, rho, force);
+        let b = self.sys.slope(at(a, 0.5 * h), k, rho, force);
+        let c = self.sys.slope(at(b, 0.5 * h), k, rho, force);
+        let d = self.sys.slope(at(c, h), k, rho, force);
         for i in 0..3 {
             self.s[i] += h / 6.0 * (a[i] + 2.0 * b[i] + 2.0 * c[i] + d[i]);
         }
@@ -152,12 +152,18 @@ impl Chaos {
 
 impl Kernel for Chaos {
     fn process(&mut self, inp: &[&[f32]], out: &mut [&mut [f32]]) {
-        let slow = 1.0 / (0.3 * self.sr);
-        let block = 1.0 - 60.0 / self.sr;
         for i in 0..out[0].len() {
             let hz = fin(inp[0][i], 0.0, 8000.0);
             let k = fin(inp[1][i], 0.0, 1.0) as f64;
+            // Level meter and dc blocker have to be slower than the motion,
+            // or weather at LFO rates would be taken for an offset.
+            let slow = 1.0 / ((2.0 / hz.max(0.01)).max(0.3) * self.sr);
+            let block = 1.0 - (1.2 * hz).min(60.0) / self.sr;
             let force = bi(inp[2][i], 4.0) as f64;
+            if self.rho.0 != k {
+                self.rho = (k, lorenz_rho(k));
+            }
+            let rho = self.rho.1;
             let cycles = (hz / self.sr) as f64;
             // Forty steps a cycle keep the integrator accurate.
             let steps = ((cycles * 40.0).ceil() as usize).clamp(1, 16);
@@ -165,7 +171,7 @@ impl Kernel for Chaos {
             for _ in 0..steps {
                 self.step(h, k, force);
             }
-            let (x, y) = self.sys.output(self.s, k);
+            let (x, y) = self.sys.output(self.s, k, rho);
             for (c, v) in [x as f32, y as f32].into_iter().enumerate() {
                 let (px, py) = self.dc[c];
                 let v = bi(v, 8.0);
@@ -205,6 +211,32 @@ mod tests {
         let mut s = a.clone();
         s.sort_by(|a, b| b.total_cmp(a));
         1.0 - s[..60].iter().map(|v| v * v).sum::<f32>() / e
+    }
+
+    #[test]
+    fn moves_as_far_at_lfo_rate_as_at_audio_rate() {
+        for m in 0..4 {
+            for hz in [0.2f32, 1.0, 5.0, 110.0] {
+                let mut k = make(
+                    "chaos",
+                    &Config {
+                        mode: m,
+                        ..Default::default()
+                    },
+                    SR,
+                    &SamplePool::default(),
+                );
+                let o = run("chaos", k.as_mut(), &[("hz", &[hz])], 48_000 * 24);
+                for (c, o) in o.iter().enumerate() {
+                    let l = db(rms(&o[480_000..]));
+                    assert!(
+                        (-16.0..-9.0).contains(&l),
+                        "mode {m} at {hz} Hz, output {c}: {l:.1} dB"
+                    );
+                    assert!(peak(o) < 1.5);
+                }
+            }
+        }
     }
 
     #[test]

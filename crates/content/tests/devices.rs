@@ -178,7 +178,7 @@ fn hard_hits_are_brighter() {
             // Hats are all treble; ask higher up. High notes start higher up.
             let hz = match key {
                 42 if hz == 3000.0 => 9000.0,
-                k if id.starts_with("sampler") => hz.max(4.5 * math::note_to_hz(k as f32)),
+                k if id.starts_with("sampler") => (4.5 * math::note_to_hz(k as f32)).max(hz),
                 _ => hz,
             };
             let (a, b) = (treble(&soft, hz), treble(&hard, hz));

@@ -119,6 +119,9 @@ pub struct Comb {
     buf: Vec<f32>,
     w: usize,
     lp: f32,
+    /// Zeros written in a row. Once the whole loop is silent and nothing
+    /// comes in, there is nothing to compute.
+    quiet: usize,
     /// Cache of the tuning: (freq, damp) → (delay in samples, damping pole).
     key: (f32, f32),
     tuned: (f32, f32),
@@ -132,6 +135,7 @@ impl Comb {
             buf: vec![0.0; n],
             w: 0,
             lp: 0.0,
+            quiet: n,
             key: (f32::NAN, f32::NAN),
             tuned: (100.0, 0.0),
         }
@@ -181,6 +185,11 @@ fn soft_ceiling(x: f32) -> f32 {
 
 impl Kernel for Comb {
     fn process(&mut self, i: &[&[f32]], o: &mut [&mut [f32]]) {
+        if self.quiet >= self.buf.len() && i[0].iter().all(|x| *x == 0.0) {
+            self.lp = 0.0;
+            o.iter_mut().for_each(|o| o.fill(0.0));
+            return;
+        }
         let mask = self.buf.len() - 1;
         let max = (self.buf.len() - 8) as f32;
         for s in 0..o[0].len() {
@@ -199,6 +208,8 @@ impl Kernel for Comb {
             }
             self.lp = y + (self.lp - y) * b;
             let v = soft_ceiling(audio(i[0][s]) + fb * self.lp);
+            let v = if v.abs() < 1e-15 { 0.0 } else { v };
+            self.quiet = if v == 0.0 { self.quiet + 1 } else { 0 };
             self.buf[self.w] = v;
             self.w = (self.w + 1) & mask;
             // Noise through a comb of feedback fb gains 1/√(1−fb²).
@@ -211,6 +222,7 @@ impl Kernel for Comb {
         self.buf.fill(0.0);
         self.lp = 0.0;
         self.w = 0;
+        self.quiet = self.buf.len();
     }
 }
 
@@ -292,6 +304,11 @@ impl Formant {
 
 impl Kernel for Formant {
     fn process(&mut self, i: &[&[f32]], o: &mut [&mut [f32]]) {
+        let still = self.s1.iter().chain(&self.s2).all(|s| *s == 0.0);
+        if still && i[0].iter().all(|x| *x == 0.0) {
+            o[0].fill(0.0);
+            return;
+        }
         for s in 0..o[0].len() {
             self.tune([i[1][s], i[2][s], i[3][s]]);
             let x = audio(i[0][s]);

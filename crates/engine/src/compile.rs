@@ -581,6 +581,7 @@ impl<'a> Emitter<'a> {
             migrate_from: u64::MAX,
             migrate_map: Vec::new(),
             migrate_kernels: Vec::new(),
+            adopt_kernels: Vec::new(),
         };
         program.validate().map_err(|e| CompileError(format!("internal compiler error: {e}")))?;
         let info = CompileInfo {

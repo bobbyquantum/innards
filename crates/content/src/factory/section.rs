@@ -159,13 +159,13 @@ impl Section {
         out
     }
 
-    /// A held note ready for a sampler: `attack` until it is settled, then a
+    /// A held note ready for a sampler: 0.75 s in which it settles, then a
     /// loop of about `seconds`.
-    pub fn held(&self, name: &str, note: f32, seconds: f32, level: impl Fn(f32) -> f32, attack: f32, seed: u64, desk: impl Fn(&mut Stereo)) -> Sample {
+    pub fn held(&self, name: &str, note: f32, seconds: f32, level: impl Fn(f32) -> f32, seed: u64, desk: impl Fn(&mut Stereo)) -> Sample {
         let hz = math::note_to_hz(note);
         let cycles = (seconds * hz).round();
         let period = (cycles * SR / hz).round() as usize;
-        let from = frames(attack);
+        let from = frames(0.75);
         let mut x = self.play(hz, from + period, Some(period), level, seed);
         desk(&mut x);
         x.filter(Filter::High, 20.0, 0.7);
@@ -211,11 +211,11 @@ pub fn steady_noise(n: usize, period: Option<usize>, tone: &[(f32, f32)], seed: 
     let over = frames(0.25).min(period / 2);
     let src = hiss(period + over, tone, seed);
     let mut one = src[over..over + period].to_vec();
-    for i in 0..over {
+    for (i, early) in src.iter().enumerate().take(over) {
         // Two unrelated noises keep their level at equal power.
         let (s, c) = (0.25 * i as f32 / over as f32, 0.25 * i as f32 / over as f32 + 0.25);
         let k = period - over + i;
-        one[k] = one[k] * math::sin2pi(c) + src[i] * math::sin2pi(s);
+        one[k] = one[k] * math::sin2pi(c) + early * math::sin2pi(s);
     }
     (0..n).map(|i| one[i % period]).collect()
 }

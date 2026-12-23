@@ -39,6 +39,13 @@ impl Library {
         home.join("Music/innards")
     }
 
+    /// The songs folder, made if needed so that file panels can start there.
+    pub fn songs_dir(&self) -> PathBuf {
+        let dir = Self::songs_folder();
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
     fn devices_dir(&self) -> PathBuf {
         self.root.join("devices")
     }

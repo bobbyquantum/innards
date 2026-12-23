@@ -1,0 +1,86 @@
+//! Pieces that several views share.
+
+pub mod catalogue;
+pub mod ear;
+pub mod thumb;
+
+use innards_song::TrackKind;
+use innards_ui::theme::{self, Hue, NEUTRAL};
+use innards_ui::{Icon, Rect, Ui};
+
+use crate::desk::{Desk, Place};
+
+/// Go deeper into the thing drawn at `r` (local coordinates): the new view
+/// grows out of it.
+pub fn dive(ui: &Ui, desk: &mut Desk, to: Place, r: Rect) {
+    desk.dive_from = Some(ui.p.to_window().apply_rect(r));
+    desk.dive(to);
+}
+
+/// The hue of the track a place belongs to.
+pub fn place_hue(desk: &Desk, place: &Place) -> Hue {
+    let track = match place {
+        Place::Clip(c) => desk.p.clip(*c).map(|c| c.0),
+        Place::Track(t) => desk.p.track(*t),
+        Place::Patch { device, .. } | Place::Circuit { device, .. } => desk.p.device(*device).map(|d| d.0),
+        _ => None,
+    };
+    track.map_or(NEUTRAL, |t| theme::hue(t.hue))
+}
+
+pub fn place_name(desk: &Desk, place: &Place) -> String {
+    let device = |d: &u64| desk.p.device(*d).map(|d| d.1);
+    match place {
+        Place::Home => "Home".into(),
+        Place::Song => "Song".into(),
+        Place::Mixer => "Mixer".into(),
+        Place::Clip(c) => desk.p.clip(*c).map_or(String::new(), |c| c.1.name.clone()),
+        Place::Track(t) => desk.p.track(*t).map_or(String::new(), |t| t.name.clone()),
+        Place::Patch { device: d, path } => match path.split_last() {
+            None => device(d).map_or(String::new(), |d| d.name.clone()),
+            Some((last, up)) => node_label(desk, *d, up, *last),
+        },
+        Place::Circuit { device: d, path, node } => node_label(desk, *d, path, *node),
+        Place::Sample(s) => s.rsplit('/').next().unwrap_or(s).into(),
+    }
+}
+
+fn node_label(desk: &Desk, device: u64, path: &[innards_engine::NodeId], node: innards_engine::NodeId) -> String {
+    let patch = desk.p.device(device).and_then(|d| innards_engine::patch_at(&d.1.patch, path));
+    patch.and_then(|p| p.node(node)).map_or(String::new(), |n| n.label.clone())
+}
+
+pub fn place_icon(place: &Place) -> Icon {
+    match place {
+        Place::Home => Icon::Menu,
+        Place::Song => Icon::Synth,
+        Place::Mixer => Icon::Mixer,
+        Place::Clip(_) => Icon::Piano,
+        Place::Track(_) => Icon::Fx,
+        Place::Patch { .. } => Icon::Cable,
+        Place::Circuit { .. } => Icon::Circuit,
+        Place::Sample(_) => Icon::Waveform,
+    }
+}
+
+pub fn track_icon(kind: TrackKind) -> Icon {
+    match kind {
+        TrackKind::Instrument => Icon::Piano,
+        TrackKind::Audio => Icon::Waveform,
+        TrackKind::Bus => Icon::Mixer,
+    }
+}
+
+/// Icon for a device category as in `Meta::category`.
+pub fn category_icon(category: &str) -> Icon {
+    match category {
+        "drums" => Icon::Drum,
+        "sampler" => Icon::Sampler,
+        "keys" => Icon::Piano,
+        "acoustic" | "physical" => Icon::Sine,
+        "voice" | "vocal" => Icon::Voice,
+        "circuit" => Icon::Circuit,
+        "synth" => Icon::Synth,
+        _ => Icon::Fx,
+    }
+}
