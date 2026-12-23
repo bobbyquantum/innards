@@ -130,6 +130,18 @@ impl Fx<N> for Chorus {
         }
     }
 
+    fn rest(&mut self, c: &Ctl<N>) {
+        for (p, speed) in self.phase.iter_mut().zip(SPEED) {
+            *p = (*p + c.v[RATE] * speed * PERIOD as f32 / self.sr).fract();
+        }
+    }
+
+    fn forget(&mut self) {
+        let phase = self.phase;
+        self.reset();
+        self.phase = phase;
+    }
+
     fn reset(&mut self) {
         self.rings.iter_mut().for_each(Ring::clear);
         self.phase = std::array::from_fn(start_phase);

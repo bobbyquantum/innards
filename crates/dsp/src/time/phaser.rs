@@ -107,6 +107,16 @@ impl Fx<N> for Phaser {
         }
     }
 
+    fn rest(&mut self, c: &Ctl<N>) {
+        self.phase = (self.phase + c.v[RATE] * PERIOD as f32 / self.sr).fract();
+    }
+
+    fn forget(&mut self) {
+        let phase = self.phase;
+        self.reset();
+        self.phase = phase;
+    }
+
     fn reset(&mut self) {
         self.phase = 0.0;
         self.need = 0;

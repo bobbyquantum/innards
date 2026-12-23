@@ -60,6 +60,13 @@ pub(crate) trait Fx<const N: usize>: Send + Sized {
     /// Process up to [`PERIOD`] frames. Call `c.tick()` once per frame.
     fn run(&mut self, c: &mut Ctl<N>, x: &[Frame], y: &mut [Frame]);
     fn reset(&mut self);
+    /// Called instead of the two above once per period of sleep, so that
+    /// slow movements are where they would have been when it ends.
+    fn rest(&mut self, _c: &Ctl<N>) {}
+    /// Fall asleep: let go of all sound.
+    fn forget(&mut self) {
+        self.reset();
+    }
     fn latency(&self) -> usize {
         0
     }
@@ -68,19 +75,41 @@ pub(crate) trait Fx<const N: usize>: Send + Sized {
     }
 }
 
-/// How long an effect goes on by itself after its mix went to zero. An
-/// automated mix that opens now and then finds the effect warm: a throw into
-/// a reverb brings the tail of what was played before.
-const LINGER_SECONDS: f32 = 20.0;
+/// Decides when an effect whose mix is at zero may stop working.
+///
+/// One that was never turned up never runs. After that it goes on by itself
+/// for a while, because an automated mix that opens now and then has to find
+/// the effect warm: a throw into a reverb brings the tail of what was played
+/// before.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Linger {
+    left: usize,
+}
+
+impl Linger {
+    const SECONDS: f32 = 20.0;
+
+    /// For the next `n` frames: is there nothing to do? `forget` clears the
+    /// effect when it goes to sleep.
+    pub fn asleep(&mut self, closed: bool, n: usize, sr: f32, forget: impl FnOnce()) -> bool {
+        if !closed {
+            self.left = (Self::SECONDS * sr) as usize;
+        } else if self.left > 0 {
+            self.left = self.left.saturating_sub(n);
+            if self.left == 0 {
+                forget();
+            }
+        }
+        self.left == 0
+    }
+}
 
 /// Runs an [`Fx`] as a [`Kernel`].
 pub(crate) struct Node<F, const N: usize> {
     fx: F,
     ctl: Ctl<N>,
-    /// Frames for which nobody will have heard the effect until it sleeps.
-    /// Starts at zero: an effect that was never turned up never runs.
-    linger: usize,
-    linger_max: usize,
+    sr: f32,
+    linger: Linger,
     sleeping: bool,
 }
 
@@ -89,9 +118,9 @@ impl<F: Fx<N>, const N: usize> Node<F, N> {
         Self {
             fx: F::new(c, cfg),
             ctl: Ctl::new(ports, F::RAW, c.sample_rate),
-            linger: 0,
+            sr: c.sample_rate,
+            linger: Linger::default(),
             sleeping: false,
-            linger_max: (LINGER_SECONDS * c.sample_rate) as usize,
         }
     }
 
@@ -99,15 +128,8 @@ impl<F: Fx<N>, const N: usize> Node<F, N> {
     /// long enough to stop working on the wet one?
     fn asleep(&mut self) -> bool {
         let Some(mix) = F::MIX else { return false };
-        if !self.ctl.rests_at(mix, 0.0) {
-            self.linger = self.linger_max;
-        } else if self.linger > 0 {
-            self.linger = self.linger.saturating_sub(PERIOD);
-            if self.linger == 0 {
-                self.fx.reset();
-            }
-        }
-        self.linger == 0
+        let closed = self.ctl.rests_at(mix, 0.0);
+        self.linger.asleep(closed, PERIOD, self.sr, || self.fx.forget())
     }
 }
 
@@ -121,7 +143,9 @@ impl<F: Fx<N>, const N: usize> Kernel for Node<F, N> {
             self.ctl.begin(i, at, m);
             if new_period {
                 self.sleeping = self.asleep();
-                if !self.sleeping {
+                if self.sleeping {
+                    self.fx.rest(&self.ctl);
+                } else {
                     self.fx.update(&self.ctl);
                 }
             }
@@ -153,7 +177,7 @@ impl<F: Fx<N>, const N: usize> Kernel for Node<F, N> {
     fn reset(&mut self) {
         self.ctl.reset();
         self.fx.reset();
-        self.linger = 0;
+        self.linger = Linger::default();
         self.sleeping = false;
     }
     fn latency(&self) -> usize {

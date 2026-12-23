@@ -48,9 +48,7 @@ impl Fx<N> for Ensemble {
     }
 
     fn update(&mut self, c: &Ctl<N>) {
-        let dt = PERIOD as f32 / self.sr;
-        self.slow = (self.slow + c.v[SLOW_RATE] * dt).fract();
-        self.fast = (self.fast + c.v[FAST_RATE] * dt).fract();
+        self.rest(c);
         // Keep the detune constant when the rates change, within the line.
         let slow = c.v[SLOW_DEPTH] * SLOW_SWING * (0.6 / c.v[SLOW_RATE]).clamp(0.2, 1.4);
         let fast = c.v[FAST_DEPTH] * FAST_SWING * (5.8 / c.v[FAST_RATE]).clamp(0.4, 1.6);
@@ -83,6 +81,18 @@ impl Fx<N> for Ensemble {
             let wet = self.after.low([mix(0, near, far), mix(1, far, near)]);
             *y = blend(*x, wet, c.v[MIX]);
         }
+    }
+
+    fn rest(&mut self, c: &Ctl<N>) {
+        let dt = PERIOD as f32 / self.sr;
+        self.slow = (self.slow + c.v[SLOW_RATE] * dt).fract();
+        self.fast = (self.fast + c.v[FAST_RATE] * dt).fract();
+    }
+
+    fn forget(&mut self) {
+        let phases = (self.slow, self.fast);
+        self.reset();
+        (self.slow, self.fast) = phases;
     }
 
     fn reset(&mut self) {
