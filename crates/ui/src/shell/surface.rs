@@ -61,6 +61,12 @@ impl<T: Into<wgpu::SurfaceTarget<'static>> + Clone> Surface<T> {
         self.renderer.device.set_device_lost_callback(move |_, _| tell());
     }
 
+    /// Tells when what was drawn last is painted.
+    #[cfg(target_family = "wasm")]
+    pub fn on_painted(&self, tell: impl FnOnce() + Send + 'static) {
+        self.renderer.queue.on_submitted_work_done(tell);
+    }
+
     pub fn resize(&mut self, w: u32, h: u32) {
         (self.config.width, self.config.height) = (w.max(1), h.max(1));
         self.surface.configure(&self.renderer.device, &self.config);

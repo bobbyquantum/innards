@@ -2,17 +2,22 @@
 // shares out the time of the one thread there is: first sound, then
 // pictures, then everything else. See docs/WEB.md.
 //
-// `?silent` does everything but give sound to the speakers (for tests).
+// For tests: `?silent` does everything but give sound to the speakers, and
+// `?slow=2` takes twice the time for everything, like a device half as fast.
 
 import init, * as innards from './innards.js';
 import { Services } from './services.js';
 import { Sound } from './audio.js';
+import { burn } from './maker.js';
+import { Pace } from './pace.js';
 import { Store } from './store.js';
 
 const $ = (id) => document.getElementById(id);
 const [film, typed, cover] = [$('film'), $('typed'), $('cover')];
 const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 const seconds = () => performance.now() / 1000;
+const options = new URLSearchParams(location.search);
+const slow = Number(options.get('slow')) || 1;
 
 // ---- the cover ----
 
@@ -85,17 +90,19 @@ async function load() {
 
 class Program {
   // For tests: how long things took, in ms.
-  times = { frames: [], slowest: 0 };
+  times = { frames: [], slowest: 0, drawing: 0, working: 0 };
+  pace = new Pace();
 
   async open(module, demos) {
-    this.sound = new Sound(new URLSearchParams(location.search).has('silent'));
+    this.sound = new Sound(innards, { silent: options.has('silent'), slow });
     this.services = new Services(module, () => this.soon());
     this.store = await Store.open();
     progress(0.95);
+    this.sound.choose(innards.quality());
     this.studio = await innards.Studio.open(
       film, this.services, ...this.size(), this.sound.rate, mac, demos,
     );
-    await this.sound.open(innards.fill);
+    await this.sound.open();
     this.sound.onneed = () => this.turn();
     this.held = new Map();
     this.next = 0; // when to draw again
@@ -111,8 +118,10 @@ class Program {
   }
 
   size() {
-    const scale = devicePixelRatio || 1;
-    const [w, h] = this.exact ?? [Math.round(innerWidth * scale), Math.round(innerHeight * scale)];
+    const ratio = devicePixelRatio || 1;
+    const scale = this.pace.scale(ratio);
+    const all = this.exact ?? [Math.round(innerWidth * ratio), Math.round(innerHeight * ratio)];
+    const [w, h] = all.map((n) => Math.round((n * scale) / ratio));
     if (film.width !== w || film.height !== h) [film.width, film.height] = [w, h];
     return [w, h, scale];
   }
@@ -143,45 +152,75 @@ class Program {
   // more sound is ready. Also goes on in tabs that nobody sees.
   turn() {
     this.guard(() => {
-      this.sound.pump();
-      const full = this.sound.full;
-      const busy = full < 0.5 || innards.work_on(full > 0.9 ? 8 : 3, full > 0.9);
+      const { maker } = this.sound;
+      const more = maker.pump();
+      const { full } = maker;
+      const busy = full < 0.5 || this.work(full > 0.9 ? 8 : 3, full > 0.9);
       this.store.fetch().then(() => this.busy || this.go());
       if (this.studio.is_woken()) this.soon();
       this.busy = busy;
-      if (busy && full >= 0.5) this.go();
+      if (more || (busy && full >= 0.5)) this.go();
     });
   }
 
-  // Say it once if a song needs more than one thread can do.
+  work(ms, all) {
+    const start = performance.now();
+    const busy = innards.work_on(ms, all);
+    burn(start, slow);
+    this.times.working += performance.now() - start;
+    return busy;
+  }
+
+  // Too much for this device: first try with less, then say it once.
   strain() {
-    if (this.sound.behind < 40 || this.strained) return;
+    if (this.sound.maker.behind < 40 || this.strained) return;
+    if (this.sound.quality === 0 && !this.sound.light) {
+      this.sound.admit();
+      this.studio.notice('Light sound from now on, to keep up. The settings have the choice');
+      return this.reopen();
+    }
     this.strained = true;
     this.studio.complain('This song is too much for the browser here. Mute some tracks to hear the rest without gaps');
   }
 
+  // Sound of another quality.
+  async reopen() {
+    if (this.reopening) return;
+    this.reopening = true;
+    await this.sound.close();
+    this.sound.choose(innards.quality());
+    this.guard(() => this.studio.change_rate(this.sound.rate));
+    await this.sound.open();
+    this.sound.start();
+    this.reopening = false;
+    this.soon();
+  }
+
   frame() {
     if (this.studio.is_dark()) return this.dark();
-    this.sound.pump();
+    const { maker } = this.sound;
+    maker.pump();
     this.strain();
+    if (innards.quality() !== this.sound.quality) this.reopen();
     const now = seconds();
-    // Pictures may take turns when the sound takes most of the time.
-    const rest = this.sound.full < 0.6 ? 0.03 : 0;
-    if (now + 0.004 < this.next || now < this.shown + rest) return this.later();
+    // Pictures take what the sound leaves.
+    const gap = this.pace.gap(innards.calm() !== undefined, maker.share, maker.full);
+    if (now + 0.004 < Math.max(this.next, this.shown + gap)) return this.later(gap);
     const start = performance.now();
     this.studio.resize(...this.size());
-    const wait = this.studio.frame(now);
+    const wait = this.studio.frame(now, maker.now());
+    burn(start, slow);
     this.shown = now;
     this.dress();
     this.note(performance.now() - start);
     this.next = wait === undefined ? Infinity : now + wait;
-    this.later();
+    this.later(gap);
     this.go();
   }
 
-  later() {
+  later(gap) {
     clearTimeout(this.alarm);
-    const wait = this.next - seconds();
+    const wait = Math.max(this.next, this.shown + gap) - seconds();
     if (wait < 0.02) this.ask();
     else if (wait < 1e6) this.alarm = setTimeout(() => this.ask(), wait * 1000 - 8);
   }
@@ -198,7 +237,9 @@ class Program {
   }
 
   note(ms) {
+    this.pace.drew(ms / 1000, this.studio.painting());
     const t = this.times;
+    t.drawing += ms;
     if (t.frames.push(ms) > 600) t.frames.shift();
     t.slowest = Math.max(t.slowest, ms);
   }

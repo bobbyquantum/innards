@@ -1,91 +1,86 @@
-// The way of the sound: made here in pieces, a little ahead of time, and
-// played by sound.js. The page is busy with other things, too, so the more
-// often a piece comes late, the further ahead it works.
+// The browser's side of the sound: maker.js makes it, sound.js plays it.
 
-const PIECE = 512; // frames
-const LEAST = 0.1; // seconds ahead
-const MOST = 0.3;
+import { Maker } from './maker.js';
+
+const LIGHT = 32000;
+const FULL = 48000; // more is only more work
+
+// What an Apple M1 needs for `exercise`, in ms. Devices that are much slower
+// begin with the light quality.
+const REFERENCE = 0.75;
+const WEAK = 1.7;
 
 export class Sound {
-  constructor(silent) {
-    this.silent = silent;
-    this.context = new AudioContext({ latencyHint: 'interactive' });
-    this.ahead = LEAST;
-    this.sent = 0;
-    this.played = 0;
-    this.heardAt = 0;
-    this.late = 0;
-    this.missing = 0;
-    this.making = 0; // seconds spent, for tests
-    this.rest = 0; // when to go on, for songs that are too much
-    this.behind = 0; // how often that happened in a row
+  constructor(api, { silent, slow }) {
+    Object.assign(this, { api, silent, slow });
     this.onneed = () => {};
+  }
+
+  // `quality`: 0 = as the device can, 1 = full, 2 = light.
+  choose(quality) {
+    this.quality = quality;
+    this.weak ??= localStorage.getItem('weak') === 'yes' || speed(this.api, this.slow) > WEAK;
+    const light = quality === 2 || (quality === 0 && this.weak);
+    const sampleRate = light ? LIGHT : undefined;
+    this.context = new AudioContext({ latencyHint: this.weak ? 'balanced' : 'interactive', sampleRate });
+    if (this.context.sampleRate > FULL) {
+      this.context.close();
+      this.context = new AudioContext({ latencyHint: 'interactive', sampleRate: FULL });
+    }
+    this.maker = new Maker(this.api, this.rate, this.slow);
+  }
+
+  get light() {
+    return this.rate <= LIGHT;
   }
 
   get rate() {
     return this.context.sampleRate;
   }
 
-  get running() {
-    return this.context.state === 'running';
-  }
-
-  async open(fill) {
-    this.fill = fill;
-    await this.context.audioWorklet.addModule('sound.js');
-    this.node = new AudioWorkletNode(this.context, 'player', {
+  async open() {
+    const { context, maker } = this;
+    await context.audioWorklet.addModule('sound.js');
+    this.node = new AudioWorkletNode(context, 'player', {
       numberOfInputs: 0,
       outputChannelCount: [2],
       processorOptions: { silent: this.silent },
     });
-    this.node.port.onmessage = ({ data: [played, late, missing, at] }) => {
-      if (late > this.late) this.ahead = Math.min(this.ahead * 1.25, MOST);
-      [this.played, this.late, this.missing, this.heardAt] = [played, late, missing, at];
-      this.onneed();
+    maker.connect(this.node.port, () => this.onneed());
+    context.onstatechange = () => {
+      maker.running = context.state === 'running';
+      maker.delay = context.outputLatency;
     };
-    this.node.connect(this.context.destination);
+    context.onstatechange();
+    this.node.connect(context.destination);
+  }
+
+  // This device can't do more than the light quality, today and next time.
+  admit() {
+    this.weak = true;
+    localStorage.setItem('weak', 'yes');
+  }
+
+  async close() {
+    this.node?.disconnect();
+    await this.context.close();
   }
 
   // Browsers allow sound only after a click or a key.
   start() {
     if (this.context.state !== 'running') this.context.resume().catch(() => {});
   }
+}
 
-  // Seconds that are ready and not played yet.
-  ready() {
-    const since = this.running ? Math.max(0, this.context.currentTime - this.heardAt) : 0;
-    return Math.max(0, (this.sent - this.played) / this.rate - since);
-  }
-
-  // How well there is sound for what is to come, 0 to 1.
-  get full() {
-    return this.running ? Math.min(1, this.ready() / this.ahead) : 1;
-  }
-
-  // Make what is missing.
-  pump() {
-    if (!this.running) {
-      // Nobody hears it, but what the interface orders has to be done.
-      const [l, r] = [new Float32Array(1), new Float32Array(1)];
-      this.fill(this.context.currentTime, this.context.currentTime, l, r);
-      return;
-    }
+// How many times slower than the reference this device is.
+function speed(api, slow) {
+  let best = Infinity;
+  const end = performance.now() + 40;
+  // The browser makes it faster while it runs.
+  while (performance.now() < end) {
     const start = performance.now();
-    if (start < this.rest) return;
-    this.behind = this.ready() > this.ahead / 2 ? 0 : this.behind;
-    while (this.ready() < this.ahead) {
-      const piece = [new Float32Array(PIECE), new Float32Array(PIECE)];
-      const now = this.context.currentTime;
-      this.fill(now, now + this.ready() + (this.context.outputLatency || 0), ...piece);
-      this.sent += PIECE;
-      this.node.port.postMessage(piece, piece.map((p) => p.buffer));
-      // Too slow for this song: the interface has to live, too.
-      if (performance.now() - start > 60) {
-        this.rest = performance.now() + 25;
-        this.behind++;
-        break;
-      }
-    }
-    this.making += (performance.now() - start) / 1000;
+    for (let k = 0; k < 4; k++) api.exercise();
+    best = Math.min(best, (performance.now() - start) / 4);
   }
+  return (best * slow) / REFERENCE;
 }

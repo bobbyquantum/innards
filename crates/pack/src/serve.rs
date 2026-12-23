@@ -38,10 +38,29 @@ fn answer(mut to: &TcpStream, dir: &Path) -> Result<()> {
         Some("webmanifest") => "application/manifest+json",
         _ => "text/plain; charset=utf-8",
     };
+    let more = headers(&fs::read_to_string(dir.join("_headers")).unwrap_or_default());
     let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-cache\r\n{more}Connection: close\r\n\r\n",
         data.len()
     );
     to.write_all(head.as_bytes())?;
     Ok(to.write_all(&data)?)
+}
+
+/// What the page's own server is told to say with every answer: lines after
+/// `/*` in the file that Cloudflare reads.
+fn headers(file: &str) -> String {
+    let all = file.lines().skip_while(|l| l.trim() != "/*").skip(1).take_while(|l| l.starts_with(' '));
+    all.map(|l| format!("{}\r\n", l.trim())).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn headers_are_those_for_all_files() {
+        let file = "# A word.\n/one\n  A: 1\n/*\n  B: 2\n  C: 3; d\n\n/two\n  E: 4\n";
+        assert_eq!(super::headers(file), "B: 2\r\nC: 3; d\r\n");
+        let ours = super::headers(include_str!("../../web/page/_headers"));
+        assert!(ours.contains("X-Content-Type-Options: nosniff\r\n"), "{ours}");
+    }
 }

@@ -21,7 +21,9 @@ compiled in `target/web`, or in `INNARDS_WASM_TARGET`.
 https unless it is this computer.
 
 `?silent` in the address does everything but give sound to the speakers. All
-automatic checks use it.
+automatic checks use it. `?slow=2` takes twice the time for everything, sound,
+pictures and work, by waiting: like a phone, whose cores are about half as fast
+as those of an Apple M1.
 
 ## What it needs
 
@@ -52,11 +54,36 @@ page does some of it, less when there is little sound ready. A piece of work
 can't be interrupted. Whatever takes longer than some ten milliseconds has to
 come in pieces (`work::repeat`), or the sound stops.
 
-**Sound** is made about 100 ms ahead in pieces of 512 frames and handed to
-`page/sound.js` on the audio thread. That counts what comes late
-(`innards.sound.late`). Whenever something did, the page works further ahead,
-300 ms at most. So a key is heard about a tenth of a second after it was
+**Sound** is made about 100 ms ahead in pieces of 512 frames (`page/maker.js`)
+and handed to `page/sound.js` on the audio thread. That counts what comes late
+(`innards.sound.maker.late`). Whenever something did, the page works further
+ahead, 300 ms at most. So a key is heard about a tenth of a second after it was
 pressed: enough for editing, not for playing in time.
+
+A song that needs more than half of the time gets a head start: 1.5 seconds,
+while it plays by itself. Short heavy passages then have no gaps. When somebody
+plays along, turns a knob, mutes a track or moves the playhead, most of what was
+made ahead is thrown away and made anew from there (`AudioSide::revise`), so the
+answer still comes within a fifth of a second. Devices can't go back in time:
+notes that are held begin again at that moment, as when a loop starts over, and
+echoes stay as they are. Playhead, meters and scopes show what is heard and not
+what was made last (`crates/song/src/trail.rs`); signals on the cables of a patch
+are early by the head start.
+
+If there is too little sound all the same, there is one gap now and then, with
+soft edges, rather than a crackle: playing goes on when a tenth of a second is ready.
+
+**Pictures** get what the sound leaves (`page/pace.js`): 60 a second at most
+while a song plays, fewer the more time the sound takes, four when it takes all.
+Not more than two pixels per point are drawn, and fewer if the graphics need
+longer than 14 ms for a picture.
+
+**Weak devices** play at 32 kHz instead of 48. That is a third less work, and
+all that is missing is above 16 kHz; a test compares all songs at both rates.
+The page times a little arithmetic when it starts (`exercise`), and whatever takes
+1.7 times as long as an Apple M1 is weak. A device that seemed strong enough and
+wasn't goes over to 32 kHz while it plays, and the page remembers that. The
+settings have the last word (“Quality”). Exported files have 48 kHz anyway.
 
 **Factory sounds** are most of the work of opening a song. Up to four helpers
 make them (`page/helper.js`): workers with a copy of the module of their own,

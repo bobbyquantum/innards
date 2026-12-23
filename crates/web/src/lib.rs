@@ -141,6 +141,45 @@ pub fn fill(now: f64, heard: f64, left: &mut [f32], right: &mut [f32]) {
     audio::fill(now, heard, left, right);
 }
 
+/// Before [`fill`] if there is more sound than has to be: something may have
+/// changed that should be heard sooner. Returns how many of the `spare`
+/// frames made last have to be thrown away.
+#[wasm_bindgen]
+pub fn revise(spare: usize) -> usize {
+    audio::revise(spare)
+}
+
+/// Seconds since anybody played along or changed something, if a song plays
+/// by itself.
+#[wasm_bindgen]
+pub fn calm() -> Option<f32> {
+    audio::calm()
+}
+
+/// What the user wants: 0 leaves it to the page, 1 is full quality and 2 the
+/// light one.
+#[wasm_bindgen]
+pub fn quality() -> u8 {
+    audio::Quality::wanted(&Library::user()) as u8
+}
+
+/// A fixed piece of work, much like what devices do. The page takes the time.
+#[wasm_bindgen]
+pub fn exercise() -> f32 {
+    let mut x = std::hint::black_box([[0.1f32; 4]; 16]);
+    let mut state = [[0.0f32; 4]; 16];
+    for i in 0..20_000 {
+        for (x, s) in x.iter_mut().zip(&mut state) {
+            for k in 0..4 {
+                let low = s[k] + 0.13 * (x[k] - s[k]);
+                x[k] = low * (27.0 + low * low) / (27.0 + 9.0 * low * low) + 1e-4 * i as f32;
+                s[k] = low;
+            }
+        }
+    }
+    x.iter().flatten().sum()
+}
+
 /// Work for about so many milliseconds; `all` also does what nobody waits
 /// for. False when there is nothing more to do now.
 #[wasm_bindgen]
@@ -187,11 +226,29 @@ impl Studio {
 
     /// Draw. Returns the seconds until the next frame, or nothing if it can
     /// wait until something happens.
-    pub fn frame(&mut self, now: f64) -> Option<f64> {
+    /// `heard` is the time of what is heard now, on the clock of [`fill`].
+    pub fn frame(&mut self, now: f64, heard: f64) -> Option<f64> {
+        self.page.app.desk.studio.look_at(heard);
         let w = self.page.frame(now);
         self.title = w.title.or(self.title.take());
         (self.cursor, self.typing) = (w.cursor, w.typing);
         w.next
+    }
+
+    /// Milliseconds that the graphics needed for the last picture.
+    pub fn painting(&self) -> f32 {
+        self.page.painting()
+    }
+
+    /// Go on with sound of another rate.
+    pub fn change_rate(&mut self, sample_rate: f32) {
+        audio::set_sample_rate(sample_rate);
+        self.page.app.desk.reopen_audio();
+    }
+
+    /// Say something in passing.
+    pub fn notice(&mut self, text: &str) {
+        self.page.app.desk.notice(text);
     }
 
     /// A new title, once.

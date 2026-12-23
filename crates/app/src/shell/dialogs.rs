@@ -436,6 +436,8 @@ impl Shell {
                 n => format!("{:.1} ms, so that all tracks stay in time", ms(n)),
             };
             line(ui, &mut r, "Mix delay", &delay);
+            #[cfg(target_family = "wasm")]
+            quality(ui, r.take_top(28.0), &desk.library);
             if !innards_host::WEB {
                 let midi = desk.midi_names().join(", ");
                 let mut row = r.take_top(28.0);
@@ -553,6 +555,20 @@ fn line(ui: &mut Ui, r: &mut Rect, label: &str, value: &str) {
     ui.p.text_in(row.take_left(104.0), Align::Left, label, &theme::small().color(theme::BONE_DIM));
     let value = ui.p.ellipsize(value, &theme::body(), row.w - 10.0);
     ui.p.text_in(row, Align::Left, &value, &theme::body());
+}
+
+/// How finely sound is made: weak devices may not manage all of it.
+#[cfg(target_family = "wasm")]
+fn quality(ui: &mut Ui, mut row: Rect, library: &crate::library::Library) {
+    use crate::audio::Quality;
+    ui.p.text_in(row.take_left(104.0), Align::Left, "Quality", &theme::small().color(theme::BONE_DIM));
+    let now = Quality::wanted(library);
+    let mut which = Quality::ALL.iter().position(|q| q.0 == now).unwrap_or(0);
+    Segmented::new("quality").show(ui, row.take_left(270.0), &mut which, &Quality::ALL.map(|q| q.1));
+    ui.p.text_in(row.inset_xy(12.0, 0.0), Align::Left, "Light is a third less work", &theme::small().color(theme::BONE_DIM));
+    if Quality::ALL[which].0 != now {
+        Quality::ALL[which].0.want(library);
+    }
 }
 
 /// The arrangement on a dark strip; only `part` of it is lit.

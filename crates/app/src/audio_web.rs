@@ -6,7 +6,34 @@ use std::cell::{Cell, RefCell};
 use anyhow::{Result, bail};
 use innards_song::{AudioSide, LiveSender, MAX_FRAMES, Studio};
 
+use crate::library::Library;
 use crate::tape::{Heard, Tape};
+
+/// How finely sound is made. Less often per second means less work, and
+/// nothing above 16 kHz.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quality {
+    /// The page finds out what this device can do.
+    Auto,
+    Full,
+    Light,
+}
+
+impl Quality {
+    const FILE: &str = "sound.txt";
+    pub const ALL: [(Quality, &str); 3] = [(Quality::Auto, "Automatic"), (Quality::Full, "Full"), (Quality::Light, "Light")];
+
+    pub fn wanted(library: &Library) -> Self {
+        let name = library.read(Self::FILE);
+        Self::ALL.iter().find(|q| q.1 == name.trim()).map_or(Quality::Auto, |q| q.0)
+    }
+
+    pub fn want(self, library: &Library) {
+        if let Some((_, name)) = Self::ALL.iter().find(|q| q.0 == self) {
+            library.write(Self::FILE, name);
+        }
+    }
+}
 
 thread_local! {
     /// The page's sample rate; known before the program starts.
@@ -33,6 +60,16 @@ pub fn fill(now: f64, heard: f64, left: &mut [f32], right: &mut [f32]) {
             right.fill(0.0);
         }
     });
+}
+
+/// See [`AudioSide::revise`].
+pub fn revise(spare: usize) -> usize {
+    PLAYING.with_borrow_mut(|a| a.as_mut().map_or(0, |a| a.revise(spare)))
+}
+
+/// See [`AudioSide::calm`].
+pub fn calm() -> Option<f32> {
+    PLAYING.with_borrow(|a| a.as_ref().and_then(AudioSide::calm))
 }
 
 pub struct Speakers {

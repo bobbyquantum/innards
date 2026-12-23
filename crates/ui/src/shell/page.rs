@@ -4,9 +4,10 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use anyhow::Result;
+use innards_host::time::Instant;
 
 use crate::geom::{Vec2, vec2};
 use crate::shell::surface::Surface;
@@ -40,6 +41,8 @@ pub struct Page<A> {
     mods: Mods,
     woken: Arc<AtomicBool>,
     dark: Arc<AtomicBool>,
+    /// How long the graphics took for the last picture, in microseconds.
+    painting: Arc<AtomicU32>,
     /// Text on the clipboard, as the last paste brought it.
     clipboard: Arc<std::sync::Mutex<String>>,
 }
@@ -67,7 +70,7 @@ impl<A: App> Page<A> {
         let dark = Arc::new(AtomicBool::new(false));
         let flag = dark.clone();
         surface.on_lost(move || flag.store(true, Ordering::Relaxed));
-        Ok(Self { app, driver, surface, size, scale, mods: Mods::NONE, woken, dark, clipboard })
+        Ok(Self { app, driver, surface, size, scale, mods: Mods::NONE, woken, dark, painting: Arc::default(), clipboard })
     }
 
     pub fn resize(&mut self, size: (u32, u32), scale: f32) {
@@ -87,12 +90,21 @@ impl<A: App> Page<A> {
         self.dark.load(Ordering::Relaxed)
     }
 
+    /// Milliseconds from the commands for the last picture until it was
+    /// painted. That is longer when the page was busy meanwhile.
+    pub fn painting(&self) -> f32 {
+        self.painting.load(Ordering::Relaxed) as f32 / 1000.0
+    }
+
     /// Draw; `now` is in seconds.
     pub fn frame(&mut self, now: f64) -> Wants {
         self.woken.store(false, Ordering::Relaxed);
         let size = vec2(self.size.0 as f32 / self.scale, self.size.1 as f32 / self.scale);
         self.driver.run(&mut self.app, size, self.scale, now);
+        let start = Instant::now();
         let drawn = self.surface.present(&mut self.driver, || ());
+        let painting = self.painting.clone();
+        self.surface.on_painted(move || painting.store(start.elapsed().as_micros() as u32, Ordering::Relaxed));
         let out = &mut self.driver.ui.out;
         let mut next = out.redraw_at.map(|t| (t - now).max(0.0));
         if !drawn {
