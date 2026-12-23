@@ -365,7 +365,15 @@ impl Rig {
     }
 }
 
+/// The clock that costs are measured with by default. In a browser there is
+/// none to ask from here: everything seems to cost nothing.
+#[cfg(target_family = "wasm")]
+fn nanos() -> u64 {
+    0
+}
+
 /// The clock that costs are measured with by default.
+#[cfg(not(target_family = "wasm"))]
 fn nanos() -> u64 {
     static START: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
     START.elapsed().as_nanos() as u64
@@ -1055,14 +1063,14 @@ impl AudioSide {
 
     /// Render into two equally long channels.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
-        let started = std::time::Instant::now();
+        let started = nanos();
         let _flush = Flush::on();
         for (l, r) in left.chunks_mut(MAX_FRAMES).zip(right.chunks_mut(MAX_FRAMES)) {
             self.chunk(l, r);
         }
         let budget = left.len() as f32 / self.sr;
         if budget > 0.0 {
-            let used = started.elapsed().as_secs_f32() / budget;
+            let used = (nanos() - started) as f32 * 1e-9 / budget;
             // A peak that rises within a few buffers and takes its time to
             // fall, at the same pace however long the buffers are.
             let was = load(&self.link.load);
