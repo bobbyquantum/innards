@@ -34,6 +34,10 @@ for state.
   views (envelope, filter, scope…), waveform cache, note thumbnails, meters.
   `nodeface/layouts.rs` finds places for patches without any on a thread of its
   own, but only in the real window: tests and pictures wait for them.
+  `bounce.rs` turns a track or clips into audio on a thread, with what they
+  listen to, as one undo step. `zones.rs` knows which sound a sampler plays
+  where; pads, pictures of samples and the zone view all put sounds in through
+  it. `pick.rs` is the list behind "Replace sound…".
 
 A view never opens another one directly; it calls `desk.dive(Place::…)`,
 `desk.surface()` or sets `desk.dock`.
@@ -68,11 +72,15 @@ A view never opens another one directly; it calls `desk.dive(Place::…)`,
   with markers, tempo and loop range, playhead with afterglow. Everything you
   expect: move, copy (⌥-drag), resize, loop-extend, split, join, duplicate, mute,
   rename, transpose, rubber band, snap, zoom to pointer, follow.
+  Clips of notes cover what they are put on. The ends of two sounds that overlap
+  go over into each other (`ops::lay`), as long as the overlap is; sounds that
+  someone laid on top of each other before leave each other alone.
 * **roll** — piano roll / drum grid / lyrics / velocity and per-clip tools
   (quantise, humanise, swing, legato, scale lock, chords stamp, strum, invert,
   reverse, stretch). Notes ignite when played.
 * **mixer** — channel strips with inserts, sends, pan, width, fader, meters with
   peak hold, goniometer/spectrum of the selected or master channel.
+  With many channels in the dock the strips get slim; the selected one unfolds.
 * **rack** (dock "devices" and Place::Track) — faceplates in a row, each a
   translucent plate over its living wiring. Presets, bypass, reorder by drag,
   side chain picker, dive.
@@ -87,6 +95,8 @@ A view never opens another one directly; it calls `desk.dive(Place::…)`,
   patches for that are in `devices/src/blocks.rs`. Everyday words for parts are
   in `patch/words.rs`; `patch/craft.rs` builds whole devices by hand and counts
   the actions.
+  `patch/front.rs` is the list "Front" in the inspector while nothing is
+  selected: the sections of the faceplate, their names, order, pictures and knobs.
   `patch/inside.rs` moves parts across the line where the voices are added up:
   "Move into the voice" (on an effect in the rack and in the wiring of the synth)
   gives every key its own copy, opened by that key's own envelope; "Take out of
@@ -96,6 +106,9 @@ A view never opens another one directly; it calls `desk.dive(Place::…)`,
 * **bench** — the circuit: schematic with live voltages and currents, component
   values by scroll/typing, add/rotate/delete/rewire parts, probe with a scope,
   "burnt" warnings, stock variations.
+* **zones** — which sound a sampler plays on which key and how hard it is struck:
+  zones over a keyboard, moved and resized by hand, with everything about the
+  chosen one below. Opened from the plate of the device or its box in the wiring.
 * **sample** — waveform editor: trim, normalise, fade, reverse, slice at onsets,
   loop points, root key, stretch/pitch, "make instrument", "slice to pads".
 * **palette** — ⌘K: every command, device, preset, song, track by name.
