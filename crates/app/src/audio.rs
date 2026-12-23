@@ -1,6 +1,6 @@
 //! Sound card and MIDI.
 
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
@@ -8,9 +8,10 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use cpal::ErrorKind;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use crossbeam_queue::ArrayQueue;
 use innards_engine::Event;
 use innards_song::{AudioSide, LiveSender, MAX_FRAMES, Studio};
+
+use crate::tape::{Heard, Tape};
 
 /// The running output stream.
 pub struct Speakers {
@@ -118,12 +119,10 @@ fn play(audio: &mut AudioSide, data: &mut [f32], channels: usize, l: &mut [f32],
 
 /// Records the default input while it exists.
 pub struct Microphone {
-    _stream: cpal::Stream,
-    pub sample_rate: f32,
-    queue: Arc<ArrayQueue<[f32; 2]>>,
-    /// When the first frame was in the air (f64 bits); NaN = not yet.
-    first: Arc<AtomicU64>,
-    take: Vec<[f32; 2]>,
+    /// `None` in tests.
+    stream: Option<cpal::Stream>,
+    pub tape: Tape,
+    gone: Arc<AtomicBool>,
 }
 
 impl Microphone {
@@ -134,66 +133,39 @@ impl Microphone {
             bail!("the input device delivers {:?} samples", supported.sample_format());
         }
         let config = supported.config();
-        let (channels, sample_rate) = (config.channels as usize, config.sample_rate as f32);
-        // Enough for the interface to be busy with something else for a while.
-        let queue = Arc::new(ArrayQueue::new(sample_rate as usize * 20));
-        let q = queue.clone();
-        let first = Arc::new(AtomicU64::new(f64::NAN.to_bits()));
-        let start = first.clone();
+        let channels = config.channels as usize;
+        let mut m = Self::silent(config.sample_rate as f32);
+        let (head, gone) = (m.tape.head.clone(), m.gone.clone());
         let stream = device.build_input_stream(
             config,
-            move |data: &[f32], info| {
-                if f64::from_bits(start.load(Ordering::Relaxed)).is_nan() {
-                    start.store(seconds(info.timestamp().capture).to_bits(), Ordering::Relaxed);
-                }
-                for f in data.chunks_exact(channels) {
-                    let _ = q.push(fold(f));
+            move |data: &[f32], info| head.put(seconds(info.timestamp().capture), data.chunks_exact(channels).map(fold)),
+            // Called on the audio thread for some errors: no printing.
+            move |e| {
+                if News::of(e.kind()) == News::Gone {
+                    gone.store(true, Ordering::Relaxed);
                 }
             },
-            |e| eprintln!("audio input: {e}"),
             None,
         )?;
         stream.play()?;
-        Ok(Microphone { _stream: stream, sample_rate, queue, first, take: Vec::new() })
+        m.stream = Some(stream);
+        Ok(m)
+    }
+
+    /// One that hears only what is put on its tape.
+    pub fn silent(sample_rate: f32) -> Microphone {
+        Microphone { stream: None, tape: Tape::new(sample_rate), gone: Arc::default() }
+    }
+
+    /// Nothing more will come from it: it was unplugged.
+    pub fn is_gone(&self) -> bool {
+        self.gone.load(Ordering::Relaxed)
     }
 
     /// Stop and hand over what was recorded.
-    pub fn finish(mut self) -> Heard {
-        self.collect();
-        let first = Some(f64::from_bits(self.first.load(Ordering::Relaxed))).filter(|t| !t.is_nan());
-        Heard { sample_rate: self.sample_rate, frames: std::mem::take(&mut self.take), first }
-    }
-
-    /// Put what arrived in store; call every frame.
-    pub fn collect(&mut self) {
-        while let Some(x) = self.queue.pop() {
-            self.take.push(x);
-        }
-    }
-}
-
-/// What a microphone heard.
-pub struct Heard {
-    pub sample_rate: f32,
-    pub frames: Vec<[f32; 2]>,
-    /// When the first frame was in the air, on the clock of the output.
-    pub first: Option<f64>,
-}
-
-impl Heard {
-    /// Left and right, or only one of them if nothing was plugged into the
-    /// other.
-    pub fn channels(&self) -> Vec<Vec<f32>> {
-        let peak = |c: usize| self.frames.iter().fold(0.0f32, |m, f| m.max(f[c].abs()));
-        let (l, r) = (peak(0), peak(1));
-        let side = |c: usize| self.frames.iter().map(|f| f[c]).collect();
-        // −40 dB: no more than noise and crosstalk.
-        match () {
-            _ if r <= l * 0.01 => vec![side(0)],
-            _ if l <= r * 0.01 => vec![side(1)],
-            _ if self.frames.iter().all(|f| f[0] == f[1]) => vec![side(0)],
-            _ => vec![side(0), side(1)],
-        }
+    pub fn finish(self) -> Heard {
+        drop(self.stream);
+        self.tape.finish()
     }
 }
 

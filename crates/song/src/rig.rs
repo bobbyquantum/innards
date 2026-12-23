@@ -1024,7 +1024,8 @@ impl AudioSide {
         }
         store(&self.link.counting, (self.count as f64 / self.frames_per_tick()) as f32);
         self.link.position.store(self.tick.to_bits(), Ordering::Relaxed);
-        self.link.playing.store(self.playing, Ordering::Relaxed);
+        // After the rest: who sees it playing sees what belongs to it.
+        self.link.playing.store(self.playing, Ordering::Release);
     }
 
     fn metronome(&mut self, left: &mut [f32], right: &mut [f32]) {

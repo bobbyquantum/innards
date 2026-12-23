@@ -407,7 +407,7 @@ impl Studio {
         f64::from_bits(self.link.position.load(Ordering::Relaxed))
     }
     pub fn playing(&self) -> bool {
-        self.link.playing.load(Ordering::Relaxed)
+        self.link.playing.load(Ordering::Acquire)
     }
     /// Fraction of the audio deadline in use.
     pub fn load(&self) -> f32 {

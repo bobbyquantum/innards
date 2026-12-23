@@ -14,6 +14,7 @@ pub mod recovery;
 pub mod shell;
 pub mod shot;
 mod take;
+pub mod tape;
 pub mod versions;
 pub mod views;
 
