@@ -425,7 +425,15 @@ fn plate(ui: &mut Ui, n: &Node, face: &Face, r: Rect, live: &Live, st: &Style, o
         ui.p.stroke(r.inset(3.0), theme::R_PLATE - 2.5, ui.p.hair(), theme::EDGE);
     }
     let pic = face.picture.translate(r.min());
-    let view = if detail { pic } else { pic.lerp(r.inset(10.0), 0.6) };
+    // Far away: a big name, and the picture takes what is left.
+    let far = (11.5 / st.zoom).min((r.w - 20.0) / (n.label.chars().count().max(4) as f32 * 0.56)).min(r.h * 0.4);
+    let view = if detail {
+        pic
+    } else {
+        let mut q = r.inset(9.0);
+        q.skip_top(far * 1.3);
+        q
+    };
     let glass = if face.shape == Shape::Sub { st.hue.ink.alpha(0.35) } else { theme::FILM.alpha(0.85) };
     ui.p.plate(view, theme::R_CONTROL, glass, ui.p.hair(), theme::EDGE);
     if st.zoom > 0.14 {
@@ -444,11 +452,8 @@ fn plate(ui: &mut Ui, n: &Node, face: &Face, r: Rect, live: &Live, st: &Style, o
         });
     }
     if !detail {
-        // Far away only the name counts.
-        let size = (11.5 / st.zoom).min(r.w / (n.label.chars().count().max(4) as f32 * 0.6)).min(r.h * 0.4);
-        let q = rect(r.x + 6.0, r.y, r.w - 12.0, size * 1.5);
-        ui.p.fill(q.inset_xy(0.0, 2.0), 4.0, theme::PLATE.alpha(0.85));
-        ui.p.text_in(q, Align::Center, &n.label, &theme::strong().size(size));
+        let q = rect(r.x + 10.0, r.y + 5.0, r.w - 14.0, far * 1.35);
+        ui.p.text_in(q, Align::Left, &n.label, &theme::strong().size(far));
         return;
     }
     // Head: name, and what it is unless that's the same.

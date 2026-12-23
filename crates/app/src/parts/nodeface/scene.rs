@@ -141,7 +141,7 @@ impl Scene {
     pub fn arranged(&self, p: &Patch) -> HashMap<NodeId, [f32; 2]> {
         let face = |id: NodeId| self.index.get(&id).map(|i| &self.items[*i].face);
         let crowd = self.items.len() > 60;
-        layout_spaced(
+        let mut places = layout_spaced(
             p,
             &|n| face(n.id).map(|f| [f.size.x, f.size.y]),
             &|n, port, input| {
@@ -155,7 +155,54 @@ impl Scene {
                 Some(s) if s.is_plate() => 32.0,
                 _ => 16.0,
             },
-        )
+        );
+        self.snug(&mut places, if crowd { 40.0 } else { 52.0 });
+        places
+    }
+
+    /// Columns are as wide as their widest node, which leaves small ones
+    /// with long cables. Pull every node towards what it feeds.
+    fn snug(&self, places: &mut HashMap<NodeId, [f32; 2]>, gap: f32) {
+        let mut at: Vec<Vec2> =
+            self.items.iter().map(|i| places.get(&i.id).map_or(Vec2::ZERO, |p| vec2(p[0], p[1]))).collect();
+        let was: Vec<f32> = at.iter().map(|p| p.x).collect();
+        let boxed = |i: usize, at: &[Vec2]| rect(at[i].x, at[i].y, self.items[i].face.size.x, self.items[i].face.size.y);
+        // Room between two boxes above each other, and beside each other.
+        let slack = |i: usize| if self.items[i].face.shape.is_plate() { 12.0 } else { 3.0 };
+        let mut order: Vec<usize> = (0..at.len()).collect();
+        order.sort_by(|a, b| was[*b].total_cmp(&was[*a]));
+        let mut done: Vec<usize> = Vec::new();
+        for &i in &order {
+            let size = self.items[i].face.size;
+            // A steep cable needs more room to turn.
+            let reach = |w: &Wire| {
+                let y0 = at[w.from].y + self.items[w.from].face.outputs[w.edge.from.port].at.y;
+                let y1 = at[w.to].y + self.items[w.to].face.inputs[w.edge.to.port].at.y;
+                at[w.to].x - gap - ((y1 - y0).abs() * 0.16).min(60.0)
+            };
+            let ahead = self.wires.iter().filter(|w| w.from == i && was[w.to] > was[i] + 1.0);
+            let Some(mut right) = ahead.map(reach).reduce(f32::min) else {
+                done.push(i);
+                continue;
+            };
+            for _ in 0..self.items.len() {
+                let r = rect(right - size.x, at[i].y, size.x, size.y);
+                let hit = done.iter().find(|j| {
+                    let s = slack(i).max(slack(**j));
+                    let q = boxed(**j, &at);
+                    q.y < r.bottom() + s && r.y < q.bottom() + s && q.x < r.right() + 24.0 && r.x < q.right() + 24.0
+                });
+                match hit {
+                    Some(j) => right = at[*j].x - 25.0,
+                    None => break,
+                }
+            }
+            at[i].x = right - size.x;
+            done.push(i);
+        }
+        for (i, item) in self.items.iter().enumerate() {
+            places.insert(item.id, [at[i].x.round(), at[i].y]);
+        }
     }
 
     pub fn bounds(&self) -> Rect {

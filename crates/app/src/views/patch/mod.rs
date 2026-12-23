@@ -207,7 +207,7 @@ impl PatchView {
             (Icon::Plus, "Add", "Oscillators, filters, maths, circuits, whole devices. Or double-click the canvas.", "a", Do::Add),
             (Icon::Magnet, "Tidy", "Arrange everything from left to right.", "t", Do::Tidy),
             (Icon::Fit, "Fit", "Show the whole patch, or what is selected.", "z", Do::Fit),
-            (Icon::Duplicate, "Group", "Put the selection into a patch of its own.", "cmd+g", Do::Group),
+            (Icon::Layers, "Group", "Put the selection into a patch of its own.", "cmd+g", Do::Group),
             (Icon::Info, "Inspector", "Everything about the selection.", "i", Do::Inspector),
         ];
         for (i, (icon, name, text, key, d)) in all.into_iter().enumerate() {

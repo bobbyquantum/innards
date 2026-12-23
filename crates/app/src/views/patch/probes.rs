@@ -239,11 +239,10 @@ impl Trace {
         } else {
             let h = &self.history;
             let (lo, hi) = h.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
-            let span = hi - lo;
-            let moving = span > 1e-3 * hi.abs().max(lo.abs()).max(1e-2);
-            let k = if moving { 2.0 / span } else { 0.0 };
+            let span = (hi - lo).max(hi.abs().max(lo.abs()) * 0.25).max(0.05);
             let n = h.len().min(120);
-            self.shape.extend(h[h.len() - n..].iter().map(|v| (v - lo) * k - if moving { 1.0 } else { 0.0 }));
+            // Calmer than sound: it glows with its value.
+            self.shape.extend(h[h.len() - n..].iter().map(|v| (v - lo.min(0.0)).min(span) / span * 0.16));
         }
     }
 
