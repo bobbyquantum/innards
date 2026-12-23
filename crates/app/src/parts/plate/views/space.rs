@@ -68,7 +68,7 @@ fn decay(ui: &mut Ui, cx: &Cx, st: &mut State, r: Rect, times: [f32; 3], tank: f
     while at < span * 0.99 {
         let x = r.x + r.w * at / span;
         ui.p.vline(x, r.y, r.bottom(), hair, theme::EDGE);
-        let text = if step < 1.0 { format!("{at:.2}") } else { format!("{at:.0} s") };
+        let text = if step < 1.0 { format!("{at:.2} s") } else { format!("{at:.0} s") };
         ui.p.text_in(rect(x + 3.0, r.y, 40.0, 11.0), Align::Left, &text, &theme::number().size(theme::T_TINY).color(theme::BONE_DIM));
         at += step;
     }

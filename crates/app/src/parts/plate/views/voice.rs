@@ -1,7 +1,7 @@
 //! Voices: pitch against the scale, and the mouth that sings.
 
 use innards_dsp::singer::phone::{Manner, Phone};
-use innards_song::note_name;
+use innards_song::Key;
 use innards_ui::theme;
 use innards_ui::{Align, Rect, Ui, Vec2, rect, vec2};
 
@@ -49,17 +49,19 @@ pub fn pitch(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut St
     let scale = s.params.iter().find(|i| cx.a.specs[**i].name == "scale").and_then(|i| {
         let spec = &cx.a.specs[*i];
         let name = spec.choices.get((cx.values[*i] - spec.min) as usize)?;
-        innards_song::SCALES.iter().find(|s| s.0 == name)
+        innards_song::SCALES.iter().position(|s| s.0 == name)
     });
-    let scale = scale.map_or(innards_song::SCALES[0].1, |s| s.1);
+    let written = Key { root: key.rem_euclid(12) as u8, scale: scale.unwrap_or(0) as u8 };
+    let scale = innards_song::SCALES[scale.unwrap_or(0)].1;
     ui.clip(r.inset(1.0), theme::R_CONTROL, |ui| {
         for n in (mid - half).floor() as i32..=(mid + half).ceil() as i32 {
             let step = (n - key).rem_euclid(12) as u8;
             let row = rect(r.x, y(n as f32) - row_h * 0.5, r.w, row_h);
             if scale.contains(&step) {
                 ui.p.fill(row.inset_xy(0.0, 0.5), 0.0, theme::BONE.alpha(if step == 0 { 0.09 } else { 0.045 }));
-                if row_h > 9.0 || step == 0 {
-                    let text = note_name(n.clamp(0, 127) as u8);
+                // Not where the title stands.
+                if (row_h > 9.0 || step == 0) && row.center().y > r.y + 22.0 {
+                    let text = written.note_name(n.clamp(0, 127) as u8);
                     ui.p.text_in(rect(r.x + 5.0, row.center().y - 6.0, 30.0, 12.0), Align::Left, &text, &theme::number().size(theme::T_TINY).color(theme::BONE_DIM));
                 }
             }
@@ -80,7 +82,7 @@ pub fn pitch(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut St
     if row[0] > 0.0 {
         let to = if chip_kind(s) == "autotune" { row[1] } else { row[0] };
         let cents = (row[0] - to) * 100.0;
-        let note = note_name(to.round().clamp(0.0, 127.0) as u8);
+        let note = written.note_name(to.round().clamp(0.0, 127.0) as u8);
         let text = if cents.abs() < 1.0 { note } else { format!("{note} {cents:+.0}").replace('-', "−") };
         number(ui, r, &text);
     }

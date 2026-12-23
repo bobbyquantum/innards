@@ -220,9 +220,25 @@ fn height(m: &Measured, w: f32) -> Option<f32> {
         return None;
     }
     let rows = rows(m, w)?;
-    let knobs: f32 = rows.iter().map(|r| row_h(m, r)).sum::<f32>() + ROW_GAP * rows.len().saturating_sub(1) as f32;
+    let knobs = rows_h(m, &rows);
     let picture = m.display.map_or(TITLE, |d| d[1] + if rows.is_empty() { 0.0 } else { 8.0 });
     Some(picture + knobs)
+}
+
+/// Between a picture and controls beside it.
+const BESIDE: f32 = 14.0;
+
+/// Width of a section and of its controls when they stand beside the picture,
+/// because below it they would leave a plate this low.
+fn beside(m: &Measured, room: f32) -> Option<(f32, f32)> {
+    let d = m.display.filter(|_| !m.groups.is_empty())?;
+    let fits = |w: &f32| rows(m, *w).is_some_and(|r| rows_h(m, &r) <= room);
+    let w = (0..120).map(|i| 54.0 + 6.0 * i as f32).find(fits)?;
+    Some((d[0] + BESIDE + w, w))
+}
+
+fn rows_h(m: &Measured, rows: &[std::ops::Range<usize>]) -> f32 {
+    rows.iter().map(|r| row_h(m, r)).sum::<f32>() + ROW_GAP * rows.len().saturating_sub(1) as f32
 }
 
 /// No plate is lower than this, below its header.
@@ -251,7 +267,10 @@ pub fn plan(ui: &mut Ui, a: &Anatomy, h: f32, full: bool, least: f32) -> Plan {
         for i in 0..j {
             let w = match column(i, j) {
                 Some(w) => w,
-                None if i + 1 == j => m[i].display.map_or(300.0, |d| d[0].max(300.0)),
+                None if i + 1 == j => match beside(&m[i], room) {
+                    Some((w, _)) => w,
+                    None => m[i].display.map_or(300.0, |d| d[0].max(300.0)),
+                },
                 None => continue,
             };
             let total = best[i].0 + w + GAP;
@@ -294,6 +313,20 @@ pub fn plan(ui: &mut Ui, a: &Anatomy, h: f32, full: bool, least: f32) -> Plan {
 
 /// Place the sections of one column.
 fn deal(m: &[Measured], range: std::ops::Range<usize>, r: Rect, out: &mut Vec<Placed>) {
+    let first = range.start;
+    if range.len() == 1
+        && height(&m[first], r.w).is_none_or(|h| h > r.h + 0.5)
+        && let Some((_, w)) = beside(&m[first], r.h)
+    {
+        let s = &m[first];
+        let rows = rows(s, w).unwrap_or_default();
+        let y = r.y + ((r.h - rows_h(s, &rows)) * 0.5).max(0.0);
+        let mut items = Vec::new();
+        controls(s, &rows, rect(r.right() - w, y, w, 0.0), 0.0, &mut items);
+        let display = Some(rect(r.x, r.y, r.w - w - BESIDE, r.h));
+        out.push(Placed { section: first, at: r, title: None, display, items });
+        return;
+    }
     let used: f32 = range.clone().filter_map(|i| height(&m[i], r.w)).sum::<f32>();
     let mut spare = (r.h - used - SECTION_GAP * (range.len() - 1) as f32).max(0.0);
     let pictures = range.clone().filter(|i| m[*i].display.is_some()).count();
@@ -314,35 +347,42 @@ fn deal(m: &[Measured], range: std::ops::Range<usize>, r: Rect, out: &mut Vec<Pl
         let rows = rows(s, r.w).unwrap_or_default();
         y += display.map_or(TITLE, |d| d.h + if rows.is_empty() { 0.0 } else { 8.0 });
         let mut items = Vec::new();
-        for (k, row) in rows.iter().enumerate() {
-            let used: f32 = s.groups[row.clone()].iter().map(|g| g.w).sum();
-            let n = row.len() as f32;
-            // A short last row keeps the pitch of the one above.
-            let air = match k.checked_sub(1).map(|p| &rows[p]) {
-                Some(above) if row.len() < above.len() => {
-                    let w: f32 = s.groups[above.clone()].iter().map(|g| g.w).sum();
-                    ((r.w - w) / above.len() as f32).min((r.w - used) / n)
-                }
-                _ => (r.w - used) / n,
-            };
-            let h = row_h(s, row);
-            let mut x = r.x;
-            for g in &s.groups[row.clone()] {
-                let knob = matches!(g.items[0].1, Control::Knob | Control::Number);
-                for (param, control, dy, ih) in &g.items {
-                    let pad = if knob { air } else { 0.0 };
-                    let cell = rect(x, y + (h - g.h) * 0.5 + dy, g.w + pad, *ih);
-                    // Leave a little between neighbours that fill their cell.
-                    let at = if knob { cell } else { rect(cell.x, cell.y, (g.w + air.min(24.0) - 8.0).max(g.w - 8.0), cell.h) };
-                    items.push(Item { param: *param, control: *control, at });
-                }
-                x += g.w + air;
-            }
-            y += h + if k + 1 < rows.len() { ROW_GAP + loose } else { 0.0 };
-        }
+        y = controls(s, &rows, rect(r.x, y, r.w, 0.0), loose, &mut items);
         out.push(Placed { section: i, at: rect(r.x, top, r.w, y - top), title, display, items });
         y += SECTION_GAP + loose;
     }
+}
+
+/// Rows of controls from the top of `r` down; returns where they end.
+fn controls(s: &Measured, rows: &[std::ops::Range<usize>], r: Rect, loose: f32, items: &mut Vec<Item>) -> f32 {
+    let mut y = r.y;
+    for (k, row) in rows.iter().enumerate() {
+        let used: f32 = s.groups[row.clone()].iter().map(|g| g.w).sum();
+        let n = row.len() as f32;
+        // A short last row keeps the pitch of the one above.
+        let air = match k.checked_sub(1).map(|p| &rows[p]) {
+            Some(above) if row.len() < above.len() => {
+                let w: f32 = s.groups[above.clone()].iter().map(|g| g.w).sum();
+                ((r.w - w) / above.len() as f32).min((r.w - used) / n)
+            }
+            _ => (r.w - used) / n,
+        };
+        let h = row_h(s, row);
+        let mut x = r.x;
+        for g in &s.groups[row.clone()] {
+            let knob = matches!(g.items[0].1, Control::Knob | Control::Number);
+            for (param, control, dy, ih) in &g.items {
+                let pad = if knob { air } else { 0.0 };
+                let cell = rect(x, y + (h - g.h) * 0.5 + dy, g.w + pad, *ih);
+                // Leave a little between neighbours that fill their cell.
+                let at = if knob { cell } else { rect(cell.x, cell.y, (g.w + air.min(24.0) - 8.0).max(g.w - 8.0), cell.h) };
+                items.push(Item { param: *param, control: *control, at });
+            }
+            x += g.w + air;
+        }
+        y += h + if k + 1 < rows.len() { ROW_GAP + loose } else { 0.0 };
+    }
+    y
 }
 
 impl Plan {

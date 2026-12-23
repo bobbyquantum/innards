@@ -137,7 +137,8 @@ fn knob(cx: &Cx, s: &Section, names: &[&str]) -> Option<f32> {
 fn envelope(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, r: Rect) {
     let mut out = [0.0; 4];
     let live = telemetry(desk, cx, s.source.as_ref(), &mut out).first().copied();
-    let [a, d, su, re] = s.params[..] else {
+    // More knobs may follow: velocity, a switch.
+    let [a, d, su, re, ..] = s.params[..] else {
         screen(ui, r);
         return name(ui, r, &s.title);
     };

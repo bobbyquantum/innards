@@ -189,10 +189,11 @@ pub fn pads(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut Sta
         }
         let glow = st.needle(i, lit[i].min(1.0), ui.dt()).max(if resp.held { 0.8 } else { 0.0 });
         let hair = ui.p.hair();
-        ui.p.with_glow(glow * 1.2, |p| {
-            p.plate(c, 4.0, theme::PLATE_HI.mix(cx.hue.base, 0.12 + 0.75 * glow), hair.max(0.75), theme::BONE_FAINT.mix(cx.hue.bright, glow));
-        });
-        let color = if glow > 0.5 { theme::FILM } else { theme::BONE };
+        // The light runs around the edge: on the pad it would hide the name.
+        ui.p.fill(c, 4.0, theme::PLATE_HI.mix(cx.hue.ink, 0.4 + 0.6 * glow).mix(cx.hue.base, 0.06 + 0.16 * glow));
+        let edge = theme::BONE_FAINT.mix(cx.hue.bright, (glow * 1.6).min(1.0));
+        ui.p.with_glow(glow * 0.9, |p| p.stroke(c, 4.0, hair.max(0.75) + 1.25 * glow, edge));
+        let color = theme::BONE;
         let text = c.inset_xy(5.0, 3.0);
         let small = theme::small().size(theme::T_TINY).color(color);
         // Up to two lines, sitting on the bottom edge.
