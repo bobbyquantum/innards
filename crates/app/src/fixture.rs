@@ -187,7 +187,7 @@ mod tests {
         let mut shell = Shell::new(desk);
         let mut h = Headless::new(1200, 760, 1.0).expect("headless");
         shell.desk.toggle_play();
-        let mut visit = |shell: &mut Shell, h: &mut Headless, places: Vec<Place>| {
+        let visit = |shell: &mut Shell, h: &mut Headless, places: Vec<Place>| {
             shell.desk.go([]);
             for p in places {
                 shell.desk.dive(p.clone());

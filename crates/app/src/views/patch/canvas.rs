@@ -23,7 +23,7 @@ impl PatchView {
         // Room for the tools at the top.
         l.canvas.min_zoom = 0.08;
         l.canvas.max_zoom = 4.0;
-        l.canvas.fit_once(r, rect(bounds.x, bounds.y - 24.0, bounds.w, bounds.h + 24.0), 44.0);
+        l.canvas.fit_once(r, rect(bounds.x, bounds.y - 24.0, bounds.w, bounds.h + 24.0), 30.0);
         let mut canvas = l.canvas;
         let zoom = canvas.zoom;
         let mut tip: Option<(Port, Option<Port>)> = None;
@@ -386,7 +386,7 @@ impl PatchView {
                         values,
                         knob,
                         telemetry: self.probes.telemetry(key),
-                        outs: (0..face.outputs.len()).map(|o| self.probes.get((key, o)).map(|t| t.raw.as_slice())).collect(),
+                        outs: (0..face.outputs.len()).map(|o| self.probes.get((key, o)).map(|t| if t.sound > 0.5 { t.raw.as_slice() } else { t.history.as_slice() })).collect(),
                         history: self.probes.get((key, 0)).map_or(empty, |t| &t.history),
                         sample: sample.as_ref().and_then(|s| self.samples.get(s)).map_or(empty, |v| v),
                         time: ui.time() as f32,

@@ -353,10 +353,11 @@ pub fn role(name: &str, range: Option<&ValueRange>, output: bool) -> Role {
     if is(&["gain", "value", "phase", "unipolar", "position", "env", "db", "note", "hz", "pitch", "track", "held"]) {
         return Role::Control;
     }
+    let starts = |l: &[&str]| l.iter().any(|s| name.starts_with(s));
     match range {
+        Some(r) if !output && r.min < 0.0 && (is(&["in", "left", "right", "l", "r"]) || starts(&["dry", "wet", "side", "carrier"])) => Role::Audio,
         Some(r) if !output => {
-            let sound = ["in", "left", "right", "l", "r", "voice", "a", "b"];
-            let listens = is(&sound) || ["side", "carrier", "in ", "a ", "b "].iter().any(|s| name.starts_with(s));
+            let listens = is(&["voice", "a", "b"]) || starts(&["in ", "a ", "b "]);
             if r.min == -1.0 && r.max == 1.0 && listens { Role::Audio } else { Role::Control }
         }
         _ => Role::Audio,
@@ -443,40 +444,51 @@ impl Face {
             }
             NodeKind::Prim(Select | Mix | Clamp) => (Shape::Rows, place(112.0, 62.0, &[13.0, 31.0, 49.0])),
             NodeKind::Prim(x) if x.arity() == 2 && !matches!(x, Kernel(_) | Circuit { .. }) => {
-                let open = rest(0).is_some() || rest(1).is_some();
-                (Shape::Math, place(if open { 84.0 } else { 40.0 }, 40.0, &[11.0, 29.0]))
+                let set = |i: usize| rest(i).is_some();
+                let size = place(if set(0) || set(1) { 84.0 } else { 40.0 }, 40.0, &[11.0, 29.0]);
+                // The input with a number of its own steps aside, so that
+                // a chain of these runs straight.
+                let aside = if set(1) { 1 } else { 0 };
+                if set(0) != set(1) {
+                    inputs[1 - aside].at = vec2(0.0, 20.0);
+                    inputs[aside].at = vec2(13.0, if aside == 1 { 38.5 } else { 1.5 });
+                }
+                (Shape::Math, size)
             }
             _ => {
                 let chip = matches!(kind, NodeKind::Prim(Kernel(_)));
                 let plain = inputs.iter().all(|s| s.role == Role::Audio);
-                column = if plain { 76.0 } else { 172.0 };
+                let wide = |l: &[Socket]| l.iter().map(|s| s.name.chars().count()).max().unwrap_or(0) as f32 * 6.5;
+                let names = wide(&inputs) + 22.0;
+                column = if inputs.is_empty() { 8.0 } else if plain { names.max(50.0) } else { (names + 64.0).clamp(118.0, 196.0) };
                 let (ni, no) = (inputs.len(), outputs.len());
                 let beside = !chip || ni >= 7;
+                let row = |i: usize, top: f32| top + ROW * (i as f32 + 0.5);
                 let size = if beside {
-                    let room = if chip { 236.0 } else { 220.0 };
-                    let w = column + room;
-                    let below = no as f32 * 26.0;
-                    let least = if chip { 104.0 } else { 116.0 };
-                    let h = (ni as f32 * ROW).max(least + 8.0 + below) + HEAD + 12.0;
-                    let free = h - HEAD - 14.0 - below;
-                    let ph = if chip { free.min(196.0) } else { free };
-                    picture = rect(column + 6.0, HEAD + 2.0, room - 18.0, ph);
-                    for (i, o) in outputs.iter_mut().enumerate() {
-                        o.at = vec2(w, picture.bottom() + 8.0 + 26.0 * i as f32 + 13.0);
-                    }
+                    // What comes out is level with what goes in, so that
+                    // chains run straight; the picture is below.
+                    let w = column + if chip { 236.0 } else { 216.0 };
+                    let top = HEAD + 2.0;
+                    let above = no as f32 * ROW + if no > 0 { 6.0 } else { 0.0 };
+                    let h = (ni as f32 * ROW).max(above + if chip { 104.0 } else { 112.0 }) + HEAD + 12.0;
+                    let ph = h - HEAD - 14.0 - above;
+                    picture = rect(column + 6.0, top + above, w - column - 18.0, if chip { ph.min(196.0) } else { ph });
                     for (i, s) in inputs.iter_mut().enumerate() {
-                        s.at = vec2(0.0, HEAD + 2.0 + ROW * (i as f32 + 0.5));
+                        s.at = vec2(0.0, row(i, top));
+                    }
+                    for (i, s) in outputs.iter_mut().enumerate() {
+                        s.at = vec2(w, row(i, top));
                     }
                     vec2(w, h)
                 } else {
-                    let w = (column + 72.0).max(212.0);
+                    let w = (column + wide(&outputs) + 26.0).max(196.0);
                     picture = rect(12.0, HEAD + 2.0, w - 24.0, 84.0);
                     let top = picture.bottom() + 8.0;
                     for (i, s) in inputs.iter_mut().enumerate() {
-                        s.at = vec2(0.0, top + ROW * (i as f32 + 0.5));
+                        s.at = vec2(0.0, row(i, top));
                     }
                     for (i, s) in outputs.iter_mut().enumerate() {
-                        s.at = vec2(w, top + ROW * (i as f32 + 0.5));
+                        s.at = vec2(w, row(i, top));
                     }
                     vec2(w, top + ROW * ni.max(no).max(1) as f32 + 10.0)
                 };

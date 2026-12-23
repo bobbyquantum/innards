@@ -22,7 +22,7 @@ fn zoo() {
         }
         sizes.push((patch.nodes.len(), count(&patch), d.id));
         if d.is_effect() {
-            let t = p.add_track(&format!("fx {}", d.id), innards_song::TrackKind::Instrument, patch.meta.hue);
+            let t = p.add_track(&format!("fx-{}", d.id), innards_song::TrackKind::Instrument, patch.meta.hue);
             p.set_instrument(t, &fixture::synth());
             p.add_insert(t, &patch);
             p.track_mut(t).unwrap().clips = clips.clone();
@@ -54,7 +54,7 @@ impl Hands {
         let t = &desk.p.tracks[0];
         let device = if effect { t.inserts[0].id } else { t.instrument.as_ref().unwrap().id };
         desk.go([Place::Patch { device, path: vec![] }]);
-        let view = Headless::new(1600, 1000, 1.0).unwrap();
+        let view = Headless::new(1600, 1000, if std::env::var("SHOTS").is_ok() { 2.0 } else { 1.0 }).unwrap();
         let mut h = Self { view, shell: Shell::new(desk), device, path: vec![] };
         h.shell.arrive();
         h.wait(900);
@@ -68,6 +68,12 @@ impl Hands {
     }
     fn go(&mut self) {
         self.wait(50);
+    }
+    /// Look at it: `SHOTS=dir`.
+    fn shot(&mut self, name: &str) {
+        if let Ok(dir) = std::env::var("SHOTS") {
+            self.view.screenshot(&std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
+        }
     }
     fn patch(&self) -> &Patch {
         patch_at(&self.shell.desk.p.device(self.device).unwrap().1.patch, &self.path).unwrap()
@@ -236,7 +242,11 @@ fn a_cable_into_the_void_asks_for_a_part() {
     h.view.drag(h.at("ladder.lp4"), vec2(1200.0, 850.0));
     h.wait(300);
     assert!(h.finder_open());
-    h.view.type_text("tanh").key("enter");
+    h.shot("finder");
+    h.view.type_text("tanh");
+    h.wait(200);
+    h.shot("finder-found");
+    h.view.type_text("").key("enter");
     h.wait(200);
     assert!(!h.finder_open());
     let new = h.state().one().expect("the new part is selected");
@@ -256,7 +266,7 @@ fn parts_are_found_and_placed() {
     h.view.key("escape");
     h.wait(300);
     assert!(!h.finder_open() && Arc::ptr_eq(&before, &h.raw()));
-    for (words, kind) in [("reverb", "reverb"), ("wavetable", "wavetable"), ("one-sample", "z")] {
+    for (words, kind) in [("ladder", "ladder"), ("wavetable", "wavetable"), ("one-sample", "z")] {
         h.view.move_to(vec2(700.0, 860.0)).key("a");
         h.wait(300);
         assert!(h.finder_open(), "{words}");
@@ -333,7 +343,7 @@ fn a_rubber_band_selects_and_the_clipboard_carries_across_devices() {
 fn values_are_turned_in_place() {
     let mut h = Hands::new(false);
     let before = h.raw();
-    let q = h.at("ladder drive");
+    let q = h.at("drive");
     h.view.drag(q, q - vec2(0.0, 40.0));
     h.go();
     let id = h.id("ladder");
@@ -439,7 +449,11 @@ fn off_swapped_and_renamed() {
     h.undo_is_one_step(&before);
     h.view.click(h.head("ladder")).key("s");
     h.wait(200);
-    h.view.type_text("svf").key("enter");
+    assert!(h.finder_open());
+    h.view.type_text("svf");
+    h.wait(100);
+    h.shot("swap");
+    h.view.key("enter");
     h.wait(200);
     let id = h.state().one().unwrap();
     let NodeKind::Prim(Prim::Kernel(k)) = &h.patch().node(id).unwrap().kind else { panic!() };
@@ -477,6 +491,59 @@ fn tidy_only_moves_and_dives_go_inside() {
     h.view.release(innards_ui::MouseButton::Primary);
     h.wait(300);
     assert!(h.shell.desk.p.device(d).is_none());
+}
+
+/// `SHOTS=dir`: what hands see in the middle of things.
+#[test]
+fn in_the_middle_of_things() {
+    let mut h = Hands::new(false);
+    h.shell.desk.toggle_play();
+    h.wait(900);
+    let (a, b) = (h.at("resonance.out"), h.at("ladder.drive"));
+    h.view.drag_hold(a, b + vec2(-14.0, 6.0));
+    h.wait(100);
+    h.shot("mid-wire");
+    h.view.key("escape").release(innards_ui::MouseButton::Primary);
+    h.go();
+    let (a, b) = (h.at("oscillators.out"), h.at("ladder.in"));
+    let q = innards_ui::Cable::new(a, b, theme::NEUTRAL).point(0.5);
+    h.view.move_to(q);
+    h.wait(700);
+    h.shot("mid-scope");
+    h.view.click(q);
+    h.wait(200);
+    h.view.right_click(q);
+    h.wait(300);
+    h.shot("mid-cable");
+    h.view.key("escape");
+    h.wait(200);
+    h.view.key("escape");
+    h.wait(100);
+    let q = h.head("ladder");
+    h.view.drag_hold(q, q + vec2(40.0, -120.0));
+    h.wait(100);
+    h.shot("mid-move");
+    h.view.key("escape").release(innards_ui::MouseButton::Primary);
+    h.go();
+    let r = h.view.find("amp envelope").unwrap();
+    h.view.drag_hold(r.min() - vec2(190.0, 10.0), r.max() - vec2(60.0, 90.0));
+    h.wait(100);
+    h.shot("mid-marquee");
+    h.view.release(innards_ui::MouseButton::Primary);
+    h.go();
+    h.view.right_click(h.head("amp envelope"));
+    h.wait(300);
+    h.shot("mid-menu");
+    h.view.key("escape").wait(200).key("escape");
+    h.wait(200);
+    h.view.click(h.head("filter envelope")).key("h").key("i");
+    h.wait(1200);
+    h.shot("mid-inspector");
+    h.view.key("h").key("i");
+    h.wait(500);
+    h.view.drag(h.at("ladder.lp4"), h.at("oscillators.detune"));
+    h.wait(700);
+    h.shot("mid-problem");
 }
 
 /// CPU per frame of the whole window, for every stock device:

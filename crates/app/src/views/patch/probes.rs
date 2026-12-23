@@ -207,7 +207,7 @@ impl Trace {
             self.sound += (sound as u8 as f32 - self.sound) * 0.2;
         }
         let peak = if sound { swing } else { 0.0 };
-        self.level = if peak > self.level { peak } else { self.level * 0.9 };
+        self.level = peak.max(self.level * 0.9);
         if self.history.len() >= HISTORY {
             self.history.remove(0);
         }

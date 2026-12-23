@@ -51,6 +51,8 @@ pub(super) struct Finder {
     level: u64,
     /// The keyboard moved the choice: keep it in view.
     follow: bool,
+    /// Opened in this frame.
+    fresh: bool,
 }
 
 const SIZE: Vec2 = vec2(560.0, 440.0);
@@ -139,6 +141,7 @@ impl Finder {
         self.purpose = purpose;
         self.at = at;
         self.level = here.level;
+        self.fresh = true;
         if let Purpose::Swap(id) = purpose {
             // Kin first: the group of what is there now.
             if let Some(NodeKind::Prim(Prim::Kernel(k))) = p.node(id).map(|n| &n.kind)
@@ -155,11 +158,15 @@ impl Finder {
         let id = Self::id();
         ui.close_popup(id);
         ui.open_popup(id, rect(q.x + 6.0, q.y - 20.0, 0.0, 0.0));
-        ui.set_focus(TextField::search("part finder").id(ui));
+        ui.set_focus(Self::field().id(ui));
     }
 
     pub fn id() -> innards_ui::Id {
         innards_ui::Id::new("patch finder")
+    }
+
+    fn field<'a>() -> TextField<'a> {
+        TextField::with_id(Self::id().with("words")).icon(Icon::Search)
     }
 
     fn fits(&self, e: &Entry) -> bool {
@@ -247,7 +254,11 @@ impl PatchView {
                 Purpose::Insert(_) => "What should go into this cable?".into(),
                 Purpose::Swap(_) => "Swap for which part? Matching cables stay.".into(),
             };
-            let resp = TextField::search("part finder").placeholder(&hint).keep_focus().show(ui, head, &mut f.query);
+            let resp = Finder::field().placeholder(&hint).keep_focus().show(ui, head, &mut f.query);
+            if std::mem::take(&mut f.fresh) {
+                // The letter that opened it isn't part of the search.
+                f.query.clear();
+            }
             f.search();
             if resp.submitted() {
                 done = f.rows.get(f.chosen).and_then(|r| r.ok());

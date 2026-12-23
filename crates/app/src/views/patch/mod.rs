@@ -168,10 +168,11 @@ impl PatchView {
             if current {
                 self.commands(ui, desk, &here, &mut l, &mut todo);
             }
-            self.find(ui, desk, &here, &mut l);
             for d in todo {
                 self.run(ui, desk, stage, &here, &mut l, d);
             }
+            // After the rest, so that it's there in the frame that opens it.
+            self.find(ui, desk, &here, &mut l);
         });
         self.levels.insert(address, l);
         if self.levels.len() > 64 {

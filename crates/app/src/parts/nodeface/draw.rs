@@ -45,7 +45,7 @@ pub struct Turned {
 }
 
 /// Text is legible from this zoom on.
-pub const DETAIL: f32 = 0.5;
+pub const DETAIL: f32 = 0.44;
 
 pub fn draw(ui: &mut Ui, n: &Node, face: &Face, at: Vec2, live: &Live, st: &Style) -> Option<Turned> {
     let r = rect(at.x, at.y, face.size.x, face.size.y);
@@ -358,15 +358,31 @@ fn knob(ui: &mut Ui, n: &Node, r: Rect, live: &Live, st: &Style, out: &mut Optio
     if resp.edit != Edit::NONE || resp.held {
         *out = Some(Turned { input: None, value: v, edit: resp.edit, held: resp.held });
     }
-    if typing || st.zoom < DETAIL * 0.8 {
+    if typing {
         return;
     }
     let q = rect(dial.right() + 7.0, r.y, r.right() - dial.right() - 20.0, r.h);
-    let (top, bottom) = (rect(q.x, r.y + 5.0, q.w, 13.0), rect(q.x, r.y + 17.0, q.w, 12.0));
-    let name = ui.p.ellipsize(&s.name, &theme::small(), q.w);
-    ui.p.text_in(top, Align::Left, &name, &theme::small().color(theme::BONE));
-    let text = ui.p.ellipsize(&s.format(v), &theme::number().size(10.5), q.w);
-    ui.p.text_in(bottom, Align::Left, &text, &theme::number().size(10.5).color(theme::BONE_DIM));
+    if st.zoom < DETAIL {
+        return far_name(ui, q, &s.name, st.zoom);
+    }
+    let k = grow(st.zoom);
+    let (top, bottom) = (rect(q.x, r.y + 6.0 - k, q.w, 13.0), rect(q.x, r.y + 16.0 + k, q.w, 12.0));
+    let style = theme::small().size(theme::small().size * k.min(1.2));
+    let name = ui.p.ellipsize(&s.name, &style, q.w);
+    ui.p.text_in(top, Align::Left, &name, &style.color(theme::BONE));
+    let style = theme::number().size(10.5 * k.min(1.2));
+    let text = ui.p.ellipsize(&s.format(v), &style, q.w);
+    ui.p.text_in(bottom, Align::Left, &text, &style.color(theme::BONE_DIM));
+}
+
+/// A name in one big line, for seeing it from afar.
+fn far_name(ui: &mut Ui, r: Rect, name: &str, zoom: f32) {
+    let size = (10.0 / zoom).min(r.h * 0.62);
+    if size * zoom > 5.0 {
+        let style = theme::small().size(size).color(theme::BONE);
+        let name = ui.p.ellipsize(name, &style, r.w + 6.0);
+        ui.p.text_in(r, Align::Left, &name, &style);
+    }
 }
 
 fn tag(ui: &mut Ui, n: &Node, r: Rect, live: &Live, st: &Style) {
@@ -375,11 +391,12 @@ fn tag(ui: &mut Ui, n: &Node, r: Rect, live: &Live, st: &Style) {
     // A label tag: cut corners on the left.
     ui.p.plate(r, [3.0, r.h * 0.5, r.h * 0.5, 3.0], theme::PLATE_HI.alpha(0.96), w, edge);
     ui.p.icon(icon(&n.kind), vec2(r.x + 14.0, r.center().y), 12.0, theme::BONE_DIM);
-    if st.zoom < DETAIL * 0.8 {
-        return;
-    }
     let q = rect(r.x + 25.0, r.y, r.w - 36.0, r.h);
-    ui.p.text_in(q, Align::Left, &title(&n.kind).to_lowercase(), &theme::small().color(theme::BONE));
+    if st.zoom < DETAIL {
+        return far_name(ui, q, &title(&n.kind).to_lowercase(), st.zoom);
+    }
+    let style = theme::small().size(theme::small().size * grow(st.zoom).min(1.15));
+    ui.p.text_in(q, Align::Left, &title(&n.kind).to_lowercase(), &style.color(theme::BONE));
     let v = live.outs.first().copied().flatten().and_then(|s| s.last().copied());
     let Some(v) = v else { return };
     let text = match prim {
@@ -409,10 +426,11 @@ fn edge(ui: &mut Ui, face: &Face, r: Rect, st: &Style) {
     let line = [vec2(r.x, y0), vec2(r.right() - k, y0), vec2(r.right(), m), vec2(r.right() - k, y1), vec2(r.x, y1)];
     ui.p.polygon(&line, st.hue.ink);
     ui.p.closed_polyline(&line, (w, if st.selected || st.fault || st.hovered { edge } else { st.hue.dim }));
-    if st.zoom >= DETAIL * 0.7 {
-        let q = rect(r.x + 10.0, r.y, r.w - 24.0, r.h);
-        let s = ui.p.ellipsize(name, &theme::strong(), q.w);
-        ui.p.text_in(q, if input { Align::Left } else { Align::Center }, &s, &theme::strong().size(12.0));
+    if st.zoom > 0.25 {
+        let q = rect(r.x + 10.0, r.y, r.w - 20.0, r.h);
+        let style = theme::strong().size((9.5 / st.zoom).clamp(12.0, 21.0));
+        let s = ui.p.ellipsize(name, &style, q.w);
+        ui.p.text_in(q, if input { Align::Left } else { Align::Center }, &s, &style);
     }
 }
 
@@ -461,9 +479,11 @@ fn plate(ui: &mut Ui, n: &Node, face: &Face, r: Rect, live: &Live, st: &Style, o
     ui.p.icon(icon(&n.kind), vec2(head.x + 7.0, head.center().y), 14.0, theme::BONE_DIM);
     let name = rect(head.x + 22.0, head.y, head.w - 22.0, head.h);
     let what = title(&n.kind);
-    let shown = ui.p.ellipsize(&n.label, &theme::strong(), name.w);
-    let used = ui.p.text_in(name, Align::Left, &shown, &theme::strong());
-    let small = theme::small().size(10.5).color(theme::BONE_FAINT.mix(theme::BONE_DIM, 0.6));
+    let k = grow(st.zoom);
+    let strong = theme::strong().size(theme::strong().size * k);
+    let shown = ui.p.ellipsize(&n.label, &strong, name.w);
+    let used = ui.p.text_in(name, Align::Left, &shown, &strong);
+    let small = theme::small().size(10.5 * k).color(theme::BONE_FAINT.mix(theme::BONE_DIM, 0.6));
     if !what.eq_ignore_ascii_case(&n.label) && ui.p.text_width(&what, &small) + used + 14.0 < name.w {
         ui.p.text_in(name, Align::Right, &what, &small);
     }
@@ -471,24 +491,26 @@ fn plate(ui: &mut Ui, n: &Node, face: &Face, r: Rect, live: &Live, st: &Style, o
     for (i, s) in face.inputs.iter().enumerate() {
         input_row(ui, face, i, s, r, live, st, out);
     }
-    let beside = face.outputs.first().is_some_and(|o| o.at.y > face.picture.bottom()) && face.picture.x > 20.0;
+    let beside = face.outputs.first().is_some_and(|o| o.at.y < face.picture.y);
     let label = theme::small().color(theme::BONE_DIM);
+    let label = label.size(label.size * grow(st.zoom));
+    let wide = face.outputs.iter().map(|o| ui.p.text_width(&o.name, &label)).fold(0.0, f32::max);
     for (i, s) in face.outputs.iter().enumerate() {
         let c = r.min() + s.at;
         if !beside {
-            let q = rect(c.x - 80.0, c.y - ROW * 0.5, 68.0, ROW);
+            let q = rect(c.x - 92.0, c.y - ROW * 0.5, 80.0, ROW);
             ui.p.text_in(q, Align::Right, &s.name, &label);
             continue;
         }
         // A strip of what comes out.
-        let strip = rect(pic.x, c.y - 11.0, pic.w - 56.0, 22.0);
-        ui.p.hline(strip.x, strip.right(), c.y, ui.p.hair(), theme::EDGE);
-        if let Some(x) = live.outs.get(i).copied().flatten() {
-            strip_scope(&mut ui.p, strip, x, st.hue);
+        let strip = rect(pic.x, c.y - 8.0, c.x - 22.0 - wide - pic.x, 16.0);
+        match live.outs.get(i).copied().flatten() {
+            Some(x) => strip_scope(&mut ui.p, strip, x, st.hue),
+            None => ui.p.hline(strip.x, strip.right(), c.y, ui.p.hair(), theme::EDGE),
         }
-        ui.p.text_in(rect(c.x - 66.0, c.y - 10.0, 54.0, 20.0), Align::Right, &s.name, &label);
+        ui.p.text_in(rect(c.x - 92.0, c.y - 10.0, 80.0, 20.0), Align::Right, &s.name, &label);
     }
-    let end = face.outputs.last().map_or(face.picture.bottom(), |o| o.at.y + 15.0) + 10.0;
+    let end = face.picture.bottom() + 8.0;
     let space = r.h - end - 10.0;
     if beside && face.shape != Shape::Circuit && space > 34.0 {
         let style = theme::small().color(theme::BONE_FAINT.mix(theme::BONE_DIM, 0.55));
@@ -500,8 +522,27 @@ fn plate(ui: &mut Ui, n: &Node, face: &Face, r: Rect, live: &Live, st: &Style, o
     }
 }
 
+/// Text grows while a patch is seen from afar, as far as there is room.
+fn grow(zoom: f32) -> f32 {
+    (0.76 / zoom).clamp(1.0, 1.3)
+}
+
+/// Slow values come as their course over the last seconds.
+const SLOW: usize = 600;
+
 fn strip_scope(p: &mut Painter, r: Rect, s: &[f32], hue: Hue) {
+    if s.len() < SLOW {
+        let top = s.iter().fold(1.0f32, |m, v| m.max(v.abs()));
+        let low = s.iter().any(|v| *v < 0.0);
+        let y = |v: f32| if low { r.center().y - v / top * r.h * 0.5 } else { r.bottom() - v / top * r.h };
+        let n = s.len().max(2) as f32 - 1.0;
+        let line: Vec<Vec2> = s.iter().enumerate().map(|(i, v)| vec2(r.x + r.w * i as f32 / n, y(*v))).collect();
+        let still = s.iter().all(|v| (v - s[0]).abs() < 1e-3 * top);
+        let c = if still { hue.dim.alpha(0.7) } else { hue.base };
+        return p.with_glow(if still { 0.0 } else { 0.5 }, |p| p.polyline(&line, (if still { 1.0 } else { 1.3 }, c)));
+    }
     let peak = s.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    p.hline(r.x, r.right(), r.center().y, p.hair(), theme::EDGE);
     if peak < 1e-4 {
         return;
     }
@@ -515,7 +556,8 @@ fn strip_scope(p: &mut Painter, r: Rect, s: &[f32], hue: Hue) {
 fn input_row(ui: &mut Ui, face: &Face, i: usize, s: &Socket, r: Rect, live: &Live, st: &Style, out: &mut Option<Turned>) {
     let c = r.min() + s.at;
     let row = rect(r.x + 12.0, c.y - ROW * 0.5, face.column - 16.0, ROW);
-    let number = theme::number().size(10.5);
+    let k = grow(st.zoom);
+    let number = theme::number().size(10.5 * k);
     let has_value = s.role != Role::Audio;
     let mut hot = false;
     if has_value {
@@ -552,8 +594,8 @@ fn input_row(ui: &mut Ui, face: &Face, i: usize, s: &Socket, r: Rect, live: &Liv
         }
     }
     let ink = if hot { theme::BONE } else { theme::BONE_DIM.mix(theme::BONE, 0.35) };
-    let style = theme::small().color(ink);
-    let room = if has_value { row.w - 62.0 } else { row.w };
+    let style = theme::small().size(theme::small().size * k).color(ink);
+    let room = if has_value { row.w - 52.0 } else { row.w };
     let name = ui.p.ellipsize(&s.name, &style, room.max(40.0));
     ui.p.text_in(row, Align::Left, &name, &style);
 }

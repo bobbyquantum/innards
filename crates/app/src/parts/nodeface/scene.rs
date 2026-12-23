@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use innards_engine::{Edge, NodeId, NodeKind, Patch, Port, Prim, layout_spaced};
 use innards_ui::theme::Hue;
-use innards_ui::{Painter, Rect, Vec2, rect, vec2};
+use innards_ui::{Cable, Painter, Rect, Vec2, rect, vec2};
 
 use super::{Face, Shape, docks};
 
@@ -200,8 +200,121 @@ impl Scene {
             at[i].x = right - size.x;
             done.push(i);
         }
+        self.clear_cables(&mut at);
         for (i, item) in self.items.iter().enumerate() {
-            places.insert(item.id, [at[i].x.round(), at[i].y]);
+            places.insert(item.id, [at[i].x.round(), at[i].y.round()]);
+        }
+    }
+
+    /// Boxes in the way of cables that only pass by move up or down.
+    fn clear_cables(&self, at: &mut Vec<Vec2>) {
+        let (n, w) = (self.items.len(), self.wires.len());
+        if w == 0 || n < 3 {
+            return;
+        }
+        let mut budget = (30_000_000 / (n * w * 20)).clamp(4, 260);
+        let boxed = |i: usize, at: &[Vec2]| rect(at[i].x, at[i].y, self.items[i].face.size.x, self.items[i].face.size.y);
+        let ends = |w: &Wire, at: &[Vec2]| {
+            let a = at[w.from] + self.items[w.from].face.outputs[w.edge.from.port].at;
+            let b = at[w.to] + self.items[w.to].face.inputs[w.edge.to.port].at;
+            (a, b)
+        };
+        // How much of all cables is hidden, by the box that hides it, and
+        // how far they climb.
+        let look = |at: &[Vec2]| {
+            let boxes: Vec<Rect> = (0..n).map(|i| boxed(i, at).inset(-5.0)).collect();
+            let (mut cost, mut hides) = (0.0f32, vec![(0.0f32, 0.0f32); n]);
+            for w in &self.wires {
+                let (a, b) = ends(w, at);
+                let cable = Cable::new(a, b, innards_ui::theme::NEUTRAL);
+                cost += (a.y - b.y).abs();
+                let steps = (a.distance(b) / 30.0).clamp(6.0, 60.0) as usize;
+                let part = a.distance(b) / steps as f32;
+                for k in 1..steps {
+                    let q = cable.point(k as f32 / steps as f32);
+                    for (i, r) in boxes.iter().enumerate() {
+                        if r.contains(q) && i != w.from && i != w.to {
+                            hides[i].0 += part;
+                            hides[i].1 += q.y * part;
+                            cost += part * 3.0;
+                        }
+                    }
+                }
+            }
+            let all = boxes.iter().copied().reduce(|a, b| a.union(b)).unwrap_or(Rect::ZERO);
+            (cost + all.h * 0.6, hides)
+        };
+        // What only feeds a box goes along with it.
+        let company = |i: usize| {
+            let mut with = vec![false; n];
+            with[i] = true;
+            for _ in 0..12 {
+                let before = with.clone();
+                for j in 0..n {
+                    let mut out = self.wires.iter().filter(|w| w.from == j).peekable();
+                    if !with[j] && out.peek().is_some() && out.all(|w| before[w.to]) {
+                        with[j] = true;
+                    }
+                }
+                if with == before {
+                    break;
+                }
+            }
+            with
+        };
+        let shifted = |at: &[Vec2], who: &[bool], dy: f32| {
+            let mut now = at.to_vec();
+            let mut moved: Vec<usize> = (0..n).filter(|i| who[*i]).collect();
+            for i in &moved {
+                now[*i].y += dy;
+            }
+            // Others make room in the same direction.
+            let mut k = 0;
+            while k < moved.len() && moved.len() < n * 3 {
+                let r = boxed(moved[k], &now);
+                for j in 0..n {
+                    let q = boxed(j, &now);
+                    if !moved.contains(&j) && q.inset(-6.0).intersects(r) {
+                        now[j].y = if dy < 0.0 { r.y - q.h - 14.0 } else { r.bottom() + 14.0 };
+                        moved.push(j);
+                    }
+                }
+                k += 1;
+            }
+            now
+        };
+        let clash = |at: &[Vec2]| (0..n).any(|i| (0..i).any(|j| boxed(i, at).intersects(boxed(j, at))));
+        let (mut cost, mut hides) = look(at);
+        let mut stuck = vec![false; n];
+        while budget > 0 {
+            let worst = (0..n).filter(|i| hides[*i].0 > 1.0 && !stuck[*i]).max_by(|a, b| hides[*a].0.total_cmp(&hides[*b].0));
+            let Some(i) = worst else { break };
+            let r = boxed(i, at);
+            let y = hides[i].1 / hides[i].0;
+            let (up, down) = (y - r.bottom() - 16.0, y - r.y + 16.0);
+            let mut alone = vec![false; n];
+            alone[i] = true;
+            let mut best: Option<(f32, Vec<Vec2>, Vec<(f32, f32)>)> = None;
+            for who in [alone, company(i)] {
+                for dy in [up, down, up - 34.0, down + 34.0] {
+                    let now = shifted(at, &who, dy);
+                    budget = budget.saturating_sub(1);
+                    if clash(&now) {
+                        continue;
+                    }
+                    let (c, h) = look(&now);
+                    if c < cost - 4.0 && best.as_ref().is_none_or(|b| c < b.0) {
+                        best = Some((c, now, h));
+                    }
+                }
+            }
+            match best {
+                Some((c, now, h)) => {
+                    (*at, cost, hides) = (now, c, h);
+                    stuck.fill(false);
+                }
+                None => stuck[i] = true,
+            }
         }
     }
 
