@@ -119,6 +119,8 @@ pub(crate) struct Link {
     pub trash: ArrayQueue<Trash>,
     /// (track, tick, event) of live playing while recording.
     pub recorded: ArrayQueue<(u64, f64, Event)>,
+    /// What [`crate::LiveSender`]s played, for the interface.
+    pub heard: ArrayQueue<Event>,
     /// Song position in ticks (f64 bits).
     pub position: AtomicU64,
     pub playing: AtomicBool,
@@ -133,6 +135,7 @@ impl Link {
             cmds: ArrayQueue::new(4096),
             trash: ArrayQueue::new(256),
             recorded: ArrayQueue::new(4096),
+            heard: ArrayQueue::new(256),
             position: AtomicU64::new(0),
             playing: AtomicBool::new(false),
             load: AtomicU32::new(0),

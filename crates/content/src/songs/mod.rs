@@ -1,8 +1,9 @@
 //! Demo songs. One module per song, each with a `SONG`.
 
-mod ambient;
-
 use innards_song::Project;
+
+mod ambient;
+mod lofi;
 
 #[derive(Clone, Copy)]
 pub struct Song {
@@ -17,7 +18,7 @@ pub struct Song {
 }
 
 /// In start screen order.
-pub const SONGS: &[Song] = &[ambient::SONG];
+pub const SONGS: &[Song] = &[ambient::SONG, lofi::SONG];
 
 pub fn find(id: &str) -> Option<&'static Song> {
     SONGS.iter().find(|s| s.id == id)
