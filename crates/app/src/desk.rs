@@ -5,6 +5,7 @@
 //! step) or [`Desk::drag`] (one step per gesture). Both keep the engine in
 //! sync, so what you see is what plays.
 
+mod ears;
 mod moves;
 
 use std::collections::{BTreeSet, HashMap};
@@ -241,6 +242,8 @@ pub struct Desk {
     now: f64,
 
     recording: Option<Take>,
+    /// Who is heard through a track.
+    ears: ears::OwnEars,
     /// Controls in somebody's hand, and what a recording makes of that.
     moves_held: moves::Moves,
     pub notices: Vec<Notice>,
@@ -355,6 +358,7 @@ impl Desk {
             auditions: Vec::new(),
             now: 0.0,
             recording: None,
+            ears: Default::default(),
             moves_held: moves::Moves::default(),
             notices: Vec::new(),
             wishes: Vec::new(),
@@ -420,6 +424,7 @@ impl Desk {
         self.follow_recording();
         self.follow_moves(dt);
         self.follow_microphone();
+        self.follow_ears(dt);
         self.follow_output(dt);
         self.follow_midi();
         self.poll_jobs();
@@ -587,6 +592,7 @@ impl Desk {
             self.studio.focus(t);
         }
         self.aim_live();
+        self.hear_again();
         self.studio.seek(if playing { at as Tick } else { self.cursor });
         if playing {
             self.studio.play();

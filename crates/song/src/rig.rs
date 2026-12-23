@@ -15,6 +15,7 @@ use innards_dsp::math::{db_to_gain, hermite};
 use innards_engine::{Clock, Engine, Event, Timed};
 use innards_host::time::Instant;
 
+use crate::ear::{Ear, Listener};
 use crate::model::PPQ;
 use crate::pool::{Flush, Jobs, Pool};
 use crate::score::{Dest, Region, Score, TrackScore};
@@ -141,6 +142,7 @@ pub(crate) struct Link {
     pub struck: [AtomicU64; 128],
     pub master: Tap,
     pub focus: Tap,
+    pub ear: Ear,
 }
 
 impl Link {
@@ -159,6 +161,7 @@ impl Link {
             struck: std::array::from_fn(|_| AtomicU64::new(0)),
             master: Tap::new(),
             focus: Tap::new(),
+            ear: Ear::new(),
         }
     }
 }
@@ -221,11 +224,14 @@ pub(crate) struct Source {
     /// Latency compensation.
     ring: Stereo,
     at: usize,
+    /// 1 = not delayed, since somebody sings or plays into it right now and
+    /// wants to hear it at once; glides.
+    direct: f32,
 }
 
 impl Source {
     pub fn new(job: usize, send: Option<usize>, delay: usize) -> Self {
-        Self { job, send, ring: [vec![0.0; delay], vec![0.0; delay]], at: 0 }
+        Self { job, send, ring: [vec![0.0; delay], vec![0.0; delay]], at: 0, direct: 0.0 }
     }
 }
 
@@ -430,6 +436,8 @@ struct Round<'a> {
     edited: bool,
     sr: f32,
     stopwatch: Option<fn() -> u64>,
+    /// The track that hears the microphone, and what it hears.
+    ear: Option<(u64, &'a Stereo)>,
 }
 
 impl Jobs for Round<'_> {
@@ -467,7 +475,13 @@ fn render_track<'t>(t: &mut TrackRt, other: &dyn Fn(usize) -> &'t TrackRt, r: &R
             Some(k) => &from.send_out[k],
             None => &from.out,
         };
-        mix_delayed(s, src, &mut t.cur, r.frames);
+        let direct = r.ear.is_some_and(|e| e.0 == from.id);
+        mix_delayed(s, src, &mut t.cur, r.frames, if direct { 1.0 } else { 0.0 }, 100.0 / r.sr);
+    }
+    if let Some((_, heard)) = r.ear.filter(|e| e.0 == t.id && !t.has_instrument) {
+        for (d, x) in t.cur.iter_mut().zip(heard) {
+            d[..r.frames].iter_mut().zip(x).for_each(|(d, x)| *d += x);
+        }
     }
 
     for s in r.slices {
@@ -486,8 +500,9 @@ fn render_track<'t>(t: &mut TrackRt, other: &dyn Fn(usize) -> &'t TrackRt, r: &R
     strip(t, score, r);
 }
 
-fn mix_delayed(s: &mut Source, src: &Stereo, dst: &mut Stereo, frames: usize) {
+fn mix_delayed(s: &mut Source, src: &Stereo, dst: &mut Stereo, frames: usize, direct: f32, step: f32) {
     let len = s.ring[0].len();
+    let mut now = s.direct;
     for c in 0..2 {
         if len == 0 {
             for (d, x) in dst[c][..frames].iter_mut().zip(&src[c]) {
@@ -496,11 +511,15 @@ fn mix_delayed(s: &mut Source, src: &Stereo, dst: &mut Stereo, frames: usize) {
             continue;
         }
         let mut at = s.at;
+        now = s.direct;
         for (d, x) in dst[c][..frames].iter_mut().zip(&src[c]) {
-            *d += std::mem::replace(&mut s.ring[c][at], *x);
+            let late = std::mem::replace(&mut s.ring[c][at], *x);
+            now += (direct - now).clamp(-step, step);
+            *d += late + (x - late) * now;
             at = (at + 1) % len;
         }
     }
+    s.direct = now;
     if len > 0 {
         s.at = (s.at + frames) % len;
     }
@@ -821,6 +840,7 @@ pub struct AudioSide {
     /// Auditioned sample and how far it has played, in its own frames.
     audition: Option<(Arc<Sample>, f64)>,
     stopwatch: Option<fn() -> u64>,
+    listener: Listener,
 }
 
 impl AudioSide {
@@ -852,6 +872,7 @@ impl AudioSide {
             tick_sound: None,
             audition: None,
             stopwatch: if helpers > 0 { Some(nanos) } else { None },
+            listener: Listener::new(),
         }
     }
 
@@ -1105,6 +1126,7 @@ impl AudioSide {
         }
         self.plan(frames);
         self.rig.schedule();
+        let ear = self.listener.listen(&self.link.ear, frames, self.sr);
         let round = Round {
             rig: &self.rig,
             score: &self.score,
@@ -1115,6 +1137,7 @@ impl AudioSide {
             edited: std::mem::take(&mut self.edited),
             sr: self.sr,
             stopwatch: self.stopwatch,
+            ear: ear.map(|t| (t, &self.listener.out)),
         };
         self.pool.run(&round);
         self.live.clear();

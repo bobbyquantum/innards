@@ -42,6 +42,12 @@ isn't urgent goes through `innards_host::work`, in pieces of some milliseconds.
   otherwise, or if the folder is gone, nothing is written and the shell asks.
 * `audio.rs` — speakers, microphone, MIDI keyboards. A thread looks for
   keyboards that come and go, and lets go of the keys of those that went.
+* `desk/ears.rs` — hearing yourself. `audio::Ears` opens the microphone a second
+  time, with short buffers, and fills the queue of `innards_song::ear`. The
+  audio side takes frames out at the microphone's own pace, corrects the drift
+  between the clocks, and adds them to the track before its devices. The track
+  isn't delayed to line up with the others while somebody is heard through it.
+  It isn't part of the song: no undo step, not saved.
 * `parts/lanes/` — automation, for every view that shows it: drawing (`mod.rs`),
   gestures (`edit.rs`), the list to choose a control from (`picker.rs`), and
   what a fader or knob shows of its lane (`knob.rs`). `desk.show_lane` brings a

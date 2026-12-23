@@ -19,6 +19,8 @@ fn icon_of(t: &Track) -> Icon {
     if t.id == MASTER { Icon::Speaker } else { track_icon(t) }
 }
 
+const HEAR: &str = "Your microphone, live through the devices of this track. Wear headphones.";
+
 impl Arrange {
     pub(super) fn heads(&mut self, ui: &mut Ui, desk: &mut Desk, p: &Project, lay: &Layout) {
         let all = lay.heads.union(Rect { w: lay.heads.w, x: lay.heads.x, ..lay.floor });
@@ -165,6 +167,18 @@ impl Arrange {
             strip(desk, t.id, "Mute track", |s| s.mute = !s.mute);
         }
         ui.name(&format!("mute {}", t.name), r);
+        if t.kind == TrackKind::Audio {
+            let on = desk.singer() == Some(t.id);
+            let r = next(3.0);
+            if hot || on {
+                let b = Button::icon(Icon::Headphones).id((t.id, "hear")).on(on).hue(hue_of(t));
+                if b.tip_key("Hear yourself", HEAR, acts::keys_of(&Act::HearMe)).show(ui, r).clicked {
+                    desk.select_track(t.id);
+                    desk.hear_live(t.id);
+                }
+                ui.name(&format!("hear {}", t.name), r);
+            }
+        }
         self.automation_button(ui, desk, t, line);
     }
 

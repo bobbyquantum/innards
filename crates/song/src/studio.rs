@@ -8,6 +8,7 @@ use innards_dsp::{Sample, SamplePool};
 use innards_dsp::math::db_to_gain;
 use innards_engine::{CompileOptions, Engine, Event, Host, NodeKind, Patch, PatchBuilder, Prim, VoiceMode};
 
+use crate::ear::EarSender;
 use crate::model::{Device, MASTER, Project, Tick, Track, TrackKind};
 use crate::rig::{AudioSide, Cmd, Link, MAX_SENDS, Rig, Slot, Source, StripShared, TAP_LEN, Tap, TrackRt, load, store};
 use crate::score::Score;
@@ -474,6 +475,19 @@ impl Studio {
     }
     pub fn live_sender(&self) -> LiveSender {
         LiveSender { link: self.link.clone(), target: self.live_target.clone() }
+    }
+    /// Where a microphone puts its sound for the track that [`Studio::hear`] names.
+    pub fn ear(&self) -> EarSender {
+        EarSender { link: self.link.clone() }
+    }
+    /// An audio track that a microphone is heard through, with all its
+    /// devices; 0 = none.
+    pub fn hear(&self, track: u64) {
+        self.link.ear.track.store(track, Ordering::Relaxed);
+    }
+    /// The speakers fed the microphone, so nobody is heard any more. Tells it once.
+    pub fn howled(&self) -> bool {
+        self.link.ear.howled.swap(false, Ordering::Relaxed)
     }
     pub fn recorded(&self) -> Vec<Recorded> {
         std::iter::from_fn(|| self.link.recorded.pop())

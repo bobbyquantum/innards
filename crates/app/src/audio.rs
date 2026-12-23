@@ -10,7 +10,7 @@ use cpal::ErrorKind;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use crossbeam_queue::ArrayQueue;
 use innards_engine::Event;
-use innards_song::{AudioSide, LiveSender, MAX_FRAMES, Studio};
+use innards_song::{AudioSide, EarSender, LiveSender, MAX_FRAMES, Studio};
 
 use crate::tape::{Heard, Tape};
 
@@ -200,6 +200,63 @@ impl Microphone {
     pub fn finish(self) -> Heard {
         drop(self.stream);
         self.tape.finish()
+    }
+}
+
+/// Puts the default input into the engine while it exists, so that whoever
+/// sings hears themselves through a track.
+pub struct Ears {
+    _stream: cpal::Stream,
+    gone: Arc<AtomicBool>,
+    /// Something else than zeros has come.
+    works: Arc<AtomicBool>,
+}
+
+/// Frames at a time: as few as is sensible, since every one is heard later.
+const SOON: u32 = 128;
+
+impl Ears {
+    pub fn open(to: EarSender) -> Result<Ears> {
+        let device = cpal::default_host().default_input_device().context("there is no microphone")?;
+        let supported = device.default_input_config()?;
+        if supported.sample_format() != cpal::SampleFormat::F32 {
+            bail!("innards can't use this microphone. Choose another one in System Settings");
+        }
+        let (gone, works) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let open = |size: cpal::BufferSize| {
+            let config = cpal::StreamConfig { buffer_size: size, ..supported.config() };
+            let (channels, rate) = (config.channels as usize, config.sample_rate as f32);
+            let (to, gone, works) = (to.clone(), gone.clone(), works.clone());
+            device.build_input_stream(
+                config,
+                move |data: &[f32], _| {
+                    if !works.load(Ordering::Relaxed) && data.iter().any(|x| *x != 0.0) {
+                        works.store(true, Ordering::Relaxed);
+                    }
+                    to.put(rate, data.chunks_exact(channels).map(fold));
+                },
+                // Called on the audio thread for some errors: no printing.
+                move |e| {
+                    if News::of(e.kind()) == News::Gone {
+                        gone.store(true, Ordering::Relaxed);
+                    }
+                },
+                None,
+            )
+        };
+        let stream = open(cpal::BufferSize::Fixed(SOON)).or_else(|_| open(cpal::BufferSize::Default))?;
+        stream.play()?;
+        Ok(Ears { _stream: stream, gone, works })
+    }
+
+    pub fn is_gone(&self) -> bool {
+        self.gone.load(Ordering::Relaxed)
+    }
+
+    /// Nothing but zeros so far: what a microphone gives that isn't allowed
+    /// to listen.
+    pub fn is_deaf(&self) -> bool {
+        !self.works.load(Ordering::Relaxed)
     }
 }
 

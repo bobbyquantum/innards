@@ -102,6 +102,7 @@ sounds come from this program, including the samples and the singers.
 | loop | `l` | up one level | `esc` |
 | metronome | `k` | play with the letter keys | `⇧⌘K` |
 | undo / redo | `⌘Z` / `⇧⌘Z` | all keys | `?` |
+| hear yourself through a track | `⇧H` | | |
 
 `⌘K` finds every command, device, sound and song by name.
 
@@ -110,6 +111,14 @@ sounds come from this program, including the samples and the singers.
 Projects are folders in `Music/innards`, one readable text file plus the sounds.
 Your own devices and unsaved work live in `Library/Application Support/innards`.
 Unsaved work is copied every 15 seconds and offered again after a crash.
+
+## Your own voice, live
+
+*Hear me*, before the devices of an audio track, puts the microphone through
+them while you sing: tuning, an amp, or `puppet`, which makes another singer do
+what you do. Wear headphones. If the speakers feed the microphone and it howls,
+innards switches it off. Recording keeps your voice as it was, and the devices
+stay changeable. The browser version has no microphone.
 
 ## Limits
 
