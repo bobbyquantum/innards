@@ -450,11 +450,11 @@ impl Project {
         self.tracks.iter().chain([&self.master])
     }
 
-    /// The device with this id and the track it is on.
     /// Every device in the song, the master's included.
     pub fn devices(&self) -> impl Iterator<Item = &Device> {
         self.all_tracks().flat_map(|t| t.devices())
     }
+    /// The device with this id and the track it is on.
     pub fn device(&self, id: u64) -> Option<(&Arc<Track>, &Device)> {
         self.all_tracks().find_map(|t| t.devices().find(|d| d.id == id).map(|d| (t, d)))
     }

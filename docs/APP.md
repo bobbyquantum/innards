@@ -73,3 +73,30 @@ A view never opens another one directly; it calls `desk.dive(Place::…)`,
 `innards shot <place> <file.png> [--demo ID] [--size WxH] [--at BAR]` renders any
 place headlessly with audio running so that signals are alive. Look at the
 pictures. Drive interactions with `innards_ui::Headless` in tests.
+
+## Rules for views
+
+* Everything needed is on `Desk`: `desk.p` (project), `desk.now()` (smooth
+  playhead in ticks), `desk.level(track)` (levels of this frame: never call
+  `studio.meter` yourself, reading resets it), `desk.studio.device(id)` (probes,
+  watches, compile info of a running device), `desk.studio.error(id)`.
+* Dive with `parts::dive(ui, desk, Place::…, rect)`, where `rect` is what was
+  double-clicked: the new view grows out of it.
+* Undo: one gesture is one step. While a control reports `changed()` use
+  `desk.drag(name, key, …)` / `desk.turn(…)`; on `edit.ended` call
+  `desk.seal()`. Single actions use `desk.edit(name, …)`. Names are shown as
+  "Undo: name".
+* What a view shows can vanish at any time through undo: look things up by id
+  every frame and draw nothing when they are gone.
+* During a dive a view is drawn inert together with another one, and the same
+  view type may be drawn twice (patch in patch). Keep per-place state keyed by
+  place, not in single fields.
+* Commands are declared with `ui.command(Command::new(…).category(…).shortcut(…))`
+  only while they apply; they then show up in the ⌘K palette by themselves.
+  Taken everywhere: space, enter, r, l, k, f, ⌘ with n o s e z k b j t , . 1 2 3 ↑.
+  With "letter keys play notes" on, letters never arrive.
+* Esc first lets go of what a view holds (`wants_escape`), then goes up a level.
+* Nothing may allocate or compute per frame what it can cache (waveform peaks,
+  layouts). Target: under 4 ms of CPU per frame for a song with 24 tracks.
+* `crate::fixture::song()` is a song without stock content for tests;
+  `innards shot` uses it unless told `--demo`.
