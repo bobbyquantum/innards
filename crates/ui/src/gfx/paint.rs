@@ -9,7 +9,11 @@ pub enum Paint {
     Solid(Color),
     /// From one side to the other at `angle` (radians; 0 = left to right,
     /// π/2 = top to bottom).
-    Linear { from: Color, to: Color, angle: f32 },
+    Linear {
+        from: Color,
+        to: Color,
+        angle: f32,
+    },
     /// From `from` at `center` (relative, 0..1) to `to` at distance
     /// `radius` (logical pixels).
     Radial {
@@ -163,7 +167,12 @@ enum Seg {
     Move(Vec2),
     Line(Vec2),
     Cubic(Vec2, Vec2, Vec2),
-    Arc { center: Vec2, r: f32, a0: f32, a1: f32 },
+    Arc {
+        center: Vec2,
+        r: f32,
+        a0: f32,
+        a1: f32,
+    },
     Close,
 }
 
@@ -238,9 +247,10 @@ impl Path {
                 }
                 Seg::Arc { center, r, a0, a1 } => {
                     let n = arc_steps(r * scale, a1 - a0);
-                    cur.points.extend((0..=n).map(|i| {
-                        center + Vec2::polar(a0 + (a1 - a0) * i as f32 / n as f32, r)
-                    }));
+                    cur.points
+                        .extend((0..=n).map(|i| {
+                            center + Vec2::polar(a0 + (a1 - a0) * i as f32 / n as f32, r)
+                        }));
                 }
                 Seg::Close => finish(&mut cur, true),
             }

@@ -209,7 +209,12 @@ impl Rect {
     }
     pub fn lerp(&self, o: Rect, t: f32) -> Rect {
         let l = |a: f32, b: f32| a + (b - a) * t;
-        rect(l(self.x, o.x), l(self.y, o.y), l(self.w, o.w), l(self.h, o.h))
+        rect(
+            l(self.x, o.x),
+            l(self.y, o.y),
+            l(self.w, o.w),
+            l(self.h, o.h),
+        )
     }
     /// The point at relative position (0..1, 0..1).
     pub fn at(&self, u: f32, v: f32) -> Vec2 {

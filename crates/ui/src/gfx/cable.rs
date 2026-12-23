@@ -123,7 +123,11 @@ impl<'a> Cable<'a> {
         let i = (x as usize).min(n.saturating_sub(2));
         let (a, b) = (self.signal[i], self.signal[(i + 1).min(n - 1)]);
         let v = a + (b - a) * (x - i as f32);
-        if v.is_finite() { v.clamp(-1.5, 1.5) } else { 0.0 }
+        if v.is_finite() {
+            v.clamp(-1.5, 1.5)
+        } else {
+            0.0
+        }
     }
 
     pub fn draw(&self, p: &mut Painter) {
@@ -161,7 +165,11 @@ impl<'a> Cable<'a> {
         let smooth = cubic_steps(self.from, c1, c2, self.to, k);
         // A moving or braided strand needs a point every few pixels.
         let fine = (length * k / 3.5) as usize;
-        let n = if live || braid > 0.0 { fine.max(smooth) } else { smooth };
+        let n = if live || braid > 0.0 {
+            fine.max(smooth)
+        } else {
+            smooth
+        };
         let n = n.clamp(2, 400);
         let turns = (length / 26.0).max(1.0).round();
         let mut points = Vec::with_capacity(n + 1);
@@ -177,7 +185,11 @@ impl<'a> Cable<'a> {
             let free = smoothstep(0.0, 0.12, t) * smoothstep(1.0, 0.88, t);
             let twist = t * turns * TAU + phase;
             let mut offset = braid * twist.sin() * 2.6 * self.width / 1.5;
-            let depth = if braid > 0.0 { 0.72 + 0.28 * twist.cos() } else { 1.0 };
+            let depth = if braid > 0.0 {
+                0.72 + 0.28 * twist.cos()
+            } else {
+                1.0
+            };
             let mut color = self.hue.base.alpha(rest * depth);
             if live {
                 let s = self.sample(t);

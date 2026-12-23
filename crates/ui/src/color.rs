@@ -50,7 +50,10 @@ impl Color {
     /// The opaque result of painting this colour over an opaque `below`.
     pub fn over(self, below: Self) -> Self {
         let a = self.a;
-        Self { a: 1.0, ..below.mix(Self { a: 1.0, ..self }, a) }
+        Self {
+            a: 1.0,
+            ..below.mix(Self { a: 1.0, ..self }, a)
+        }
     }
     /// WCAG relative luminance (ignores alpha).
     pub fn luminance(self) -> f32 {

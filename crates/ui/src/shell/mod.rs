@@ -1,0 +1,105 @@
+//! Running an [`App`]: in a window, or headless for tests and pictures. Both
+//! use the same [`Driver`], so what works in one works in the other.
+
+mod headless;
+mod window;
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+
+use anyhow::Result;
+
+pub use headless::Headless;
+pub use window::{WindowOptions, run_window};
+
+use crate::geom::Vec2;
+use crate::ui::{Clipboard, Event, Ui, Waker};
+
+/// An application, or a single view of one.
+pub trait App {
+    /// Draw the interface and react to it. Called whenever something
+    /// happened; call [`Ui::request_redraw`] to be called again at once.
+    fn frame(&mut self, ui: &mut Ui);
+
+    /// The user wants to close the window; return false to stay open (and
+    /// ask about unsaved work in the next frames).
+    fn close_requested(&mut self) -> bool {
+        true
+    }
+
+    /// Files were dropped on the window. For drops on a certain widget use
+    /// [`Ui::files_dropped_on`] instead.
+    fn files_dropped(&mut self, files: &[PathBuf], at: Vec2) {
+        let _ = (files, at);
+    }
+}
+
+/// Lets a closure be an app: `h.frame(&mut View(|ui| …))`.
+pub struct View<F>(pub F);
+
+impl<F: FnMut(&mut Ui)> App for View<F> {
+    fn frame(&mut self, ui: &mut Ui) {
+        (self.0)(ui);
+    }
+}
+
+/// Feeds events to the [`Ui`] and runs frames.
+pub(crate) struct Driver {
+    pub ui: Ui,
+    queue: VecDeque<Event>,
+}
+
+impl Driver {
+    pub fn new(clipboard: Box<dyn Clipboard>, waker: Waker) -> Result<Self> {
+        Ok(Self {
+            ui: Ui::new(clipboard, waker)?,
+            queue: VecDeque::new(),
+        })
+    }
+
+    pub fn push(&mut self, e: Event) {
+        self.queue.push_back(e);
+    }
+
+    /// Events up to and including the first discrete one, plus the text it
+    /// produced.
+    fn next_events(&mut self) -> Vec<Event> {
+        let mut out = Vec::new();
+        while let Some(e) = self.queue.pop_front() {
+            let discrete = e.is_discrete();
+            out.push(e);
+            if discrete {
+                while let Some(Event::Text(_)) = self.queue.front() {
+                    out.extend(self.queue.pop_front());
+                }
+                break;
+            }
+        }
+        out
+    }
+
+    /// Run frames until all events are used. Only the last one is left in
+    /// the painter to be drawn.
+    pub fn run(&mut self, app: &mut dyn App, size: Vec2, scale: f32, now: f64) {
+        loop {
+            let events = self.next_events();
+            for e in &events {
+                if let Event::FilesDropped(files) = e {
+                    let at = self.ui.pointer().unwrap_or_default();
+                    app.files_dropped(files, at);
+                }
+            }
+            // Requests of frames that aren't shown must not get lost.
+            let before = std::mem::take(&mut self.ui.out);
+            self.ui.begin(size, scale, now, events);
+            app.frame(&mut self.ui);
+            self.ui.end();
+            let out = &mut self.ui.out;
+            out.quit |= before.quit;
+            out.title = out.title.take().or(before.title);
+            if self.queue.is_empty() {
+                break;
+            }
+        }
+    }
+}

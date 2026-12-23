@@ -105,7 +105,11 @@ impl Chain {
     }
 }
 
-fn target(device: &wgpu::Device, (w, h): (u32, u32), format: wgpu::TextureFormat) -> wgpu::TextureView {
+fn target(
+    device: &wgpu::Device,
+    (w, h): (u32, u32),
+    format: wgpu::TextureFormat,
+) -> wgpu::TextureView {
     let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
     texture(device, (w.max(1), h.max(1)), format, usage).create_view(&Default::default())
 }
@@ -264,8 +268,14 @@ fn layouts(device: &wgpu::Device) -> Layouts {
             entry(5, S::FRAGMENT, SAMPLER),
             entry(6, S::FRAGMENT, TEXTURE),
         ]),
-        read: make(&[entry(0, S::FRAGMENT, TEXTURE), entry(1, S::FRAGMENT, SAMPLER)]),
-        composite: make(&[entry(0, S::FRAGMENT, TEXTURE), entry(1, S::FRAGMENT, uniform)]),
+        read: make(&[
+            entry(0, S::FRAGMENT, TEXTURE),
+            entry(1, S::FRAGMENT, SAMPLER),
+        ]),
+        composite: make(&[
+            entry(0, S::FRAGMENT, TEXTURE),
+            entry(1, S::FRAGMENT, uniform),
+        ]),
     }
 }
 
@@ -336,7 +346,14 @@ fn pipelines(device: &wgpu::Device, l: &Layouts, out: wgpu::TextureFormat) -> Pi
         shapes: make(&shapes, "fs", &shape_groups, SCENE, pre, TriangleStrip),
         glow: make(&shapes, "fs_glow", &shape_groups, LIGHT, pre, TriangleStrip),
         down: make(&post, "fs_down", &[&l.read], LIGHT, None, TriangleList),
-        up: make(&post, "fs_up", &[&l.read], LIGHT, Some(spread), TriangleList),
+        up: make(
+            &post,
+            "fs_up",
+            &[&l.read],
+            LIGHT,
+            Some(spread),
+            TriangleList,
+        ),
         composite: make(
             &post,
             "fs_composite",
@@ -440,8 +457,7 @@ impl Renderer {
         let half = (size.0.div_ceil(2), size.1.div_ceil(2));
         let quarter = (size.0.div_ceil(4), size.1.div_ceil(4));
         let bloom = Chain::new(d, &l.read, &self.clamp, half, BLOOM_LEVELS);
-        let frost =
-            frosted.then(|| Chain::new(d, &l.read, &self.clamp, quarter, FROST_LEVELS));
+        let frost = frosted.then(|| Chain::new(d, &l.read, &self.clamp, quarter, FROST_LEVELS));
         let composite = d.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &l.composite,
@@ -554,11 +570,15 @@ impl Renderer {
             }));
             base += l.insts.len() as u32;
         }
-        let glows = p.layers.values().any(|l| l.insts.iter().any(|i| i.glow > 0.0));
+        let glows = p
+            .layers
+            .values()
+            .any(|l| l.insts.iter().any(|i| i.glow > 0.0));
         let frosted = batches.iter().any(|b| b.snapshot);
-        let stale = self.targets.as_ref().is_none_or(|t| {
-            moved || t.size != size || (frosted && t.frost.is_none())
-        });
+        let stale = self
+            .targets
+            .as_ref()
+            .is_none_or(|t| moved || t.size != size || (frosted && t.frost.is_none()));
         if stale {
             self.targets = Some(self.build_targets(size, frosted));
         }
@@ -588,11 +608,13 @@ impl Renderer {
     ) {
         let Some(t) = &self.targets else { return };
         let stamps = |begin, end| {
-            self.timer.as_ref().map(|t| wgpu::RenderPassTimestampWrites {
-                query_set: &t.set,
-                beginning_of_pass_write_index: begin,
-                end_of_pass_write_index: end,
-            })
+            self.timer
+                .as_ref()
+                .map(|t| wgpu::RenderPassTimestampWrites {
+                    query_set: &t.set,
+                    beginning_of_pass_write_index: begin,
+                    end_of_pass_write_index: end,
+                })
         };
         // Shapes, interrupted wherever a frosted plate needs a picture of
         // what is below it.
@@ -663,7 +685,11 @@ impl Renderer {
         let mut step = |to: &wgpu::TextureView, from: &wgpu::BindGroup, up: bool| {
             let load = if up { wgpu::LoadOp::Load } else { CLEAR };
             let mut pass = begin(enc, to, load, None);
-            pass.set_pipeline(if up { &self.pipelines.up } else { &self.pipelines.down });
+            pass.set_pipeline(if up {
+                &self.pipelines.up
+            } else {
+                &self.pipelines.down
+            });
             let c = wgpu::Color {
                 r: spread,
                 g: spread,
@@ -801,8 +827,7 @@ pub struct Offscreen {
 
 impl Offscreen {
     pub fn new() -> Result<Self> {
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let (_, device, queue) = open_device(&instance, None)?;
         Ok(Self {
             renderer: Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm),
@@ -870,8 +895,8 @@ impl Offscreen {
 
 /// Write RGBA pixels as a PNG file.
 pub fn write_png(path: &std::path::Path, pixels: &[u8], (w, h): (u32, u32)) -> Result<()> {
-    let file = std::fs::File::create(path)
-        .with_context(|| format!("can't write {}", path.display()))?;
+    let file =
+        std::fs::File::create(path).with_context(|| format!("can't write {}", path.display()))?;
     let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);

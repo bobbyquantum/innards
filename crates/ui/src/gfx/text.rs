@@ -204,7 +204,12 @@ impl Fonts {
     fn resolve(&mut self, face: u8, ch: char) -> (u8, f32) {
         let has = |f: &Font| f.lookup_glyph_index(ch) != 0;
         // The face itself, its nearest sibling, then anything.
-        let order = [face, Face::Demi as u8, Face::Regular as u8, Face::Mono as u8];
+        let order = [
+            face,
+            Face::Demi as u8,
+            Face::Regular as u8,
+            Face::Mono as u8,
+        ];
         let mut found = order.into_iter().find(|i| has(&self.fonts[*i as usize]));
         if found.is_none() && !ch.is_control() {
             found = (FACES..self.fonts.len())
@@ -286,7 +291,13 @@ impl Fonts {
 
     /// A rasterised glyph, or `None` for blanks and when the atlas is full.
     /// `quarter_px` is the size in quarter pixels.
-    pub(crate) fn glyph(&mut self, font: u8, ch: char, quarter_px: u16, phase: u8) -> Option<Glyph> {
+    pub(crate) fn glyph(
+        &mut self,
+        font: u8,
+        ch: char,
+        quarter_px: u16,
+        phase: u8,
+    ) -> Option<Glyph> {
         let key = (font, ch, quarter_px, phase);
         if let Some(g) = self.glyphs.get(&key) {
             return (g.w > 0.0).then_some(*g);

@@ -368,7 +368,11 @@ impl Painter {
         let (x, y) = (r.x.round(), r.y.round());
         let keep = |size: f32, end: f32, start: f32| {
             // Never let a thin rectangle vanish.
-            if size > 0.01 { (end.round() - start).max(1.0) } else { 0.0 }
+            if size > 0.01 {
+                (end.round() - start).max(1.0)
+            } else {
+                0.0
+            }
         };
         rect(x, y, keep(r.w, r.right(), x), keep(r.h, r.bottom(), y))
     }
@@ -418,7 +422,11 @@ impl Painter {
             kind,
             clip: self.state.clip,
             glow: self.state.glow,
-            flags: if self.state.additive { flag::ADDITIVE } else { 0 },
+            flags: if self.state.additive {
+                flag::ADDITIVE
+            } else {
+                0
+            },
             pad: [0; 2],
         }
     }
@@ -446,7 +454,13 @@ impl Painter {
     ) {
         let k = self.state.xf.scale;
         let px = self.snap_rect(self.state.xf.apply_rect(r));
-        self.rect_px(px, radius.into().0.map(|v| v * k), paint.into(), border * k, border_color);
+        self.rect_px(
+            px,
+            radius.into().0.map(|v| v * k),
+            paint.into(),
+            border * k,
+            border_color,
+        );
     }
 
     fn rect_px(&mut self, px: Rect, radii: [f32; 4], paint: Paint, border: f32, bc: Color) {
@@ -454,7 +468,11 @@ impl Painter {
         let mut i = self.inst(kind::RECT);
         i.a = [px.x, px.y, px.w, px.h];
         i.b = radii;
-        i.c[0] = if self.unzoomed() && border > 0.0 { border.round().max(1.0) } else { border };
+        i.c[0] = if self.unzoomed() && border > 0.0 {
+            border.round().max(1.0)
+        } else {
+            border
+        };
         i.col2 = pack(bc, o);
         match paint {
             Paint::Solid(c) => i.col0 = pack(c, o),
@@ -489,7 +507,10 @@ impl Painter {
     /// A circle with an outline drawn inside its radius.
     pub fn disc(&mut self, c: Vec2, r: f32, paint: impl Into<Paint>, border: f32, bc: Color) {
         let k = self.state.xf.scale;
-        let px = self.state.xf.apply_rect(Rect::from_center(c, r * 2.0, r * 2.0));
+        let px = self
+            .state
+            .xf
+            .apply_rect(Rect::from_center(c, r * 2.0, r * 2.0));
         self.save();
         self.state.snap = false;
         self.rect_px(px, [r * k; 4], paint.into(), border * k, bc);
@@ -724,7 +745,12 @@ impl Painter {
         i.flags |= flags;
         i.a = [px.x + i0 as f32 * cw, px.y, gw * count as f32, px.h];
         // End of the real data: the last group may be incomplete.
-        i.b = [start as f32, count as f32, px.right().min(i.a[0] + i.a[2]), 0.0];
+        i.b = [
+            start as f32,
+            count as f32,
+            px.right().min(i.a[0] + i.a[2]),
+            0.0,
+        ];
         i.col0 = pack(c0, self.state.opacity);
         i.col1 = pack(c1, self.state.opacity);
         self.push(px, i);
@@ -777,7 +803,8 @@ impl Painter {
     }
     /// Replace a part of a texture; `data` is tightly packed rows.
     pub fn update_texture(&mut self, id: TextureId, at: [u32; 2], size: [u32; 2], data: Vec<u8>) {
-        self.texture_ops.push(TextureOp::Update { id, at, size, data });
+        self.texture_ops
+            .push(TextureOp::Update { id, at, size, data });
     }
     pub fn free_texture(&mut self, id: TextureId) {
         self.texture_ops.push(TextureOp::Free(id));
@@ -846,6 +873,15 @@ impl Painter {
     pub fn text_width(&mut self, s: &str, style: &TextStyle) -> f32 {
         let st = self.scaled(style);
         self.fonts.width(s, &st)
+    }
+
+    /// The x offset of every character, plus the end of the text.
+    pub fn caret_positions(&mut self, s: &str, style: &TextStyle) -> Vec<f32> {
+        let st = self.scaled(style);
+        let mut xs = Vec::with_capacity(s.len() + 1);
+        let end = self.fonts.layout(s, &st, |_, _, _, x| xs.push(x));
+        xs.push(end);
+        xs
     }
 
     /// Draw a line of text with its left end at `x` and its baseline at
