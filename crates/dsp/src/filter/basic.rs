@@ -304,6 +304,11 @@ impl Formant {
 
 impl Kernel for Formant {
     fn process(&mut self, i: &[&[f32]], o: &mut [&mut [f32]]) {
+        let still = self.s1.iter().chain(&self.s2).all(|s| *s == 0.0);
+        if still && i[0].iter().all(|x| *x == 0.0) {
+            o[0].fill(0.0);
+            return;
+        }
         for s in 0..o[0].len() {
             self.tune([i[1][s], i[2][s], i[3][s]]);
             let x = audio(i[0][s]);

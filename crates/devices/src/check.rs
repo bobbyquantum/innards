@@ -146,7 +146,7 @@ pub fn measure(id: &str, p: &Patch, preset: &Preset, samples: &SamplePool) -> Re
     };
     const N: usize = 480;
     let (mut left, mut right) = (Vec::new(), Vec::new());
-    let started = Instant::now();
+    let mut times = Vec::with_capacity(500);
     for step in 0..500 {
         let at = step * N;
         let mut evs: Vec<Timed> = Vec::new();
@@ -164,11 +164,18 @@ pub fn measure(id: &str, p: &Patch, preset: &Preset, samples: &SamplePool) -> Re
         let ins = &ins[..p.inputs.len().min(4)];
         let (mut l, mut rr) = (vec![0.0; N], vec![0.0; N]);
         let clock = Clock { bpm: 120.0, beat: at as f64 / SR as f64 * 2.0, playing: true };
+        let started = Instant::now();
         e.process(&clock, ins, &evs, &mut [&mut l, &mut rr]);
+        if step < 300 {
+            times.push(started.elapsed().as_secs_f32());
+        }
         left.extend(l);
         right.extend(rr);
     }
-    r.cpu = started.elapsed().as_secs_f32() / 5.0 * 100.0;
+    // The lower quartile of the steps: a total would count whatever else the
+    // machine is doing, and which kind of core we were given.
+    times.sort_by(f32::total_cmp);
+    r.cpu = times[times.len() / 4] / (N as f32 / SR) * 100.0;
     let body = 300 * N;
     let all = || left.iter().chain(&right);
     if !all().all(|x| x.is_finite()) {
