@@ -21,6 +21,7 @@ use innards_ui::Rect;
 use crate::audio::{Microphone, Midi, Speakers};
 use crate::history::History;
 use crate::library::Library;
+use crate::versions::{self, Versions};
 
 /// A place you can dive to. The way there is [`Desk::depth`].
 #[derive(Clone, Debug, PartialEq)]
@@ -148,6 +149,7 @@ pub struct Desk {
     pub notices: Vec<Notice>,
     jobs: Vec<Job>,
     autosaved: (Instant, u64),
+    versions: Versions,
 }
 
 /// A note played by the interface, with the seconds it still has.
@@ -213,6 +215,7 @@ impl Desk {
             notices: Vec::new(),
             jobs: Vec::new(),
             autosaved: (Instant::now(), 0),
+            versions: Versions::default(),
         }
     }
 
@@ -407,6 +410,11 @@ impl Desk {
 
     fn after_time_travel(&mut self) {
         self.studio.sync(&self.p);
+        if let Some(Place::Sample(name)) = self.depth.last_mut()
+            && let Some(other) = self.versions.follow(name, |n| self.p.samples.get(n).is_some())
+        {
+            *name = other;
+        }
         self.sel.clips.retain(|c| self.p.clip(*c).is_some());
         self.sel.track = self.sel.track.filter(|t| self.p.track(*t).is_some());
         self.sel.device = self.sel.device.filter(|d| self.p.device(*d).is_some());
@@ -617,7 +625,35 @@ impl Desk {
     }
 
     pub fn fresh_sample_name(&self, stem: &str) -> String {
-        (1..).map(|i| format!("{stem} {i}")).find(|n| self.p.samples.get(n).is_none()).unwrap_or_default()
+        let saved = |n: &str| self.path.as_ref().is_some_and(|d| innards_song::file::has_sample_file(d, n));
+        let free = |n: &String| self.p.samples.get(n).is_none() && !self.versions.is_made(n) && !saved(n);
+        (1..).map(|i| format!("{stem} {i}")).find(free).unwrap_or_default()
+    }
+
+    /// Put an edited version of the sample `from` into the pool, for one clip
+    /// or for everything that plays it, and change more with it in the same
+    /// undo step. Returns the new name.
+    pub fn edit_sample(&mut self, what: &str, from: &str, clip: Option<u64>, new: Sample, more: impl FnOnce(&mut Project, &str)) -> String {
+        let name = self.fresh_sample_name(&format!("{} edit", versions::stem(from)));
+        let between = self.versions.is_made(from);
+        self.edit(what, |p| {
+            p.samples.insert(name.clone(), Arc::new(Sample { name: name.clone(), ..new }));
+            match clip.and_then(|c| p.clip_mut(c)).map(|c| &mut c.content) {
+                Some(Content::Audio(a)) => a.sample = name.clone(),
+                _ => versions::repoint(p, from, &name),
+            }
+            more(p, &name);
+            if between && versions::uses(p, from) == (0, 0) {
+                p.samples.remove(from);
+            }
+        });
+        self.versions.add(from, &name);
+        for place in &mut self.depth {
+            if *place == Place::Sample(from.into()) {
+                *place = Place::Sample(name.clone());
+            }
+        }
+        name
     }
 
     /// Add a sample to the pool and a clip playing it.
@@ -720,6 +756,7 @@ impl Desk {
             self.library.remember(dir);
         }
         self.path = path;
+        self.versions = Versions::default();
         self.history.clear();
         self.history.revision += 1;
         self.saved = self.history.revision;
