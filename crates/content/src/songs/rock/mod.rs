@@ -356,10 +356,10 @@ fn ride(s: &mut Composer, track: u64, points: &[(f64, f32)]) {
 
 fn ride_the_faders(s: &mut Composer, b: &Band) {
     ride(s, b.hum, &[(0.0, 0.0), (WIRE, -2.0), (RIFF_1 - 1.0, -6.0), (QUIET, -4.0), (CLIMB, -8.0), (LAST, -10.0), (RING + 1.5, -8.0), (RING + 3.0, 0.0)]);
-    ride(s, b.guitars, &[(0.0, 2.5), (ROAD - 0.05, 2.5), (ROAD, -1.0), (HOOK - 0.05, -1.0), (HOOK, 0.5), (RIFF_2 - 0.05, 0.5), (RIFF_2, 2.0), (SOLO, 0.0), (CLIMB, -5.0), (CLIMB + 7.0, 0.0), (EVERYONE, 0.0), (LAST, 1.0)]);
-    ride(s, b.lead_amp, &[(0.0, -3.0), (HOOK - 0.05, -3.0), (HOOK, 0.0), (SOLO - 0.05, 0.0), (SOLO, 2.0), (QUIET, 0.0), (QUIET + 2.0, -7.0), (QUIET + 3.9, -14.0), (QUIET + 4.0, -9.5), (CLIMB, -6.0), (CLIMB + 7.0, 0.0), (EVERYONE, 1.0), (RING, 0.0), (RING + 3.5, -5.0)]);
-    ride(s, b.clean_amp, &[(0.0, -1.0), (WIRE + 3.4, -1.0), (WIRE + 3.5, 2.5), (RIFF_1, 2.5), (ROAD, 0.0), (HOOK, -1.0), (QUIET - 0.05, -1.0), (QUIET, -0.5), (CLIMB, -1.0), (EVERYONE - 0.1, -6.0)]);
-    ride(s, b.bass, &[(0.0, -4.5), (RIFF_1 - 0.05, -4.5), (RIFF_1, 0.0), (QUIET + 3.9, 0.0), (QUIET + 4.0, -7.0), (CLIMB, -5.0), (CLIMB + 6.9, 0.0)]);
+    ride(s, b.guitars, &[(0.0, 2.5), (ROAD - 0.05, 2.5), (ROAD, -1.0), (HOOK - 0.05, -1.0), (HOOK, -0.5), (RIFF_2 - 0.05, -0.5), (RIFF_2, 2.0), (SOLO, 0.0), (CLIMB, -5.0), (CLIMB + 7.0, 0.0), (EVERYONE, 0.0), (LAST, 1.0)]);
+    ride(s, b.lead_amp, &[(0.0, -1.5), (HOOK - 0.05, -1.5), (HOOK, 0.0), (SOLO - 0.05, 0.0), (SOLO, 2.0), (QUIET, 0.0), (QUIET + 2.0, -7.0), (QUIET + 3.9, -14.0), (QUIET + 4.0, -9.5), (CLIMB, -6.0), (CLIMB + 7.0, 0.0), (EVERYONE, 1.0), (RING, 0.0), (RING + 3.5, -5.0)]);
+    ride(s, b.clean_amp, &[(0.0, -1.0), (WIRE + 3.4, -1.0), (WIRE + 3.5, 2.5), (RIFF_1, 2.5), (ROAD - 0.05, 2.5), (ROAD, 4.5), (HOOK - 0.05, 4.5), (HOOK, 2.0), (QUIET - 0.05, 0.0), (QUIET, -0.5), (CLIMB, -1.0), (EVERYONE - 0.1, -6.0)]);
+    ride(s, b.bass, &[(0.0, -4.5), (RIFF_1 - 0.05, -4.5), (RIFF_1, 0.0), (QUIET + 3.9, 0.0), (QUIET + 4.0, -9.0), (CLIMB, -7.0), (CLIMB + 6.9, 0.0)]);
 }
 
 // ---- the room ------------------------------------------------------------------------------------
@@ -430,11 +430,11 @@ fn stage(s: &mut Composer) -> Band {
     // ---- faders
     for (t, db, pan) in [
         (hum, -2.0, 0.0),
-        (kick, -4.0, 0.0),
+        (kick, -5.0, 0.0),
         (skins, 0.5, 0.0),
         (metal, -8.5, 0.0),
         (shaker, -17.0, 0.25),
-        (bass, -4.0, 0.0),
+        (bass, 0.0, 0.0),
         (left, -6.0, -0.85),
         (right, -6.0, 0.85),
         (clean, 0.0, 0.0),
@@ -454,6 +454,10 @@ fn stage(s: &mut Composer) -> Band {
     }
 
     // ---- buses
+    // The low end belongs to the kick for a tenth of a second, then to the bass.
+    let duck = s.fx(bass, "comp", "Duck under the kick");
+    s.set(duck, &[("threshold", -15.0), ("ratio", 3.0), ("release", 0.09)]);
+    s.sidechain(duck, kick);
     let slam = s.fx(crush, "fetcomp", "parallel crush");
     s.set(slam, &[("mix", 1.0)]);
     let d = s.fx(drums, "glue", "Drum room");
