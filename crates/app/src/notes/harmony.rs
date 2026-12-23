@@ -131,6 +131,13 @@ impl Stamp {
 /// Name of a chord from its keys: `F♯m7/A`. `None` if it is no chord known
 /// here.
 pub fn name(keys: &[u8]) -> Option<String> {
+    let (root, quality, bass) = identify(keys)?;
+    let over = if root == bass { String::new() } else { format!("/{}", NOTE_NAMES[bass as usize]) };
+    Some(format!("{}{quality}{over}", NOTE_NAMES[root as usize]))
+}
+
+/// Pitch class of the root, quality, pitch class of the bass.
+fn identify(keys: &[u8]) -> Option<(u8, &'static str, u8)> {
     let bass = *keys.iter().min()? % 12;
     let mut pcs: Vec<u8> = keys.iter().map(|k| k % 12).collect();
     pcs.sort_unstable();
@@ -141,8 +148,7 @@ pub fn name(keys: &[u8]) -> Option<String> {
         let mut rel: Vec<u8> = pcs.iter().map(|p| (p + 12 - root) % 12).collect();
         rel.sort_unstable();
         if let Some(q) = quality(&rel) {
-            let over = if root == bass { String::new() } else { format!("/{}", NOTE_NAMES[bass as usize]) };
-            return Some(format!("{}{q}{over}", NOTE_NAMES[root as usize]));
+            return Some((root, q, bass));
         }
     }
     None
@@ -216,11 +222,13 @@ pub fn suggest(key: Key, last: &[u8]) -> Vec<Next> {
     let pc = |d: usize| (key.root + t[d % 7]) % 12;
     let triad = |d: usize| [pc(d), pc(d + 2), pc(d + 4)];
     let here = (!last.is_empty()).then(|| {
+        // Its root says most about a chord, else its bass.
         let bass = last.iter().min().map_or(0, |k| k % 12);
+        let root = identify(last).map_or(bass, |c| c.0);
         let score = |d: &usize| {
             let c = triad(*d);
             let shared = last.iter().map(|k| k % 12).filter(|p| c.contains(p)).count() * 4 / last.len().max(1);
-            2 * shared + (c[0] == bass) as usize * 3
+            2 * shared + (c[0] == root) as usize * 5
         };
         (0..7).max_by_key(|d| (score(d), 7 - d)).unwrap_or(0)
     });
@@ -228,7 +236,8 @@ pub fn suggest(key: Key, last: &[u8]) -> Vec<Next> {
         Some(d) => MOVES[d].to_vec(),
         None => vec![0, 5, 3, 1],
     };
-    let sevenths = last.iter().map(|k| k % 12).collect::<std::collections::BTreeSet<_>>().len() > 3;
+    let tense = identify(last).is_some_and(|c| c.1 == "7");
+    let sevenths = !tense && last.iter().map(|k| k % 12).collect::<std::collections::BTreeSet<_>>().len() > 3;
     let mut out: Vec<Next> = Vec::new();
     for d in ways {
         let mut c = triad(d).to_vec();

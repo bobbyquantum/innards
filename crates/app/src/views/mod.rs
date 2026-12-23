@@ -54,6 +54,13 @@ impl Views {
         }
     }
 
+    fn dock_clip(&mut self, ui: &mut Ui, desk: &mut Desk, r: Rect, head: Rect, id: u64) {
+        match desk.p.clip(id).map(|c| matches!(c.1.content, Content::Audio(_))) {
+            Some(false) => self.roll.dock(ui, desk, r, head, id),
+            _ => self.clip(ui, desk, r, id),
+        }
+    }
+
     /// The dock under the arrangement; `head` is free space beside the tabs
     /// for the view's own controls.
     pub fn dock(&mut self, ui: &mut Ui, desk: &mut Desk, r: Rect, head: Rect) {
@@ -66,7 +73,7 @@ impl Views {
                 None => hint(ui, r, "Select a track to see its instrument and effects."),
             },
             Dock::Clip => match desk.sel.clips.first() {
-                Some(&c) => self.clip(ui, desk, r, c),
+                Some(&c) => self.dock_clip(ui, desk, r, head, c),
                 None => hint(ui, r, "Select a clip to edit it here."),
             },
             Dock::Mixer => self.mixer.show(ui, desk, r),

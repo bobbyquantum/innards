@@ -261,6 +261,8 @@ fn next_chords_fit_the_key() {
     let after_dm = names(A_MINOR, &[50, 53, 57]);
     assert_eq!(after_dm[0], s("E7", "V7"));
     assert_eq!(names(A_MINOR, &[])[0], s("Am", "i"));
+    // The fifth step with its raised third goes home.
+    assert_eq!(names(A_MINOR, &[56, 59, 62, 64])[0], s("Am", "i"));
     // Voices move little, and sevenths stay sevenths.
     for x in suggest(A_MINOR, &[57, 60, 64, 67]) {
         assert_eq!(x.keys.len(), 4, "{x:?}");
