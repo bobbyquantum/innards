@@ -561,10 +561,9 @@ fn many_lanes() -> (Project, u64) {
     let mut p = fixture::song();
     let id = p.tracks[0].id;
     let t = p.track_mut(id).unwrap();
-    let targets = [Target::Gain, Target::Pan, Target::Bend, Target::Wheel, Target::Pressure];
-    for (i, target) in targets.into_iter().enumerate() {
-        let high = if i == 2 { 0.1 } else { 0.8 };
-        t.lane_mut(target).points = vec![Point::new(0.0, 0.0), Point::new(8.0, high)];
+    let targets = [(Target::Gain, -50.0, 5.0), (Target::Pan, -0.8, 0.8), (Target::Bend, 0.0, 0.1), (Target::Wheel, 0.0, 0.8), (Target::Pressure, 0.0, 0.2)];
+    for (target, low, high) in targets {
+        t.lane_mut(target).points = vec![Point::new(0.0, low), Point::new(8.0, high)];
     }
     let d = t.instrument.as_ref().unwrap().id;
     t.lane_mut(Target::Param { device: d, name: "cutoff".into() }).points = vec![Point::new(0.0, 200.0), Point::new(9.0, 9000.0)];
@@ -654,6 +653,214 @@ fn removing_a_lane_takes_the_menu_and_says_how_to_get_it_back() {
     t.undoes_to(&before);
 }
 
+/// The lead with its volume going up from -20 to 0 dB over bars `a` to `b`
+/// and back at once.
+fn ridden(a: f64, b: f64) -> (Project, u64) {
+    let mut p = fixture::song();
+    let id = p.tracks[2].id;
+    p.loop_on = false;
+    let t = p.track_mut(id).unwrap();
+    t.show_automation = true;
+    t.lane_mut(Target::Gain).points =
+        vec![Point::new(0.0, -20.0), Point::new(a * 4.0, -20.0), Point::new(b * 4.0 - 0.01, 0.0), Point::new(b * 4.0, -20.0)];
+    (p, id)
+}
+
+/// The volume the engine gives a track at some bars, in dB.
+fn heard(p: &Project, track: u64, bars: &[f64]) -> Vec<f32> {
+    let mut d = Desk::offline();
+    d.open(p.clone(), None);
+    let mut out = Vec::new();
+    for b in bars {
+        d.locate((b * p.bar() as f64) as Tick);
+        d.toggle_play();
+        (0..12).for_each(|_| {
+            d.run(1.0 / 60.0);
+            d.tick(1.0 / 60.0);
+        });
+        out.push(20.0 * d.level(track).gain.log10());
+        d.toggle_play();
+        d.run(1.0 / 60.0);
+    }
+    out
+}
+
+fn hears(p: &Project, track: u64, what: &[(f64, f32)]) {
+    let bars: Vec<f64> = what.iter().map(|w| w.0).collect();
+    let got = heard(p, track, &bars);
+    // The engine is a few frames further on when it is asked.
+    let near = got.iter().zip(what).all(|(g, w)| (g - w.1).abs() < 1.6);
+    assert!(near, "{got:?} for {what:?}, {:?}", p.track(track).unwrap().automation[0].points);
+}
+
+/// Blocks of the first lane of a track, in bars.
+fn found(p: &Project, track: u64) -> Vec<(f64, f64)> {
+    let t = p.track(track).unwrap();
+    let l = &t.automation[0];
+    let bars = |t: Tick| (t as f64 / p.bar() as f64 * 100.0).round() / 100.0;
+    super::lanes::blocks::blocks(l, &super::lanes::spec(t, &l.target).unwrap(), p.bar()).iter().map(|b| (bars(b.from), bars(b.to))).collect()
+}
+
+#[test]
+fn a_block_of_automation_is_used_like_a_clip() {
+    let (p, id) = ridden(2.0, 4.0);
+    hears(&p, id, &[(1.0, -20.0), (3.0, -10.0), (5.0, -20.0)]);
+    let mut t = Test::new(p.clone());
+    let head = |t: &Test, bar: f64| vec2(t.at(2, bar).x, t.page.view.layout.row(id).unwrap().lanes[0].y + 7.0);
+    let spots = |t: &Test| t.page.view.blocks.len();
+    // By its header, with the grid.
+    t.drag(head(&t, 2.5), head(&t, 5.45));
+    assert_eq!(found(t.p(), id), [(5.0, 7.0)]);
+    assert_eq!(t.page.desk.can_undo(), Some("Move automation"));
+    hears(t.p(), id, &[(1.0, -20.0), (3.0, -20.0), (6.0, -10.0), (7.2, -20.0)]);
+    t.undoes_to(&p);
+    // A point in it is still a point.
+    let r = t.page.view.layout.row(id).unwrap().lanes[0];
+    let spec = innards_song::score::gain_spec();
+    let point = vec2(t.at(2, 2.0).x, super::lanes::y_of(super::lanes::area(r), spec.to_unit(-20.0)));
+    t.drag(point, point - vec2(0.0, 12.0));
+    assert!(t.p().track(id).unwrap().automation[0].points[1].value > -18.0);
+    assert_eq!((spots(&t), t.p().track(id).unwrap().automation[0].points[1].tick), (0, 2 * p.bar()));
+    t.undoes_to(&p);
+    // Copied with alt, then again with the key, and moved by one step.
+    t.with(ALT, |t| t.drag(head(t, 2.5), head(t, 4.5)));
+    assert_eq!(found(t.p(), id), [(2.0, 4.0), (4.0, 6.0)]);
+    assert_eq!(spots(&t), 1);
+    hears(t.p(), id, &[(3.0, -10.0), (5.0, -10.0), (6.2, -20.0)]);
+    t.key("cmd+d");
+    assert_eq!(found(t.p(), id), [(2.0, 4.0), (4.0, 6.0), (6.0, 8.0)]);
+    t.key("shift+right");
+    assert_eq!(found(t.p(), id), [(2.0, 4.0), (4.0, 6.0), (7.0, 9.0)]);
+    t.key("backspace");
+    assert_eq!(found(t.p(), id), [(2.0, 4.0), (4.0, 6.0)]);
+    // Chosen with shift, both go.
+    t.click(head(&t, 2.5));
+    t.with(SHIFT, |t| t.click(head(t, 4.5)));
+    assert_eq!(spots(&t), 2);
+    t.key("backspace");
+    assert_eq!(found(t.p(), id), []);
+    hears(t.p(), id, &[(3.0, -20.0), (5.0, -20.0)]);
+    assert_eq!(t.p().tracks[2].clips.len(), 1);
+}
+
+#[test]
+fn blocks_are_stretched_repeated_cut_and_joined() {
+    let (p, id) = ridden(2.0, 4.0);
+    let mut t = Test::new(p.clone());
+    let head = |t: &Test, bar: f64| vec2(t.at(2, bar).x, t.page.view.layout.row(id).unwrap().lanes[0].y + 7.0);
+    let end = |t: &Test| head(t, 4.0) - vec2(3.0, 0.0);
+    t.drag(end(&t), head(&t, 6.0));
+    assert_eq!(found(t.p(), id), [(2.0, 6.0)]);
+    hears(t.p(), id, &[(1.0, -20.0), (4.0, -10.0), (6.2, -20.0)]);
+    t.undoes_to(&p);
+    t.with(ALT, |t| t.drag(end(t), head(t, 8.0)));
+    assert_eq!(t.page.desk.can_undo(), Some("Repeat automation"));
+    hears(t.p(), id, &[(3.0, -10.0), (5.0, -10.0), (7.0, -10.0), (8.2, -20.0)]);
+    t.undoes_to(&p);
+    t.go();
+    // With the scissors, like clips.
+    t.with(CMD, |t| t.click(head(t, 3.0)));
+    assert_eq!(found(t.p(), id), [(2.0, 3.0), (3.0, 4.0)]);
+    t.drag(head(&t, 3.5), head(&t, 6.5));
+    // What it leaves is where the curve was before it, up to where the curve
+    // goes on: a jump.
+    assert_eq!(found(t.p(), id), [(2.0, 3.0), (4.0, 5.0), (6.0, 7.0)]);
+    hears(t.p(), id, &[(2.5, -15.0), (3.5, -10.0), (6.5, -5.0), (7.2, -20.0)]);
+    t.page.desk.undo();
+    t.go();
+    t.click(head(&t, 2.5));
+    t.with(SHIFT, |t| t.click(head(t, 3.5)));
+    t.key("j");
+    assert_eq!(found(t.p(), id), [(2.0, 4.0)]);
+    assert!(t.p().track(id).unwrap().automation[0].cuts.is_empty());
+}
+
+#[test]
+fn a_block_can_be_pasted_onto_another_control() {
+    let (mut p, id) = ridden(2.0, 4.0);
+    p.track_mut(id).unwrap().lane_mut(Target::Pan);
+    let mut t = Test::new(p);
+    let lane = |t: &Test, i: usize| t.page.view.layout.row(id).unwrap().lanes[i];
+    t.click(vec2(t.at(2, 2.5).x, lane(&t, 0).y + 7.0));
+    t.key("cmd+c");
+    let at = vec2(t.at(2, 5.0).x, lane(&t, 1).bottom() - 8.0);
+    t.h.right_click(at);
+    t.go();
+    t.h.click_on("Paste here");
+    t.go();
+    let pan = &t.p().track(id).unwrap().automation[1];
+    let spec = innards_song::score::pan_spec();
+    let at = |bar: f64| super::lanes::position(&pan.points, &spec, bar * 3840.0).unwrap();
+    // From -20 to 0 dB on the way from -60 to 12.
+    assert!((at(5.0) - 40.0 / 72.0).abs() < 0.01 && (at(6.99) - 60.0 / 72.0).abs() < 0.01, "{:?}", pan.points);
+    assert!((at(4.0) - 0.5).abs() < 0.01 && (at(8.0) - 0.5).abs() < 0.01);
+    // Without a lane that was clicked it goes back to its own.
+    t.click(vec2(t.at(2, 6.5).x, t.at(0, 0.0).y + 200.0));
+    t.page.view.chosen = Default::default();
+    t.page.desk.locate(0);
+    t.key("cmd+v");
+    assert_eq!(found(t.p(), id), [(0.0, 2.0), (2.0, 4.0)]);
+}
+
+#[test]
+fn clips_take_their_automation_along() {
+    // The clip is on bars 4 to 8.
+    let (mut p, id) = ridden(5.0, 7.0);
+    let synth = p.tracks[2].instrument.as_ref().unwrap().id;
+    let cutoff = Target::Param { device: synth, name: "cutoff".into() };
+    p.track_mut(id).unwrap().lane_mut(cutoff.clone()).points = vec![Point::new(20.0, 200.0), Point::new(24.0, 9000.0), Point::new(25.0, 200.0)];
+    let clip = p.tracks[2].clips[0].id;
+    let mut t = Test::new(p.clone());
+    let on = |t: &Test, bar: f64| t.at(2, bar) + vec2(0.0, 12.0);
+    t.drag(on(&t, 5.0), on(&t, 2.0));
+    assert_eq!(t.clip(2, 0).start, p.bar());
+    assert_eq!(found(t.p(), id), [(2.0, 4.0)]);
+    hears(t.p(), id, &[(1.0, -20.0), (3.0, -10.0), (6.0, -20.0)]);
+    assert_eq!(t.p().track(id).unwrap().automation[1].points.iter().map(|q| q.tick).min(), Some(2 * p.bar()));
+    t.undoes_to(&p);
+    // Copied, with a key and with the clipboard.
+    t.go();
+    t.click(on(&t, 5.0));
+    t.key("cmd+d");
+    assert_eq!(found(t.p(), id), [(5.0, 7.0), (9.0, 11.0)]);
+    t.undoes_to(&p);
+    t.page.desk.sel.clips = [clip].into();
+    t.go();
+    t.key("cmd+c");
+    t.page.desk.locate(10 * p.bar());
+    t.key("cmd+v");
+    assert_eq!(found(t.p(), id), [(5.0, 7.0), (11.0, 13.0)]);
+    t.undoes_to(&p);
+    // Step by step it ends up in the same place.
+    t.page.desk.sel.clips = [clip].into();
+    t.go();
+    for _ in 0..3 {
+        t.key("shift+left");
+    }
+    assert_eq!(found(t.p(), id), [(2.0, 4.0)]);
+    hears(t.p(), id, &[(1.0, -20.0), (3.0, -10.0), (6.0, -20.0)]);
+    let ticks = |p: &Project| p.track(id).unwrap().automation[0].points.iter().map(|q| q.tick).collect::<Vec<_>>();
+    assert!(ticks(t.p()).len() <= ticks(&p).len(), "{:?}", ticks(t.p()));
+    t.undoes_to(&p);
+    // On another track, the volume comes along but not the knobs of the synth.
+    t.go();
+    let to = t.at(1, 5.0);
+    t.drag(on(&t, 5.0), to);
+    let chords = t.p().tracks[1].id;
+    // Its own volume is another, and holds again after the clip.
+    assert!(found(t.p(), chords).contains(&(5.0, 7.0)));
+    hears(t.p(), chords, &[(3.0, 0.0), (4.5, -20.0), (6.0, -10.0), (8.2, 0.0)]);
+    assert_eq!(t.p().tracks[1].automation.len(), 1);
+    assert_eq!(t.p().track(id).unwrap().automation[1], p.track(id).unwrap().automation[1]);
+    t.undoes_to(&p);
+    // Switched off, automation stays where it is.
+    t.go();
+    t.click(t.rect("along").center());
+    t.drag(on(&t, 5.0), on(&t, 2.0));
+    assert_eq!(t.clip(2, 0).start, p.bar());
+    assert_eq!(found(t.p(), id), [(5.0, 7.0)]);
+}
+
 #[test]
 fn a_fader_in_a_track_head_is_automated_from_its_menu() {
     let mut p = fixture::song();
@@ -704,6 +911,7 @@ fn automation_by_hand() {
     assert!(lane(&t).points[0].bend > 0.1, "{:?}", lane(&t).points);
     // Both at once with a box, then as a group.
     t.drag(vec2(x(&t, 0.5), r.y + 3.0), vec2(x(&t, 3.5), r.bottom() - 4.0));
+    assert!(t.page.view.blocks.is_empty());
     assert_eq!(t.page.view.chosen.ticks.len(), 2);
     let old = lane(&t);
     t.drag(up, up + vec2(t.bars(1.0), 0.0));
@@ -712,7 +920,7 @@ fn automation_by_hand() {
     assert!(lane(&t).points.is_empty());
     assert_eq!(t.p().tracks[2].clips.len(), 1);
     // By hand.
-    t.with(ALT, |t| t.drag(vec2(x(t, 1.0), r.y + 10.0), vec2(x(t, 3.0), r.bottom() - 10.0)));
+    t.with(ALT, |t| t.drag(vec2(x(t, 1.0), r.y + 16.0), vec2(x(t, 3.0), r.bottom() - 10.0)));
     let n = lane(&t).points.len();
     assert!((2..8).contains(&n), "{n}");
     // Double-click on a point deletes it.
@@ -1213,6 +1421,16 @@ fn pictures() {
         t.go();
         play(t, 2.0, 1.0);
         t.h.move_to(vec2(x, r.center().y));
+    });
+    look("blocks", ridden(2.0, 4.0).0, (1100, 700), &mut |t| {
+        let id = t.p().tracks[2].id;
+        let r = t.page.view.layout.row(id).unwrap().lanes[0];
+        let (a, b) = (vec2(t.at(2, 2.5).x, r.y + 7.0), vec2(t.at(2, 5.5).x, r.y + 7.0));
+        t.h.mods(ALT).drag_hold(a, b);
+    });
+    look("along", ridden(5.0, 7.0).0, (1100, 700), &mut |t| {
+        let (a, b) = (t.at(2, 5.0) + vec2(0.0, 12.0), t.at(2, 3.0) + vec2(0.0, 12.0));
+        t.h.drag_hold(a, b);
     });
 }
 

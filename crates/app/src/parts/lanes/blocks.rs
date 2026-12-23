@@ -3,18 +3,20 @@
 //! stored: they are found in the points, a bar of stillness between them.
 //! Only where movement goes on without a pause does a lane know cuts.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use innards_engine::{Curve, ParamSpec, Unit};
-use innards_song::{Lane, PPQ, Point, Project, Target, Tick, Track};
+use innards_song::{Clip, Lane, PPQ, Point, Project, Target, Tick, Track};
 
-use super::{Time, format, holds, plain, position, resting, sort_points, spec};
-use innards_ui::{Rect, Vec2, rect};
+use super::{Look, Time, format, holds, plain, position, resting, sort_points, spec};
+use innards_ui::{Align, Rect, Ui, Vec2, rect, theme};
 
 /// Two points this close with different values are a jump and not a slope.
 const JUMP: Tick = PPQ / 16;
 /// Knob positions this close are the same.
 const SAME: f32 = 0.004;
+/// A line that is slower than this in a bar stands still.
+const DRIFT: f32 = 0.001;
 /// Shortest block.
 const LEAST: Tick = PPQ / 8;
 /// Height of a block's header.
@@ -56,11 +58,13 @@ fn is_jump(a: &Point, b: &Point, spec: &ParamSpec) -> bool {
     b.tick - a.tick <= JUMP && (spec.to_unit(a.value) - spec.to_unit(b.value)).abs() > 0.04
 }
 
-fn movements(points: &[Point], spec: &ParamSpec) -> Vec<Move> {
+fn movements(points: &[Point], spec: &ParamSpec, bar: Tick) -> Vec<Move> {
     let mut out = Vec::new();
     for w in points.windows(2) {
         let (was, is) = (spec.to_unit(w[0].value), spec.to_unit(w[1].value));
-        if (was - is).abs() > SAME {
+        // Nobody takes a drift over many bars for movement.
+        let bars = (w[1].tick - w[0].tick) as f32 / bar.max(1) as f32;
+        if (was - is).abs() > SAME.max(DRIFT * bars) {
             let jump = holds(&w[0], spec) || is_jump(&w[0], &w[1], spec);
             out.push(Move { from: if jump { w[1].tick } else { w[0].tick }, to: w[1].tick, was, is });
         }
@@ -75,19 +79,23 @@ fn spans(moves: &[Move], bar: Tick) -> Vec<Block> {
         was: f32,
         /// One jump and nothing else so far.
         lone: bool,
+        /// It ends in a jump.
+        open: bool,
     }
+    // Where the curve is at rest, as far as one can tell.
+    let rest = moves.first().map_or(0.0, |m| m.was);
     let mut out: Vec<Span> = Vec::new();
     for m in moves {
         if let Some(s) = out.last_mut() {
             // Somewhere else for a while and back again is one thing.
-            let back = s.lone && m.is_jump() && (m.is - s.was).abs() <= SAME;
+            let back = m.is_jump() && (s.lone && same(m.is, s.was) || s.open && same(m.is, rest));
             if m.from - s.block.to < bar || back {
                 s.block.to = m.to;
-                s.lone = false;
+                (s.lone, s.open) = (false, m.is_jump() && !same(m.is, rest));
                 continue;
             }
         }
-        out.push(Span { block: Block { from: m.from, to: m.to }, was: m.was, lone: m.is_jump() });
+        out.push(Span { block: Block { from: m.from, to: m.to }, was: m.was, lone: m.is_jump(), open: m.is_jump() && !same(m.is, rest) });
     }
     let next: Vec<Tick> = out.iter().skip(1).map(|s| s.block.from).chain([Tick::MAX]).collect();
     for (s, next) in out.iter_mut().zip(next).filter(|(s, _)| s.block.from == s.block.to) {
@@ -99,7 +107,7 @@ fn spans(moves: &[Move], bar: Tick) -> Vec<Block> {
 
 /// The blocks of a lane, in order.
 pub fn blocks(l: &Lane, spec: &ParamSpec, bar: Tick) -> Vec<Block> {
-    let moves = movements(&l.points, spec);
+    let moves = movements(&l.points, spec, bar);
     let mut out = Vec::new();
     for s in spans(&moves, bar) {
         let inside: Vec<Tick> = l.cuts.iter().copied().filter(|c| s.from < *c && *c < s.to).collect();
@@ -163,6 +171,8 @@ pub struct Piece {
     target: Target,
     /// Times from its start, with knob positions.
     points: Vec<(Point, f32)>,
+    /// The first of them was there, and not only made to cut the curve.
+    begins: bool,
     /// Borders of blocks in it.
     edges: BTreeSet<Tick>,
     /// It leads to another level, which held afterwards.
@@ -171,7 +181,7 @@ pub struct Piece {
 
 impl Piece {
     fn flat(len: Tick, target: &Target, value: f32, unit: f32, lasting: bool) -> Self {
-        Self { len, target: target.clone(), points: vec![(plain(0, value), unit)], edges: BTreeSet::new(), lasting }
+        Self { len, target: target.clone(), points: vec![(plain(0, value), unit)], begins: false, edges: BTreeSet::new(), lasting }
     }
 
     /// Longer or shorter. Jumps stay jumps.
@@ -252,18 +262,30 @@ fn on_lane<R>(p: &mut Project, track: u64, target: &Target, f: impl FnOnce(&mut 
     let t = p.track_mut(track)?;
     let spec = spec(t, target)?;
     let rest = resting(t, target, &spec);
-    let lane = t.lane_mut(target.clone());
-    // Songs can have two points at the same time; the later one counts.
-    sort_points(&mut lane.points);
-    let known = lane.points.iter().map(|q| q.tick).collect();
-    let edges = blocks(lane, &spec, bar).iter().flat_map(|b| [b.from, b.to]).chain(lane.cuts.iter().copied()).collect();
-    let mut b = Bench { lane, spec, rest, bar, known, edges };
+    let mut b = Bench::new(t.lane_mut(target.clone()), spec, rest, bar);
     let r = f(&mut b);
     b.done();
     Some(r)
 }
 
-impl Bench<'_> {
+/// Only look at a lane.
+fn read<R>(p: &Project, track: u64, target: &Target, f: impl FnOnce(&Bench) -> R) -> Option<R> {
+    let t = p.track(track)?;
+    let spec = spec(t, target)?;
+    let rest = resting(t, target, &spec);
+    let mut lane = t.lane(target)?.clone();
+    Some(f(&Bench::new(&mut lane, spec, rest, p.bar())))
+}
+
+impl<'a> Bench<'a> {
+    fn new(lane: &'a mut Lane, spec: ParamSpec, rest: f32, bar: Tick) -> Self {
+        // Songs can have two points at the same time; the later one counts.
+        sort_points(&mut lane.points);
+        let known = lane.points.iter().map(|q| q.tick).collect();
+        let edges = blocks(lane, &spec, bar).iter().flat_map(|b| [b.from, b.to]).chain(lane.cuts.iter().copied()).collect();
+        Self { lane, spec, rest, bar, known, edges }
+    }
+
     fn unit(&self, t: Tick) -> f32 {
         position(&self.lane.points, &self.spec, t as f64).unwrap_or_else(|| self.spec.to_unit(self.rest))
     }
@@ -271,7 +293,7 @@ impl Bench<'_> {
     /// The first time from `t` on at which the curve moves.
     fn next_move(&self, t: Tick) -> Option<Tick> {
         let i = self.lane.points.partition_point(|q| q.tick < t);
-        movements(&self.lane.points[i..], &self.spec).first().map(|m| m.from)
+        movements(&self.lane.points[i..], &self.spec, self.bar).first().map(|m| m.from)
     }
 
     fn take(&self, a: Tick, b: Tick) -> Piece {
@@ -294,8 +316,10 @@ impl Bench<'_> {
             len: b - a,
             target: l.target.clone(),
             points: points.into_iter().map(|q| (Point { tick: q.tick - a, hold: holds(&q, spec), ..q }, spec.to_unit(q.value))).collect(),
+            begins: self.known.contains(&a),
             edges,
-            lasting: still && was.is_some_and(|w| !same(w, is)),
+            // A jump at its end, back or elsewhere, stays with what follows.
+            lasting: still && was.is_some_and(|w| !same(w, is)) && before(&l.points, spec, b).is_some_and(|e| same(e, is)),
         }
     }
 
@@ -313,22 +337,25 @@ impl Bench<'_> {
             split_at(points, &spec, self.rest, a - 1);
         }
         points.retain(|q| q.tick < a || q.tick >= d);
+        self.known.retain(|k| *k < a || *k >= d);
         let mine = piece.target == self.lane.target;
         let value = |q: &(Point, f32)| if mine { q.0.value } else { spec.from_unit(q.1) };
         let after = points.iter().find(|q| q.tick == d).map_or(0.0, |q| spec.to_unit(q.value));
         let (mut end, mut held) = (0.0, false);
         for q in &piece.points {
-            (end, held) = (value(q), q.0.hold);
             let tick = a + q.0.tick;
+            (end, held) = (value(q), q.0.hold && tick < d);
             if tick < d {
                 points.push(Point { tick, value: end, ..q.0 });
-                self.known.insert(tick);
+                if tick > a || piece.begins {
+                    self.known.insert(tick);
+                }
             }
         }
         // It holds its last value up to where the old curve goes on.
         let last = piece.points.last().map_or(0, |q| q.0.tick);
         let close = last < piece.len && piece.len - last <= JUMP;
-        if !held && !close && !same(spec.to_unit(end), after) && d - 1 > a {
+        if !held && !close && (spec.to_unit(end) - after).abs() > 1e-4 && d - 1 > a {
             points.retain(|q| q.tick != d - 1);
             points.push(plain(d - 1, end));
         }
@@ -344,7 +371,7 @@ impl Bench<'_> {
     fn level_from(&mut self, d: Tick, value: f32) {
         let next = self.next_move(d);
         let i = self.lane.points.partition_point(|q| q.tick < d);
-        let slope = movements(&self.lane.points[i..], &self.spec).first().is_some_and(|m| !m.is_jump());
+        let slope = movements(&self.lane.points[i..], &self.spec, self.bar).first().is_some_and(|m| !m.is_jump());
         for q in self.lane.points[i..].iter_mut().filter(|q| next.is_none_or(|n| q.tick < n)) {
             (q.value, q.bend) = (value, 0.0);
         }
@@ -354,13 +381,15 @@ impl Bench<'_> {
     }
 
     /// Take a stretch away: the value from before it stays. At the start of a
-    /// song there is no such value, so the one after it counts.
+    /// song there is no such value, so the one after it counts. If something
+    /// else ended just there with a jump back, that jump stays too.
     fn lift(&mut self, a: Tick, b: Tick, lasting: bool) {
         let after = self.unit(b);
         let was = before(&self.lane.points, &self.spec, a).filter(|_| a > 0).unwrap_or(after);
+        let start = self.unit(a);
+        let was = if !same(was, after) && same(start, after) { start } else { was };
         let flat = Piece::flat(b - a, &self.lane.target.clone(), self.spec.from_unit(was), was, !same(was, after));
         self.put(&flat, a, lasting);
-        self.known.remove(&a);
     }
 
     fn done(self) {
@@ -378,7 +407,7 @@ impl Bench<'_> {
             }
         }
         // Cuts are only needed where nothing else divides.
-        let spans = spans(&movements(&l.points, spec), self.bar);
+        let spans = spans(&movements(&l.points, spec, self.bar), self.bar);
         l.cuts = self.edges.into_iter().filter(|e| spans.iter().any(|s| s.from < *e && *e < s.to)).collect();
     }
 }
@@ -409,11 +438,11 @@ pub struct Held {
 }
 
 /// Copies of blocks.
-pub fn pick_up(p: &mut Project, spots: &[Spot]) -> Vec<Held> {
+pub fn pick_up(p: &Project, spots: &[Spot]) -> Vec<Held> {
     let mut out: Vec<Held> = Vec::new();
     for s in spots {
         let Some(b) = find(p, s) else { continue };
-        let piece = on_lane(p, s.track, &s.target, |l| l.take(b.from, b.to));
+        let piece = read(p, s.track, &s.target, |l| l.take(b.from, b.to));
         out.extend(piece.map(|piece| Held { track: s.track, target: s.target.clone(), from: b.from, piece }));
     }
     out.sort_by_key(|h| h.from);
@@ -422,7 +451,7 @@ pub fn pick_up(p: &mut Project, spots: &[Spot]) -> Vec<Held> {
 
 fn lift(p: &mut Project, held: &[Held], lasting: bool) {
     for h in held {
-        on_lane(p, h.track, &h.target, |l| l.lift(h.from, h.from + h.piece.len, lasting));
+        on_lane(p, h.track, &h.target, |l| l.lift(h.from, h.from + h.piece.len, lasting && h.piece.lasting));
     }
 }
 
@@ -485,7 +514,6 @@ pub fn pull(p: &mut Project, s: &Spot, by: Tick, repeat: bool) {
         let after = l.unit(b.to);
         let flat = Piece::flat(b.to - b.from, &s.target, l.spec.from_unit(after), after, false);
         l.put(&flat, b.from, false);
-        l.known.remove(&b.from);
         l.put(&piece.scaled(len), b.from, true);
     });
 }
@@ -541,15 +569,15 @@ pub fn paste(p: &mut Project, held: &[Held], at: Tick, onto: Option<(u64, Target
 // ---- in company of clips ------------------------------------------------------------
 
 /// What moves on a track within some stretches of time.
-pub fn under(p: &mut Project, track: u64, ranges: &[(Tick, Tick)]) -> Vec<Held> {
+pub fn under(p: &Project, track: u64, ranges: &[(Tick, Tick)]) -> Vec<Held> {
     let Some(t) = p.track(track) else { return vec![] };
     let targets: Vec<Target> = t.automation.iter().filter(|l| spec(t, &l.target).is_some()).map(|l| l.target.clone()).collect();
     let mut out = Vec::new();
     for target in targets {
         for &(a, b) in ranges {
-            let piece = on_lane(p, track, &target, |l| {
+            let piece = read(p, track, &target, |l| {
                 let (a, b) = (snug(&l.lane.points, &l.spec, a.max(0)), snug(&l.lane.points, &l.spec, b));
-                let moves = movements(&l.lane.points, &l.spec);
+                let moves = movements(&l.lane.points, &l.spec, l.bar);
                 let any = moves.iter().any(|m| if m.is_jump() { m.to >= a.max(1) && m.to < b } else { m.from < b && m.to > a });
                 (any && b > a).then(|| (a, l.take(a, b)))
             });
@@ -591,9 +619,30 @@ pub fn follow(p: &mut Project, held: &[Held], by: Tick, copy: bool, to: impl Fn(
     }
     if !copy {
         lift(p, &goes.iter().map(|g| g.0.clone()).collect::<Vec<_>>(), false);
+        // A little earlier: what it led to holds already where it has been.
+        for (h, track, _) in goes.iter().filter(|g| by < 0 && g.0.piece.lasting && g.0.piece.len > -by && g.0.track == g.1) {
+            let end = h.from + h.piece.len;
+            on_lane(p, *track, &h.target, |l| {
+                let u = l.unit(end);
+                l.put(&Piece::flat(-by, &h.target, l.spec.from_unit(u), u, false), end + by, false);
+            });
+        }
     }
     let new: Vec<Held> = goes.into_iter().map(|(h, track, target)| Held { track, target, from: (h.from + by).max(0), ..h }).collect();
     put(p, &new, false);
+}
+
+/// The automation under clips, for each stretch of time that they cover.
+pub fn under_clips<'c>(p: &Project, clips: impl IntoIterator<Item = &'c (u64, Clip)>) -> Vec<Held> {
+    let mut covered: BTreeMap<u64, Vec<(Tick, Tick)>> = BTreeMap::new();
+    for (track, c) in clips {
+        let ranges = covered.entry(*track).or_default();
+        match ranges.last_mut() {
+            Some(last) if c.start <= last.1 => last.1 = last.1.max(c.end()),
+            _ => ranges.push((c.start, c.end())),
+        }
+    }
+    covered.into_iter().flat_map(|(track, ranges)| under(p, track, &ranges)).collect()
 }
 
 // ---- on screen ---------------------------------------------------------------------
@@ -616,6 +665,48 @@ pub fn header_at(t: &Track, l: &Lane, bar: Tick, time: &Time, r: Rect, at: Vec2)
     })?;
     let r = place(&b, time, r);
     Some((b, at.x > r.right() - (r.w * 0.25).min(7.0)))
+}
+
+/// Blocks that stand out.
+#[derive(Clone, Debug, Default)]
+pub struct Marks {
+    /// Where the chosen ones begin.
+    pub picked: Vec<Tick>,
+    pub hover: Option<Tick>,
+    /// Stretches of time that are being carried along with clips.
+    pub along: Vec<(Tick, Tick)>,
+}
+
+/// The plates behind the curve.
+pub fn draw(ui: &mut Ui, l: &Lane, spec: &ParamSpec, r: Rect, look: &Look) {
+    let (time, hue, marks) = (&look.time, look.hue, look.marks);
+    for b in blocks(l, spec, look.bar).iter().filter(|b| time.sees(b.from, b.to)) {
+        let near = |t: &Tick| (t - b.from).abs() <= JUMP;
+        let picked = marks.picked.iter().any(near);
+        let along = marks.along.iter().any(|a| a.0 < b.to && b.from < a.1);
+        let hover = marks.hover.as_ref().is_some_and(near);
+        let on = if l.off { 0.45 } else { 1.0 };
+        let r = place(b, time, r);
+        ui.p.fill(r, theme::R_CONTROL, hue.ink.alpha(on * if picked || along { 0.8 } else { 0.55 }));
+        let head = rect(r.x, r.y, r.w, HEADER);
+        ui.p.fill(head, theme::R_CONTROL, hue.dim.alpha(on * if picked || along { 0.6 } else if hover { 0.5 } else { 0.32 }));
+        let (width, edge) = match () {
+            _ if picked => (1.25, theme::BONE),
+            _ if along || hover => (1.0, hue.base.alpha(0.8)),
+            _ => (ui.p.hair(), hue.dim.alpha(0.7 * on)),
+        };
+        ui.p.stroke(r, theme::R_CONTROL, width, edge);
+        // The name stays in view while any of the block is.
+        let x = r.x.max(time.x) + 5.0;
+        let room = rect(x, head.y, head.right() - 4.0 - x, head.h);
+        if room.w < 14.0 {
+            continue;
+        }
+        let st = theme::small().size(9.5).color(if picked { theme::BONE } else { hue.base.alpha(on) });
+        if let Some(text) = labels(l, spec, b).into_iter().find(|s| ui.p.text_width(s, &st) <= room.w) {
+            ui.p.text_in(room, Align::Left, &text, &st);
+        }
+    }
 }
 
 /// What a block does, from the longest way of saying it to the shortest.
@@ -678,6 +769,11 @@ mod tests {
         let (mut p, t) = song(&[(0.0, 0.0), (2.0, -9.0), (8.0, 0.0), (12.0, -3.0)]);
         p.track_mut(t).unwrap().automation[0].points.iter_mut().for_each(|q| q.hold = true);
         assert_eq!(found(&p, t), [(2.0, 8.0), (12.0, 13.0)]);
+        // Off and on again: what is on is the block, however close they are.
+        let on = [(1.0, 0.0), (1.5, -9.0), (2.0, 0.0), (6.0, -9.0), (8.0, 0.0), (11.0, -9.0)];
+        let (mut p, t) = song(&[&[(0.0, -9.0)], &on[..]].concat());
+        p.track_mut(t).unwrap().automation[0].points.iter_mut().for_each(|q| q.hold = true);
+        assert_eq!(found(&p, t), [(1.0, 6.0), (8.0, 11.0)]);
         // Still lines have none.
         assert_eq!(found(&song(&[(0.0, -3.0), (9.0, -3.0)]).0, 2), []);
     }
@@ -773,10 +869,42 @@ mod tests {
         }
     }
 
+    /// Whatever the curve, what goes along with clips arrives as it was, and
+    /// around it nothing changes.
+    #[test]
+    fn travelling_changes_nothing_else() {
+        let mut dice = crate::desk::torture::Dice(7);
+        let s = innards_song::score::gain_spec();
+        for round in 0..400 {
+            let (mut p, t) = song(&[]);
+            let l = &mut p.track_mut(t).unwrap().automation[0];
+            for _ in 0..1 + dice.below(12) {
+                let tick = dice.below(16 * 16) as Tick * PPQ / 4;
+                let bend = [0.0, 0.0, 0.6, -0.8][dice.below(4)];
+                l.points.push(Point { tick, value: dice.below(60) as f32 - 50.0, bend, hold: dice.chance(4) });
+            }
+            sort_points(&mut l.points);
+            let was = p.clone();
+            let (a, len) = (dice.below(40) as Tick * PPQ, (1 + dice.below(24)) as Tick * PPQ);
+            let (by, copy) = ((dice.below(60) as Tick * PPQ - 20 * PPQ).max(-a), dice.chance(2));
+            let held = under(&p, t, &[(a, a + len)]);
+            follow(&mut p, &held, by, copy, |t| t);
+            let unit = |p: &Project, tick: Tick| position(&lane(p, t).points, &s, tick as f64).unwrap();
+            for tick in (0..100 * PPQ).step_by(PPQ as usize / 8) {
+                let there = tick >= a + by && tick < a + by + len;
+                let left = !copy && tick >= a && tick < a + len;
+                let from = if held.is_empty() || !there && !left { tick } else if there { tick - by } else { continue };
+                let (x, y) = (unit(&p, tick), unit(&was, from));
+                assert!((x - y).abs() < 2e-3, "round {round}: at {tick} {x} and not {y}; {a}+{len} by {by}, {copy}\n{:?}\n{:?}", lane(&was, t).points, lane(&p, t).points);
+            }
+            assert!(lane(&p, t).points.windows(2).all(|w| w[0].tick < w[1].tick), "round {round}");
+        }
+    }
+
     #[test]
     fn on_another_knob_the_position_counts() {
         let (mut p, t) = song(&RISE);
-        let mut held = pick_up(&mut p, &[spot(t, 4.0)]);
+        let mut held = pick_up(&p, &[spot(t, 4.0)]);
         held[0].from = 0;
         paste(&mut p, &held, 2 * BAR, Some((t, Target::Pan)));
         let track = p.track(t).unwrap();

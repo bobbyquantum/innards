@@ -183,9 +183,10 @@ fn holds(q: &Point, spec: &ParamSpec) -> bool {
     q.hold || matches!(spec.curve, Curve::Steps | Curve::Switch)
 }
 
-/// The part of a lane that values are drawn in.
+/// The part of a lane that values are drawn in, below the headers of blocks.
 pub fn area(r: Rect) -> Rect {
-    r.inset_xy(0.0, 7.0)
+    let top = blocks::HEADER + 5.0;
+    rect(r.x, r.y + top, r.w, (r.h - top - 7.0).max(1.0))
 }
 
 pub fn y_of(area: Rect, unit: f32) -> f32 {
@@ -408,10 +409,14 @@ pub struct Look<'a> {
     pub flag: Option<(Tick, f32)>,
     /// Time swept to choose points.
     pub sweep: Option<(f64, f64)>,
+    /// Length of a bar, the pause that divides blocks.
+    pub bar: Tick,
+    pub marks: &'a blocks::Marks,
 }
 
 pub fn draw(ui: &mut Ui, t: &Track, l: &Lane, r: Rect, look: &Look) {
     let Some(spec) = spec(t, &l.target) else { return };
+    blocks::draw(ui, l, &spec, r, look);
     if let Some((from, to)) = look.sweep {
         let (x0, x1) = (look.time.pxf(from), look.time.pxf(to));
         ui.p.plate(rect(x0, r.y + 2.0, x1 - x0, r.h - 4.0), 2.0, theme::DYE.alpha(0.08), 1.0, theme::DYE.alpha(0.6));

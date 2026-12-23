@@ -8,12 +8,17 @@ use innards_song::{MASTER, Marker, Project, Tick};
 
 use super::ops::{self, Across};
 use super::sound;
+use crate::parts::lanes::blocks::{self, Spot};
 pub use crate::parts::lanes::{PointEdit, Press};
 
 #[derive(Clone, Debug)]
 pub enum Gesture {
     /// Move or copy clips; `lead` is the one under the pointer.
-    Move { ids: BTreeSet<u64>, lead: u64, from: f64, by: Tick, across: Across, copy: bool },
+    /// `along` takes the automation under them with them.
+    Move { ids: BTreeSet<u64>, lead: u64, from: f64, by: Tick, across: Across, copy: bool, along: bool },
+    /// Blocks of automation: move them, or pull the right `end` of the one
+    /// under the pointer. `again` copies them, or repeats it.
+    Blocks { spots: Vec<Spot>, lead: Spot, end: bool, from: f64, by: Tick, again: bool },
     /// Drag the left or right edge; `looped` repeats the content.
     Edge { ids: BTreeSet<u64>, lead: u64, left: bool, looped: bool, from: f64, by: Tick },
     /// The fades of recordings; `lead` is the one whose handle is held.
@@ -63,6 +68,12 @@ impl Gesture {
             Gesture::Reorder { .. } => "Move track",
             Gesture::Height { .. } => "Track height",
             Gesture::Points { edit, .. } => return edit.name(),
+            Gesture::Blocks { end, again, .. } => match (end, again) {
+                (false, false) => "Move automation",
+                (false, true) => "Copy automation",
+                (true, false) => "Stretch automation",
+                (true, true) => "Repeat automation",
+            },
             Gesture::Band { .. } => return None,
         })
     }
@@ -71,6 +82,7 @@ impl Gesture {
     pub fn matters(&self, p: &Project) -> bool {
         match self {
             Gesture::Move { by, across, copy, .. } => *by != 0 || *across != Across::Same || *copy,
+            Gesture::Blocks { by, end, again, .. } => *by != 0 || *again && !end,
             Gesture::Edge { by, .. } | Gesture::Stretch { by, .. } => *by != 0,
             Gesture::Fade { start, seconds, .. } => start != seconds,
             Gesture::Level { start, db, .. } => start != db,
@@ -88,7 +100,11 @@ impl Gesture {
     /// Do it. Returns the clips to select, if that changes.
     pub fn apply(&self, p: &mut Project) -> Option<BTreeSet<u64>> {
         match self {
-            Gesture::Move { ids, by, across, copy, .. } => return Some(ops::shift(p, ids, *by, *across, *copy)),
+            Gesture::Move { ids, by, across, copy, along, .. } => return Some(ops::shift(p, ids, *by, *across, *copy, *along)),
+            Gesture::Blocks { lead, end: true, by, again, .. } => blocks::pull(p, lead, *by, *again),
+            Gesture::Blocks { spots, by, again, .. } if *by != 0 || *again => {
+                blocks::shift(p, spots, *by, *again);
+            }
             Gesture::Edge { ids, left, looped, by, .. } => {
                 if *looped && *by > 0 {
                     ops::make_loop(p, ids);
@@ -124,6 +140,17 @@ impl Gesture {
             _ => {}
         }
         None
+    }
+
+    /// Where the blocks that are being changed will be.
+    pub fn spots(&self) -> Option<Vec<Spot>> {
+        match self {
+            Gesture::Blocks { spots, end, by, .. } => {
+                let by = if *end { 0 } else { *by };
+                Some(spots.iter().map(|s| Spot { from: s.from + by, ..s.clone() }).collect())
+            }
+            _ => None,
+        }
     }
 
     /// The clips being changed.

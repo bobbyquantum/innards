@@ -116,6 +116,12 @@ impl Arrange {
             self.run(ui, desk, Act::AllAutomation);
         }
         ui.name("all automation", at);
+        let at = line.take_right(24.0);
+        let along = Button::icon(Icon::Link).id("along").on(self.along).hue(theme::NEUTRAL);
+        if along.tip("Automation moves with clips", "Clips that are moved, copied or pasted take the automation under them along.").show(ui, at).clicked {
+            self.run(ui, desk, Act::Along);
+        }
+        ui.name("along", at);
         self.grid_menu(ui, desk, line);
     }
 

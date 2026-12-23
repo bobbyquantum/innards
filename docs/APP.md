@@ -46,6 +46,14 @@ isn't urgent goes through `innards_host::work`, in pieces of some milliseconds.
   gestures (`edit.rs`), the list to choose a control from (`picker.rs`), and
   what a fader or knob shows of its lane (`knob.rs`). `desk.show_lane` brings a
   lane into view in the arrangement.
+  `blocks.rs` finds the movement in a curve and cuts out, puts in, stretches and
+  repeats pieces of it. Blocks aren't stored: a bar of stillness divides them,
+  and `Lane::cuts` where there is none. A piece lies on `[from, to)`; the curve
+  around it stays as it is, and what is taken away leaves the value from before.
+  If a block leads to another level, the stillness after it is at that level
+  (not for what only goes along with clips).
+* `desk.look` — changes how tracks are shown (lanes open or folded). It is saved
+  with the song, but is no undo step and leaves no unsaved dot.
 * `parts/*.rs` — pieces that several views share: faceplate, section
   views (envelope, filter, scope…), waveform cache, note thumbnails, meters.
   `nodeface/layouts.rs` finds places for patches without any on a thread of its
@@ -92,8 +100,18 @@ A view never opens another one directly; it calls `desk.dive(Place::…)`,
   go over into each other (`ops::lay`), as long as the overlap is; sounds that
   someone laid on top of each other before leave each other alone.
   The curve button on each head shows how many controls of the track are
-  automated and opens their lanes (also `a`); folded, they shimmer through the
-  clips.
+  automated and opens their lanes (also `a`); hidden, they shimmer through the
+  clips. The curve button above the heads does that for all tracks (`⇧a`). The
+  chevron of a lane folds it to a strip, with ⌥ all lanes of the track; a track
+  with more than four opens with those that move the most. "⋯" and a right-click
+  have the rest, also removing.
+  Where a curve moves it is a block with a header, which is used like a clip:
+  drag, ⌥-drag, ⌘D, ⌘C/⌘V (also onto another lane), arrows, ⌫, ⌘-click or `s` to
+  cut, `j` to join. Its right end stretches it, with ⌥ it repeats. Below the
+  header one edits points as ever.
+  Clips that are moved, copied or pasted take the automation under them along,
+  unless the link beside the magnet is off. On another track that is volume, pan,
+  sends to the same bus and what a keyboard bends; knobs of devices stay.
 * **roll** — piano roll / drum grid / lyrics / velocity and per-clip tools
   (quantise, humanise, swing, legato, scale lock, chords stamp, strum, invert,
   reverse, stretch). Notes ignite when played.

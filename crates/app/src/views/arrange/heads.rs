@@ -350,16 +350,16 @@ impl Arrange {
         ui.p.hline(r.x + 14.0, r.right(), r.y, hair, theme::EDGE.alpha(0.7));
         let slim = t.automation.get(i).is_some_and(|l| l.folded);
         let mut inner = if slim { r } else { r.inset_xy(0.0, 6.0) };
-        inner.take_left(24.0);
+        inner.take_left(32.0);
         inner.take_right(8.0);
         let mut top = inner.take_top(if slim { r.h } else { 20.0 });
         let Some(l) = t.automation.get(i) else {
             let b = Button::new("Choose a control").id((t.id, "automate")).ghost().menu_arrow();
             let w = b.width(ui, 22.0).min(top.w);
-            return self.target_menu(ui, desk, p, t, i, b, rect(top.x - 12.0, top.y, w, 22.0));
+            return self.target_menu(ui, desk, p, t, i, b, rect(top.x - 20.0, top.y, w, 22.0));
         };
         let (name, place) = lanes::target_name(p, t, &l.target);
-        self.fold_button(ui, desk, t, i, rect(r.x + 5.0, top.center().y - 9.0, 18.0, 18.0));
+        self.fold_button(ui, desk, t, i, rect(r.x + 4.0, top.center().y - 8.0, 16.0, 16.0));
         if resp.double_clicked {
             self.fold(desk, t.id, Some(i), !slim);
         }

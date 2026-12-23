@@ -10,7 +10,7 @@ use innards_ui::{Command, Icon, Key, Response, Ui, theme, vec2};
 
 use super::gesture::sort_markers;
 use super::input::Hit;
-use super::lanes::{self, Grab, LaneAct};
+use super::lanes::{self, Grab, LaneAct, blocks};
 use super::layout::Layout;
 use super::{Arrange, Named, ops, song_end};
 use crate::desk::{Clipboard, Desk, Place, id_of};
@@ -53,6 +53,8 @@ pub enum Act {
     AddMarker,
     StepMarker(i32),
     ToggleGrid,
+    /// Automation goes along with clips.
+    Along,
     ZoomAll,
     ZoomSelection,
     Zoom(f32),
@@ -115,6 +117,7 @@ const ACTS: &[Row] = &[
     (Act::StepMarker(-1), "Previous marker", "Transport", "[", Icon::ChevronLeft, true),
     (Act::StepMarker(1), "Next marker", "Transport", "]", Icon::ChevronRight, true),
     (Act::ToggleGrid, "Snap to grid", "View", "g", Icon::Magnet, false),
+    (Act::Along, "Automation moves with clips", "View", "", Icon::Link, false),
     (Act::ZoomAll, "Show the whole song", "View", "z", Icon::Fit, false),
     (Act::ZoomSelection, "Zoom to selection", "View", "shift+z", Icon::Fit, false),
     (Act::Zoom(1.3), "Zoom in", "View", "cmd+=", Icon::ZoomIn, true),
@@ -127,7 +130,7 @@ pub fn keys_of(act: &Act) -> &'static str {
 }
 
 /// A menu row for an act.
-fn row(m: &mut Menu, out: &mut Option<Act>, act: Act, text: &str, enabled: bool) {
+pub(super) fn row(m: &mut Menu, out: &mut Option<Act>, act: Act, text: &str, enabled: bool) {
     let found = ACTS.iter().find(|a| a.0 == act);
     let row = MenuRow { text, shortcut: found.map_or("", |a| a.3), icon: found.map(|a| a.4), disabled: !enabled, ..Default::default() };
     if m.row(row) {
@@ -156,6 +159,9 @@ const NUDGE_PAUSE: f64 = 0.8;
 
 impl Arrange {
     fn can(&self, desk: &Desk, act: &Act) -> bool {
+        if let Some(yes) = self.can_block(act) {
+            return yes;
+        }
         let clips = !desk.sel.clips.is_empty();
         let track = desk.sel.track.and_then(|t| desk.p.track(t));
         match act {
@@ -164,7 +170,7 @@ impl Arrange {
             Act::Join => desk.sel.clips.len() > 1,
             Act::Hear(_) => recording(desk).is_some(),
             Act::Delete => clips || !self.chosen.ticks.is_empty(),
-            Act::Paste | Act::PasteAt(_) => matches!(desk.clipboard, Clipboard::Clips(_)),
+            Act::Paste | Act::PasteAt(_) => matches!(desk.clipboard, Clipboard::Clips(..) | Clipboard::Blocks(_)),
             Act::DeleteTime => desk.sel.range.is_some(),
             Act::LoopSelection => clips || desk.sel.range.is_some(),
             Act::MuteTrack | Act::ShowAutomation => track.is_some(),
@@ -176,6 +182,7 @@ impl Arrange {
     }
 
     pub(super) fn commands(&mut self, ui: &mut Ui, desk: &mut Desk) {
+        self.keep_blocks(desk);
         let mut run = None;
         for (act, name, category, keys, icon, repeats) in ACTS {
             let mut c = Command::new(name).category(category).icon(*icon).enabled(self.can(desk, act));
@@ -206,6 +213,8 @@ impl Arrange {
     fn let_go(&mut self, desk: &mut Desk) -> bool {
         if !self.chosen.ticks.is_empty() {
             self.chosen.ticks.clear();
+        } else if !self.blocks.is_empty() {
+            self.blocks.clear();
         } else if desk.sel.range.is_some() || !desk.sel.clips.is_empty() {
             desk.sel.range = None;
             desk.sel.clips.clear();
@@ -219,22 +228,26 @@ impl Arrange {
         if !self.can(desk, &act) {
             return;
         }
+        if self.can_block(&act).is_some() {
+            return self.block_act(ui, desk, act);
+        }
         let ids = desk.sel.clips.clone();
         let track = desk.sel.track.unwrap_or(0);
         match act {
             Act::Cut => {
-                copy(desk);
+                copy(desk, self.along);
                 desk.edit("Cut clips", |p| ops::delete(p, &ids));
                 desk.sel.clips.clear();
             }
-            Act::Copy => copy(desk),
+            Act::Copy => copy(desk, self.along),
             Act::Paste => self.paste(ui, desk, desk.cursor),
             Act::PasteAt(t) => self.paste(ui, desk, t),
             Act::Duplicate => {
                 let swept = desk.sel.range.map(|(a, b)| b - a);
+                let along = self.along;
                 let new = desk.edit("Duplicate clips", |p| match swept {
-                    Some(len) => ops::shift(p, &ids, len, ops::Across::Same, true),
-                    None => ops::duplicate(p, &ids),
+                    Some(len) => ops::shift(p, &ids, len, ops::Across::Same, true, along),
+                    None => ops::duplicate(p, &ids, along),
                 });
                 desk.sel.range = desk.sel.range.map(|(a, b)| (b, b + b - a));
                 desk.sel.clips = new;
@@ -273,8 +286,9 @@ impl Arrange {
             Act::Nudge(n, bar) => {
                 let grid = self.grid(desk);
                 let step = if bar { desk.p.bar() } else if grid.on { grid.step } else { PPQ / 16 };
+                let along = self.along;
                 self.repeatable(ui, desk, "Move clips", |p| {
-                    ops::shift(p, &ids, n * step, ops::Across::Same, false);
+                    ops::shift(p, &ids, n * step, ops::Across::Same, false, along);
                 });
                 self.show_clips(ui, desk);
             }
@@ -332,6 +346,7 @@ impl Arrange {
                 }
             }
             Act::ToggleGrid => desk.grid.on = !desk.grid.on,
+            Act::Along => self.along = !self.along,
             Act::ZoomAll => {
                 let end = song_end(&desk.p);
                 self.zoom_to(ui, desk, 0, end, true);
@@ -477,7 +492,7 @@ impl Arrange {
     }
 
     /// Repeats of the same within a short time are one undo step.
-    fn repeatable(&mut self, ui: &Ui, desk: &mut Desk, name: &str, f: impl FnOnce(&mut Project)) {
+    pub(super) fn repeatable(&mut self, ui: &Ui, desk: &mut Desk, name: &str, f: impl FnOnce(&mut Project)) {
         if ui.time() - self.nudged > NUDGE_PAUSE {
             desk.seal();
         }
@@ -495,9 +510,9 @@ impl Arrange {
     }
 
     fn paste(&mut self, ui: &mut Ui, desk: &mut Desk, at: Tick) {
-        let Clipboard::Clips(held) = desk.clipboard.clone() else { return };
+        let Clipboard::Clips(held, along) = desk.clipboard.clone() else { return self.paste_blocks(ui, desk, at) };
         let onto = desk.sel.track;
-        let new = desk.edit("Paste clips", |p| ops::paste(p, &held, at, onto));
+        let new = desk.edit("Paste clips", |p| ops::paste(p, &held, &along, at, onto));
         if new.is_empty() {
             desk.undo();
             return desk.complain("There is no track these clips fit on");
@@ -606,7 +621,14 @@ impl Arrange {
         let (hit, at) = self.menu_on;
         ui.context_menu(stage, |m| match hit {
             Hit::Clip { id, .. } => self.clip_menu(m, desk, id, at, &mut out),
-            Hit::Lane { track, lane, grab } => self.lane_menu(m, desk, track, lane, grab, &mut out),
+            Hit::Block { .. } => self.block_menu(m, desk, at, &mut out),
+            Hit::Lane { track, lane, grab } => {
+                if matches!(desk.clipboard, Clipboard::Blocks(_)) {
+                    row(m, &mut out, Act::PasteAt(at), "Paste here", true);
+                    m.separator();
+                }
+                self.lane_menu(m, desk, track, lane, grab, &mut out);
+            }
             Hit::Empty(track) => self.space_menu(m, desk, track, at, &mut out),
             // Folded lanes are asked about as lanes.
             Hit::Strip { .. } | Hit::Nothing => {}
@@ -748,11 +770,13 @@ fn beside(lay: &Layout, track: u64, by: i32) -> Option<u64> {
     usize::try_from(i).ok().and_then(|i| lay.rows.get(i)).map(|r| r.track)
 }
 
-fn copy(desk: &mut Desk) {
+fn copy(desk: &mut Desk, along: bool) {
     let mut held = ops::clips(&desk.p, &desk.sel.clips);
+    let mut moves = if along { blocks::under_clips(&desk.p, &held) } else { vec![] };
     let first = held.first().map_or(0, |c| c.1.start);
     held.iter_mut().for_each(|c| c.1.start -= first);
-    desk.clipboard = Clipboard::Clips(held);
+    moves.iter_mut().for_each(|h| h.from -= first);
+    desk.clipboard = Clipboard::Clips(held, moves);
 }
 
 fn reverse(p: &mut Project, ids: &BTreeSet<u64>) {

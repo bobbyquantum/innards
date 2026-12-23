@@ -14,7 +14,7 @@ use innards_ui::{Align, Cursor, Icon, Key, Mods, Rect, Response, Stroke, Ui, Vec
 
 use super::clips::{self, Zone};
 use super::gesture::{Gesture, Part, PointEdit, Press};
-use super::lanes::{self, Chosen, Grab, Seat, settle};
+use super::lanes::{self, Chosen, Grab, Seat, blocks, settle};
 use super::layout::{BUS_SHARE, Class, Layout, Row, Time};
 use super::ops::{self, Across};
 use super::sound;
@@ -32,6 +32,8 @@ pub enum Hit {
     Empty(Option<u64>),
     Clip { track: u64, id: u64, zone: Zone },
     Lane { track: u64, lane: usize, grab: Grab },
+    /// The header of a block of automation, or the right `end` of it.
+    Block { track: u64, lane: usize, from: Tick, end: bool },
     /// A folded lane.
     Strip { track: u64, lane: usize },
 }
@@ -71,7 +73,7 @@ pub fn place_text(p: &Project, t: Tick) -> String {
 }
 
 /// A length in bars and beats.
-fn length_text(p: &Project, t: Tick) -> String {
+pub fn length_text(p: &Project, t: Tick) -> String {
     let bars = t as f64 / p.bar() as f64;
     let (n, unit) = if bars >= 1.0 { (bars, "bar") } else { (t as f64 / PPQ as f64, "beat") };
     let text = format!("{n:.2}");
@@ -112,7 +114,14 @@ impl Arrange {
                 return Hit::Strip { track: t.id, lane };
             }
             let seat = Seat { track: t.id, lane, r: *r, time: *time, grid: self.grid(desk) };
-            return seat.grab(p, &self.chosen, at).map_or(Hit::Nothing, |grab| Hit::Lane { track: t.id, lane, grab });
+            let grab = seat.grab(p, &self.chosen, at);
+            // The edge of chosen points can reach up to the headers.
+            if !matches!(grab, Some(Grab::Edge { .. }))
+                && let Some((b, end)) = t.automation.get(lane).and_then(|l| blocks::header_at(t, l, p.bar(), time, *r, at))
+            {
+                return Hit::Block { track: t.id, lane, from: b.from, end };
+            }
+            return grab.map_or(Hit::Nothing, |grab| Hit::Lane { track: t.id, lane, grab });
         }
         let body = row.body();
         let on = |c: &&Arc<Clip>| {
@@ -187,6 +196,9 @@ impl Arrange {
             (_, Hit::Clip { zone: Zone::Level, .. }) => Cursor::ResizeY,
             (_, Hit::Clip { .. }) => Cursor::ResizeX,
             (_, Hit::Lane { grab, .. }) => grab.cursor(m.alt),
+            (Some(Gesture::Blocks { end: false, again, .. }), _) => if *again { Cursor::Copy } else { Cursor::Grabbing },
+            (None, Hit::Block { .. }) if m.cmd => Cursor::Crosshair,
+            (_, Hit::Block { end, .. }) => if end { Cursor::ResizeX } else { Cursor::Default },
             _ => return,
         };
         ui.set_cursor(c);
@@ -199,6 +211,7 @@ impl Arrange {
             ui.clear_focus();
         }
         match self.hot {
+            Hit::Block { track, lane, from, .. } => self.press_block(desk, track, lane, from, press.shift || press.cmd),
             Hit::Clip { track, id, .. } => {
                 desk.select_track(track);
                 self.chosen = Chosen::default();
@@ -209,6 +222,7 @@ impl Arrange {
             }
             Hit::Lane { track, lane, .. } => {
                 desk.select_track(track);
+                self.blocks.clear();
                 if (self.chosen.track, self.chosen.lane) != (track, lane) {
                     self.chosen = Chosen { track, lane, ticks: BTreeSet::new() };
                 }
@@ -242,6 +256,7 @@ impl Arrange {
 
     fn choose_for_menu(&mut self, desk: &mut Desk) {
         match self.hot {
+            Hit::Block { track, lane, from, .. } => self.press_block(desk, track, lane, from, false),
             Hit::Clip { track, id, .. } => {
                 desk.select_track(track);
                 if !desk.sel.clips.contains(&id) {
@@ -249,7 +264,13 @@ impl Arrange {
                     desk.sel.range = None;
                 }
             }
-            Hit::Lane { track, .. } | Hit::Strip { track, .. } | Hit::Empty(Some(track)) => desk.select_track(track),
+            Hit::Lane { track, lane, .. } => {
+                desk.select_track(track);
+                if (self.chosen.track, self.chosen.lane) != (track, lane) {
+                    self.chosen = Chosen { track, lane, ticks: BTreeSet::new() };
+                }
+            }
+            Hit::Strip { track, .. } | Hit::Empty(Some(track)) => desk.select_track(track),
             _ => {}
         }
     }
@@ -259,6 +280,12 @@ impl Arrange {
     fn clicked(&mut self, ui: &mut Ui, desk: &mut Desk, time: &Time, press: Press, hit: Hit) {
         let snapped = self.grid(desk).snap(press.tick as Tick).max(0);
         match hit {
+            Hit::Block { track, lane, from, .. } => {
+                let at = if press.alt { press.tick as Tick } else { snapped };
+                if let Some(s) = Self::spot(&desk.p, track, lane, from) {
+                    self.click_block(desk, s, press, at);
+                }
+            }
             Hit::Clip { id, .. } if press.cmd => {
                 let at = if press.alt { press.tick as Tick } else { snapped };
                 let ids = if desk.sel.clips.contains(&id) { desk.sel.clips.clone() } else { [id].into() };
@@ -290,6 +317,7 @@ impl Arrange {
                 }
                 desk.sel.range = None;
                 self.chosen = Chosen::default();
+                self.blocks.clear();
                 if let Some(t) = track {
                     desk.select_track(t);
                 }
@@ -385,7 +413,7 @@ impl Arrange {
                     Zone::Right | Zone::Loop => {
                         Gesture::Edge { ids, lead: id, left: false, looped: zone == Zone::Loop, from, by: 0 }
                     }
-                    _ => Gesture::Move { ids, lead: id, from, by: 0, across: Across::Same, copy: press.alt },
+                    _ => Gesture::Move { ids, lead: id, from, by: 0, across: Across::Same, copy: press.alt, along: self.along },
                 })
             }
             Hit::Empty(_) => {
@@ -400,6 +428,16 @@ impl Arrange {
                     desk.sel.clips.clear();
                 }
                 Some(Gesture::Points { track, lane, edit })
+            }
+            Hit::Block { track, lane, from: start, end } => {
+                let lead = Self::spot(&desk.p, track, lane, start)?;
+                if !self.blocks.contains(&lead) {
+                    self.blocks.push(lead.clone());
+                }
+                if end {
+                    self.blocks = vec![lead.clone()];
+                }
+                Some(Gesture::Blocks { spots: self.blocks.clone(), lead, end, from, by: 0, again: press.alt })
             }
             Hit::Strip { .. } | Hit::Nothing => None,
         }
@@ -453,7 +491,7 @@ impl Arrange {
         let free = m.cmd;
         let snap = |t: f64| if m.cmd { t.round() as Tick } else { grid.snap(t.round() as Tick) }.max(0);
         match g {
-            Gesture::Move { ids, lead, from, by, across, copy } => {
+            Gesture::Move { ids, lead, from, by, across, copy, along: _ } => {
                 let Some((home, c)) = p.clip(*lead) else { return };
                 let first = ops::extent(p, ids).map_or(0, |e| e.0);
                 *by = settle(grid, m.cmd, c.start, now - *from).max(-first);
@@ -522,6 +560,16 @@ impl Arrange {
                 };
                 *h = (*start + (at.y - *from) / k).clamp(24.0, 320.0).round();
             }
+            Gesture::Blocks { spots, lead, end, from, by, again } => {
+                let Some(b) = blocks::find(p, lead) else { return };
+                *again = m.alt;
+                *by = if *end {
+                    blocks::pull_limit(b, settle(grid, m.cmd, b.to, now - *from), *again)
+                } else {
+                    let first = blocks::extent(p, spots).map_or(0, |e| e.0);
+                    settle(grid, m.cmd, b.from, now - *from).max(-first)
+                };
+            }
             Gesture::Points { track, lane, edit } => {
                 if let Some(seat) = self.seat(desk, lay, time, *track, *lane) {
                     seat.pull(&desk.p, edit, &mut self.chosen, at, m);
@@ -539,6 +587,9 @@ impl Arrange {
         }
         if let Some(clips) = desk.edit(name, |p| g.apply(p)) {
             desk.sel.clips = clips;
+        }
+        if let Some(spots) = g.spots() {
+            self.blocks = spots;
         }
         match &g {
             Gesture::Move { lead, .. } => {
@@ -658,6 +709,8 @@ impl Arrange {
     pub(super) fn draw_hints(&mut self, ui: &mut Ui, desk: &Desk, p: &Project, lay: &Layout, time: &Time) {
         self.draw_aim(ui, lay, time);
         self.draw_scissors(ui, desk, lay, time);
+        self.draw_block_hint(ui, desk, p, lay, time);
+        self.draw_block_cut(ui, desk, lay, time);
         let lead_row = |id: u64| p.clip(id).and_then(|c| lay.row(c.0.id));
         match &self.gesture {
             Some(Gesture::Move { lead, by, copy, .. }) if *by != 0 || *copy => {
