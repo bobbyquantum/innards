@@ -22,7 +22,7 @@ fn songs_play() {
         let (bar, end) = (p.bar(), p.end());
         // Two bars after the start, in the middle and before the end.
         for from in [0, end / 2 / bar * bar, (end - 2 * bar) / bar * bar] {
-            let options = RenderOptions { range: Some((from, from + 2 * bar)), ..Default::default() };
+            let options = RenderOptions { range: Some((from, from + 2 * bar)), tail: 0.2, ..Default::default() };
             let r = render(&p, &options, |_| true);
             let peak = r.left.iter().chain(&r.right).fold(0.0f32, |a, x| a.max(x.abs()));
             assert!(peak.is_finite() && peak > 1e-3, "{} is silent at {from}", s.id);
