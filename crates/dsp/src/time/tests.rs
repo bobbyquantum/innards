@@ -292,6 +292,19 @@ fn rotary_spins_up_and_doppler_shifts() {
     assert!(tone(tail, 2006.7, SR) > 0.1 * tone(tail, 2000.0, SR));
 }
 
+/// The fast sine undershoots -1 by a hair, and a rotor pointing exactly away
+/// from a microphone once turned that into the root of a negative number and
+/// the organ into silence for the rest of the song.
+#[test]
+fn rotary_keeps_turning_for_minutes() {
+    let n = SR as usize * 240;
+    let x: Vec<f32> = (0..n).map(|i| if i % 97 < 40 { 0.2 } else { -0.1 }).collect();
+    let out = fx("rotary", &[("left", &x), ("right", &x)], n);
+    for (i, half) in out[0].chunks(SR as usize / 2).enumerate() {
+        assert!(rms(half) > 0.01, "silent after {} s", i as f32 / 2.0);
+    }
+}
+
 #[test]
 fn tremolo_pans_with_constant_rate() {
     let n = 96_000;

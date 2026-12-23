@@ -59,7 +59,8 @@ struct Rotary {
 /// `angle` is in turns, 0 when the rotor faces the microphone.
 fn hear(r: &Rotor, angle: f32, distance: f32, focus: f32, sr: f32) -> Heard {
     let facing = sin2pi(angle + 0.25);
-    let near = 0.5 + 0.5 * facing;
+    // `sin2pi` may undershoot -1, and there is a square root below.
+    let near = (0.5 + 0.5 * facing).max(0.0);
     Heard {
         delay: (0.4 + r.radius * (1.0 - facing)) / SOUND * sr,
         level: 1.0 - focus * (1.0 - near * near.sqrt()) * (1.0 - 0.6 * distance),
