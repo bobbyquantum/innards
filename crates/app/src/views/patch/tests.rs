@@ -39,16 +39,16 @@ fn zoo() {
     innards_song::file::save(&p, std::path::Path::new(&dir)).unwrap();
 }
 
-struct Hands {
-    view: Headless,
-    shell: Shell,
-    device: u64,
-    path: Vec<NodeId>,
+pub(super) struct Hands {
+    pub view: Headless,
+    pub shell: Shell,
+    pub device: u64,
+    pub path: Vec<NodeId>,
 }
 
 impl Hands {
     /// The bass synthesizer of the fixture, or its clipper.
-    fn new(effect: bool) -> Self {
+    pub fn new(effect: bool) -> Self {
         let mut desk = Desk::offline();
         desk.open(fixture::song(), None);
         let t = &desk.p.tracks[0];
@@ -60,32 +60,32 @@ impl Hands {
         h.wait(900);
         h
     }
-    fn wait(&mut self, ms: u32) {
+    pub fn wait(&mut self, ms: u32) {
         for _ in 0..ms.div_ceil(17).max(1) {
             self.shell.desk.run(1.0 / 60.0);
             self.view.frame(&mut self.shell);
         }
     }
-    fn go(&mut self) {
+    pub fn go(&mut self) {
         self.wait(50);
     }
     /// Look at it: `SHOTS=dir`.
-    fn shot(&mut self, name: &str) {
+    pub fn shot(&mut self, name: &str) {
         if let Ok(dir) = std::env::var("SHOTS") {
             self.view.screenshot(&std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
         }
     }
-    fn patch(&self) -> &Patch {
+    pub fn patch(&self) -> &Patch {
         patch_at(&self.shell.desk.p.device(self.device).unwrap().1.patch, &self.path).unwrap()
     }
-    fn raw(&self) -> Arc<Patch> {
+    pub fn raw(&self) -> Arc<Patch> {
         self.shell.desk.p.device(self.device).unwrap().1.patch.clone()
     }
-    fn at(&self, name: &str) -> Vec2 {
+    pub fn at(&self, name: &str) -> Vec2 {
         self.view.find(name).unwrap_or_else(|| panic!("no {name} on screen")).center()
     }
     /// The middle of the cable between two sockets, wherever it runs.
-    fn middle(&self, out: &str, input: &str) -> Vec2 {
+    pub fn middle(&self, out: &str, input: &str) -> Vec2 {
         let l = self.state();
         let (from, to) = (self.at(out), self.at(input));
         let near = |a: Vec2, b: Vec2| a.distance(b) < 1.0;
@@ -95,43 +95,43 @@ impl Hands {
         view.apply(c.expect("a cable between them").point(0.5))
     }
     /// Where a plate can be grabbed: its head.
-    fn head(&self, name: &str) -> Vec2 {
+    pub fn head(&self, name: &str) -> Vec2 {
         let r = self.view.find(name).unwrap_or_else(|| panic!("no {name}"));
         vec2(r.center().x, r.y + 5.0)
     }
-    fn id(&self, label: &str) -> NodeId {
+    pub fn id(&self, label: &str) -> NodeId {
         self.patch().nodes.iter().find(|n| n.label == label).unwrap_or_else(|| panic!("no node {label}")).id
     }
-    fn has(&self, label: &str) -> bool {
+    pub fn has(&self, label: &str) -> bool {
         self.patch().nodes.iter().any(|n| n.label == label)
     }
     /// What feeds an input.
-    fn source(&self, label: &str, input: &str) -> Option<String> {
+    pub fn source(&self, label: &str, input: &str) -> Option<String> {
         let id = self.id(label);
         let p = self.patch();
         let e = p.edges.iter().find(|e| e.to.node == id && p.input_name(e.to) == input)?;
         p.node(e.from.node).map(|n| n.label.clone())
     }
-    fn undo_is_one_step(&mut self, before: &Arc<Patch>) {
+    pub fn undo_is_one_step(&mut self, before: &Arc<Patch>) {
         assert!(self.shell.desk.can_undo().is_some());
         self.view.key("cmd+z");
         self.go();
         assert!(same(before, &self.raw()), "one undo brings back what was there");
     }
-    fn state(&self) -> &Level {
+    pub fn state(&self) -> &Level {
         &self.shell.views.patch.levels[&(self.device, self.path.clone())]
     }
     /// Where the canvas is on screen.
-    fn stage(&self) -> Rect {
+    pub fn stage(&self) -> Rect {
         self.shell.views.patch.stage
     }
     /// No other part lies under or over this one.
-    fn covers_nothing(&self, id: NodeId) -> bool {
+    pub fn covers_nothing(&self, id: NodeId) -> bool {
         let r = self.state().scene.get(id).unwrap().rect();
         self.state().scene.items.iter().all(|i| i.id == id || !i.rect().intersects(r))
     }
     /// A place on the canvas with nothing near.
-    fn free_spot(&self) -> Vec2 {
+    pub fn free_spot(&self) -> Vec2 {
         let (l, stage) = (self.state(), self.stage());
         let view = l.canvas.transform(stage);
         let free = |q: &Vec2| {
@@ -143,7 +143,7 @@ impl Hands {
         let all = grid.map(|(x, y)| stage.min() + vec2(stage.w * x as f32 / 16.0, stage.h * y as f32 / 12.0));
         all.into_iter().find(free).expect("an empty place")
     }
-    fn finder_open(&mut self) -> bool {
+    pub fn finder_open(&mut self) -> bool {
         self.view.ui().is_open(Finder::id())
     }
 }
@@ -158,7 +158,7 @@ fn same(a: &Patch, b: &Patch) -> bool {
 }
 
 const NONE: innards_ui::Mods = innards_ui::Mods::NONE;
-fn alt() -> innards_ui::Mods {
+pub(super) fn alt() -> innards_ui::Mods {
     innards_ui::Mods { alt: true, ..NONE }
 }
 fn shift() -> innards_ui::Mods {
@@ -404,8 +404,9 @@ fn values_are_turned_in_place() {
 fn a_loop_is_explained_and_mended() {
     let mut h = Hands::new(false);
     let before = h.raw();
-    // The filter's output back into its own cutoff path.
-    h.view.drag(h.at("ladder.lp4"), h.at("oscillators.detune"));
+    // The filter's output back into the oscillators, with nothing added.
+    let (a, b) = (h.at("ladder.lp4"), h.at("oscillators.detune"));
+    h.view.mods(alt()).drag(a, b).mods(NONE);
     h.wait(400);
     assert!(h.shell.desk.studio.error(h.device).is_some());
     let path = h.path.clone();
@@ -422,12 +423,21 @@ fn a_loop_is_explained_and_mended() {
 #[test]
 fn voices_are_summed_when_they_reach_an_output() {
     let mut h = Hands::new(false);
-    h.view.drag(h.at("ladder.lp4"), h.at("out:left.left"));
+    // Plainly, with ⌥: that needs mending.
+    let (a, b) = (h.at("ladder.lp4"), h.at("out:left.left"));
+    h.view.mods(alt()).drag(a, b).mods(NONE);
     h.wait(400);
     assert!(h.shell.desk.studio.error(h.device).is_some());
     h.view.click_on("Sum voices");
     h.wait(400);
     assert_eq!(h.shell.desk.studio.error(h.device), None);
+    h.view.key("cmd+z").wait(50).key("cmd+z");
+    h.go();
+    // Without it, that is taken care of, and what was there is still heard.
+    h.view.drag(h.at("ladder.lp4"), h.at("out:left.left"));
+    h.wait(400);
+    assert_eq!(h.shell.desk.studio.error(h.device), None);
+    assert_eq!(h.source("out:left", "left").as_deref(), Some("mixer"));
 }
 
 #[test]
@@ -703,7 +713,8 @@ fn a_newcomer_builds_something() {
     h.view.drag_hold(h.at(&format!("{mine}.sine")), h.at("ladder.in"));
     h.wait(100);
     h.shot("new-2-wiring");
-    h.view.release(innards_ui::MouseButton::Primary);
+    // ⌥: instead of what is there, not mixed with it.
+    h.view.mods(alt()).release(innards_ui::MouseButton::Primary).mods(NONE);
     h.wait(300);
     assert_eq!(sources(&h, "ladder").as_deref(), Some(mine.as_str()));
     h.shot("new-3-wired");

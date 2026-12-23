@@ -19,15 +19,94 @@ pub struct State {
     rename: Option<String>,
     /// The field isn't shown yet: focus can only be given to what is there.
     fresh: bool,
-    /// Name for the user's library.
-    save: Option<String>,
-    /// A device of the user's has that name: may it be replaced?
-    replace: Option<Saved>,
+    keep: Keep,
     query: String,
     tag: Option<&'static str>,
     /// Highlighted row in the picker.
     row: usize,
     saved: Vec<Saved>,
+}
+
+/// Asks for a name and keeps a device in the user's library.
+#[derive(Default)]
+pub struct Keep {
+    name: Option<String>,
+    /// A device of the user's has that name: may it be replaced?
+    replace: Option<Saved>,
+}
+
+impl Keep {
+    /// Ask next to `at`.
+    pub fn ask(&mut self, ui: &mut Ui, d: &Device, at: Rect) {
+        self.name = Some(d.preset.as_deref().map_or(d.name.clone(), proper_name));
+        let id = ui.id("save");
+        ui.open_popup(id, at);
+        ui.set_focus(TextField::new("save name").id(ui));
+    }
+
+    /// The question while it is open. Call it every frame, in the same place
+    /// as [`Self::ask`].
+    pub fn show(&mut self, ui: &mut Ui, desk: &mut Desk, device: u64) {
+        let id = ui.id("save");
+        if !ui.is_open(id) {
+            *self = Self::default();
+            return;
+        }
+        let Some(name) = &mut self.name else { return };
+        let replace = &mut self.replace;
+        let (mut save, mut sure) = (false, false);
+        ui.popover(id, vec2(272.0, 116.0), Placement::Below, |ui, r| {
+            let mut r = r;
+            let line = r.take_top(16.0);
+            r.take_top(4.0);
+            let t = TextField::new("save name").placeholder("Name").show(ui, r.take_top(28.0), name);
+            if t.changed() {
+                *replace = None;
+            }
+            r.take_top(10.0);
+            let mut foot = r.take_top(28.0);
+            if let Some(old) = replace {
+                let text = ui.p.ellipsize(&format!("You already have “{}”. Replace it?", old.name), &theme::small(), line.w);
+                ui.p.text_in(line, Align::Left, &text, &theme::small().color(theme::WARN));
+                // By hand only: Enter comes too easily for something that
+                // can't be undone.
+                sure = Button::new("Replace").show(ui, foot.take_right(80.0)).clicked;
+                foot.take_right(8.0);
+                if Button::new("Keep both").primary().show(ui, foot.take_right(96.0)).clicked {
+                    *name = desk.library.free_name(name);
+                    save = true;
+                }
+            } else {
+                ui.p.text_in(line, Align::Left, "Keep it for other songs as", &theme::small());
+                let b = Button::new("Save").primary().enabled(!name.trim().is_empty());
+                save = b.show(ui, foot.take_right(72.0)).clicked || t.submitted();
+            }
+        });
+        if save {
+            *replace = desk.library.in_the_way(name);
+            sure = replace.is_none();
+            ui.request_redraw();
+        }
+        if sure {
+            let Some(d) = desk.p.device(device).map(|d| d.1.clone()) else { return };
+            match desk.library.save_device(&d, name) {
+                Ok(s) => {
+                    // What had no name of its own has one now.
+                    let empty = [innards_devices::blocks::empty_instrument(), innards_devices::blocks::empty_effect()];
+                    if empty.iter().any(|e| e.name.eq_ignore_ascii_case(&d.name)) {
+                        desk.edit("Rename device", |p| {
+                            if let Some(d) = p.device_mut(device) {
+                                d.name = s.name.clone();
+                            }
+                        });
+                    }
+                    desk.notice(format!("Saved {} to your devices", s.name));
+                }
+                Err(e) => desk.complain(format!("Couldn't save it: {e}")),
+            }
+            ui.close_popup(id);
+        }
+    }
 }
 
 /// The least width the header can live with.
@@ -178,12 +257,9 @@ impl Plate {
             });
         }
         if wish.save {
-            self.head.save = Some(d.preset.as_deref().map_or(d.name.clone(), proper_name));
-            let at = ui.id("save");
-            ui.open_popup(at, r);
-            ui.set_focus(TextField::new("save name").id(ui));
+            self.head.keep.ask(ui, &d, r);
         }
-        self.save(ui, desk, &d);
+        self.head.keep.show(ui, desk, id);
         act
     }
 
@@ -263,7 +339,10 @@ impl Plate {
         if resp.clicked {
             self.head.query.clear();
             self.head.tag = None;
-            self.head.saved = desk.library.devices();
+            // An effect in an instrument's place would be silent.
+            let kind = cx.a.is_instrument();
+            let fits = |s: &Saved| desk.library.load_device(s).is_ok_and(|p| p.inputs.is_empty() == kind);
+            self.head.saved = desk.library.devices().into_iter().filter(fits).collect();
             self.head.row = cx.a.presets.iter().position(|p| Some(p.name) == d.preset.as_deref()).unwrap_or(0);
             ui.toggle_popup(picker, b);
             ui.set_focus(TextField::search(picker).id(ui));
@@ -368,56 +447,6 @@ impl Plate {
             ui.p.text_in(foot.take_left(r.w), Align::Left, hint, &theme::small());
         });
         if close {
-            ui.close_popup(id);
-        }
-    }
-
-    fn save(&mut self, ui: &mut Ui, desk: &mut Desk, d: &Device) {
-        let id = ui.id("save");
-        if !ui.is_open(id) {
-            (self.head.save, self.head.replace) = (None, None);
-            return;
-        }
-        let Some(name) = &mut self.head.save else { return };
-        let replace = &mut self.head.replace;
-        let (mut save, mut sure) = (false, false);
-        ui.popover(id, vec2(272.0, 116.0), Placement::Below, |ui, r| {
-            let mut r = r;
-            let line = r.take_top(16.0);
-            r.take_top(4.0);
-            let t = TextField::new("save name").placeholder("Name").show(ui, r.take_top(28.0), name);
-            if t.changed() {
-                *replace = None;
-            }
-            r.take_top(10.0);
-            let mut foot = r.take_top(28.0);
-            if let Some(old) = replace {
-                let text = ui.p.ellipsize(&format!("You already have “{}”. Replace it?", old.name), &theme::small(), line.w);
-                ui.p.text_in(line, Align::Left, &text, &theme::small().color(theme::WARN));
-                // By hand only: Enter comes too easily for something that
-                // can't be undone.
-                sure = Button::new("Replace").show(ui, foot.take_right(80.0)).clicked;
-                foot.take_right(8.0);
-                if Button::new("Keep both").primary().show(ui, foot.take_right(96.0)).clicked {
-                    *name = desk.library.free_name(name);
-                    save = true;
-                }
-            } else {
-                ui.p.text_in(line, Align::Left, "Keep it for other songs as", &theme::small());
-                let b = Button::new("Save").primary().enabled(!name.trim().is_empty());
-                save = b.show(ui, foot.take_right(72.0)).clicked || t.submitted();
-            }
-        });
-        if save {
-            *replace = desk.library.in_the_way(name);
-            sure = replace.is_none();
-            ui.request_redraw();
-        }
-        if sure {
-            match desk.library.save_device(d, name) {
-                Ok(s) => desk.notice(format!("Saved {} to your devices", s.name)),
-                Err(e) => desk.complain(format!("Couldn't save it: {e}")),
-            }
             ui.close_popup(id);
         }
     }

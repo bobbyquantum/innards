@@ -403,3 +403,21 @@ fn filters_sleep_in_silence_and_wake_up_unchanged() {
         assert!(rms(&y[80_000..]) > 0.01, "{kind} is asleep at full resonance");
     }
 }
+
+/// A loop that ran away leaves enormous numbers in a filter. Once the loop is
+/// mended the filter has to come back at once, not after minutes.
+#[test]
+fn every_filter_recovers_from_a_blow() {
+    let mut x = vec![0.0; 96_000];
+    x[..4800].iter_mut().enumerate().for_each(|(i, x)| *x = if i / 50 % 2 == 0 { 1e9 } else { -1e9 });
+    for def in crate::kernel::registry().filter(|d| d.group == "filter") {
+        let modes = if def.kind == "allpass" { 1 } else { 4 };
+        for m in 0..modes {
+            let y = through(def.kind, &mode(m), &[], &x, SR);
+            for (o, y) in y.iter().enumerate() {
+                let left = peak(&y[52_800..]);
+                assert!(left < 0.01, "{} mode {m} output {o}: {left} a second later", def.kind);
+            }
+        }
+    }
+}

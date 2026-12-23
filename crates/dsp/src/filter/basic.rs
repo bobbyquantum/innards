@@ -10,6 +10,10 @@ use crate::simd::{F4, turn};
 /// Resonance-dependent, signal-dependent damping: gentle amplitude limiting
 /// for high resonance. At zero resonance the filter is exactly linear.
 const SELF_LIMIT: f32 = 0.1;
+/// The square of the loudest state that still adds damping. Without an end
+/// to it, a filter that a runaway loop has blown up would be damped so much
+/// that it stayed there for minutes.
+const DAMPED_UP_TO: f32 = 900.0;
 
 pub struct Svf {
     inv_sr: f32,
@@ -110,7 +114,7 @@ impl Svf {
         let (mut s1, mut s2) = (self.s1, self.s2);
         for s in 0..low.len() {
             let (x, g, r) = (b.x[s], b.g[s], b.r[s]);
-            let k = 2.0 - 2.0 * r + SELF_LIMIT * r * r * s1 * s1;
+            let k = 2.0 - 2.0 * r + SELF_LIMIT * r * r * (s1 * s1).min(DAMPED_UP_TO);
             let gk = g + k;
             let hp = (x - gk * s1 - s2) / (1.0 + g * gk);
             let v1 = g * hp;
@@ -157,7 +161,7 @@ impl Svf {
             let mut out = [[F4::ZERO; 4]; 4];
             for t in 0..m {
                 let (x, g, r) = (x[t], g[t], r[t]);
-                let k = two - two * r + F4::splat(SELF_LIMIT) * r * r * s1 * s1;
+                let k = two - two * r + F4::splat(SELF_LIMIT) * r * r * (s1 * s1).min(F4::splat(DAMPED_UP_TO));
                 let gk = g + k;
                 let hp = (x - gk * s1 - s2).div(one + g * gk);
                 let v1 = g * hp;

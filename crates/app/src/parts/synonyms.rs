@@ -12,6 +12,7 @@ const DEVICES: &[(&str, &str)] = &[
     ("chip", "8bit 8-bit chiptune game arcade"),
     ("tangle", "noise drone modular weird"),
     ("silk", "strings ensemble analog"),
+    ("kindred", "strings resonance sympathetic pad harp ambient evolving"),
     ("singer", "voice vocal vocals sing singing lyrics words"),
     ("singer.live", "voice vocal vocals sing singing lyrics words"),
     ("choral", "choir vocal vocals voices singing"),

@@ -6,6 +6,7 @@ mod chip;
 mod drawbar;
 mod glass;
 mod haze;
+mod kindred;
 pub mod parts;
 mod prism;
 mod silk;
@@ -26,4 +27,5 @@ pub const DEVICES: &[DeviceDef] = &[
     chip::DEF,
     tangle::DEF,
     silk::DEF,
+    kindred::DEF,
 ];

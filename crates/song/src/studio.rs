@@ -209,7 +209,8 @@ impl Studio {
                 Ok(x) => (Ok(x), None),
                 Err(e) => (Host::new(&silent_patch(), opts, d.voice), Some(e.0)),
             };
-            let Ok((host, engine)) = made else { return };
+            let Ok((host, mut engine)) = made else { return };
+            engine.protect();
             for (k, v) in &d.params {
                 host.set_param(k, *v);
             }

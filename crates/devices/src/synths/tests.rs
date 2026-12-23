@@ -293,6 +293,19 @@ fn still(id: &str) -> Preset {
             ("sustain", 1.0),
             ("attack", 0.02),
         ],
+        "kindred" => &[
+            ("breath", 0.0),
+            ("pluck", 1.0),
+            ("partner level", 0.0),
+            ("kinship", 0.0),
+            ("weather", 0.0),
+            ("metal", 0.0),
+            ("vibrato", 0.0),
+            ("ring", 20.0),
+            ("softness", 0.0),
+            ("room", 0.0),
+            ("width", 0.0),
+        ],
         _ => panic!("{id} is new here"),
     })
 }
@@ -421,7 +434,9 @@ fn notes_start_and_stop_without_clicks() {
         );
         // Against the wave's own edges, or 1 % of its height if it has none.
         let own = one[0].max(0.01 * peak(&x));
-        assert!(one[1] < 1.4 * own, "{} clicks at the start", d.id);
+        // A plucked string is allowed the pluck.
+        let start = if d.id == "kindred" { 3.0 } else { 1.4 };
+        assert!(one[1] < start * own, "{} clicks at the start", d.id);
         assert!(one[2] < 1.4 * own, "{} clicks at the end", d.id);
         // A stolen voice changes pitch at once, which bends the wave.
         assert!(
@@ -437,7 +452,8 @@ fn envelopes_keep_their_times() {
     for d in chosen() {
         let knobs = knobs(d.id);
         let has = |n: &str| knobs.iter().any(|k| k.name == n);
-        if !has("attack") {
+        // Its attack is the wind's, and the strings ring on by themselves.
+        if !has("attack") || d.id == "kindred" {
             continue;
         }
         let p = with(still(d.id), &[("attack", 0.4), ("release", 0.8)]);
@@ -785,4 +801,30 @@ fn silk_voices_share_one_divider() {
         .fold((f32::MAX, 0.0f32), |(l, h), e| (l.min(*e), h.max(*e)));
     println!("octaves beat by {:.2} dB", db(hi / lo));
     assert!(db(hi / lo) < 0.3);
+}
+
+/// The strings of one key ring along with another key, and only through the
+/// air between them.
+#[test]
+fn kindred_strings_answer_each_other() {
+    // The low key is held, touched as lightly as can be; then a high one is
+    // struck and let go. What is left is the low string answering.
+    let left = |kin: f32| {
+        let p = plain(&[
+            ("kinship", kin), ("breath", 0.0), ("velocity", 1.0), ("room", 0.0), ("vibrato", 0.0), ("weather", 0.0),
+            ("release", 0.02), ("partner level", 0.0), ("ring", 12.0), ("colour", 600.0),
+        ]);
+        let score = [(0.0, Event::on(48, 0.02)), (1.0, Event::on(60, 1.0)), (2.2, Event::off(60))];
+        let x = mono(&play("kindred", &p, &score, 3.2));
+        rms(&x[(2.6 * SR) as usize..])
+    };
+    let (alone, together) = (left(0.0), left(1.0));
+    println!("low string {:.1} dB alone, {:.1} dB in company", db(alone), db(together));
+    assert!(together > 4.0 * alone && together > 1e-3, "{} {}", db(alone), db(together));
+    // It stays a chord however closely they listen.
+    let p = plain(&[("kinship", 1.0), ("ring", 20.0), ("weather", 0.0)]);
+    let [l, r] = chord("kindred", &p, 12.0, 12.0);
+    let late = |x: &[f32]| rms(&x[(11.0 * SR) as usize..]);
+    println!("after eleven seconds {:.1} dB, peak {:.1} dB", db(late(&l)), db(peak(&l).max(peak(&r))));
+    assert!(peak(&l).max(peak(&r)) < 1.0);
 }

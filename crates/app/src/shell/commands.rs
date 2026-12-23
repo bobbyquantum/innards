@@ -62,6 +62,12 @@ impl Shell {
         if ui.command(edit("Redo").shortcut("cmd+shift+z").icon(Icon::Redo).enabled(redo).repeats()) {
             self.desk.redo();
         }
+        for (name, effect) in [("New empty instrument", false), ("New empty effect", true)] {
+            let c = Command::new(name).category("Patch").icon(Icon::XRay);
+            if ui.command(c.enabled(self.desk.depth().len() > 1)) {
+                self.desk.from_scratch(effect);
+            }
+        }
         let track = |name| Command::new(name).category("Track").icon(Icon::Plus);
         for (name, key, kind) in [
             ("Add instrument track", "cmd+t", TrackKind::Instrument),

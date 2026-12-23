@@ -316,7 +316,8 @@ fn a_tail_without_end_fades_out() {
     let r = render(&p, &RenderOptions { tail: 2.0, stems: true, helpers: 0, ..Default::default() }, |_| true);
     assert_eq!(r.left.len(), 3 * BEAT + 2 * BEAT);
     for x in [&r.left, &r.stems[0].1] {
-        assert!(x[2 * BEAT].abs() > 0.99 && x.last().unwrap().abs() < 1e-3);
+        // It grew without end, too, and was held down for that.
+        assert!((x[2 * BEAT].abs() - 0.2).abs() < 0.05 && x.last().unwrap().abs() < 1e-3);
         assert!((x[x.len() - 2400] / x[2 * BEAT] - 0.05).abs() < 0.01);
     }
 }

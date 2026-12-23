@@ -41,7 +41,7 @@ impl PatchView {
             // A cable under the pointer has a menu of its own.
             let mut empty = *bg;
             empty.secondary_clicked &= self.near_cable(l, l.pointer, zoom).is_none();
-            self.background_menu(ui, desk, here.path.is_empty(), &empty, todo);
+            self.background_menu(ui, desk, here.path.is_empty(), here.root.inputs.len() == 2, &empty, todo);
         }
         let busy = ui.pointer_down() || ui.any_popup_open();
         self.scope_tip(ui, desk, r, here, l, tip.filter(|_| !busy));
@@ -108,7 +108,7 @@ impl PatchView {
         }
     }
 
-    fn background_menu(&mut self, ui: &mut Ui, desk: &Desk, root: bool, bg: &Response, todo: &mut Vec<Do>) {
+    fn background_menu(&mut self, ui: &mut Ui, desk: &Desk, root: bool, side: bool, bg: &Response, todo: &mut Vec<Do>) {
         let paste = matches!(desk.clipboard, crate::desk::Clipboard::Nodes(_));
         ui.context_menu(bg, |m| {
             if m.item_with(innards_ui::Icon::Plus, "Add part…", "a") {
@@ -124,6 +124,11 @@ impl PatchView {
                 }
                 if m.item("Add an output") {
                     todo.push(Do::AddPort(false));
+                }
+            } else if side {
+                m.separator();
+                if m.item_with(innards_ui::Icon::Headphones, "Listen to another track", "") {
+                    todo.push(Do::SideChain);
                 }
             }
             m.separator();
@@ -614,6 +619,9 @@ impl PatchView {
             if !many && matches!(n.kind, NodeKind::Sub(_)) && m.item_with(Icon::XRay, "Dissolve", "cmd+shift+g") {
                 todo.push(Do::Dissolve);
             }
+            if !many && matches!(n.kind, NodeKind::Sub(_)) && m.item_with(Icon::Star, "Keep as my own part", "") {
+                todo.push(Do::Keep(n.id));
+            }
             m.separator();
             if m.item_with(Icon::Trash, "Delete", "backspace") {
                 todo.push(Do::Delete);
@@ -699,7 +707,7 @@ impl PatchView {
                         } else {
                             ui.tooltip(&resp, || {
                                 let v = s.rest.as_ref().map_or(String::new(), |r| r.text());
-                                let doc = if s.doc.is_empty() { String::new() } else { nodeface::capital(&s.doc) + ". " };
+                                let doc = nodeface::about(s);
                                 Tip::new(nodeface::capital(&s.name)).value(v).text(doc + "Drag a cable from here.")
                             });
                         }
@@ -749,7 +757,7 @@ impl PatchView {
                 return;
             }
             let known = s.scale.is_some() && !matches!(n.kind, NodeKind::Output(_));
-            if known && m.item_with(Icon::Knob, "Make a knob on the front", "") {
+            if known && m.item_with(Icon::Knob, "Make a knob on the front", "p") {
                 todo.push(Do::Expose(port));
             }
             if m.item_with(Icon::Plus, "Feed from a new part…", "") {

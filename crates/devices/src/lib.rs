@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use innards_engine::{Patch, VoiceMode};
 
 pub mod acoustic;
+pub mod blocks;
 pub mod check;
 pub mod circuits;
 pub mod drums;

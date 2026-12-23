@@ -157,7 +157,7 @@ pub fn explain(kind: &NodeKind) -> String {
         NodeKind::Input(_) => "What comes in from outside.",
         NodeKind::Output(_) => "What goes out.",
         NodeKind::Prim(p) => match p {
-            Kernel(k) => return k.def().map_or("A chip this version doesn't know.".into(), |d| d.doc.to_string()),
+            Kernel(k) => return k.def().map_or("A chip this version doesn't know.".into(), |d| plain(d.doc)),
             Circuit { circuit, .. } if circuit.blurb.is_empty() => {
                 "An electrical circuit, solved in real time. Double-click to open it."
             }
@@ -342,7 +342,7 @@ pub fn free_range(v: f32) -> ValueRange {
 
 /// Range, unit, resting value and explanation of an input.
 pub fn input_facts(p: &Patch, to: Port) -> Option<(ValueRange, Unit, f32, String)> {
-    let from_def = |d: &PortDef| (spread(d.min, d.max), unit_of(d.name, d.doc, d.max), d.default, d.doc.to_string());
+    let from_def = |d: &PortDef| (spread(d.min, d.max), unit_of(d.name, d.doc, d.max), d.default, plain(d.doc));
     match &p.node(to.node)?.kind {
         NodeKind::Prim(Prim::Kernel(k)) => k.def()?.inputs.get(to.port).map(from_def),
         NodeKind::Prim(Prim::Circuit { circuit, .. }) => {
@@ -358,10 +358,69 @@ pub fn input_facts(p: &Patch, to: Port) -> Option<(ValueRange, Unit, f32, String
             let user = inner.edges.iter().find(|e| e.from.node == input.id);
             let facts = user.and_then(|e| input_facts(inner, e.to));
             // An open input of a sub-patch reads 0, whatever is inside.
-            Some(facts.map_or((ValueRange::UNIT, Unit::None, 0.0, String::new()), |f| (f.0, f.1, 0.0, f.3)))
+            let facts = facts.map_or((ValueRange::UNIT, Unit::None, 0.0, String::new()), |f| (f.0, f.1, 0.0, f.3));
+            // Behind some maths, the name still says what it is.
+            Some(match inner.inputs.get(to.port).and_then(|n| by_name(n)) {
+                Some((range, unit, doc)) if facts.3.is_empty() => (range, unit, 0.0, doc.into()),
+                _ => facts,
+            })
         }
         _ => None,
     }
+}
+
+/// What an input of that name usually is.
+fn by_name(name: &str) -> Option<(ValueRange, Unit, &'static str)> {
+    let r = ValueRange::linear;
+    Some(match name {
+        "hz" | "cutoff" | "damping" | "freq" => (ValueRange::log(20.0, 20_000.0), Unit::Hz, "frequency"),
+        "semitones" => (r(-36.0, 36.0), Unit::Semitones, "up or down in semitones"),
+        "cents" => (r(-100.0, 100.0), Unit::Cents, "fine tuning, hundredths of a semitone"),
+        "octaves" => (r(-8.0, 8.0), Unit::None, "how far it moves, in octaves"),
+        "seconds" | "time" => (ValueRange::power(0.0, 10.0, 3.0), Unit::Seconds, "seconds"),
+        "beats" => (ValueRange::power(0.0, 16.0, 2.0), Unit::None, "beats of the song; ¼ is a sixteenth"),
+        "per beat" => (ValueRange::power(0.25, 16.0, 2.0), Unit::None, "how many in a beat"),
+        "by" => (r(-1.0, 1.0), Unit::None, "what moves it: an envelope, an LFO, velocity"),
+        "depth" => (r(-2.0, 2.0), Unit::None, "how much of it; below 0 the other way round"),
+        "drive" => (ValueRange::power(0.0, 12.0, 2.0), Unit::None, "how hard it is pushed in"),
+        "pan" => (r(-1.0, 1.0), Unit::None, "−1 left, 0 middle, 1 right"),
+        "shift" => (r(-1.0, 1.0), Unit::None, "off centre: adds even overtones"),
+        "feedback" => (r(0.0, 1.0), Unit::None, "how much goes round again"),
+        "touch" => (ValueRange::UNIT, Unit::None, "0: all keys are equally loud, 1: as hard as they're hit"),
+        "length" => (ValueRange::UNIT, Unit::None, "how much of each step sounds"),
+        "gate" => (ValueRange::UNIT, Unit::None, "above ½ while a key is held"),
+        "in" | "left" | "right" => (r(-1.0, 1.0), Unit::None, "sound"),
+        n if n.starts_with("in ") => (r(-1.0, 1.0), Unit::None, "sound"),
+        n if n.starts_with("level") => (ValueRange::power(0.0, 2.0, 2.0), Unit::None, "loudness: 0 silent, 1 unchanged"),
+        _ => return None,
+    })
+}
+
+/// Explanations are written with `names` marked; on screen they are quoted.
+pub fn plain(doc: &str) -> String {
+    let mut open = false;
+    let quote = |c| {
+        if c != '`' {
+            return c;
+        }
+        open = !open;
+        if open { '“' } else { '”' }
+    };
+    doc.chars().map(quote).collect()
+}
+
+/// What an input does and how far it goes, as sentences.
+pub fn about(s: &Socket) -> String {
+    if s.doc.is_empty() {
+        return String::new();
+    }
+    let far = s.scale.as_ref().filter(|_| s.role != Role::Audio).map_or(String::new(), |(r, u)| format!("From {}. ", reach(r, *u)));
+    format!("{}. {far}", capital(s.doc.trim_end_matches('.')))
+}
+
+/// "20 Hz to 20 kHz".
+pub fn reach(range: &ValueRange, unit: Unit) -> String {
+    format!("{} to {}", brief(unit, range.min), brief(unit, range.max))
 }
 
 pub fn role(name: &str, range: Option<&ValueRange>, output: bool) -> Role {

@@ -162,6 +162,8 @@ impl PatchView {
             ("Double-click", "add a part"),
             ("Drag a socket", "connect, or feed from a new part"),
             ("⌥ click", "cut a cable"),
+            ("⌥ drop", "a plain cable, nothing added"),
+            ("P", "make a knob of an input"),
             ("Double-click a cable", "put a part into it"),
             ("⌥ drag", "copy a part, or move the canvas"),
             ("⌘ G", "group the selection"),
