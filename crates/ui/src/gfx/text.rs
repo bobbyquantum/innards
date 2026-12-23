@@ -115,6 +115,7 @@ const SOURCES: [&[Source]; FACES] = [
 
 /// Tried in order for characters that no face has; loaded when first needed.
 const FALLBACKS: &[Source] = &[
+    ("/System/Library/Fonts/LucidaGrande.ttc", 0),
     ("/System/Library/Fonts/Apple Symbols.ttf", 0),
     ("/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0),
     (DEJAVU, 0),
@@ -203,14 +204,20 @@ impl Fonts {
 
     fn resolve(&mut self, face: u8, ch: char) -> (u8, f32) {
         let has = |f: &Font| f.lookup_glyph_index(ch) != 0;
-        // The face itself, its nearest sibling, then anything.
+        // The face itself, its nearest sibling, then anything. The key symbols
+        // of the monospaced face are too small to go with text.
+        let symbol = ('\u{2190}'..'\u{2c00}').contains(&ch);
         let order = [
             face,
             Face::Demi as u8,
             Face::Regular as u8,
             Face::Mono as u8,
         ];
-        let mut found = order.into_iter().find(|i| has(&self.fonts[*i as usize]));
+        let last = if symbol { 3 } else { 4 };
+        let mut found = order[..last]
+            .iter()
+            .copied()
+            .find(|i| has(&self.fonts[*i as usize]));
         if found.is_none() && !ch.is_control() {
             found = (FACES..self.fonts.len())
                 .find(|i| has(&self.fonts[*i]))

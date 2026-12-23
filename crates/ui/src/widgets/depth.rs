@@ -40,18 +40,19 @@ impl Dive {
     }
 
     /// Draw both views, each as if it had the whole stage. Neither reacts
-    /// while moving.
+    /// while moving. Give each view the same [`Ui::scope`] here as when it is
+    /// shown alone, or its scroll positions and animations start afresh.
     pub fn show(&self, ui: &mut Ui, outer: impl FnOnce(&mut Ui), inner: impl FnOnce(&mut Ui)) {
         ui.inert(|ui| {
             ui.clip(self.to, 0.0, |ui| {
                 ui.transform(self.parent(), |ui| {
-                    ui.opacity(self.parent_opacity(), |ui| ui.scope("outer", outer));
+                    ui.opacity(self.parent_opacity(), outer);
                 });
                 let radius = lerp(theme::R_PLATE, 0.0, self.t);
                 ui.clip(self.rect(), radius, |ui| {
                     ui.opacity(self.child_opacity(), |ui| {
                         ui.p.film(self.rect());
-                        ui.transform(self.child(), |ui| ui.scope("inner", inner));
+                        ui.transform(self.child(), inner);
                     });
                 });
             });

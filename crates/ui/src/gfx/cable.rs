@@ -6,7 +6,7 @@ use crate::color::Color;
 use crate::geom::{Rect, Vec2, smoothstep};
 use crate::gfx::paint::{Stroke, cubic, cubic_steps};
 use crate::gfx::painter::Painter;
-use crate::theme::Hue;
+use crate::theme::{self, Hue};
 
 /// What a cable carries; told apart by form, not colour.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -41,6 +41,9 @@ pub struct Cable<'a> {
     pub kind: CableKind,
     /// Recent samples, about ±1, newest last. The newest is at `from`.
     pub signal: &'a [f32],
+    /// The length in pixels that all of `signal` takes up, so that it looks
+    /// and moves the same on short and long cables. Longer ones stretch it.
+    pub reach: f32,
     /// Sideways movement in pixels for a sample of 1.
     pub swing: f32,
     pub width: f32,
@@ -56,6 +59,7 @@ impl<'a> Cable<'a> {
             hue,
             kind: CableKind::Mono,
             signal: &[],
+            reach: 480.0,
             swing: 5.0,
             width: 1.5,
             lit: false,
@@ -66,6 +70,9 @@ impl<'a> Cable<'a> {
     }
     pub fn signal(self, signal: &'a [f32]) -> Self {
         Self { signal, ..self }
+    }
+    pub fn reach(self, reach: f32) -> Self {
+        Self { reach, ..self }
     }
     pub fn swing(self, swing: f32) -> Self {
         Self { swing, ..self }
@@ -116,10 +123,12 @@ impl<'a> Cable<'a> {
             .inset(-(self.swing + self.width + 4.0))
     }
 
-    /// The signal `t` of the way along, by linear interpolation.
-    fn sample(&self, t: f32) -> f32 {
+    /// The signal `t` of the way along a cable of this length, by linear
+    /// interpolation.
+    fn sample(&self, t: f32, length: f32) -> f32 {
         let n = self.signal.len();
-        let x = (1.0 - t) * (n - 1) as f32;
+        let shown = (length / self.reach).min(1.0);
+        let x = (1.0 - t * shown) * (n - 1) as f32;
         let i = (x as usize).min(n.saturating_sub(2));
         let (a, b) = (self.signal[i], self.signal[(i + 1).min(n - 1)]);
         let v = a + (b - a) * (x - i as f32);
@@ -192,7 +201,7 @@ impl<'a> Cable<'a> {
             };
             let mut color = self.hue.base.alpha(rest * depth);
             if live {
-                let s = self.sample(t);
+                let s = self.sample(t, length);
                 offset += s * self.swing;
                 let level = s.abs().sqrt().min(1.0);
                 peak = peak.max(level);
@@ -206,7 +215,18 @@ impl<'a> Cable<'a> {
             colors.push(color);
         }
         let w = self.width * width * if self.lit { 1.25 } else { 1.0 };
-        let glow = if self.lit { 0.7 } else { 0.35 } + peak * 1.1;
+        let glow = if self.lit { 0.55 } else { 0.35 } + peak * 0.75;
         p.with_glow(glow, |p| p.polyline_colored(&points, &colors, w));
+    }
+}
+
+/// A socket that cables plug into. `level` (0..1) is how strongly it is lit
+/// by what runs through it.
+pub fn jack(p: &mut Painter, c: Vec2, r: f32, hue: Hue, plugged: bool, level: f32) {
+    let rim = if plugged { hue.base } else { theme::BONE_DIM };
+    p.disc(c, r, theme::FILM, (r * 0.28).max(1.0), rim);
+    if plugged {
+        let core = hue.base.mix(hue.bright, level);
+        p.with_glow(0.4 + level, |p| p.circle(c, r * 0.42, core));
     }
 }

@@ -225,7 +225,7 @@ impl<'a> Button<'a> {
                 let c = theme::BONE
                     .mix(Color::WHITE, hover)
                     .alpha(if down { 0.8 } else { 1.0 });
-                ui.p.with_glow(0.10 + 0.14 * hover, |p| p.fill(r, theme::R_CONTROL, c));
+                ui.p.lit_fill(r, theme::R_CONTROL, c, 0.35 * hover);
                 return theme::FILM;
             }
             Look::Normal => {
@@ -241,7 +241,7 @@ impl<'a> Button<'a> {
         }
         if lit > 0.0 && self.solid {
             let c = self.hue.base.alpha(lit);
-            ui.p.with_glow(0.3 * lit, |p| p.fill(r, theme::R_CONTROL, c));
+            ui.p.lit_fill(r, theme::R_CONTROL, c, 0.8 * lit);
         } else if lit > 0.0 {
             let c = self.hue.base.alpha(0.13 * lit);
             ui.p.fill(r, theme::R_CONTROL, c);
@@ -619,7 +619,7 @@ impl<'a> Switch<'a> {
         ui.p.plate(body, 7.0, fill, hair, edge.mix(self.hue.dim, t));
         let at = vec2(body.x + 7.0 + 12.0 * t, body.center().y);
         let dot = theme::BONE_DIM.mix(self.hue.bright, t);
-        ui.p.with_glow(0.9 * t, |p| p.circle(at, 3.5 + 0.5 * t, dot));
+        ui.p.with_glow(0.6 * t, |p| p.circle(at, 3.5 + 0.5 * t, dot));
         let text = rect(body.right() + 9.0, r.y, r.right() - body.right() - 9.0, r.h);
         let style = theme::body()
             .size(12.5)

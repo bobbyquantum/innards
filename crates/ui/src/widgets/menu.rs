@@ -47,7 +47,6 @@ pub struct MenuRow<'a> {
     pub disabled: bool,
     /// A coloured dot.
     pub hue: Option<Hue>,
-    submenu: bool,
 }
 
 impl Menu<'_> {
@@ -74,7 +73,7 @@ impl Menu<'_> {
         })
     }
     pub fn row(&mut self, row: MenuRow) -> bool {
-        let (resp, chosen) = self.draw_row(&row);
+        let (resp, chosen) = self.draw_row(&row, false);
         let hit = !row.disabled && (resp.clicked || (chosen && self.enter));
         self.picked |= hit;
         hit
@@ -100,11 +99,10 @@ impl Menu<'_> {
     pub fn submenu(&mut self, text: &str, f: impl FnOnce(&mut Menu)) {
         let row = MenuRow {
             text,
-            submenu: true,
             ..Default::default()
         };
         let index = self.rows;
-        let (resp, chosen) = self.draw_row(&row);
+        let (resp, chosen) = self.draw_row(&row, true);
         let id = self.id.with(("submenu", index));
         let open = self.ui.is_open(id);
         let right = chosen && self.ui.key_pressed(Key::Right);
@@ -121,7 +119,7 @@ impl Menu<'_> {
         }
     }
 
-    fn draw_row(&mut self, row: &MenuRow) -> (Response, bool) {
+    fn draw_row(&mut self, row: &MenuRow, submenu: bool) -> (Response, bool) {
         let index = self.rows;
         self.rows += 1;
         let r = self.at.take_top(ROW);
@@ -160,7 +158,7 @@ impl Menu<'_> {
         let kst = theme::small().color(theme::BONE_DIM.alpha(if row.disabled { 0.5 } else { 1.0 }));
         let kw = ui.p.text_width(&keys, &kst);
         ui.p.text_in(x, Align::Right, &keys, &kst);
-        if row.submenu {
+        if submenu {
             let at = vec2(x.right() - 4.0, x.center().y);
             ui.p.icon(Icon::ChevronRight, at, 11.0, theme::BONE_DIM);
         }

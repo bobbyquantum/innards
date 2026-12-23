@@ -607,9 +607,11 @@ impl Renderer {
         glows: bool,
     ) {
         let Some(t) = &self.targets else { return };
-        let stamps = |begin, end| {
+        // A pass needs at least one of the two stamps, or none at all.
+        let stamps = |begin: Option<u32>, end: Option<u32>| {
             self.timer
                 .as_ref()
+                .filter(|_| begin.or(end).is_some())
                 .map(|t| wgpu::RenderPassTimestampWrites {
                     query_set: &t.set,
                     beginning_of_pass_write_index: begin,
@@ -628,7 +630,7 @@ impl Renderer {
                 .map_or(rest.len(), |i| i + 1);
             if let (true, Some(f)) = (rest.first().is_some_and(|b| b.snapshot), &t.frost) {
                 if first {
-                    begin(enc, &t.scene, CLEAR, None);
+                    begin(enc, &t.scene, CLEAR, stamps(Some(0), None));
                     first = false;
                 }
                 self.blur(enc, f, Some(&t.scene_read), 0.75);

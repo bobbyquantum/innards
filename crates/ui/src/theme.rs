@@ -78,6 +78,15 @@ pub const NEUTRAL: Hue = Hue {
     ink: rgb(0x18202B),
 };
 
+/// [`DYE`] as a [`Hue`]: record, arm, and other uses of the accent.
+pub const DYE_HUE: Hue = Hue {
+    h: 0.09,
+    base: DYE,
+    dim: rgb(0x8E3A2C),
+    bright: rgb(0xFFC4B5),
+    ink: rgb(0x2B0B06),
+};
+
 /// Twelve default track hues of equal visual weight. Neighbours in the list
 /// are far apart on the wheel, and the arc around [`DYE`] is left free.
 pub const TRACK_HUES: [f32; 12] = [
@@ -86,7 +95,7 @@ pub const TRACK_HUES: [f32; 12] = [
     0.855, // orchid
     0.425, // jade
     0.975, // rose
-    0.655, // cornflower
+    0.655, // azure
     0.295, // citron
     0.755, // iris
     0.490, // lagoon
@@ -95,18 +104,8 @@ pub const TRACK_HUES: [f32; 12] = [
     0.915, // fuchsia
 ];
 pub const TRACK_HUE_NAMES: [&str; 12] = [
-    "Ice",
-    "Amber",
-    "Orchid",
-    "Jade",
-    "Rose",
-    "Cornflower",
-    "Citron",
-    "Iris",
-    "Lagoon",
-    "Apricot",
-    "Leaf",
-    "Fuchsia",
+    "Ice", "Amber", "Orchid", "Jade", "Rose", "Azure", "Citron", "Iris", "Lagoon", "Apricot",
+    "Leaf", "Fuchsia",
 ];
 
 /// Default hue of the `i`-th track.

@@ -705,6 +705,24 @@ impl Painter {
         self.push(bounds, i);
     }
 
+    /// A lit surface that carries dark text: its light spills outwards, but
+    /// the middle stays calm enough to read.
+    pub fn lit_fill(
+        &mut self,
+        r: Rect,
+        radius: impl Into<Radii>,
+        paint: impl Into<Paint>,
+        glow: f32,
+    ) {
+        let (radius, paint) = (radius.into(), paint.into());
+        let rim = match paint {
+            Paint::Solid(c) => c,
+            Paint::Linear { to, .. } | Paint::Radial { to, .. } => to,
+        };
+        self.with_glow(glow, |p| p.stroke(r, radius, 1.5, rim));
+        self.with_glow(0.0, |p| p.fill(r, radius, paint));
+    }
+
     // --- waveforms and areas -----------------------------------------------
 
     /// A waveform from `[min, max]` columns (amplitude ±1 fills the height),
@@ -757,7 +775,7 @@ impl Painter {
     }
 
     /// The area between a curve (points sorted by x) and `base_y`, coloured
-    /// `near` at the curve and fading to `far` one curve-height away.
+    /// `far` at the base and `near` at the height of the curve's peak.
     pub fn area(&mut self, points: &[Vec2], base_y: f32, near: Color, far: Color) {
         let (Some(first), Some(last)) = (points.first(), points.last()) else {
             return;

@@ -227,8 +227,11 @@ fn columns(i: Inst, p: vec2f) -> vec4f {
         let above = y.y < y.x;
         let d_curve = select(p.y - y.y, y.y - p.y, above) * steep.y;
         let d_base = select(y.x - p.y, p.y - y.x, above);
-        let t = clamp(abs(p.y - y.y) / i.a.w, 0.0, 1.0);
-        let c = mix(col0, col1, sqrt(t));
+        // Fades by height above the base: following the curve instead would
+        // make streaks under a jagged one.
+        let reach = max(y.x - i.a.y, i.a.y + i.a.w - y.x);
+        let t = clamp(abs(p.y - y.x) / max(reach, 1.0), 0.0, 1.0);
+        let c = mix(col1, col0, t);
         return vec4f(c.rgb, c.a * sides * coverage(max(d_curve, d_base)));
     }
     let fat = 0.5 / g.k;
@@ -236,7 +239,7 @@ fn columns(i: Inst, p: vec2f) -> vec4f {
     let bottom = max(y.x, y.y) + fat;
     let d = max((top - p.y) * steep.y, (p.y - bottom) * steep.x);
     let u = abs(p.y - (top + bottom) * 0.5) / max((bottom - top) * 0.5, 1.0);
-    let c = mix(col1, col0, smoothstep(0.0, 0.9, u));
+    let c = mix(col1, col0, smoothstep(-0.25, 0.7, u));
     return vec4f(c.rgb, c.a * sides * coverage(d));
 }
 

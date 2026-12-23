@@ -28,7 +28,7 @@ pub use meter::{Level, Meter, to_db};
 pub use misc::{HuePicker, ListRow, RowResponse, empty_state, panel, progress, section};
 pub use palette::{Palette, PaletteItem, fuzzy};
 pub use piano::{KeyPlay, Piano, PianoResponse, is_black, note_name};
-pub use scope::{SpectrumView, caption, scope, scope_grid, spectrum, trigger};
+pub use scope::{SpectrumView, caption, playhead, scope, scope_grid, spectrum, trigger};
 pub use scroll::{Axis, Canvas, ScrollArea, list, splitter};
 pub use slider::{Fader, NumberField, RangeSlider, Slider, XyPad, value_flag};
 pub use text_field::{TextField, TextResponse, TextStatus};

@@ -65,7 +65,22 @@ impl Driver {
     /// produced.
     fn next_events(&mut self) -> Vec<Event> {
         let mut out = Vec::new();
-        while let Some(e) = self.queue.pop_front() {
+        while let Some(e) = self.queue.front() {
+            // A key goes to what the pointer is on: let that settle first.
+            // And zooming happens where the pointer was, not where it goes.
+            let split = match e {
+                Event::Key(_) => !out.is_empty(),
+                Event::PointerMoved(_) => out
+                    .iter()
+                    .any(|e| matches!(e, Event::Scroll { .. } | Event::Pinch(_))),
+                _ => false,
+            };
+            if split {
+                break;
+            }
+            let Some(e) = self.queue.pop_front() else {
+                break;
+            };
             let discrete = e.is_discrete();
             out.push(e);
             if discrete {
