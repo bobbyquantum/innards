@@ -54,6 +54,7 @@ const FAMILIES: &[&[Recipe]] = &[
     tones::GUITARS,
     tones::KEYS,
     tones::CHOPS,
+    tones::TEXTURES,
     tones::HITS,
     loops::BREAKS,
     loops::PERCUSSION,

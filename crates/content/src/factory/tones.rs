@@ -306,6 +306,53 @@ fn flat(_: f32) -> f32 {
     0.0
 }
 
+// ---- textures: eight seconds in which one note keeps changing, for grains -------------------
+
+fn texture(name: &str, note: f32, s: Section, level: f32, wet: f32) -> Sample {
+    let seconds = 8.0;
+    let mut x = s.play(math::note_to_hz(note), frames(seconds), None, |t| level * rise(t, 0.05), 200 + note as u64);
+    x.through("plate", None, &[("decay", 2.0), ("mix", wet), ("motion", 0.0)]);
+    x.shape(|t| 1.0 - ((t - 7.8).max(0.0) / 0.2).powi(2));
+    let mut out = matched(one_shot(name, x), HELD);
+    out.root = note;
+    out
+}
+
+/// Sung slowly from one vowel into the next.
+fn vowels(name: &str) -> Sample {
+    let tone = |p: Partial| {
+        let path = [&OO, &OH, &AH, &EH, &EE];
+        let x = (p.t / 8.0 * 4.0).clamp(0.0, 3.999);
+        let i = x as usize;
+        sing(&blend(path[i], path[i + 1], x.fract()), p)
+    };
+    texture(name, 60.0, Section { players: 4, tone, ..CHOIR }, 0.8, 0.15)
+}
+
+/// From the fingerboard to the bridge: velvet, then glass.
+fn bow_travel(name: &str) -> Sample {
+    let tone = |p: Partial| {
+        let x = (p.t / 8.0).clamp(0.0, 1.0);
+        let place = 0.5 - 0.44 * x;
+        fiddle(p) * (0.12 + (std::f32::consts::PI * p.h * place).sin().abs()) * p.h.powf(0.9 * x)
+    };
+    texture(name, 48.0, Section { players: 4, tone, air: 0.05, ..STRINGS }, 0.75, 0.15)
+}
+
+/// Glass rims, each partial swelling at a time of its own.
+fn glass_garden(name: &str) -> Sample {
+    let tone = |p: Partial| {
+        let k = p.h as usize;
+        if ![1, 2, 3, 5, 8, 11, 14, 19].contains(&k) {
+            return 0.0;
+        }
+        let swell = 0.5 + 0.5 * math::sin2pi((p.t * (0.13 + 0.05 * (p.h * 1.7).fract()) + p.h * 0.37).fract());
+        swell * swell * p.h.powf(-0.55)
+    };
+    let s = Section { players: 3, detune: 4.0, vibrato: (3.1, 3.0), wander: 5.0, scoop: 0.0, tone, air: 0.01, air_tone: CHOIR.air_tone, width: 1.0 };
+    texture(name, 60.0, s, 0.9, 0.35)
+}
+
 // ---- hits: a whole orchestra on one key ------------------------------------------------------------------------
 
 const MINOR: [f32; 5] = [0.0, 7.0, 12.0, 15.0, 19.0];
@@ -436,6 +483,12 @@ tones! { CHOPS, "chops", ["chop", "vocal", "soul"],
     "ah together" chop("ah together", Chop { note: 53.0, seconds: 1.0, tone: |p| sing(&AH, p), bend: flat, harmony: &[3.0, 7.0, 10.0], breath: (0.0, 0.0) }, 10);
     "run down" chop("run down", Chop { note: 60.0, seconds: 0.95, tone: |p| sing(&blend(&AH, &OH, p.t / 0.8), p), bend: |t| [3.0, 0.0, -2.0, -5.0, -2.0][((t / 0.13) as usize).min(4)], harmony: &[], breath: (0.0, 0.0) }, 11);
     "breath" { let mut x = Stereo::new(frames(0.6)); for (side, s) in [(&mut x.l, 3u64), (&mut x.r, 4)] { *side = hiss(frames(0.6), CHOIR.air_tone, s); side.truncate(frames(0.6)); } x.width(0.5); x.shape(|t| (0.12 + 0.88 * (t / 0.4).min(1.0).powi(2)) * (1.0 - ((t - 0.42).max(0.0) / 0.15).min(1.0))); one_shot("breath", x) };
+}
+
+tones! { TEXTURES, "textures", ["texture", "evolving", "for grains"],
+    "vowels" vowels("vowels");
+    "bow travel" bow_travel("bow travel");
+    "glass garden" glass_garden("glass garden");
 }
 
 tones! { HITS, "hits", ["hit", "one-shot", "big"],
