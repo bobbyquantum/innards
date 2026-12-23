@@ -148,7 +148,7 @@ mod tests {
         for n in 0..5000 {
             let x = (2.0 * PI * f * n as f64).sin();
             let y = b.down(a.up(x));
-            if n >= 2000 && n < 4500 {
+            if (2000..4500).contains(&n) {
                 acc.0 += y * (2.0 * PI * f * n as f64).sin();
                 acc.1 += y * (2.0 * PI * f * n as f64).cos();
             }

@@ -46,7 +46,7 @@ pub const PRESETS: &[Preset] = &[
         breath 0.30, vib 0.22 5.4 0.45, tension 0.35, gender 0.42, bright 0.0, growl 0.0, drift 0.35, ring 0.15, scoop 0.40),
     voice!("Milo", "clear tenor lead", (48, 69),
         breath 0.12, vib 0.30 5.6 0.40, tension 0.55, gender -0.38, bright 0.05, growl 0.0, drift 0.35, ring 0.45, scoop 0.35),
-    voice!("Wren", "airy pop soprano, tuned tight", (57, 81),
+    voice!("Wren", "airy pop soprano, tuned tight", (55, 77),
         breath 0.38, vib 0.12 5.8 0.60, tension 0.45, gender 0.58, bright 0.25, growl 0.0, drift 0.15, ring 0.10, scoop 0.08),
     voice!("Bram", "deep bass", (36, 60),
         breath 0.10, vib 0.28 5.0 0.45, tension 0.50, gender -0.85, bright 0.05, growl 0.03, drift 0.35, ring 0.45, scoop 0.40),
