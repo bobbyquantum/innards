@@ -265,11 +265,16 @@ impl Roll {
         };
         let text = &ui.hands(text);
         let r = geo.grid;
-        let line = rect(r.x, r.center().y - 10.0, r.w, 20.0);
         let st = theme::body().color(theme::BONE_DIM);
-        let w = ui.p.text_width(text, &st) + 28.0;
-        ui.p.fill(line.centered(w, 28.0), 14.0, theme::FILM.alpha(0.75));
-        ui.p.text_in(line, Align::Center, text, &st);
+        // On phones it takes more than one line.
+        let lines = ui.p.wrap(text, &st, r.w - 28.0);
+        let w = lines.iter().map(|l| ui.p.text_width(l, &st)).fold(0.0, f32::max) + 28.0;
+        let h = lines.len() as f32 * 20.0;
+        let mut at = r.centered(r.w, h);
+        ui.p.fill(r.centered(w, h + 8.0), 14.0, theme::FILM.alpha(0.75));
+        for l in &lines {
+            ui.p.text_in(at.take_top(20.0), Align::Center, l, &st);
+        }
     }
 }
 

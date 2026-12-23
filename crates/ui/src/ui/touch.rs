@@ -39,7 +39,7 @@ const STILL: f32 = 24.0;
 const PINCH_SLOP: f32 = 14.0;
 
 /// The earlier ones contain some of the later ones.
-const WORDS: [(&str, &str); 25] = [
+const WORDS: [(&str, &str); 33] = [
     ("Double-click", "Double-tap"),
     ("double-click", "double-tap"),
     ("Right-click to", "Hold it to"),
@@ -65,6 +65,15 @@ const WORDS: [(&str, &str); 25] = [
     ("⌘-scroll or pinch", "Pinch"),
     ("Scroll or drag", "Drag"),
     ("scroll for its width; ", ""),
+    // What isn't a control has to be picked up first.
+    ("; drag to paint", "; hold, then drag to paint"),
+    (", drag to move", ", hold and drag to move"),
+    ("Drag to move it", "Hold, then drag to move it"),
+    ("Drag to draw", "Hold, then drag to draw"),
+    ("Drag to change the order", "Hold, then drag to change the order"),
+    ("Drag to set the loop", "Hold, then drag to set the loop"),
+    ("Drag over the ruler", "Hold, then drag over the ruler"),
+    ("Drag it to another place", "Hold and drag it to another place"),
 ];
 
 /// What a finger did.
@@ -483,6 +492,8 @@ impl Ui {
         let small = |r: &Rect| r.w.min(r.h) < FINGER * 0.8;
         // What isn't mere ground is meant by whoever is on it.
         let own = |r: &Rect| r.w.min(r.h) < FINGER * 1.5;
+        let ground = Sense(TAKES.0 | Sense::BLOCK.0);
+        let ground = self.shown_areas.iter().rev().find(|a| a.sense.has(ground) && a.rect.contains(p)).map(|a| a.rect);
         let mut best: Option<(f32, Vec2)> = None;
         for a in self.shown_areas.iter().rev() {
             if a.sense.has(TAKES) && !a.rect.is_empty() {
@@ -495,7 +506,9 @@ impl Ui {
                     let edge = a.rect.inset_xy((a.rect.w * 0.5).min(2.0), (a.rect.h * 0.5).min(2.0));
                     let q = vec2(p.x.clamp(edge.x, edge.right()), p.y.clamp(edge.y, edge.bottom()));
                     let far = q.distance(p);
-                    if best.is_none_or(|b| far < b.0) && self.hit_test(q).press == Some(a.id) {
+                    // What lies on something else must not take its edge.
+                    let mine = far < FINGER * 0.25 || ground.is_none_or(|g| g.contains(q));
+                    if mine && best.is_none_or(|b| far < b.0) && self.hit_test(q).press == Some(a.id) {
                         best = Some((far, q));
                     }
                 }

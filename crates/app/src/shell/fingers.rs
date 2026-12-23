@@ -292,3 +292,24 @@ fn a_knobs_curve_is_shown_in_the_song() {
     g.go();
     assert!(g.h.find("channel Bass").is_some(), "the keys work as well");
 }
+
+#[test]
+fn a_hold_on_a_short_clip_opens_its_menu_wherever_it_is() {
+    let mut p = fixture::song();
+    let id = p.tracks[0].clips[0].id;
+    let c = p.clip_mut(id).unwrap();
+    c.len /= 8;
+    let name = format!("clip {}", c.id);
+    let mut g = Glass::new(p, 412, 915);
+    let r = g.at(&name);
+    assert!(r.w < 50.0, "{r:?}");
+    g.tap(r.center());
+    // Right beside the meter of the track.
+    for x in [0.2, 0.35, 0.5, 0.65, 0.9] {
+        let at = vec2(r.x + r.w * x, r.y + r.h * 0.4);
+        g.h.long_press(at);
+        g.go();
+        assert!(g.h.find("Open notes").is_some(), "{at:?}");
+        g.tap(vec2(350.0, 760.0));
+    }
+}
