@@ -196,8 +196,22 @@ impl Desk {
         let now = self.now.max(0.0) as Tick;
         let looped = take::loop_of(&self.p);
         let mut held = std::mem::take(&mut self.moves_held.held);
+        let map = self.p.tempo_map();
         for h in &mut held {
-            self.write(h, now, looped);
+            // What the knob did was to a sound that the song had asked for a
+            // little earlier; wheels go in together with the notes.
+            let mut at = now;
+            if !matches!(h.target, Target::Wheel | Target::Bend | Target::Pressure) {
+                let late = self.studio.track_latency(h.track) as f64 / self.studio.sample_rate() as f64;
+                at = map.tick((map.seconds(now as f64) - late).max(0.0)) as Tick;
+                // Still the end of the last time round the loop.
+                if let Some((a, b)) = looped.filter(|l| now >= l.0 && at < l.0)
+                    && h.stroke.as_ref().is_some_and(|s| at < s.last)
+                {
+                    at = (b - (a - at)).max(a);
+                }
+            }
+            self.write(h, at, looped);
         }
         self.moves_held.held = held;
     }
@@ -487,6 +501,32 @@ mod tests {
         d.undo();
         assert_eq!(format!("{:?}", d.p.track(t).unwrap()), was);
         assert_eq!(d.can_undo(), None);
+    }
+
+    /// A singer thinks a quarter of a second ahead. What is played back is
+    /// what was heard while the hand moved, not a quarter of a second later.
+    #[test]
+    fn moves_on_a_singer_are_written_where_they_were_heard() {
+        let written = |device: &str| {
+            let (mut d, t) = desk(&[]);
+            d.p.set_instrument(t, &innards_devices::patch(device).unwrap());
+            d.sync();
+            // It is built on a thread of its own.
+            let from = std::time::Instant::now();
+            while d.studio.track_latency(t) == 0 && device == "singer" && from.elapsed().as_secs() < 20 {
+                go(&mut d);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            d.record();
+            (0..40).for_each(|_| go(&mut d));
+            let (from, _) = sweep(&mut d, t, 0.0, -12.0, 40);
+            let l = lane(&d, t);
+            let first = l.points.iter().find(|q| q.value < lanes::spec(d.p.track(t).unwrap(), &Target::Gain).unwrap().to_unit(-0.2)).unwrap().tick;
+            from - first
+        };
+        let (plain, singer) = (written("prism"), written("singer"));
+        // 0.24 s at the 120 bpm of the song.
+        assert!(((singer - plain) as f64 / PPQ as f64 - 0.48).abs() < 0.1, "{plain} and {singer}");
     }
 
     #[test]
