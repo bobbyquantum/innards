@@ -259,7 +259,11 @@ pub fn eq(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut State
             })
             .collect();
         ui.clip(r.inset(1.0), theme::R_CONTROL, |ui| {
-            ui.p.area(&points, view.y(area, 0.0), cx.hue.base.alpha(0.22), cx.hue.base.alpha(0.06));
+            // The light goes on to the edges.
+            let ends = |x: f32, p: Option<&Vec2>| p.map(|p| vec2(x, p.y));
+            let lit: Vec<Vec2> =
+                ends(r.x, points.first()).into_iter().chain(points.iter().copied()).chain(ends(r.right(), points.last())).collect();
+            ui.p.area(&lit, view.y(area, 0.0), cx.hue.base.alpha(0.22), cx.hue.base.alpha(0.06));
             ui.p.with_glow(0.7, |p| p.polyline(&points, (1.75, cx.hue.base)));
         });
     }

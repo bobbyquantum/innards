@@ -215,7 +215,7 @@ impl Mixer {
         }
         let mut x = r;
         let icon = x.take_left(16.0);
-        ui.p.icon(track_icon(t.kind), vec2(icon.x + 6.0, icon.center().y), 12.0, hue_of(t).base);
+        ui.p.icon(track_icon(t), vec2(icon.x + 6.0, icon.center().y), 12.0, hue_of(t).base);
         tight_name(ui, x, &t.name, &theme::strong().size(12.5));
         let resp = ui.interact(ui.id("title"), r, Sense::CLICK);
         ui.name(&format!("title {}", t.name), r);

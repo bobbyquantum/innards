@@ -111,7 +111,7 @@ impl Composer {
     pub fn clip(&mut self, track: u64, bar: f64, bars: f64, name: &str, period: f64, notes: Notes) -> u64 {
         let b = self.p.bar() as f64;
         let at = |x: f64| (x * b).round() as Tick;
-        let id = self.p.add_notes(track, at(bar), at(bars), name, notes);
+        let id = self.p.add_notes(track, at(bar), at(bars), &proper_name(name), notes);
         if period < bars
             && let Some(c) = self.p.clip_mut(id)
         {
@@ -141,7 +141,7 @@ impl Composer {
             id,
             start: (bar * b).round() as Tick,
             len: (bars * b).round() as Tick,
-            name: sample.rsplit('/').next().unwrap_or(sample).into(),
+            name: proper_name(sample.rsplit('/').next().unwrap_or(sample)),
             content: Content::Audio(AudioClip { sample: sample.into(), gain_db, ..Default::default() }),
             ..Default::default()
         };

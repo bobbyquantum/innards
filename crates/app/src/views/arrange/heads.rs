@@ -15,12 +15,7 @@ use crate::desk::{Desk, Dock, id_of};
 use crate::parts::{hue_of, track_icon};
 
 fn icon_of(t: &Track) -> Icon {
-    let drums = t.instrument.as_ref().is_some_and(|d| d.patch.meta.category == "drums");
-    match t.id {
-        MASTER => Icon::Speaker,
-        _ if drums => Icon::Drum,
-        _ => track_icon(t.kind),
-    }
+    if t.id == MASTER { Icon::Speaker } else { track_icon(t) }
 }
 
 impl Arrange {

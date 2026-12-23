@@ -139,7 +139,7 @@ impl Plan {
         row.extend(starts.iter().map(|i| Item::Start(*i)));
         row.push(Item::Open);
         let n = row.len() as f32;
-        let each = ((w - (n - 1.0) * 10.0) / n).min(216.0);
+        let each = ((w - (n - 1.0) * 10.0) / n).min(252.0);
         for (i, item) in row.into_iter().enumerate() {
             items.push((item, rect(margin + i as f32 * (each + 10.0), y, each, START_H)));
         }

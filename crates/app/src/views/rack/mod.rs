@@ -411,7 +411,7 @@ impl Rack {
             dive(ui, desk, Place::Track(track), r);
         }
         x.take_right(8.0);
-        ui.p.icon(track_icon(t.kind), vec2(x.x + 7.0, x.center().y), 13.0, hue.base);
+        ui.p.icon(track_icon(t), vec2(x.x + 7.0, x.center().y), 13.0, hue.base);
         x.take_left(20.0);
         let w = ui.p.text_in(x, Align::Left, &t.name, &theme::strong());
         x.take_left(w + 14.0);
@@ -488,7 +488,7 @@ fn source(ui: &mut Ui, desk: &Desk, t: &Track, r: Rect) {
     let hue: Hue = hue_of(t);
     let hair = ui.p.hair();
     ui.p.plate(r, theme::R_PLATE, theme::PLATE.alpha(0.55), hair.max(0.75), theme::EDGE);
-    ui.p.with_glow(0.5, |p| p.icon(track_icon(t.kind), vec2(r.center().x, r.y + 28.0), 20.0, hue.base));
+    ui.p.with_glow(0.5, |p| p.icon(track_icon(t), vec2(r.center().x, r.y + 28.0), 20.0, hue.base));
     let text = match t.kind {
         TrackKind::Audio => match t.clips.len() {
             0 => "No clips yet".into(),

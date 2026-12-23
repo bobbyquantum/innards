@@ -103,7 +103,7 @@ fn hz_to_pot() -> Arc<Patch> {
 /// The factory diode ladder with four parts added by hand.
 pub fn leaky_ladder() -> Circuit {
     let mut c = stock::by_key("diode-ladder").expect("factory circuit").circuit;
-    c.name = "Leaky Ladder".into();
+    c.name = "Leaky ladder".into();
     c.blurb = "The diode ladder after a long night with a soldering iron. C5 keeps the bass out of the \
                resonance path, so it stays while the filter screams. C6, R11 and Bridge leak the input into \
                the cutoff transistor Q3: the filter growls at the pitch of the note."

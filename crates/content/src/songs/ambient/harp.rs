@@ -20,7 +20,7 @@ const STRINGS: [(&str, f32, f32, f32); 5] = [
 ];
 
 pub fn build() -> Arc<Patch> {
-    let mut b = P::new("Wind Harp");
+    let mut b = P::new("Wind harp");
     b.meta("strings", "Nobody plays it: wind drives five strings, every gust finds them on another note of the harmony.", 0.44);
     b.voice_mode(VoiceMode::poly(2));
     let (mut left, mut right) = (Vec::new(), Vec::new());

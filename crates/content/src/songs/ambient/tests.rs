@@ -63,8 +63,8 @@ fn devices_are_complete() {
 
 #[test]
 fn the_clock_writes_the_same_music_every_time() {
-    let a = written("Short Hand", 15.0, SLACK);
-    assert_eq!(a, written("Short Hand", 15.0, SLACK));
+    let a = written("Short hand", 15.0, SLACK);
+    assert_eq!(a, written("Short hand", 15.0, SLACK));
     assert!(a.len() > 60, "only {} strikes", a.len());
 
     // Every note belongs to the water it is played in.

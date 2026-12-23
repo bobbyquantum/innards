@@ -93,7 +93,7 @@ pub fn place_name(desk: &Desk, place: &Place) -> String {
 
 fn node_label(desk: &Desk, device: u64, path: &[innards_engine::NodeId], node: innards_engine::NodeId) -> String {
     let patch = desk.p.device(device).and_then(|d| innards_engine::patch_at(&d.1.patch, path));
-    patch.and_then(|p| p.node(node)).map_or(String::new(), |n| n.label.clone())
+    patch.and_then(|p| p.node(node)).map_or(String::new(), |n| innards_song::proper_name(&n.label))
 }
 
 pub fn place_icon(place: &Place) -> Icon {
@@ -109,8 +109,9 @@ pub fn place_icon(place: &Place) -> Icon {
     }
 }
 
-pub fn track_icon(kind: TrackKind) -> Icon {
-    match kind {
+pub fn track_icon(t: &Track) -> Icon {
+    match t.kind {
+        TrackKind::Instrument if t.instrument.as_ref().is_some_and(|d| d.patch.meta.category == "drums") => Icon::Drum,
         TrackKind::Instrument => Icon::Piano,
         TrackKind::Audio => Icon::Waveform,
         TrackKind::Bus => Icon::Mixer,

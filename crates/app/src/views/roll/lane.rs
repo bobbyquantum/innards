@@ -152,7 +152,7 @@ impl Roll {
                     p.hline(x, x + (len - 2.0).max(0.0), y, 1.0, c.alpha(0.35 * quiet));
                 }
                 let glow = if room < 3.0 { lit } else { 0.25 + lit };
-                p.with_glow(glow * quiet, |p| p.fill(rect(x, y, wide, r.bottom() - y), 0.5 * wide, c.alpha(quiet * if on { 1.0 } else { body })));
+                p.with_glow(glow * quiet, |p| p.fill(rect(x, y, wide, r.bottom() - y), 0.5 * wide, c.alpha(if on { 1.0 } else { body })));
                 if !ghost {
                     p.circle(vec2(x + 0.5 * wide, y), if on { 3.0 } else { head }, if on { s.hue.bright } else { c });
                     if on {
