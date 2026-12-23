@@ -249,7 +249,7 @@ impl Buses {
         // The loudness is made last: filters behind a clipper would turn its
         // flat tops into new peaks, and a limiter would duck the mix for them.
         let clip = s.fx(m, "clip", "Loud and proud");
-        s.set(clip, &[("drive", 6.3), ("ceiling", -1.2), ("softness", 0.4), ("level match", 0.0)]);
+        s.set(clip, &[("drive", 7.2), ("ceiling", -1.2), ("softness", 0.4), ("level match", 0.0)]);
         let safety = s.fx(m, "limiter", "Safety net");
         s.set(safety, &[("ceiling", -1.2)]);
     }
@@ -488,6 +488,8 @@ fn first_machine(s: &mut Composer, b: &Buses, kick: u64) {
     s.clip(t, 117.0, 4.0, "Two notes", 1.0, line(&[TWO_NOTES]));
     s.clip(t, DAWN, 3.0, "One note", 1.0, line(&[ONE_NOTE]));
     s.mix(t, -4.0, -0.06);
+    // The wider the filter opens, the more the fader gives way to the kick.
+    ride(s, t, &[(0.0, 0.0), (64.0, 0.0), (71.0, -0.8), (72.0, 0.0), (97.0, -0.5), (105.0, -1.8), (112.5, -2.8), (113.0, 0.0)]);
 }
 
 fn second_machine(s: &mut Composer, b: &Buses, kick: u64) {
