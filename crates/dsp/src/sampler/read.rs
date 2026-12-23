@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 
 use crate::osc::blep::windowed_sinc;
 use crate::sample::Sample;
+use crate::simd::F4;
 
 const PHASES: usize = 128;
 const SETS: usize = 13;
@@ -106,8 +107,12 @@ impl Reader {
             wrap.is_none_or(|l| ((first + n as i64) as f64) < l.to && first as f64 >= l.from);
         if inside && clear && !rev {
             let r = first as usize..first as usize + n;
-            let l = dot(&left[r.clone()], a, b, f);
-            return (l, if stereo { dot(&right[r], a, b, f) } else { l });
+            if !stereo {
+                let [y] = dot([&left[r]], a, b, f);
+                return (y, y);
+            }
+            let [l, r] = dot([&left[r.clone()], &right[r]], a, b, f);
+            return (l, r);
         }
         // Edges, reversed play and tight loops: collect the frames first.
         let index = |i: usize| {
@@ -130,28 +135,34 @@ impl Reader {
                     .copied()
                     .unwrap_or(0.0);
             }
-            dot(&t[..n], a, b, f)
+            let [y] = dot([&t[..n]], a, b, f);
+            y
         };
         let l = gather(left);
         (l, if stereo { gather(right) } else { l })
     }
 }
 
-/// Σ x·(a + (b−a)·f), in lanes of eight.
+/// Σ x·(a + (b−a)·f) for one or two signals, in lanes of eight.
 #[inline(always)]
-fn dot(x: &[f32], a: &[f32], b: &[f32], f: f32) -> f32 {
-    let mut acc = [0.0f32; 8];
-    for ((x, a), b) in x
-        .chunks_exact(8)
-        .zip(a.chunks_exact(8))
-        .zip(b.chunks_exact(8))
-    {
-        for j in 0..8 {
-            acc[j] += x[j] * (a[j] + (b[j] - a[j]) * f);
+fn dot<const N: usize>(x: [&[f32]; N], a: &[f32], b: &[f32], f: f32) -> [f32; N] {
+    let f = F4::splat(f);
+    let mut sum = [[F4::ZERO; 2]; N];
+    for (i, (a, b)) in a.chunks_exact(8).zip(b.chunks_exact(8)).enumerate() {
+        for j in 0..2 {
+            let (a, b) = (F4::load(&a[4 * j..]), F4::load(&b[4 * j..]));
+            let k = a + (b - a) * f;
+            for (sum, x) in sum.iter_mut().zip(&x) {
+                sum[j] += F4::load(&x[8 * i + 4 * j..]) * k;
+            }
         }
     }
-    let y: f32 = acc.iter().sum();
-    if y.is_finite() { y } else { 0.0 }
+    let mut y = [0.0; N];
+    for (y, s) in y.iter_mut().zip(sum) {
+        let total = (s[0] + s[1]).sum();
+        *y = if total.is_finite() { total } else { 0.0 };
+    }
+    y
 }
 
 #[cfg(test)]

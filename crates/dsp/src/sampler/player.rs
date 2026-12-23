@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::edit::detect_slices;
 use super::read::{Loop, Reader};
-use crate::kernel::{Config, Kernel, KernelDef, MakeCtx, Zone, port};
+use crate::kernel::{BLOCK, Config, Kernel, KernelDef, MakeCtx, Zone, port};
 use crate::math::{db_to_gain, exp2};
 use crate::osc::util::{Edge, bi, fin};
 use crate::sample::Sample;
@@ -312,48 +312,70 @@ impl Engine {
         }
     }
 
-    /// One frame; `note` is the live pitch in semitones.
-    #[inline(always)]
-    fn tick(&mut self, note: f32, pitch: f32) -> (f32, f32, bool) {
-        let (mut l, mut r, mut playing) = (0.0, 0.0, false);
-        let mut newest = 0;
+    /// A stretch of frames without events. `note` is the live pitch in
+    /// semitones; with `steady`, that and `pitch` hold one value.
+    fn run(&mut self, note: &[f32], pitch: &[f32], steady: bool, out: &mut [&mut [f32]], at: usize) {
+        let n = note.len();
+        let [left, right, playing, position, ..] = out else { return };
+        let (left, right) = (&mut left[at..at + n], &mut right[at..at + n]);
+        let (playing, position) = (&mut playing[at..at + n], &mut position[at..at + n]);
+        left.fill(0.0);
+        right.fill(0.0);
+        playing.fill(0.0);
+        if self.players.iter().all(|p| p.born == 0) {
+            return position.fill(self.position);
+        }
+        // Who tells the position in each frame, and what it is.
+        let mut newest = [(0u64, 0.0f32); BLOCK];
         for p in self.players.iter_mut().filter(|p| p.born != 0) {
             let g = &self.regions[p.region];
-            if p.note.is_none() {
-                p.key = note;
-            }
-            let octaves = fin(g.base + (p.note.unwrap_or(note) + pitch) / 12.0, -10.0, 6.0);
-            let step = exp2(octaves);
-            let (a, b) = self.reader.read(&g.s, g.zone.reverse, p.pos, octaves, p.lp);
-            let mut level = p.gain * p.level * p.fade_in;
-            if p.lp.is_none() {
-                // Round off whatever is cut at the end of the region.
-                level *= ((g.to - p.pos) as f32 / (step * 0.0015 * self.sr)).min(1.0);
-            }
-            l += a * level * g.gain[0];
-            r += b * level * g.gain[1];
-            p.fade_in = (p.fade_in + 1.0 / (0.001 * self.sr)).min(1.0);
-            p.level -= p.fall
-                * if p.fall > 0.0 {
-                    0.15 + 1.7 * p.level
-                } else {
-                    0.0
-                };
-            playing |= p.note.is_none();
-            if p.born > newest {
-                newest = p.born;
-                let at = (p.pos / g.s.len() as f64) as f32;
-                self.position = if g.zone.reverse { 1.0 - at } else { at };
-            }
-            p.pos += step as f64;
-            if let Some(lp) = p.lp.filter(|lp| p.pos >= lp.to) {
-                p.pos = lp.from + (p.pos - lp.from) % (lp.to - lp.from);
-            }
-            if p.pos >= g.to || p.level <= 0.0 {
-                p.born = 0;
+            let live = p.note.is_none();
+            let speed = |i: usize| {
+                let octaves = fin(g.base + (p.note.unwrap_or(note[i]) + pitch[i]) / 12.0, -10.0, 6.0);
+                (octaves, exp2(octaves))
+            };
+            let mut now = speed(0);
+            for i in 0..n {
+                if !steady {
+                    now = speed(i);
+                }
+                let (octaves, step) = now;
+                let (a, b) = self.reader.read(&g.s, g.zone.reverse, p.pos, octaves, p.lp);
+                let mut level = p.gain * p.level * p.fade_in;
+                if p.lp.is_none() {
+                    // Round off whatever is cut at the end of the region.
+                    level *= ((g.to - p.pos) as f32 / (step * 0.0015 * self.sr)).min(1.0);
+                }
+                left[i] += a * level * g.gain[0];
+                right[i] += b * level * g.gain[1];
+                p.fade_in = (p.fade_in + 1.0 / (0.001 * self.sr)).min(1.0);
+                if p.fall > 0.0 {
+                    p.level -= p.fall * (0.15 + 1.7 * p.level);
+                }
+                if live {
+                    p.key = note[i];
+                    playing[i] = 1.0;
+                }
+                if p.born > newest[i].0 {
+                    let at = (p.pos / g.s.len() as f64) as f32;
+                    newest[i] = (p.born, if g.zone.reverse { 1.0 - at } else { at });
+                }
+                p.pos += step as f64;
+                if let Some(lp) = p.lp.filter(|lp| p.pos >= lp.to) {
+                    p.pos = lp.from + (p.pos - lp.from) % (lp.to - lp.from);
+                }
+                if p.pos >= g.to || p.level <= 0.0 {
+                    p.born = 0;
+                    break;
+                }
             }
         }
-        (l, r, playing)
+        for (o, (born, x)) in position.iter_mut().zip(newest) {
+            if born != 0 {
+                self.position = x;
+            }
+            *o = self.position;
+        }
     }
 
     fn reset(&mut self) {
@@ -464,9 +486,28 @@ impl Sampler {
     }
 }
 
+/// The frame from which on trigger and gate stay as they are in `from`.
+fn quiet_until(trig: &[f32], gate: &[f32], from: usize) -> usize {
+    let is = |x: f32| x > 0.5;
+    (from + 1..trig.len())
+        .find(|&i| is(trig[i]) != is(trig[from]) || is(gate[i]) != is(gate[from]))
+        .unwrap_or(trig.len())
+}
+
 impl Kernel for Sampler {
     fn process(&mut self, inp: &[&[f32]], out: &mut [&mut [f32]]) {
-        for i in 0..out[0].len() {
+        self.process_steady(0, inp, out);
+    }
+    fn process_steady(&mut self, steady: u32, inp: &[&[f32]], out: &mut [&mut [f32]]) {
+        let n = out[0].len();
+        let (mut note, mut pitch) = ([0.0; BLOCK], [0.0; BLOCK]);
+        for i in 0..n {
+            note[i] = fin(inp[2][i], 0.0, 127.0);
+            pitch[i] = bi(inp[4][i], 120.0);
+        }
+        let steady = steady & 0b1_0100 == 0b1_0100;
+        let mut i = 0;
+        while i < n {
             if self.trig.rise(inp[0][i]) {
                 self.note_on(inp, i);
             }
@@ -475,13 +516,9 @@ impl Kernel for Sampler {
                 self.e.release(inp[6][i]);
             }
             self.held = held;
-            let (l, r, playing) = self
-                .e
-                .tick(fin(inp[2][i], 0.0, 127.0), bi(inp[4][i], 120.0));
-            out[0][i] = l;
-            out[1][i] = r;
-            out[2][i] = playing as u8 as f32;
-            out[3][i] = self.e.position;
+            let end = quiet_until(inp[0], inp[1], i);
+            self.e.run(&note[i..end], &pitch[i..end], steady, out, i);
+            i = end;
         }
     }
     fn reset(&mut self) {
@@ -557,8 +594,17 @@ impl Slicer {
 
 impl Kernel for Slicer {
     fn process(&mut self, inp: &[&[f32]], out: &mut [&mut [f32]]) {
+        self.process_steady(0, inp, out);
+    }
+    fn process_steady(&mut self, steady: u32, inp: &[&[f32]], out: &mut [&mut [f32]]) {
+        let n = out[0].len();
         let count = self.e.regions.len();
-        for i in 0..out[0].len() {
+        let mut pitch = [0.0; BLOCK];
+        for (p, x) in pitch[..n].iter_mut().zip(inp[6]) {
+            *p = bi(*x, 120.0);
+        }
+        let mut i = 0;
+        while i < n {
             if self.trig.rise(inp[0][i]) && count > 0 {
                 let key = bi(inp[2][i], 1000.0) - bi(inp[3][i], 1000.0) + bi(inp[4][i], 1e6);
                 self.slice = (key.round() as i64).rem_euclid(count as i64) as usize;
@@ -577,12 +623,10 @@ impl Kernel for Slicer {
                 self.e.release(inp[8][i]);
             }
             self.held = held;
-            let (l, r, playing) = self.e.tick(0.0, bi(inp[6][i], 120.0));
-            out[0][i] = l;
-            out[1][i] = r;
-            out[2][i] = playing as u8 as f32;
-            out[3][i] = self.e.position;
-            out[4][i] = self.slice as f32;
+            let end = quiet_until(inp[0], inp[1], i);
+            self.e.run(&[0.0; BLOCK][i..end], &pitch[i..end], steady >> 6 & 1 == 1, out, i);
+            out[4][i..end].fill(self.slice as f32);
+            i = end;
         }
     }
     fn reset(&mut self) {
