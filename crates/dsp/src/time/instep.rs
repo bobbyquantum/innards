@@ -7,7 +7,7 @@ pub const DEF: KernelDef = KernelDef {
     kind: "instep",
     title: "Keep in step",
     group: "time",
-    doc: "Delays a dry signal exactly as long as other chips hold up the wet one, at any sample rate, so that blending them does not hollow out the sound. Config text lists the chips in the wet path: `sat`, `sat, tape`, or with their mode `pitch.shift:1`.",
+    doc: "Delays a dry signal exactly as long as other chips hold up the wet one, at any sample rate, so that blending them does not hollow out the sound. Config text lists the chips in the wet path: `sat`, `sat, tape`, or with their mode `pitch.shift:1`. An electrical circuit is `circuit:` and its oversampling: `circuit:2`.",
     inputs: &[
         port("left", 0.0, -1.0, 1.0, "dry signal, left"),
         port("right", 0.0, -1.0, 1.0, "dry signal, right"),
@@ -21,6 +21,9 @@ pub const DEF: KernelDef = KernelDef {
 fn latency_of(list: &str, c: &MakeCtx) -> usize {
     let one = |item: &str| {
         let (kind, mode) = item.split_once(':').unwrap_or((item, "0"));
+        if kind.trim() == "circuit" {
+            return circuit_latency(mode.trim().parse().unwrap_or(1), c.sample_rate);
+        }
         let config = Config { mode: mode.trim().parse().unwrap_or(0), ..Default::default() };
         let spec = KernelSpec { kind: kind.trim().into(), config };
         // Naming itself would never end.
@@ -28,6 +31,12 @@ fn latency_of(list: &str, c: &MakeCtx) -> usize {
         def.map_or(0, |d| (d.make)(c, &spec.config).latency())
     };
     list.split(',').map(one).sum()
+}
+
+/// The same for every schematic: it is the oversampling that takes time.
+fn circuit_latency(oversample: u32, sample_rate: f32) -> usize {
+    use innards_circuit::{Circuit, CircuitSim};
+    CircuitSim::new(&Circuit::default(), sample_rate, oversample).map_or(0, |sim| sim.latency())
 }
 
 struct InStep {
@@ -77,6 +86,7 @@ mod tests {
                 ("tape", wet("tape", 0)),
                 ("sat, pitch.shift:1", wet("sat", 0) + wet("pitch.shift", 1)),
                 ("svf", 0),
+                ("circuit:2, circuit:1", 5),
                 ("no such thing, instep", 0),
             ] {
                 let cfg = Config { text: Some(text.into()), ..Default::default() };
