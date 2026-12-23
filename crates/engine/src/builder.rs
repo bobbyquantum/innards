@@ -377,6 +377,10 @@ impl PatchBuilder {
     pub fn voice_syllable(&mut self) -> Sig {
         self.prim(Prim::VoiceSyllable, &[])
     }
+    /// Semitones a slide still has to go.
+    pub fn voice_slide(&mut self) -> Sig {
+        self.prim(Prim::VoiceSlide, &[])
+    }
     pub fn voice_sum(&mut self, x: Sig) -> Sig {
         self.prim(Prim::VoiceSum, &[x])
     }

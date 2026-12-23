@@ -529,6 +529,7 @@ impl<'a> Emitter<'a> {
                 Prim::VoiceUnison => *voice_regs.unison.get_or_insert_with(|| self.alloc(v)),
                 Prim::VoicePressure => *voice_regs.pressure.get_or_insert_with(|| self.alloc(v)),
                 Prim::VoiceSyllable => *voice_regs.syllable.get_or_insert_with(|| self.alloc(v)),
+                Prim::VoiceSlide => *voice_regs.slide.get_or_insert_with(|| self.alloc(v)),
                 p => {
                     let n = self.lanes_of(i) * p.num_outputs();
                     self.alloc(n)

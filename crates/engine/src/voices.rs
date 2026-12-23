@@ -237,6 +237,12 @@ impl VoiceAllocator {
         let from = if glide > 0.0 { self.last_pitch } else { None };
         self.last_pitch = Some(key as f32);
 
+        // Where strings go on from note to note, a slide belongs to the one
+        // whose note ends here.
+        if slide && !mono && self.mode.legato && self.take_over(key, vel, syllable, glide) {
+            return;
+        }
+
         // A slide bends the voice that is already sounding.
         if overlapping && ((mono && self.mode.legato) || slide) {
             let latest = self.latest_gated();
@@ -419,6 +425,7 @@ impl VoiceAllocator {
             {
                 p.reg_mut(reg + i as u32)[from] = 1.0;
             }
+            let (to_go, rate) = (v.target - v.pitch, v.rate);
             if let Some(reg) = r.note
                 && whole
                 && v.rate == 0.0
@@ -442,11 +449,19 @@ impl VoiceAllocator {
             } else {
                 v.pitch = v.target;
             }
+            if let Some(reg) = r.slide {
+                // Runs beside the pitch: both add up to the goal.
+                let mut left = to_go;
+                for x in &mut p.reg_mut(reg + i as u32)[from..to] {
+                    left = if left.abs() <= rate.abs() { 0.0 } else { left - rate };
+                    *x = left;
+                }
+            }
             if fresh && !p.lanes.list[..p.lanes.count].contains(&(i as u8)) {
                 for reg in [r.gate, r.trigger].into_iter().flatten() {
                     p.reg_mut(reg + i as u32)[..from].fill(0.0);
                 }
-                for reg in [r.note, r.velocity, r.random, r.unison, r.pressure, r.syllable].into_iter().flatten() {
+                for reg in [r.note, r.velocity, r.random, r.unison, r.pressure, r.syllable, r.slide].into_iter().flatten() {
                     let block = p.reg_mut(reg + i as u32);
                     let x = block[from];
                     block[..from].fill(x);

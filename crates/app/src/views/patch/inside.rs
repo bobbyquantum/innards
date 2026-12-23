@@ -947,6 +947,7 @@ fn share(p: &mut Patch, only: Option<&[NodeId]>, lost: &mut Vec<&'static str>) {
             NodeKind::Prim(Prim::VoiceRandom) => (0.0, "chance"),
             NodeKind::Prim(Prim::VoiceUnison) => (0.0, "unison"),
             NodeKind::Prim(Prim::VoiceSyllable) => (0.0, "syllables"),
+            NodeKind::Prim(Prim::VoiceSlide) => (0.0, "slides"),
             _ => continue,
         };
         n.kind = NodeKind::Prim(Prim::Const(rest));
