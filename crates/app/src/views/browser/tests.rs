@@ -255,7 +255,7 @@ fn space_in_an_empty_search_plays() {
     desk.open(innards_song::Project::default(), None);
     let mut query = String::from(" ");
     crate::parts::space_plays(&mut desk, &mut query);
-    desk.tick(0.05);
+    desk.run(0.1);
     assert!(desk.playing() && query.is_empty());
     query.push_str("warm ");
     crate::parts::space_plays(&mut desk, &mut query);
