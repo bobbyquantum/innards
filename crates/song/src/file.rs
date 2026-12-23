@@ -47,7 +47,7 @@ struct OnlyDevices {
 /// What a project file says about a sample.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SampleDef {
-    name: String,
+    pub name: String,
     /// File below `samples/`; `None` for factory content.
     file: Option<String>,
     root: f32,
@@ -163,17 +163,23 @@ pub fn from_text(
 /// that was there before can still be opened: new samples go to files of
 /// their own, and `project.ron` is replaced last and at once.
 pub fn save(p: &Project, dir: &Path) -> Result<(), String> {
+    save_beside(p, dir, None)
+}
+
+/// The same, but leave out samples that the project folder `other` has.
+pub fn save_beside(p: &Project, dir: &Path, other: Option<&Path>) -> Result<(), String> {
     let text = to_text(p)?;
     let samples = dir.join("samples");
     std::fs::create_dir_all(&samples).map_err(|e| e.to_string())?;
     for (name, s) in p.samples.iter().filter(|(n, _)| !n.starts_with(FACTORY)) {
-        let path = samples.join(file_name(name, s));
+        let file = file_name(name, s);
         // The name tells the contents; the size, whether they are complete.
         let bytes = (s.len() * s.channels.len() * 4) as u64;
-        if std::fs::metadata(&path).is_ok_and(|m| m.len() >= bytes && m.len() < bytes + 256) {
-            continue;
+        let whole = |f: &Path| std::fs::metadata(f).is_ok_and(|m| m.len() >= bytes && m.len() < bytes + 256);
+        let path = samples.join(&file);
+        if !whole(&path) && !other.is_some_and(|o| whole(&o.join("samples").join(&file))) {
+            replace(&path, |tmp| s.save_wav(tmp))?;
         }
-        replace(&path, |tmp| s.save_wav(tmp))?;
     }
     write_text(&dir.join("project.ron"), &text)
 }
@@ -201,10 +207,24 @@ pub fn replace(path: &Path, write: impl FnOnce(&Path) -> Result<(), String>) -> 
 }
 
 /// Read a project folder. `factory` supplies generated samples by name.
-pub fn load(dir: &Path, mut factory: impl FnMut(&str) -> Option<Arc<Sample>>) -> Result<Project, String> {
+pub fn load(dir: &Path, factory: impl FnMut(&str) -> Option<Arc<Sample>>) -> Result<Project, String> {
+    load_beside(dir, None, factory)
+}
+
+/// Read what [`save_beside`] wrote.
+pub fn load_beside(
+    dir: &Path,
+    other: Option<&Path>,
+    mut factory: impl FnMut(&str) -> Option<Arc<Sample>>,
+) -> Result<Project, String> {
     let text = std::fs::read_to_string(dir.join("project.ron")).map_err(|e| e.to_string())?;
     from_text(&text, |name, file| match file {
-        Some(f) => Sample::load_wav(&dir.join("samples").join(f)).ok().map(Arc::new),
+        // Only names, no paths: a project can't reach out of its folder.
+        Some(f) if Path::new(f).file_name().is_some_and(|n| n == f) => {
+            let read = |dir: &Path| Sample::load_wav(&dir.join("samples").join(f)).ok();
+            read(dir).or_else(|| read(other?)).map(Arc::new)
+        }
+        Some(_) => None,
         None => factory(name),
     })
 }

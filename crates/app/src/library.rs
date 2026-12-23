@@ -33,6 +33,10 @@ impl Library {
         Self { root: root.into() }
     }
 
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// Where new songs are saved unless the user picks another folder.
     pub fn songs_folder() -> PathBuf {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();

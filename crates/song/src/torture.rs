@@ -280,3 +280,28 @@ fn notes_are_recorded_where_they_were_heard() {
     // Song time 0 left the speakers at 5.1 s.
     assert!((s.heard_from().unwrap() - 5.1).abs() < 1e-6, "{:?}", s.heard_from());
 }
+
+#[test]
+fn a_burst_of_rewiring_ends_with_the_last_version() {
+    let (mut p, t, _) = long_note();
+    let (mut s, mut a) = Studio::new(SR, 0);
+    s.sync(&p);
+    s.play();
+    play(&mut a, 512);
+    let device = p.track(t).unwrap().instrument.as_ref().unwrap().id;
+    // Dragging a part's value between two buffers of the sound card.
+    for i in 1..=20 {
+        let mut b = PatchBuilder::new("dc");
+        let l = b.konst(i as f32 * 0.02);
+        b.output("left", l);
+        p.device_mut(device).unwrap().patch = b.build();
+        s.sync(&p);
+    }
+    assert_eq!(s.error(device), None);
+    play(&mut a, 512);
+    while s.behind() {
+        s.sync(&p);
+        play(&mut a, 512);
+    }
+    assert!(near(last(&mut a), 0.4));
+}

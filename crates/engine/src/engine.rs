@@ -236,12 +236,18 @@ impl Host {
         Ok(Box::new(program))
     }
 
+    /// So many programs are waiting for the audio thread that no other can be
+    /// loaded. Try again after the next buffer.
+    pub fn is_busy(&self) -> bool {
+        self.shared.swaps.is_full()
+    }
+
     /// Compile `patch` and hot-swap it in. State of every node whose path
     /// still exists carries over; new nodes start fresh.
     ///
     /// Returns how many state values were carried over.
     pub fn load(&mut self, patch: &Patch) -> Result<usize, CompileError> {
-        if self.shared.swaps.is_full() {
+        if self.is_busy() {
             return Err(CompileError("the audio engine is busy".into()));
         }
         let program = self.build(patch)?;

@@ -2,6 +2,9 @@
 //! use the same driver, so what works in one works in the other.
 
 mod headless;
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub mod quit;
 mod window;
 
 use std::collections::VecDeque;

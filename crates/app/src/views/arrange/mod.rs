@@ -33,7 +33,7 @@ use gesture::{Gesture, Press};
 use input::Hit;
 use lanes::Chosen;
 use layout::{Class, Layout, Row, Time};
-pub use ops::add_sample;
+pub use ops::{add_sample, put};
 
 /// Pixels per quarter note.
 const ZOOM: std::ops::RangeInclusive<f64> = 0.15..=900.0;

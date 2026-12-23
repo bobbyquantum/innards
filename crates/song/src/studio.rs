@@ -68,6 +68,8 @@ struct Running {
     voice: VoiceMode,
     params: BTreeMap<String, f32>,
     error: Option<String>,
+    /// New samples haven't reached it yet.
+    resample: bool,
 }
 
 pub struct Studio {
@@ -80,6 +82,8 @@ pub struct Studio {
     live_target: Arc<AtomicU64>,
     /// How late each track's own output is, in samples.
     late: HashMap<u64, usize>,
+    /// A device was too busy to take its latest patch.
+    behind: bool,
 }
 
 /// The parts of a track that decide how the rig is wired.
@@ -113,6 +117,7 @@ impl Studio {
             shape: Vec::new(),
             live_target: Arc::new(AtomicU64::new(0)),
             late: HashMap::new(),
+            behind: false,
         };
         let p = Project::default();
         let score = Score::build(&p, &|_, _| None);
@@ -129,6 +134,12 @@ impl Studio {
 
     // ---- keeping up with the project ---------------------------------------
 
+    /// Edits came faster than the audio thread could take them: call
+    /// [`Studio::sync`] again soon.
+    pub fn behind(&self) -> bool {
+        self.behind
+    }
+
     /// Make the engine match `p`. Cheap when little changed; call it after
     /// every edit, undo and load. Problems are reported per device by
     /// [`Studio::error`]; everything else keeps playing.
@@ -138,8 +149,9 @@ impl Studio {
         let stale = changed_samples(&last.samples, &p.samples);
         let mut fresh: HashMap<u64, Box<Engine>> = HashMap::new();
         let mut alive = HashSet::new();
+        let behind = std::mem::take(&mut self.behind);
         for t in p.all_tracks() {
-            let same = stale.is_empty() && last.track(t.id).is_some_and(|o| Arc::ptr_eq(o, t));
+            let same = stale.is_empty() && !behind && last.track(t.id).is_some_and(|o| Arc::ptr_eq(o, t));
             for d in t.devices() {
                 alive.insert(d.id);
                 if same && self.devices.contains_key(&d.id) {
@@ -186,13 +198,20 @@ impl Studio {
                 host.set_param(k, *v);
             }
             fresh.insert(d.id, Box::new(engine));
-            let run = Running { host, patch: d.patch.clone(), voice: d.voice, params: d.params.clone(), error };
+            let run = Running { host, patch: d.patch.clone(), voice: d.voice, params: d.params.clone(), error, resample: false };
             self.devices.insert(d.id, run);
             return;
         };
-        let resample = !stale.is_empty() && uses_samples(&d.patch, stale);
-        r.host.set_samples(p.samples.clone(), resample);
-        if !Arc::ptr_eq(&r.patch, &d.patch) || resample {
+        r.resample |= !stale.is_empty() && uses_samples(&d.patch, stale);
+        r.host.set_samples(p.samples.clone(), r.resample);
+        if !Arc::ptr_eq(&r.patch, &d.patch) || r.resample || r.voice != d.voice {
+            if r.host.is_busy() {
+                self.behind = true;
+                return;
+            }
+        }
+        if !Arc::ptr_eq(&r.patch, &d.patch) || r.resample {
+            r.resample = false;
             r.error = r.host.load(&d.patch).err().map(|e| e.0);
             r.patch = d.patch.clone();
             // Knobs new to this version of the patch start at their settings.

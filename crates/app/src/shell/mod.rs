@@ -284,7 +284,7 @@ impl App for Shell {
     }
 
     fn close_requested(&mut self) -> bool {
-        self.dialogs.may_close(&self.desk)
+        self.dialogs.may_close(&mut self.desk)
     }
 
     fn files_dropped(&mut self, files: &[std::path::PathBuf], at: innards_ui::Vec2) {

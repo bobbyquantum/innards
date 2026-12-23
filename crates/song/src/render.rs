@@ -124,13 +124,15 @@ impl Rendered {
             bits_per_sample: 24,
             sample_format: hound::SampleFormat::Int,
         };
-        let err = |e: hound::Error| e.to_string();
-        let mut w = hound::WavWriter::create(path, spec).map_err(err)?;
-        for (l, r) in self.left.iter().zip(&self.right) {
-            for x in [l, r] {
-                w.write_sample((x.clamp(-1.0, 1.0) * 8_388_607.0) as i32).map_err(err)?;
+        let write = |tmp: &Path| {
+            let mut w = hound::WavWriter::create(tmp, spec)?;
+            for (l, r) in self.left.iter().zip(&self.right) {
+                for x in [l, r] {
+                    w.write_sample((x.clamp(-1.0, 1.0) * 8_388_607.0) as i32)?;
+                }
             }
-        }
-        w.finalize().map_err(err)
+            w.finalize()
+        };
+        crate::file::replace(path, |tmp| write(tmp).map_err(|e: hound::Error| e.to_string()))
     }
 }

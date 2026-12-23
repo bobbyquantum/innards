@@ -98,6 +98,10 @@ pub(crate) struct Output {
 pub struct Waker(pub(crate) std::sync::Arc<dyn Fn() + Send + Sync>);
 
 impl Waker {
+    pub fn new(f: impl Fn() + Send + Sync + 'static) -> Self {
+        Self(std::sync::Arc::new(f))
+    }
+
     pub fn wake(&self) {
         (self.0)();
     }
