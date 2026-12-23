@@ -1041,7 +1041,7 @@ impl Ui {
     }
 
     /// The colour of a surface that lights up when hovered.
-    pub(crate) fn hover_mix(&mut self, resp: &Response, rest: Color, hover: Color) -> Color {
+    pub fn hover_mix(&mut self, resp: &Response, rest: Color, hover: Color) -> Color {
         let t = self.animate_bool(resp.id.with("hover"), resp.hovered || resp.held);
         rest.mix(hover, t)
     }

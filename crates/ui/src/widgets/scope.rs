@@ -1,7 +1,7 @@
 //! Pictures of signals: oscilloscope and spectrum.
 
 use crate::geom::{Rect, Vec2, rect, vec2};
-use crate::gfx::{Align, Painter};
+use crate::gfx::{Align, Paint, Painter};
 use crate::theme::{self, Hue};
 
 /// Where to start drawing so that a periodic signal stands still: the
@@ -170,6 +170,32 @@ fn smooth_at(v: &[f32], x: f32) -> f32 {
     let at = |j: isize| v[(i as isize + j).clamp(0, v.len() as isize - 1) as usize];
     let (a, b, c, d) = (at(-1), at(0), at(1), at(2));
     b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
+}
+
+/// The playhead: a thin light, and behind it the glow it leaves on the film.
+/// `trail` is its length in pixels: use `0.0` when stopped, about 40 when
+/// playing.
+pub fn playhead(p: &mut Painter, r: Rect, x: f32, trail: f32) {
+    p.with_clip(rect(r.x, r.y - 6.0, r.w, r.h + 6.0), 0.0, |p| {
+        p.with_snap(false, |p| {
+            if trail > 0.0 {
+                let light = theme::BONE;
+                let paint = Paint::horizontal(light.alpha(0.0), light.alpha(0.13));
+                p.with_additive(|p| p.fill(rect(x - trail, r.y, trail, r.h), 0.0, paint));
+            }
+            p.with_glow(0.7, |p| {
+                p.fill(rect(x - 0.5, r.y, 1.0, r.h), 0.0, theme::BONE);
+                p.polygon(
+                    &[
+                        vec2(x - 4.0, r.y - 5.0),
+                        vec2(x + 4.0, r.y - 5.0),
+                        vec2(x, r.y + 1.0),
+                    ],
+                    theme::BONE,
+                );
+            });
+        });
+    });
 }
 
 /// A caption in the corner of a display.

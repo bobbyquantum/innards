@@ -184,9 +184,8 @@ fn horizontal_key(p: &mut Painter, note: u8, r: Rect, lit: f32, hover: bool, hue
         let l = lit.clamp(0.0, 1.0).sqrt();
         let top = hue.base.alpha(0.25 + 0.3 * l);
         let front = hue.base.mix(hue.bright, l).alpha(0.65 + 0.35 * l);
-        p.with_glow(0.35 + 0.5 * l, |p| {
-            p.fill(k.inset(p.hair()), round, crate::Paint::vertical(top, front));
-        });
+        let k = k.inset(p.hair());
+        p.lit_fill(k, round, crate::Paint::vertical(top, front), 0.5 + 0.9 * l);
     }
     if note.is_multiple_of(12) && r.w >= 13.0 {
         let c = if lit > 0.0 { hue.ink } else { theme::BONE_DIM };

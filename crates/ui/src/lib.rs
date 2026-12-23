@@ -11,7 +11,7 @@ pub use color::{Color, oklch, rgb};
 pub use geom::{Flow, Rect, Transform, Vec2, ease_out_expo, lerp, rect, smoothstep, vec2};
 pub use gfx::{
     Align, Cable, CableKind, Face, Icon, Offscreen, Paint, Painter, Path, Radii, Renderer, Stroke,
-    TextStyle, TextureId, TextureKind, layer,
+    TextStyle, TextureId, TextureKind, jack, layer,
 };
 pub mod shell;
 pub mod ui;
