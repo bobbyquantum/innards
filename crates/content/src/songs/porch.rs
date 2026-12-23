@@ -221,14 +221,23 @@ const DOWN_THERE: &[(f64, u8, u8, f32)] = &[
 // ---- the dobro --------------------------------------------------------------------------------------
 
 /// Beat, length, key, loudness; a negative loudness slides on from the note before.
-fn slides(line: &[(f64, f64, u8, f32)]) -> Notes {
-    line.iter()
+fn slides(line: &[(f64, f64, u8, f32)], seed: u64) -> Notes {
+    let written: Notes = line
+        .iter()
         .map(|&(at, len, key, vel)| {
             let mut n = Note::new(at, len, key, vel.abs());
             n.slide = vel < 0.0;
             n
         })
-        .collect()
+        .collect();
+    let mut out = written.human(0.007, 0.08, seed);
+    // Whoever slides doesn't lift the bar: the string goes on without a gap.
+    for i in 1..out.len() {
+        if out[i].slide {
+            out[i - 1].len = out[i].start - out[i - 1].start;
+        }
+    }
+    out
 }
 
 /// The B part twice, sung by a bar of steel, in A.
@@ -367,11 +376,11 @@ fn build() -> Project {
     s.clip(dobro, TUNE + 8.0, 8.0, "Leaning in", 8.0, slides(&[
         (1.5, 0.25, 64, 0.5), (1.75, 1.9, 66, -0.5), (5.5, 0.25, 59, 0.5), (5.75, 2.0, 61, -0.5), (9.5, 0.25, 69, 0.5), (9.75, 2.0, 71, -0.5),
         (17.5, 0.25, 72, 0.55), (17.75, 1.9, 74, -0.55), (21.5, 0.25, 71, 0.5), (21.75, 2.0, 69, -0.5), (25.5, 0.25, 65, 0.5), (25.75, 2.0, 67, -0.5), (30.0, 0.25, 55, 0.6), (30.25, 1.5, 57, -0.6),
-    ]).human(0.008, 0.08, 20));
-    s.clip(dobro, LOOKS_DOWN, 4.0, "Far below", 4.0, slides(&[(2.0, 0.5, 66, 0.4), (2.5, 1.4, 69, -0.4), (6.0, 0.5, 66, 0.4), (6.5, 1.4, 62, -0.4), (10.0, 0.5, 64, 0.4), (10.5, 1.4, 69, -0.4), (14.0, 0.5, 68, 0.45), (14.5, 1.4, 64, -0.4)]));
-    s.clip(dobro, DOBRO_TURN, 8.0, "Dobro's turn", 8.0, slides(DOBRO).human(0.006, 0.08, 21));
-    s.clip(dobro, ALL + 8.0, 8.0, "Everybody", 8.0, slides(DOBRO).vel(0.72).human(0.008, 0.08, 22));
-    s.clip(dobro, LADDER + 1.0, 4.0, "Down", 4.0, slides(&[(2.0, 2.0, 81, 0.5), (4.0, 0.5, 57, -0.6), (6.0, 5.0, 69, 0.55)]));
+    ], 20));
+    s.clip(dobro, LOOKS_DOWN, 4.0, "Far below", 4.0, slides(&[(2.0, 0.5, 66, 0.4), (2.5, 1.4, 69, -0.4), (6.0, 0.5, 66, 0.4), (6.5, 1.4, 62, -0.4), (10.0, 0.5, 64, 0.4), (10.5, 1.4, 69, -0.4), (14.0, 0.5, 68, 0.45), (14.5, 1.4, 64, -0.4)], 34));
+    s.clip(dobro, DOBRO_TURN, 8.0, "Dobro's turn", 8.0, slides(DOBRO, 21));
+    s.clip(dobro, ALL + 8.0, 8.0, "Everybody", 8.0, slides(DOBRO, 22).vel(0.72));
+    s.clip(dobro, LADDER + 1.0, 4.0, "Down", 4.0, slides(&[(2.0, 2.0, 81, 0.5), (4.0, 0.5, 57, -0.6), (6.0, 5.0, 69, 0.55)], 35));
 
     // ---- electric
     let mut t = Take::new(STANDARD.capo(CAPO));
@@ -445,14 +454,17 @@ fn build() -> Project {
     }
     // Whoever has the tune takes a step towards the microphone.
     for (t, points) in [
-        (flat_top, &[(0.0, -5.5), (BANJO_TURN - 0.1, -5.5), (BANJO_TURN, -6.0), (ALL - 0.1, -6.0), (ALL, -5.5), (ALL + 8.0, -5.0)][..]),
+        (flat_top, &[(0.0, -2.5), (BANJO_TURN - 0.1, -2.5), (BANJO_TURN, -5.5), (ALL - 0.1, -5.5), (ALL, -3.0), (ALL + 8.0, -2.5)][..]),
         (banjo, &[(BANJO_TURN, 5.5), (DOBRO_TURN - 0.1, 5.5), (DOBRO_TURN, 2.5), (ALL - 0.1, 2.5), (ALL, 3.0), (LADDER, 3.5)]),
-        (dobro, &[(0.0, -3.0), (DOBRO_TURN - 0.1, -3.0), (DOBRO_TURN, 2.0), (ALL - 0.1, 2.0), (ALL, -2.0), (LADDER, 0.0)]),
+        (dobro, &[(0.0, -3.0), (DOBRO_TURN - 0.1, -3.0), (DOBRO_TURN, 0.0), (ALL - 0.1, 0.0), (ALL, -2.0), (LADDER, 0.0)]),
         (electric, &[(0.0, -3.0), (DOBRO_TURN, -3.0), (ALL, -7.0), (LADDER, -4.0)]),
     ] {
         s.lane(t, Target::Gain, points);
     }
+    // Five boxes that all like to talk around 1 kHz.
+    let d = s.fx(MASTER, "eq", "");
+    s.set(d, &[("low freq", 120.0), ("low gain", 3.0), ("freq 2", 1050.0), ("gain 2", -3.5), ("q 2", 0.6), ("high freq", 6500.0), ("high gain", 6.0)]);
     let d = s.fx(MASTER, "master", "Gentle finish");
-    s.set(d, &[("loudness", 4.0), ("air", 2.0), ("ceiling", -1.2)]);
+    s.set(d, &[("loudness", 4.5), ("air", 2.0), ("ceiling", -1.2)]);
     s.finish()
 }

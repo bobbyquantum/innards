@@ -48,6 +48,23 @@ code with `compose::Composer`. Listing a song: `mod` line and entry in `songs/mo
   below about 45 % of real time when rendered with two helper threads. Heavy pads with
   long releases and unison add up.
 
+## Guitars and steel
+
+`fretboard.rs` writes parts the way a hand plays them: `Take::pick` takes strings
+and frets, `Take::strum` strokes down, up, dead or chopped. A note ends when its
+string is used again or the chord changes, strokes cross the strings one by one, and a
+chord that no hand could hold panics.
+
+* The presets of `strum` from "porch dreadnought" to "dust and chrome" keep strings
+  apart: a note that begins at the very tick another one ends is played on the same
+  string, and if it is marked as a slide it is hammered on, pulled off, slid from fret
+  to fret or bent (knob `slides`) instead of picked.
+* `steel` does the same for whole chords. Mark the notes of the next chord as slides
+  and every string glides to its nearest note; hold what stays. A string sings for
+  about six seconds, then pick again. Moving notes by hand ("humanise") must not
+  open gaps before a slide: end the note before exactly where the slide starts.
+* `brushes`: key 39 draws circles for as long as it is held, 38 taps, 40 slaps.
+
 ## Tools
 
 `innards devices`, `innards devices ID` list everything with knobs and presets.

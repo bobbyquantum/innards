@@ -26,6 +26,10 @@ pub const MACHINES: &[DeviceDef] = &[
     DeviceDef { id: "brushes", build: brushes::brushes, presets: brushes::presets },
 ];
 
+fn thump() -> Arc<Patch> {
+    thump::thump()
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -54,8 +58,4 @@ mod tests {
         let top = tap.iter().position(|v| v.abs() == peak(&tap)).unwrap_or(0) as f32 / 48.0;
         assert!((1.0..25.0).contains(&top), "the tap peaks after {top} ms");
     }
-}
-
-fn thump() -> Arc<Patch> {
-    thump::thump()
 }

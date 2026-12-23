@@ -131,10 +131,15 @@ fn foot() -> Arc<Patch> {
     let sustain = b.knob(pct("sustain", 0.5, "How far the pedal follows a dying note to hold it up."));
     let open = b.part("pedal", "adsr", 0, &[("gate", gate), ("trig", pluck), ("attack", swell)], &[("decay", 0.1), ("sustain", 1.0), ("release", 2.5), ("curve", 0.2)]);
     // Starting anew on every note would be a step: a foot is slower than that.
-    let push = b.kernel("follow", "env.points", innards_dsp::Config { points: vec![[0.0, 0.0], [0.25, 0.0], [3.2, 1.0], [7.0, 1.0]], ..Default::default() }, &[("trig", pluck)]);
+    let push = b.kernel(
+        "follow",
+        "env.points",
+        innards_dsp::Config { points: vec![[0.0, 0.0], [0.3, 0.0], [3.0, 0.55], [7.0, 1.0]], mode: 4, ..Default::default() },
+        &[("gate", gate), ("trig", pluck)],
+    );
     let push = b.part("ankle", "slew", 0, &[("in", push.first())], &[("up", 0.05), ("down", 0.05)]);
     let more = b.mul(push.first(), sustain);
-    let gain = b.ratio(more, 1.0, 4.5);
+    let gain = b.ratio(more, 1.0, 16.0);
     let y = b.mul(x, open.first());
     let y = b.mul(y, gain);
     b.output("out", y);
@@ -200,11 +205,11 @@ fn amplifier() -> Arc<Patch> {
 fn presets() -> Vec<Preset> {
     let p = Preset::new;
     vec![
-        p("last light on the wires", &["pedal steel", "swells", "slow", "lead"], &[("swell", 0.28), ("sustain", 0.75), ("slide time", 0.26), ("vibrato", 0.34), ("springs", 0.42), ("spring time", 3.2), ("room", 0.25), ("room size", 0.8), ("level", -1.0)]),
+        p("last light on the wires", &["pedal steel", "swells", "slow", "lead"], &[("swell", 0.28), ("sustain", 0.8), ("slide time", 0.26), ("vibrato", 0.34), ("springs", 0.42), ("spring time", 3.2), ("room", 0.25), ("room size", 0.8), ("level", -1.0), ("decay", 20.0)]),
         p("honest picking", &["pedal steel", "bright", "country"], &[("swell", 0.004), ("sustain", 0.3), ("slide time", 0.13), ("picks", 0.8), ("position", 0.09), ("shine", 0.85), ("release", 0.12), ("vibrato", 0.18), ("springs", 0.2)]),
-        p("breath without a start", &["pedal steel", "pad", "ambient"], &[("swell", 0.9), ("sustain", 1.0), ("slide time", 0.6), ("release", 1.6), ("picks", 0.4), ("shine", 0.6), ("vibrato", 0.22), ("springs", 0.6), ("spring time", 5.0), ("room", 0.55), ("room size", 1.0), ("level", 1.0)]),
+        p("breath without a start", &["pedal steel", "pad", "ambient"], &[("swell", 0.9), ("sustain", 1.0), ("slide time", 0.6), ("release", 1.6), ("picks", 0.4), ("shine", 0.6), ("vibrato", 0.22), ("springs", 0.6), ("spring time", 5.0), ("room", 0.55), ("room size", 1.0), ("level", 1.0), ("decay", 20.0)]),
         p("one string, one amplifier", &["lap steel", "gritty", "blues"], &[("instrument", 1.0), ("drive", 0.62), ("swell", 0.004), ("sustain", 0.55), ("slide time", 0.16), ("settle", 0.5), ("vibrato", 0.5), ("vibrato rate", 6.1), ("springs", 0.22), ("level", -2.0)]),
-        p("sunday radio", &["lap steel", "mellow", "old"], &[("instrument", 1.0), ("picks", 0.4), ("shine", 0.45), ("tone", -5.0), ("swell", 0.03), ("slide time", 0.3), ("vibrato", 0.55), ("vibrato rate", 6.4), ("vibrato delay", 0.15), ("springs", 0.35), ("room size", 0.4), ("level", -3.0)]),
+        p("sunday radio", &["lap steel", "mellow", "old"], &[("instrument", 1.0), ("picks", 0.4), ("shine", 0.45), ("tone", -5.0), ("swell", 0.03), ("slide time", 0.3), ("vibrato", 0.55), ("vibrato rate", 6.4), ("vibrato delay", 0.15), ("springs", 0.35), ("room size", 0.4), ("level", -3.0), ("decay", 15.0)]),
         p("hubcap", &["dobro", "acoustic", "folk"], &[("instrument", 2.0), ("drive", 0.0), ("picks", 0.78), ("position", 0.1), ("shine", 0.6), ("decay", 5.0), ("swell", 0.002), ("sustain", 0.0), ("release", 0.09), ("slide time", 0.14), ("settle", 0.35), ("bar noise", 0.45), ("vibrato", 0.3), ("springs", 0.0), ("room", 0.2), ("level", -1.0)]),
         p("bottleneck at dusk", &["dobro", "slide", "slow"], &[("instrument", 2.0), ("drive", 0.0), ("picks", 0.45), ("position", 0.17), ("shine", 0.4), ("decay", 6.5), ("swell", 0.002), ("sustain", 0.2), ("release", 0.2), ("slide time", 0.3), ("settle", 0.7), ("bar noise", 0.6), ("vibrato", 0.6), ("vibrato rate", 5.0), ("vibrato delay", 0.25), ("springs", 0.0), ("room", 0.35), ("room size", 0.7), ("level", -3.5)]),
         p("rust and static", &["lap steel", "dark", "cinematic"], &[("instrument", 1.0), ("drive", 1.0), ("tone", -7.0), ("swell", 0.5), ("sustain", 1.0), ("slide time", 0.8), ("vibrato", 0.15), ("vibrato rate", 3.6), ("springs", 0.7), ("spring time", 5.5), ("room", 0.5), ("room size", 1.0), ("level", -3.0)]),

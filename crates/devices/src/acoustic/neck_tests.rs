@@ -185,7 +185,7 @@ fn the_left_hand_plays_too() {
     for goal in [50, 61, 65] {
         let level = |cents: f32| partial(end, hz(goal) * (cents / 1200.0).exp2());
         let beside = [-100.0, -60.0, 60.0].map(level);
-        assert!(beside.iter().all(|b| level(0.0) > 2.0 * b), "nothing arrived at {goal}: {} and {beside:?} beside it", level(0.0));
+        assert!(beside.iter().all(|b| level(0.0) > b + 6.0), "nothing arrived at {goal}: {} and {beside:?} beside it", level(0.0));
     }
 }
 
@@ -199,4 +199,41 @@ fn a_real_string_blooms() {
     let (light, whole) = (fall("campfire"), fall("porch dreadnought"));
     println!("late against early decay: campfire {light:.2}, porch dreadnought {whole:.2}");
     assert!(whole > light * 1.2, "{whole} against {light}");
+}
+
+/// How long the steel sings: one chord left alone, and one that keeps moving.
+#[test]
+fn a_slid_chord_sings_on() {
+    let p = Player::new(find("steel")).preset(preset("steel", "last light on the wires")).dry().set(&[("springs", 0.0)]);
+    let still = chord(&[60, 64, 72], 0.6, 0.0, 9.0);
+    let mut moving = Score::new();
+    for (i, (at, keys)) in [(0.0, [59, 62, 74]), (3.0, [60, 64, 72]), (6.0, [59, 67, 71])].iter().enumerate() {
+        for k in keys {
+            if i == 0 { moving.extend(note(*k, 0.6, *at, 3.0)) } else { moving.extend(slid(*k, 0.5, *at, at + 3.0)) }
+        }
+    }
+    let level = |x: &[f32]| -> Vec<f32> { (0..9).map(|s| dbs(innards_dsp::testkit::rms(at(x, s as f32 + 0.3, s as f32 + 0.9)))).collect() };
+    let (still, moving) = (level(&p.mono(&still, 9.0)), level(&p.mono(&moving, 9.0)));
+    println!("still  {:.1?}", level(&p.mono(&chord(&[60, 64, 72], 0.6, 0.0, 9.0), 9.0)));
+    println!("still  {still:.1?}\nmoving {moving:.1?}");
+    assert!(still[6] > still[1] - 24.0, "{still:?}");
+    assert!(moving[7] > moving[1] - 16.0, "{moving:?}");
+}
+
+/// Nobody plays to the tick: a slide that comes a little early or late still
+/// ends on its note.
+#[test]
+fn slides_need_not_touch_exactly() {
+    let p = Player::new(find("steel")).preset(preset("steel", "hubcap")).dry().set(&[("vibrato", 0.0), ("settle", 0.0)]);
+    for (from, to) in [(67, 69), (66, 64)] {
+        for gap in [-0.02, -0.003, 0.0, 0.003, 0.02] {
+            let mut score = note(from, 0.7, 0.0, 0.3);
+            score.extend(slid(to, 0.7, 0.3 + gap, 1.3));
+            let x = p.mono(&score, 1.3);
+            let end = at(&x, 0.7, 1.2);
+            let level = |k: f32| partial(end, 440.0 * ((k - 69.0) / 12.0).exp2());
+            let row: Vec<f32> = (-4..=4).map(|c| level(to as f32 + c as f32 * 0.5)).collect();
+            assert!(row.iter().enumerate().all(|(i, l)| i == 4 || *l < row[4] - 12.0), "{from} to {to} with a gap of {gap} s: {row:.0?}");
+        }
+    }
 }

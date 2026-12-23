@@ -276,7 +276,7 @@ fn brushes(n_bars: usize, busy: u8) -> Notes {
         hit(at + 1.0, 0.2, key, loud);
         hit(at + 3.0, 0.2, key, loud + 0.05);
         for (b, v) in [(0.5, 0.2), (1.75, 0.17), (2.5, 0.24), (2.75, 0.16), (3.5, 0.26)] {
-            if (i * 7 + (b * 4.0) as usize) % 5 != 0 {
+            if !(i * 7 + (b * 4.0) as usize).is_multiple_of(5) {
                 hit(at + b, 0.2, TAP, v);
             }
         }
@@ -371,7 +371,13 @@ impl Verse {
                     (k, _) => (t + 0.2 + 0.3 * k as f64, t + 0.5 + 0.3 * k as f64),
                 };
                 let vel = if t.fract() == 0.0 { 0.78 } else { 0.68 };
-                let text = if k == 0 { syllables[i] } else { "-" };
+                // The dictionary doesn't know a ferry and would make it furry.
+                let text = match syllables[i] {
+                    _ if k > 0 => "-",
+                    "fer-" => "[F EH]",
+                    "ry" => "[R IY]",
+                    word => word,
+                };
                 self.notes.push(innards_song::Note::new(at + from, to - from, *key, vel).lyric(text));
             }
         }
@@ -586,7 +592,7 @@ fn build() -> Project {
     let pads = |last: &[u8]| {
         steel(
             &[(0.0, &[55, 64, 72], 0.5), (3.6, &[55, 62, 71], 0.0), (7.6, &[57, 62, 66], 0.0), (9.6, &[57, 62, 69], 0.0), (11.6, &[55, 64, 67], 0.0),
-              (13.8, &[59, 64, 71], 0.0), (15.6, &[60, 64, 72], 0.0), (19.6, &[59, 67, 71], 0.0), (21.8, &[59, 67, 74], 0.0), (23.6, &[60, 67, 72], 0.0), (25.7, &[60, 66, 69], 0.0), (27.6, last, 0.0)],
+              (13.8, &[59, 64, 71], 0.0), (15.6, &[60, 64, 72], 0.45), (19.6, &[59, 67, 71], 0.0), (21.8, &[59, 67, 74], 0.0), (23.6, &[60, 67, 72], 0.0), (25.7, &[60, 66, 69], 0.0), (27.6, last, 0.0)],
             31.4,
         )
     };
@@ -610,7 +616,7 @@ fn build() -> Project {
     s.clip(steel_t, VERSE_3, 8.0, "Far off", 8.0, v3);
     s.clip(steel_t, CHORUS_3, 8.0, "Leaning", 8.0, pads(&[59, 67, 76]));
     s.clip(steel_t, TAG, 2.0, "Paid", 2.0, steel(&[(0.0, &[60, 64, 72], 0.5), (3.7, &[60, 63, 72], 0.0), (5.5, &[60, 63, 75], 0.0)], 8.0));
-    s.clip(steel_t, OUT, 5.5, "Home", 5.5, steel(&[(0.0, &[59, 62, 74], 0.45), (4.0, &[60, 64, 72], 0.0), (8.0, &[59, 67, 71], 0.0), (11.8, &[60, 64, 72], 0.0), (14.0, &[60, 63, 72], 0.0), (16.0, &[59, 62, 71], 0.0)], 21.0));
+    s.clip(steel_t, OUT, 5.5, "Home", 5.5, steel(&[(0.0, &[59, 62, 74], 0.45), (4.0, &[60, 64, 72], 0.0), (8.0, &[59, 67, 71], 0.4), (11.8, &[60, 64, 72], 0.0), (14.0, &[60, 63, 72], 0.0), (16.0, &[59, 62, 71], 0.0)], 21.0));
 
     // ---- fiddle
     let under = mel("g4:3.5? a4:.5? b4:4? | d5:3? c5:1? | a4:4? | g4:3.5? .:.5 e4:4? | d4:2? f#4:2? g4:3.5?");
@@ -655,12 +661,14 @@ fn build() -> Project {
     }
 
     // ---- the bell, and the night around it
-    let rings = |v: f32| mel("g5:.9 g5:3").vel(v);
-    s.clip(bell, VERSE_1 + 9.45, 1.5, "Two rings", 1.5, rings(0.45));
+    let rings = |v: f32| mel("g5:.9 g5:5").vel(v);
+    s.tweak(bell, &[("decay", 14.0), ("damping", 0.2), ("release", 6.0)]);
+    s.clip(bell, VERSE_1 + 9.45, 1.5, "Two rings", 1.5, rings(0.3));
     s.clip(bell, BELL, 2.0, "Two rings", 2.0, rings(0.75));
-    s.sample(night, INTRO, 8.0, "factory/fx/night air", 0.0);
-    s.sample(night, VERSE_3 - 1.0, 8.0, "factory/fx/night air", 0.0);
-    s.sample(night, OUT, END - OUT, "factory/fx/night air", 0.0);
+    // Two bars and a bit each, end to end.
+    for at in [0.0, 2.25, 4.5, 6.75, VERSE_3 - 1.0, VERSE_3 + 1.25, VERSE_3 + 3.5, VERSE_3 + 5.75, OUT, OUT + 2.0, OUT + 4.0, OUT + 6.0] {
+        s.sample(night, at, if at >= OUT { 2.0 } else { 2.25 }, "factory/fx/night air", 0.0);
+    }
     s.lane(night, Target::Gain, &[(0.0, -24.0), (1.0, -13.0), (5.0, -16.0), (8.0, -50.0), (VERSE_3 - 1.0, -50.0), (VERSE_3 + 1.0, -15.0), (VERSE_3 + 6.0, -19.0), (VERSE_3 + 7.0, -50.0), (OUT, -50.0), (OUT + 3.0, -13.0), (BELL + 1.0, -12.0), (END - 0.2, -60.0)]);
 
     // ---- the desk
@@ -672,7 +680,7 @@ fn build() -> Project {
     }
     for (t, db, pan) in [
         (flat_top, -1.0, -0.12), (second, -2.5, 0.55), (bass_t, -1.0, 0.0), (drums, 0.0, 0.05), (steel_t, -2.0, 0.32), (fiddle, -8.0, -0.4),
-        (low, -12.0, -0.15), (piano, -5.0, -0.5), (lead, 1.0, 0.0), (other, -5.0, 0.18), (bell, -2.0, 0.6), (night, -22.0, 0.0),
+        (low, -12.0, -0.15), (piano, -5.0, -0.5), (lead, 1.0, 0.0), (other, -5.0, 0.18), (bell, 0.5, 0.6), (night, -22.0, 0.0),
         (voices, 0.0, 0.0), (band, -3.0, 0.0), (room, -6.0, 0.0), (hall, -8.0, 0.0),
     ] {
         s.mix(t, db, pan);
@@ -682,7 +690,7 @@ fn build() -> Project {
     s.tweak(bass_t, &[("bottom", 5.0), ("definition", -3.0)]);
     for (t, knobs) in [
         (flat_top, &[("low cut", 60.0), ("freq 1", 210.0), ("gain 1", -1.5), ("high freq", 5000.0), ("high gain", 2.0)][..]),
-        (bass_t, &[("freq 2", 420.0), ("gain 2", -3.0)]),
+        (bass_t, &[("low freq", 105.0), ("low gain", 5.0), ("freq 2", 450.0), ("gain 2", -4.0)]),
         (second, &[("low cut", 170.0), ("freq 1", 400.0), ("gain 1", -2.0)]),
         (steel_t, &[("low cut", 160.0), ("freq 4", 2600.0), ("gain 4", -2.0)]),
         (fiddle, &[("low cut", 170.0), ("freq 4", 2800.0), ("gain 4", -3.0)]),
@@ -708,6 +716,6 @@ fn build() -> Project {
     // The band steps back while he tells the last verse.
     s.lane(voices, Target::Gain, &[(0.0, 0.0), (CHORUS_1 - 0.1, 0.0), (CHORUS_1, 0.6), (LINK, 0.0), (CHORUS_2, 1.0), (BREAK, 0.0), (VERSE_3, -0.8), (CHORUS_3 - 0.1, -0.8), (CHORUS_3, 1.4), (TAG, 0.0)]);
     let d = s.fx(MASTER, "master", "Quiet and open");
-    s.set(d, &[("loudness", 2.5), ("air", 1.5), ("ceiling", -1.2)]);
+    s.set(d, &[("weight", 1.5), ("loudness", 2.5), ("air", 1.5), ("ceiling", -1.2)]);
     s.finish()
 }

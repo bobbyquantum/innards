@@ -88,6 +88,8 @@ struct Voice {
     /// 1 = normal; falling = being choked.
     fade: f32,
     fading: bool,
+    /// Goes on from the note before, on the same string.
+    carried: bool,
 }
 
 /// What a player's other hand moves while the keys sound.
@@ -249,6 +251,7 @@ impl VoiceAllocator {
             for v in self.voices.iter_mut().filter(|v| v.gate && v.stamp == latest) {
                 v.key = key;
                 v.syllable = syllable as f32;
+                v.carried = true;
                 glide_to(v, key as f32, glide, self.sr);
             }
             return;
@@ -282,6 +285,7 @@ impl VoiceAllocator {
                 silent: 0,
                 fade: 1.0,
                 fading: false,
+                carried: false,
             };
             if mono && was.active && glide > 0.0 {
                 v.pitch = was.pitch;
@@ -317,6 +321,7 @@ impl VoiceAllocator {
                     syllable: syllable as f32,
                     stamp: self.clock,
                     silent: 0,
+                    carried: true,
                     ..*v
                 };
                 glide_to(v, key as f32, glide, self.sr);
@@ -451,7 +456,8 @@ impl VoiceAllocator {
             }
             if let Some(reg) = r.slide {
                 // Runs beside the pitch: both add up to the goal.
-                let mut left = to_go;
+                // A string that wasn't sounding has nowhere to come from.
+                let mut left = if v.carried { to_go } else { 0.0 };
                 for x in &mut p.reg_mut(reg + i as u32)[from..to] {
                     left = if left.abs() <= rate.abs() { 0.0 } else { left - rate };
                     *x = left;
