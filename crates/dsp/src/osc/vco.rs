@@ -12,12 +12,36 @@ pub const DEF: KernelDef = KernelDef {
     doc: "Analog-style oscillator without audible aliasing. `out` morphs sine, triangle, saw, pulse at constant loudness; the separate waves are full scale (±1) for modulation and sync. Rising zero crossings on `sync` restart the cycle.",
     inputs: &[
         port("hz", 220.0, 20.0, 8000.0, "frequency"),
-        port("shape", 2.0, 0.0, 3.0, "0 sine, 1 triangle, 2 saw, 3 pulse, and everything between"),
+        port(
+            "shape",
+            2.0,
+            0.0,
+            3.0,
+            "0 sine, 1 triangle, 2 saw, 3 pulse, and everything between",
+        ),
         port("width", 0.5, 0.02, 0.98, "pulse width"),
-        port("fm", 0.0, -4.0, 4.0, "linear FM: frequency × (1 + fm), through zero"),
+        port(
+            "fm",
+            0.0,
+            -4.0,
+            4.0,
+            "linear FM: frequency × (1 + fm), through zero",
+        ),
         port("pm", 0.0, -2.0, 2.0, "phase modulation in cycles"),
-        port("sync", 0.0, -1.0, 1.0, "hard sync: restarts when this rises through zero"),
-        port("drift", 0.1, 0.0, 1.0, "slow random detuning, up to ±12 cents"),
+        port(
+            "sync",
+            0.0,
+            -1.0,
+            1.0,
+            "hard sync: restarts when this rises through zero",
+        ),
+        port(
+            "drift",
+            0.1,
+            0.0,
+            1.0,
+            "slow random detuning, up to ±12 cents",
+        ),
     ],
     outputs: &["out", "sine", "triangle", "saw", "pulse", "phase"],
     telemetry: "phase (0..1), frequency in Hz",
@@ -120,7 +144,11 @@ fn morph(shape: f32) -> [f32; 4] {
 impl Vco {
     fn new(c: &MakeCtx) -> Self {
         let seed = lane_seed(c);
-        let p0 = if c.lane == 0 { 0.0 } else { hash(seed, -1) * 0.5 + 0.5 };
+        let p0 = if c.lane == 0 {
+            0.0
+        } else {
+            hash(seed, -1) * 0.5 + 0.5
+        };
         Self {
             sr: c.sample_rate,
             seed,
@@ -147,7 +175,13 @@ impl Vco {
         // Corners sit at quarters; only look closer when one was passed.
         if (p * 4.0).floor() != (e * 4.0).floor() {
             let back = delta < 0.0;
-            let passed = |l: f32| if back { p >= l && e < l } else { p < l && e >= l };
+            let passed = |l: f32| {
+                if back {
+                    p >= l && e < l
+                } else {
+                    p < l && e >= l
+                }
+            };
             for l in [-0.75, 0.25, 1.25] {
                 if passed(l) {
                     self.b[1].kink(i, ago(l), -bend);
@@ -174,7 +208,11 @@ impl Vco {
                 (l - p) / delta
             } else {
                 let rel = delta - (pw - self.pw);
-                if rel.abs() > 1e-9 { (self.pw - p) / rel } else { 1.0 }
+                if rel.abs() > 1e-9 {
+                    (self.pw - p) / rel
+                } else {
+                    1.0
+                }
             };
             self.b[3].step(i, 1.0 - (t0 + fin(at, 0.0, 1.0) * span), is - was);
         }
@@ -270,7 +308,10 @@ mod tests {
     #[test]
     fn aliases_stay_inaudible() {
         for hz in [110.3f32, 441.7, 1318.5, 2637.1, 4978.0] {
-            let o = osc(&[("hz", &[hz]), ("drift", &[0.0]), ("width", &[0.31])], 70_000);
+            let o = osc(
+                &[("hz", &[hz]), ("drift", &[0.0]), ("width", &[0.31])],
+                70_000,
+            );
             for (k, name) in [(1, "sine"), (2, "tri"), (3, "saw"), (4, "pulse")] {
                 let a = alias_db(&o[k][4000..], hz, SR);
                 println!("{hz} {name}: {a:.1} dB");
@@ -283,7 +324,10 @@ mod tests {
     fn sync_is_band_limited() {
         for (master, slave) in [(220.0f32, 517.3f32), (880.0, 1930.0), (1760.0, 4100.0)] {
             let m = osc(&[("hz", &[master]), ("drift", &[0.0])], 70_000);
-            let o = osc(&[("hz", &[slave]), ("drift", &[0.0]), ("sync", &m[3])], 70_000);
+            let o = osc(
+                &[("hz", &[slave]), ("drift", &[0.0]), ("sync", &m[3])],
+                70_000,
+            );
             for k in 1..5 {
                 let a = alias_db(&o[k][4000..], master, SR);
                 println!("sync {master}/{slave} out {k}: {a:.1} dB");

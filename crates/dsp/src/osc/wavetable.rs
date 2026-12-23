@@ -23,9 +23,21 @@ pub const DEF: KernelDef = KernelDef {
     doc: "Sweeps through a bank of single-cycle waves. Config text names the bank: analog, pwm, vowels, choir, organ, pipes, digital, glass, growl, sweep, bell, comb, sync, fifths, fold, fm, bits, metal, breath, reed. Config points (x, y), if given, draw your own cycle instead.",
     inputs: &[
         port("hz", 220.0, 20.0, 8000.0, "frequency"),
-        port("position", 0.3, 0.0, 1.0, "place in the bank, blended smoothly"),
+        port(
+            "position",
+            0.3,
+            0.0,
+            1.0,
+            "place in the bank, blended smoothly",
+        ),
         port("warp", 0.0, 0.0, 1.0, "amount of the warp below"),
-        port("warp mode", 0.0, 0.0, 3.0, "0 sync, 1 bend, 2 mirror, 3 fold"),
+        port(
+            "warp mode",
+            0.0,
+            0.0,
+            3.0,
+            "0 sync, 1 bend, 2 mirror, 3 fold",
+        ),
         port("pm", 0.0, -2.0, 2.0, "phase modulation in cycles"),
         port("trig", 0.0, 0.0, 1.0, "restarts the cycle, band-limited"),
     ],
@@ -98,7 +110,11 @@ impl Bank {
                         let (a, b) = s[k];
                         // Soften the band edge a little against ringing.
                         let edge = k as f64 / (top + 1) as f64;
-                        let fade = if h > 8 && edge > 0.9 { 1.0 - 3.0 * (edge - 0.9) } else { 1.0 };
+                        let fade = if h > 8 && edge > 0.9 {
+                            1.0 - 3.0 * (edge - 0.9)
+                        } else {
+                            1.0
+                        };
                         let n = 0.5 * size as f64 * fade;
                         re[k] = (b * n) as f32;
                         im[k] = (-a * n) as f32;
@@ -113,13 +129,18 @@ impl Bank {
                 Level { size, data }
             })
             .collect();
-        Self { frames: frames.len(), levels }
+        Self {
+            frames: frames.len(),
+            levels,
+        }
     }
 
     /// A single hand-drawn cycle.
     fn drawn(points: &[[f32; 2]]) -> Self {
-        let mut pts: Vec<[f32; 2]> =
-            points.iter().map(|p| [fin(p[0], 0.0, 1.0), bi(p[1], 4.0)]).collect();
+        let mut pts: Vec<[f32; 2]> = points
+            .iter()
+            .map(|p| [fin(p[0], 0.0, 1.0), bi(p[1], 4.0)])
+            .collect();
         pts.sort_by(|a, b| a[0].total_cmp(&b[0]));
         let at = |x: f64| {
             let x = x as f32;
@@ -184,7 +205,9 @@ fn analyse(f: impl Fn(f64) -> f64) -> Spectrum {
     let mut im = vec![0.0; N];
     Fft::new(N).forward(&mut re, &mut im);
     let k = 2.0 / N as f64;
-    (0..=TOP).map(|h| (-im[h] as f64 * k, re[h] as f64 * k)).collect()
+    (0..=TOP)
+        .map(|h| (-im[h] as f64 * k, re[h] as f64 * k))
+        .collect()
 }
 
 /// Spectrum from (amplitude, phase in cycles) per harmonic.
@@ -264,11 +287,16 @@ const BANKS: &[(&str, Maker)] = &[
         // Centred on the pulse, so widths morph without the edges cancelling.
         harmonics(|h| (2.0 * (PI * h * w).sin() / h, 0.25))
     }),
-    ("vowels", |t| harmonics(|h| (vowel(h, t, 1.0) / h.powf(0.35), 0.0))),
+    ("vowels", |t| {
+        harmonics(|h| (vowel(h, t, 1.0) / h.powf(0.35), 0.0))
+    }),
     ("choir", |t| {
         harmonics(|h| {
             let air = 0.03 * bump(h, 45.0, 0.8);
-            ((vowel(h, 1.0 - t, 1.7) / h.powf(0.7) + air) * (0.6 + 0.8 * dice(3, h)), dice(4, h))
+            (
+                (vowel(h, 1.0 - t, 1.7) / h.powf(0.7) + air) * (0.6 + 0.8 * dice(3, h)),
+                dice(4, h),
+            )
         })
     }),
     ("organ", |t| {
@@ -280,7 +308,13 @@ const BANKS: &[(&str, Maker)] = &[
                 .iter()
                 .zip(ORDER)
                 .filter(|(b, _)| **b == h)
-                .map(|(_, o)| if o == 0.0 { 1.0 } else { ((t - o) * 5.0 + 0.5).clamp(0.0, 1.0) })
+                .map(|(_, o)| {
+                    if o == 0.0 {
+                        1.0
+                    } else {
+                        ((t - o) * 5.0 + 0.5).clamp(0.0, 1.0)
+                    }
+                })
                 .sum::<f64>();
             // Tonewheel leakage keeps it from sounding sterile.
             (a + 0.004 / h, dice(5, h) * 0.25)
@@ -293,7 +327,13 @@ const BANKS: &[(&str, Maker)] = &[
             let principal = (-(h - 1.0) * 0.28).exp();
             let mixture = [3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0]
                 .iter()
-                .map(|m| if (h / m).fract() == 0.0 { (-(h / m - 1.0) * 1.1).exp() * 0.35 } else { 0.0 })
+                .map(|m| {
+                    if (h / m).fract() == 0.0 {
+                        (-(h / m - 1.0) * 1.1).exp() * 0.35
+                    } else {
+                        0.0
+                    }
+                })
                 .sum::<f64>();
             let a = if t < 0.5 {
                 flute + (principal - flute) * 2.0 * t
@@ -310,7 +350,11 @@ const BANKS: &[(&str, Maker)] = &[
         let key = |n: u64| {
             harmonics(|h| {
                 let on = dice(100 + n, h) > 0.45 + 0.4 * (h / 40.0).min(1.0) || h == 1.0;
-                let a = if on && h < 90.0 { dice(200 + n, h) / h.powf(0.55) } else { 0.0 };
+                let a = if on && h < 90.0 {
+                    dice(200 + n, h) / h.powf(0.55)
+                } else {
+                    0.0
+                };
                 (a, 0.25 * dice(7, h).round())
             })
         };
@@ -318,12 +362,24 @@ const BANKS: &[(&str, Maker)] = &[
     }),
     ("glass", |t| {
         harmonics(|h| {
-            let set = [(1.0, 1.0), (4.0, 0.7), (9.0, 0.5), (11.0, 0.35), (16.0, 0.42), (23.0, 0.3), (29.0, 0.2), (37.0, 0.18), (47.0, 0.12)];
+            let set = [
+                (1.0, 1.0),
+                (4.0, 0.7),
+                (9.0, 0.5),
+                (11.0, 0.35),
+                (16.0, 0.42),
+                (23.0, 0.3),
+                (29.0, 0.2),
+                (37.0, 0.18),
+                (47.0, 0.12),
+            ];
             let a: f64 = set
                 .iter()
                 .enumerate()
                 .filter(|(_, (n, _))| *n == h)
-                .map(|(k, (_, a))| a * (0.25 + 1.2 * (PI * (t * 1.6 + k as f64 * 0.37)).sin().powi(2)))
+                .map(|(k, (_, a))| {
+                    a * (0.25 + 1.2 * (PI * (t * 1.6 + k as f64 * 0.37)).sin().powi(2))
+                })
                 .sum();
             (a, dice(8, h))
         })
@@ -331,7 +387,9 @@ const BANKS: &[(&str, Maker)] = &[
     ("growl", |t| {
         let k = 0.15 + 1.1 * t;
         analyse(|p| {
-            let m = (TAU * p).sin() + 0.6 * (TAU * 2.0 * p + 1.0).sin() * t + 0.35 * (TAU * 3.0 * p).sin();
+            let m = (TAU * p).sin()
+                + 0.6 * (TAU * 2.0 * p + 1.0).sin() * t
+                + 0.35 * (TAU * 3.0 * p).sin();
             let body = (TAU * (p + k * m)).sin();
             (body * (1.5 + 2.5 * t)).tanh() + 0.25 * (1.0 - 2.0 * p)
         })
@@ -345,7 +403,21 @@ const BANKS: &[(&str, Maker)] = &[
     }),
     ("bell", |t| {
         // Harmonics nearest to a church bell's partials, two octaves up.
-        let set = [(1.0, 0.35), (2.0, 0.8), (4.0, 1.0), (5.0, 0.75), (6.0, 0.5), (8.0, 0.9), (11.0, 0.45), (12.0, 0.4), (16.0, 0.35), (21.0, 0.28), (27.0, 0.2), (33.0, 0.15), (40.0, 0.1)];
+        let set = [
+            (1.0, 0.35),
+            (2.0, 0.8),
+            (4.0, 1.0),
+            (5.0, 0.75),
+            (6.0, 0.5),
+            (8.0, 0.9),
+            (11.0, 0.45),
+            (12.0, 0.4),
+            (16.0, 0.35),
+            (21.0, 0.28),
+            (27.0, 0.2),
+            (33.0, 0.15),
+            (40.0, 0.1),
+        ];
         harmonics(|h| {
             let a: f64 = set
                 .iter()
@@ -371,9 +443,18 @@ const BANKS: &[(&str, Maker)] = &[
     ("fifths", |t| {
         // Root on harmonic 2, fifth on 3, then octave and tenth join.
         harmonics(|h| {
-            let v = |n: f64, g: f64| if (h / n).fract() == 0.0 { g * n / h } else { 0.0 };
+            let v = |n: f64, g: f64| {
+                if (h / n).fract() == 0.0 {
+                    g * n / h
+                } else {
+                    0.0
+                }
+            };
             let up = |from: f64| ((t - from) * 3.0).clamp(0.0, 1.0);
-            let a = v(2.0, 1.0) + v(3.0, 0.8 * up(-0.1)) + v(4.0, 0.7 * up(0.3)) + v(5.0, 0.6 * up(0.6));
+            let a = v(2.0, 1.0)
+                + v(3.0, 0.8 * up(-0.1))
+                + v(4.0, 0.7 * up(0.3))
+                + v(5.0, 0.6 * up(0.6));
             (a * (0.35 + 0.65 * t).powf((h / 8.0).min(3.0)), 0.0)
         })
     }),
@@ -383,7 +464,9 @@ const BANKS: &[(&str, Maker)] = &[
     }),
     ("fm", |t| {
         let i = 1.3 * t;
-        analyse(|p| (TAU * (p + i * (TAU * 2.0 * p).sin() + 0.25 * i * (TAU * 7.0 * p).sin() * t)).sin())
+        analyse(|p| {
+            (TAU * (p + i * (TAU * 2.0 * p).sin() + 0.25 * i * (TAU * 7.0 * p).sin() * t)).sin()
+        })
     }),
     ("bits", |t| {
         let steps = (48.0 * (3.0f64 / 48.0).powf(t)).round();
@@ -397,7 +480,10 @@ const BANKS: &[(&str, Maker)] = &[
     ("metal", |t| {
         harmonics(|h| {
             let n = h as u64;
-            let prime = n > 1 && (2..n).take_while(|d| d * d <= n).all(|d| !n.is_multiple_of(d));
+            let prime = n > 1
+                && (2..n)
+                    .take_while(|d| d * d <= n)
+                    .all(|d| !n.is_multiple_of(d));
             let a = if h == 1.0 {
                 0.6
             } else if prime {
@@ -436,7 +522,10 @@ pub fn bank_names() -> impl Iterator<Item = &'static str> {
 pub fn bank(name: &str) -> Arc<Bank> {
     static CACHE: [OnceLock<Arc<Bank>>; BANKS.len()] = [const { OnceLock::new() }; BANKS.len()];
     let name = name.trim();
-    let i = BANKS.iter().position(|(n, _)| n.eq_ignore_ascii_case(name)).unwrap_or(0);
+    let i = BANKS
+        .iter()
+        .position(|(n, _)| n.eq_ignore_ascii_case(name))
+        .unwrap_or(0);
     CACHE[i]
         .get_or_init(|| {
             let frame = |k: usize| (BANKS[i].1)(k as f64 / (FRAMES - 1) as f64);
@@ -521,7 +610,8 @@ impl Wavetable {
                 // Local speed of the bent phase, by its derivative.
                 let (s, c) = (sin2pi(0.5 * p), sin2pi(0.5 * p + 0.25));
                 // …with room for the steepness changing within the kernel.
-                self.bank.at(q, pos, 1.4 * inc * k / (s * s + k * k * c * c))
+                self.bank
+                    .at(q, pos, 1.4 * inc * k / (s * s + k * k * c * c))
             }
             Warp::Mirror => {
                 let q = (1.0 - (2.0 * p - 1.0).abs()).min(0.999_999);
@@ -571,9 +661,18 @@ impl Kernel for Wavetable {
                 self.fade = 1.0;
             }
             let e = self.p + inc;
-            if w > 0.0 && matches!(self.warp, Warp::Sync | Warp::Mirror) && !(0.0..1.0).contains(&e) {
-                let ago = if e >= 1.0 { (e - 1.0) / speed } else { e / speed };
-                let (p0, p1) = if e >= 1.0 { (0.999_999, 0.0) } else { (0.0, 0.999_999) };
+            if w > 0.0 && matches!(self.warp, Warp::Sync | Warp::Mirror) && !(0.0..1.0).contains(&e)
+            {
+                let ago = if e >= 1.0 {
+                    (e - 1.0) / speed
+                } else {
+                    e / speed
+                };
+                let (p0, p1) = if e >= 1.0 {
+                    (0.999_999, 0.0)
+                } else {
+                    (0.0, 0.999_999)
+                };
                 self.corner(i, ago, p0, p1, speed, w);
             } else if self.warp == Warp::Mirror && w > 0.0 && (self.p < 0.5) != (e < 0.5) {
                 let ago = (e - 0.5) / speed;
@@ -601,7 +700,11 @@ impl Kernel for Wavetable {
             let w = fin(inp[2][i], 0.0, 1.0);
             let x0 = self.fold;
             self.fold = x;
-            let y = if self.warp == Warp::Fold && w > 0.0 { fold(x0, x, w) } else { x };
+            let y = if self.warp == Warp::Fold && w > 0.0 {
+                fold(x0, x, w)
+            } else {
+                x
+            };
             // Banks have no dc, warping them makes some.
             out[0][i] = self.dc.next(y);
         }
@@ -656,7 +759,10 @@ mod tests {
     const SR: f32 = 48_000.0;
 
     fn wt(name: &str, inputs: &[(&str, &[f32])], n: usize) -> Vec<f32> {
-        let cfg = Config { text: Some(name.into()), ..Default::default() };
+        let cfg = Config {
+            text: Some(name.into()),
+            ..Default::default()
+        };
         let mut k = make("wavetable", &cfg, SR, &SamplePool::default());
         run("wavetable", k.as_mut(), inputs, n).remove(0)
     }
@@ -690,9 +796,23 @@ mod tests {
 
     #[test]
     fn warps_are_clean() {
-        for (mode, name, limit) in [(0.0, "sync", -55.0), (1.0, "bend", -45.0), (2.0, "mirror", -45.0), (3.0, "fold", -45.0)] {
+        for (mode, name, limit) in [
+            (0.0, "sync", -55.0),
+            (1.0, "bend", -45.0),
+            (2.0, "mirror", -45.0),
+            (3.0, "fold", -45.0),
+        ] {
             for hz in [110.0f32, 441.7, 1318.5] {
-                let x = wt("analog", &[("hz", &[hz]), ("position", &[0.5]), ("warp", &[0.63]), ("warp mode", &[mode])], 40_000);
+                let x = wt(
+                    "analog",
+                    &[
+                        ("hz", &[hz]),
+                        ("position", &[0.5]),
+                        ("warp", &[0.63]),
+                        ("warp mode", &[mode]),
+                    ],
+                    40_000,
+                );
                 let (a, l) = (alias_db(&x[1000..], hz, SR), db(rms(&x[1000..])));
                 println!("{name} {hz}: alias {a:.0}, level {l:.1}");
                 assert!(a < limit, "{name} {hz}: {a}");
@@ -709,20 +829,34 @@ mod tests {
             assert!(c.abs() < 0.2, "{note}: {c}");
         }
         // A sine swept over every bandwidth level must stay a sine.
-        let hz: Vec<f32> = (0..96_000).map(|i| 30.0 * (i as f32 / 96_000.0 * 9.0).exp2()).collect();
+        let hz: Vec<f32> = (0..96_000)
+            .map(|i| 30.0 * (i as f32 / 96_000.0 * 9.0).exp2())
+            .collect();
         let x = wt("analog", &[("hz", &hz), ("position", &[0.0])], 96_000);
         for c in x[2000..].chunks(4000) {
             assert!((db(rms(c)) + 12.0).abs() < 0.4);
         }
         // Switching the warp mode doesn't click.
         let mode: Vec<f32> = (0..20_000).map(|i| (i / 5000) as f32).collect();
-        let x = wt("analog", &[("position", &[0.0]), ("warp mode", &mode), ("warp", &[0.5]), ("hz", &[80.0])], 20_000);
+        let x = wt(
+            "analog",
+            &[
+                ("position", &[0.0]),
+                ("warp mode", &mode),
+                ("warp", &[0.5]),
+                ("hz", &[80.0]),
+            ],
+            20_000,
+        );
         assert!(max_step(&x) < 0.25, "{}", max_step(&x));
     }
 
     #[test]
     fn draws_your_own_wave() {
-        let cfg = Config { points: vec![[0.0, -1.0], [0.5, 1.0], [1.0, -1.0]], ..Default::default() };
+        let cfg = Config {
+            points: vec![[0.0, -1.0], [0.5, 1.0], [1.0, -1.0]],
+            ..Default::default()
+        };
         let mut k = make("wavetable", &cfg, SR, &SamplePool::default());
         let x = run("wavetable", k.as_mut(), &[("hz", &[200.0])], 20_000).remove(0);
         // A triangle: third harmonic 1/9 of the first.

@@ -79,7 +79,7 @@ pub struct KernelDef {
     /// Unique, stable, saved in files: `"delay"`, `"autotune"`, …
     pub kind: &'static str,
     pub title: &'static str,
-    /// Palette group: `"oscillator" | "sampler" | "filter" | "time" |
+    /// Palette group: `"oscillator" | "physical" | "sampler" | "filter" | "time" |
     /// "dynamics" | "space" | "pitch" | "spectral" | "voice" | "utility" |
     /// "modulation"`.
     pub group: &'static str,

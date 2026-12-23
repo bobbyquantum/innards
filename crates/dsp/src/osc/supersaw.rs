@@ -14,8 +14,20 @@ pub const DEF: KernelDef = KernelDef {
     doc: "Seven detuned, free-running saws (config mode sets 1 to 9) spread across the stereo field, at constant loudness whatever the mix. Phases differ per voice, so chords stay wide.",
     inputs: &[
         port("hz", 220.0, 20.0, 8000.0, "frequency of the middle saw"),
-        port("detune", 0.35, 0.0, 1.0, "0 unison, 0.35 lush, 1 about ±a semitone"),
-        port("mix", 0.75, 0.0, 1.0, "level of the detuned saws against the middle one"),
+        port(
+            "detune",
+            0.35,
+            0.0,
+            1.0,
+            "0 unison, 0.35 lush, 1 about ±a semitone",
+        ),
+        port(
+            "mix",
+            0.75,
+            0.0,
+            1.0,
+            "level of the detuned saws against the middle one",
+        ),
         port("spread", 0.8, 0.0, 1.0, "stereo width"),
         port("fm", 0.0, -1.0, 4.0, "linear FM: frequency × (1 + fm)"),
     ],
@@ -51,7 +63,11 @@ impl SuperSaw {
         let p0 = std::array::from_fn(|k| (hash(seed, k as i64) * 0.5 + 0.5).min(0.999));
         Self {
             sr: c.sample_rate,
-            count: if cfg.mode == 0 { 7 } else { (cfg.mode as usize).min(MAX) },
+            count: if cfg.mode == 0 {
+                7
+            } else {
+                (cfg.mode as usize).min(MAX)
+            },
             p: p0,
             p0,
             gl: [0.0; MAX],
