@@ -1853,7 +1853,7 @@ mod tests {
             let bar = d.p.bar();
             let from = dice(4) as Tick * bar + dice(3) as Tick * PPQ;
             d.edit("Set up", |p| {
-                p.track_mut(t).map(|t| t.clips.clear());
+                p.track_mut(t).unwrap().clips.clear();
                 p.loop_on = dice(2) == 0;
                 p.loop_range = (dice(3) as Tick * bar, (3 + dice(2) as Tick) * bar);
                 for _ in 0..dice(4) {
@@ -1965,6 +1965,37 @@ mod tests {
         assert!(!d.is_recording() && d.notices.iter().any(|n| n.bad));
         assert_eq!(d.p.samples.get("take 1").unwrap().len(), 120_000);
         d.farewell();
+    }
+
+    #[test]
+    #[ignore = "measures; MINUTES of recording take 11 MB of memory and of disk each"]
+    fn a_long_take() {
+        let minutes: usize = std::env::var("MINUTES").map_or(5, |m| m.parse().unwrap());
+        let dir = folder("hours");
+        let mut d = Desk::offline_at(Library::at(&dir));
+        d.open(crate::fixture::song(), None);
+        let t = d.edit("Add track", |p| p.add_track("Voice", TrackKind::Audio, 0.0));
+        d.record_on(t, Some(Microphone::silent(48_000.0)));
+        d.run(0.1);
+        for _ in 0..minutes * 6 {
+            sing(&d, 10.0);
+            while d.recording.as_ref().and_then(|t| t.mic.as_ref()).is_some_and(|m| m.tape.head.waits()) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        let mut step = |what: &str, f: &mut dyn FnMut(&mut Desk)| {
+            let t = Instant::now();
+            f(&mut d);
+            println!("{what}: {:.2} s", t.elapsed().as_secs_f32());
+        };
+        step("stop", &mut |d| d.stop_recording());
+        step("one frame", &mut |d| d.tick(0.01));
+        step("copy", &mut |d| d.recovery.finish());
+        step("save", &mut |d| d.save(&dir.join("Song")));
+        step("save again", &mut |d| d.save(&dir.join("Song")));
+        assert_eq!(d.p.samples.get("take 1").unwrap().len(), minutes * 60 * 48_000);
+        d.farewell();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -100,11 +100,12 @@ fn stray(def: &DeviceDef, seed: u64, seconds: f32) -> (f32, f32) {
         }
         let mut input = [[0.0f32; N]; 2];
         if effect && busy {
-            for i in 0..N {
+            let [l, r] = &mut input;
+            for (i, (l, r)) in l.iter_mut().zip(r).enumerate() {
                 let k = (step * N + i) as f32;
                 let tone = (k * 0.031).sin() * 0.4 * (1.0 - (k % 12_000.0) / 12_000.0);
-                input[0][i] = tone + noise.bipolar() * 0.05;
-                input[1][i] = tone + noise.bipolar() * 0.05;
+                *l = tone + noise.bipolar() * 0.05;
+                *r = tone + noise.bipolar() * 0.05;
             }
         }
         let ins: [&[f32]; 4] = [&input[0], &input[1], &input[0], &input[1]];
@@ -118,13 +119,11 @@ fn stray(def: &DeviceDef, seed: u64, seconds: f32) -> (f32, f32) {
         for h in &x.hosts {
             h.collect_garbage();
         }
-        for c in 0..2 {
-            for i in 0..N {
-                let (a, b) = (out[0][c][i], out[1][c][i]);
-                top = top.max(b.abs());
-                if (a - b).abs() > worst {
-                    (worst, when) = ((a - b).abs(), t);
-                }
+        let [short, long] = &out;
+        for (a, b) in short.iter().flatten().zip(long.iter().flatten()) {
+            top = top.max(b.abs());
+            if (a - b).abs() > worst {
+                (worst, when) = ((a - b).abs(), t);
             }
         }
     }

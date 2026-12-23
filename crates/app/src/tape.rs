@@ -99,7 +99,7 @@ impl Sound {
         }
     }
 
-    pub fn len(&self) -> usize {
+    fn len(&self) -> usize {
         self.left.len()
     }
 
@@ -154,6 +154,11 @@ impl Head {
         for f in frames {
             let _ = self.queue.push(f);
         }
+    }
+
+    #[cfg(test)]
+    pub fn waits(&self) -> bool {
+        !self.queue.is_empty()
     }
 
     fn first(&self) -> Option<f64> {
