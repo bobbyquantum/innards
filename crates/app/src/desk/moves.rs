@@ -14,6 +14,9 @@ use crate::take;
 
 /// Seconds without news after which a wheel counts as let go: nobody says so.
 const WHEEL_REST: f32 = 0.8;
+/// Seconds without a button or news after which a hand must have gone: scrolled,
+/// and the view was left before it could say that it is over.
+const GONE: f32 = 1.0;
 /// More knobs of a device than this at once is a preset, not a hand.
 const FINGERS: usize = 3;
 /// A leap forward by more than this is a place of its own.
@@ -38,6 +41,8 @@ struct Held {
     rest: f32,
     /// Seconds until a wheel counts as let go.
     left: Option<f32>,
+    /// Seconds since the last news.
+    still: f32,
     /// What is being written.
     stroke: Option<Stroke>,
 }
@@ -45,6 +50,8 @@ struct Held {
 struct Stroke {
     /// The lane without it.
     base: Vec<Point>,
+    /// It was switched off.
+    off: bool,
     drawn: BTreeMap<Tick, f32>,
     last: Tick,
     /// Its end holds, instead of leading back to the old curve.
@@ -174,9 +181,9 @@ impl Desk {
 
     fn hold(&mut self, track: u64, target: Target, was: f32, is: f32, left: Option<f32>) {
         if let Some(h) = self.moves_held.find(track, &target) {
-            (h.value, h.left) = (is, left);
+            (h.value, h.left, h.still) = (is, left, 0.0);
         } else {
-            self.moves_held.held.push(Held { track, target, value: is, rest: was, left, stroke: None });
+            self.moves_held.held.push(Held { track, target, value: is, rest: was, left, still: 0.0, stroke: None });
         }
         self.write_moves();
     }
@@ -214,7 +221,7 @@ impl Desk {
             let Some(t) = self.p.track_mut(h.track) else { return };
             let of = (h.track, h.target.clone());
             let l = t.lane_mut(h.target.clone());
-            l.off = false;
+            let off = std::mem::take(&mut l.off);
             let base = l.points.clone();
             if base.is_empty() && !self.moves_held.fresh.contains(&of) {
                 self.moves_held.fresh.push(of.clone());
@@ -225,7 +232,7 @@ impl Desk {
                 self.moves_held.names.push(name);
             }
             let lasting = self.moves_held.fresh.contains(&of);
-            h.stroke = Some(Stroke { base, drawn: [(from, unit)].into(), last: from, lasting });
+            h.stroke = Some(Stroke { base, off, drawn: [(from, unit)].into(), last: from, lasting });
         }
         if let Some(s) = &mut h.stroke {
             s.drawn.insert(now, unit);
@@ -276,6 +283,16 @@ impl Desk {
         self.release(|h| h.left.is_none());
     }
 
+    /// Once per frame without a pressed button: nobody can hold a knob for long.
+    /// Returns whether something is held still.
+    pub fn no_button(&mut self, dt: f32) -> bool {
+        for h in &mut self.moves_held.held {
+            h.still += dt;
+        }
+        self.release(|h| h.left.is_none() && h.still > GONE);
+        !self.moves_held.held.is_empty()
+    }
+
     /// Everything is let go, wheels too.
     pub(super) fn hands_off(&mut self) {
         self.release(|_| true);
@@ -292,7 +309,8 @@ impl Desk {
                 t.automation.retain(|l| l.target != h.target);
                 self.moves_held.fresh.retain(|f| *f != (h.track, h.target.clone()));
             } else {
-                t.lane_mut(h.target.clone()).points = s.base;
+                let l = t.lane_mut(h.target.clone());
+                (l.points, l.off) = (s.base, s.off);
             }
             set(t, &h.target, h.rest);
             self.history.revision += 1;
@@ -422,6 +440,22 @@ mod tests {
             assert_eq!(lane(&d, t).points.len(), 1);
             d.undo();
         }
+    }
+
+    #[test]
+    fn a_hand_that_never_said_goodbye_lets_go_too() {
+        let (mut d, t) = desk(&[(0.0, -20.0)]);
+        gain(&mut d, t, -3.0);
+        assert!((0..30).all(|_| d.no_button(FRAME)));
+        assert!(d.holds(t, &Target::Gain));
+        // Still scrolling.
+        gain(&mut d, t, -4.0);
+        assert!((0..50).all(|_| d.no_button(FRAME)));
+        assert!(d.holds(t, &Target::Gain));
+        assert!(!(0..20).all(|_| d.no_button(FRAME)));
+        assert!(!d.holds(t, &Target::Gain));
+        (0..20).for_each(|_| go(&mut d));
+        assert!((volume(&d, t) + 20.0).abs() < 0.5);
     }
 
     #[test]
