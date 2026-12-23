@@ -171,6 +171,21 @@ pub fn song() -> Project {
     p
 }
 
+/// A library in `dir` that remembers `n` saved songs.
+pub fn library(dir: &std::path::Path, n: usize) -> crate::library::Library {
+    let lib = crate::library::Library::at(dir);
+    let names = ["Kitchen at 2 am", "First try", "Untitled 7", "Rain on tin, long version", "Loop for Ada", "Bells"];
+    for (i, name) in names.iter().take(n).enumerate().rev() {
+        let mut p = (DEMOS[i % DEMOS.len()].build)();
+        p.name = name.to_string();
+        let at = dir.join("songs").join(name);
+        if file::save(&p, &at).is_ok() {
+            lib.remember(&at);
+        }
+    }
+    lib
+}
+
 /// `n` stand-ins, repeated if need be.
 pub fn demos(n: usize) -> &'static [Song] {
     DEMOS.into_iter().cycle().take(n).collect::<Vec<_>>().leak()

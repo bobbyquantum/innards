@@ -4,6 +4,8 @@
 mod commands;
 mod dialogs;
 mod keys;
+#[cfg(test)]
+mod tests;
 mod top;
 
 use std::cell::RefCell;

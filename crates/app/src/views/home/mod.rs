@@ -208,6 +208,10 @@ impl Home {
         let starts: Vec<usize> = (0..STARTS.len()).filter(possible).collect();
         let plan = Plan::new(r.size(), &starts, desk.has_song(), self.recent.songs.len(), self.songs.len());
 
+        if desk.has_song() && !ui.any_popup_open() && ui.key_pressed(Key::Escape) {
+            ui.consume_key(Key::Escape);
+            desk.go([]);
+        }
         let away = smoothstep(0.0, r.h * 0.7, self.scrolled);
         let plug = self.machine(ui, r, away);
         self.hero(ui, Rect { y: r.y - self.scrolled, ..r }, &plan, plug);
@@ -276,7 +280,8 @@ impl Home {
         let b = &self.backdrop;
         let base = content.min() + plan.base;
         self.word.show(ui, base, plan.size, theme::hue(LIGHT), plug, |d| b.output(now, d));
-        let st = theme::large().color(theme::BONE_DIM);
+        let st = if content.w < 1200.0 { theme::title() } else { theme::large() };
+        let st = st.color(theme::BONE_DIM.mix(theme::BONE, 0.35));
         ui.p.text_in(plan.tagline.translate(content.min()), Align::Left, "A music studio you can open all the way down.", &st);
     }
 
@@ -348,6 +353,7 @@ impl Home {
         self.tint = (looked_at.map_or(self.tint.0, theme::hue), looked_at.is_some());
     }
 
+    /// Arrow keys go from item to item.
     fn arrows(&mut self, ui: &mut Ui, plan: &Plan, ids: &[Id]) {
         let now = ids.iter().position(|i| ui.has_focus(*i));
         for (key, dir) in [

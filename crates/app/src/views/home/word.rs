@@ -184,7 +184,7 @@ fn even(raw: &[Vec2], step: f32) -> Vec<(Vec2, f32)> {
 
 impl Word {
     /// Write it with an "n" of `size` pixels, standing on `base` (left end).
-    /// `signal` gives displacement and level at a distance in pixels before
+    /// `signal` gives displacement and level at a distance before
     /// the cable's end; the cable goes on to `plug` if there is one.
     pub fn show(
         &self,
@@ -210,8 +210,8 @@ impl Word {
             levels.clear();
             // Pieces of the same kind that follow each other are one line.
             while let Some(q) = self.points.get(i).filter(|q| q.how == how) {
-                let (swing, level) = signal((total - q.along) * size);
-                let give = if how == Pressure::Letter { 0.030 } else { 0.055 };
+                let (swing, level) = signal((total - q.along) * 76.0);
+                let give = if how == Pressure::Letter { 0.018 } else { 0.050 };
                 run.push(base + q.at * size + q.normal * (swing * size * give));
                 levels.push(level);
                 i += 1;
@@ -239,7 +239,7 @@ impl Word {
             for i in 0..=steps {
                 let t = i as f32 / steps as f32;
                 let n = (at((t + 0.01).min(1.0)) - at((t - 0.01).max(0.0))).normalized().perp();
-                let (swing, level) = signal(-t * length);
+                let (swing, level) = signal(-t * length / size * 76.0);
                 let free = smoothstep(1.0, 0.8, t) * smoothstep(0.0, 0.1, t);
                 run.push(at(t) + n * (swing * size * 0.09 * free));
                 levels.push(level);

@@ -32,6 +32,7 @@ pub struct Film<'a> {
 
 impl Film<'_> {
     pub fn draw(&self, ui: &mut Ui, r: Rect, minis: &Minis) {
+        ui.name(self.song.title, r);
         let hue = theme::hue(self.song.hue);
         let hair = ui.p.hair();
         let lit = if self.opening { 1.0 } else { self.lit };

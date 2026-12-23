@@ -26,6 +26,7 @@ innards shot PLACE OUT.png [options]
   --browser                          with the browser open
   --track NAME                       select this track
   --stand-ins N                      N made-up demo songs on the start screen
+  --recent N                         and N made-up recent songs
   --pointer X,Y                      where the pointer is
 ";
 
@@ -38,6 +39,7 @@ struct Options {
     browser: bool,
     track: Option<String>,
     stand_ins: usize,
+    recent: usize,
     pointer: Option<(f32, f32)>,
 }
 
@@ -55,6 +57,7 @@ pub fn command(args: &[String]) -> Result<()> {
         browser: false,
         track: None,
         stand_ins: 0,
+        recent: 0,
         pointer: None,
     };
     let mut it = args[2..].iter();
@@ -72,6 +75,7 @@ pub fn command(args: &[String]) -> Result<()> {
             "--dock" => o.dock = value()?,
             "--browser" => o.browser = true,
             "--stand-ins" => o.stand_ins = value()?.parse()?,
+            "--recent" => o.recent = value()?.parse()?,
             "--pointer" => {
                 let v = value()?;
                 let (x, y) = v.split_once(',').context("a pointer is X,Y")?;
@@ -86,6 +90,11 @@ pub fn command(args: &[String]) -> Result<()> {
     shell.browser_open = o.browser;
     if o.stand_ins > 0 {
         shell.show_demos(crate::fixture::demos(o.stand_ins));
+    }
+    if o.recent > 0 {
+        let dir = std::env::temp_dir().join("innards-stand-ins");
+        let _ = std::fs::remove_dir_all(&dir);
+        shell.desk.library = crate::fixture::library(&dir, o.recent);
     }
     let mut view = Headless::new(o.size.0, o.size.1, 2.0)?;
     if let Some((x, y)) = o.pointer {
