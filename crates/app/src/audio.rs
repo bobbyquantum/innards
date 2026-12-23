@@ -50,13 +50,25 @@ fn name_of(d: &cpal::Device) -> String {
 impl Speakers {
     /// Open the default output and create a studio at its sample rate.
     pub fn open() -> Result<(Studio, Speakers)> {
+        Self::start(None)
+    }
+
+    /// Like [`Speakers::open`], but nothing can be heard. Tells for each
+    /// buffer what part of its time the music took.
+    pub fn silent() -> Result<(Studio, Speakers, Arc<ArrayQueue<f32>>)> {
+        let took = Arc::new(ArrayQueue::new(1 << 16));
+        let (studio, speakers) = Self::start(Some(took.clone()))?;
+        Ok((studio, speakers, took))
+    }
+
+    fn start(silent: Option<Arc<ArrayQueue<f32>>>) -> Result<(Studio, Speakers)> {
         let device = cpal::default_host().default_output_device().context("no audio output device")?;
         let supported = device.default_output_config()?;
         if supported.sample_format() != cpal::SampleFormat::F32 {
             bail!("the output device wants {:?} samples", supported.sample_format());
         }
         let config = supported.config();
-        let channels = config.channels as usize;
+        let (channels, sample_rate) = (config.channels as usize, config.sample_rate as f32);
         let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
         let (studio, mut audio) = Studio::new(config.sample_rate as f32, (cores / 2).saturating_sub(1).min(5));
         audio.go_live();
@@ -68,7 +80,13 @@ impl Speakers {
             move |data: &mut [f32], info| {
                 let t = info.timestamp();
                 audio.set_clock(seconds(t.callback), seconds(t.playback));
+                let began = std::time::Instant::now();
                 play(&mut audio, data, channels, &mut l, &mut r);
+                if let Some(took) = &silent {
+                    let time = data.len() as f32 / channels as f32 / sample_rate;
+                    let _ = took.push(began.elapsed().as_secs_f32() / time);
+                    data.fill(0.0);
+                }
             },
             // Called on the audio thread for some errors: no printing.
             move |e| {

@@ -25,6 +25,7 @@ fn main() -> Result<()> {
         ["devices"] => cli::devices(None),
         ["devices", id] => cli::devices(Some(id)),
         ["render", ..] => cli::render_command(&args[1..]),
+        ["rehearse", ..] => cli::rehearse(&args[1..]),
         ["shot", ..] => shot::command(&args[1..]),
         [dir] if Path::new(dir).join("project.ron").exists() => {
             let mut desk = Desk::live();

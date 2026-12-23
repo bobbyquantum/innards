@@ -1,5 +1,6 @@
 //! Command line: render, inspect and list without opening a window.
 
+use std::time::Duration;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -20,6 +21,9 @@ innards — a music studio you can open all the way down
       --picture OUT.png            spectrogram
       --report                     loudness, balance, levels per section
       --bars FROM TO               only part of it
+  innards rehearse SONG            play through the sound card without a sound and
+                                   tell how close it comes to dropouts
+      --bars FROM TO               only part of it
   innards shot PLACE OUT.png       picture of the interface (see --help shot)
 ";
 
@@ -32,6 +36,55 @@ pub fn load_song(what: &str) -> Result<Project> {
         bail!("`{what}` is neither a demo song nor a project folder; `innards demos` lists the demos");
     }
     innards_song::file::load(dir, factory::get).map_err(|e| anyhow!(e))
+}
+
+/// Play for real, but silently, and count what came too late.
+pub fn rehearse(args: &[String]) -> Result<()> {
+    let [song, rest @ ..] = args else { bail!("usage: innards rehearse SONG [--bars FROM TO]") };
+    let p = load_song(song)?;
+    let bar = p.bar() as f64;
+    let (from, to) = match rest {
+        [] => (0, p.end()),
+        [a, x, y] if a == "--bars" => ((x.parse::<f64>()? * bar) as i64, (y.parse::<f64>()? * bar) as i64),
+        _ => bail!("usage: innards rehearse SONG [--bars FROM TO]"),
+    };
+    let (mut studio, _speakers, took) = crate::audio::Speakers::silent()?;
+    let mut p = p;
+    p.loop_on = false;
+    studio.sync(&p);
+    while studio.behind() {
+        std::thread::sleep(Duration::from_millis(5));
+        studio.sync(&p);
+    }
+    studio.seek(from);
+    std::thread::sleep(Duration::from_millis(500));
+    while took.pop().is_some() {}
+    studio.play();
+    let (mut all, mut began) = (Vec::new(), false);
+    loop {
+        std::thread::sleep(Duration::from_millis(20));
+        studio.collect();
+        all.extend(std::iter::from_fn(|| took.pop()));
+        began |= studio.playing();
+        if studio.position() >= to as f64 || (began && !studio.playing()) {
+            break;
+        }
+    }
+    if all.is_empty() {
+        bail!("the sound card asked for nothing");
+    }
+    let late = all.iter().filter(|x| **x >= 1.0).count();
+    all.sort_by(f32::total_cmp);
+    let at = |q: f64| all[((all.len() - 1) as f64 * q) as usize] * 100.0;
+    println!(
+        "{:28} {:6} buffers  typical {:3.0} %  1 in 100 above {:3.0} %  worst {:3.0} %  late {late}",
+        p.name,
+        all.len(),
+        at(0.5),
+        at(0.99),
+        at(1.0)
+    );
+    Ok(())
 }
 
 pub fn demos() {
