@@ -5,16 +5,19 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use innards_engine::{Edge, NodeId, NodeKind, Patch, Port, Prim, layout_spaced};
+use innards_engine::{Edge, NodeId, NodeKind, Patch, Port, Prim};
 use innards_ui::theme::Hue;
-use innards_ui::{Cable, Painter, Rect, Vec2, rect, vec2};
+use innards_ui::{Cable, Lane, Painter, Rect, Vec2, rect, vec2};
 
-use super::{Face, Shape, docks};
+use super::arrange::{Kind, Link, Part, arrange};
+use super::{Face, Role, Shape, docks, route};
 
 pub struct Item {
     pub id: NodeId,
     pub face: Face,
     pub at: Vec2,
+    /// It holds its signal back, so that a loop can close here.
+    waits: bool,
 }
 
 impl Item {
@@ -35,6 +38,8 @@ pub struct Wire {
     pub edge: Edge,
     pub from: usize,
     pub to: usize,
+    /// The way around what is between its ends.
+    pub lane: Option<Lane>,
 }
 
 #[derive(Default)]
@@ -65,7 +70,8 @@ impl Scene {
                 },
                 Some(_) => None,
             };
-            items.push(Item { id: n.id, face: Face::new(p, n, &rest), at: Vec2::ZERO });
+            let waits = matches!(n.kind, NodeKind::Prim(Prim::Delay1));
+            items.push(Item { id: n.id, face: Face::new(p, n, &rest), at: Vec2::ZERO, waits });
         }
         let index: HashMap<NodeId, usize> = items.iter().enumerate().map(|(i, x)| (x.id, i)).collect();
         // A broken patch may name sockets that do not exist: nothing to draw
@@ -74,12 +80,13 @@ impl Scene {
             let (from, to) = (*index.get(&e.from.node)?, *index.get(&e.to.node)?);
             items[from].face.outputs.get(e.from.port)?;
             items[to].face.inputs.get(e.to.port)?;
-            Some(Wire { edge: *e, from, to })
+            Some(Wire { edge: *e, from, to, lane: None })
         };
         let wires: Vec<Wire> = p.edges.iter().filter_map(wire).collect();
         let into = wires.iter().enumerate().map(|(i, w)| (w.edge.to, i)).collect();
         let mut s = Scene { items, index, docked, wires, into };
         s.settle(p, places);
+        s.route();
         s
     }
 
@@ -90,7 +97,7 @@ impl Scene {
         };
         let mut at = known(self, places);
         if at.iter().all(Option::is_none) {
-            places.extend(self.arranged(p));
+            places.extend(self.arranged());
             at = known(self, places);
         }
         for (item, q) in self.items.iter_mut().zip(&at) {
@@ -141,209 +148,88 @@ impl Scene {
         vec2(p.x.round(), p.y.round())
     }
 
-    /// Fresh positions for everything: signal runs from left to right.
-    pub fn arranged(&self, p: &Patch) -> HashMap<NodeId, [f32; 2]> {
-        let face = |id: NodeId| self.index.get(&id).map(|i| &self.items[*i].face);
-        let crowd = self.items.len() > 60;
-        let mut places = layout_spaced(
-            p,
-            &|n| face(n.id).map(|f| [f.size.x, f.size.y]),
-            &|n, port, input| {
-                let f = face(n.id);
-                let s = f.and_then(|f| if input { f.inputs.get(port) } else { f.outputs.get(port) });
-                s.map_or(0.0, |s| s.at.y)
-            },
-            if crowd { 72.0 } else { 104.0 },
-            &|n| match face(n.id).map(|f| f.shape) {
-                Some(Shape::Knob | Shape::Tag | Shape::Number) => 6.0,
-                Some(s) if s.is_plate() => 32.0,
-                _ => 16.0,
-            },
-        );
-        self.snug(&mut places, if crowd { 40.0 } else { 52.0 });
-        places
+    /// Fresh positions for everything: signal runs from left to right, in
+    /// rows if it is long.
+    pub fn arranged(&self) -> HashMap<NodeId, [f32; 2]> {
+        let parts: Vec<Part> = self
+            .items
+            .iter()
+            .map(|i| Part {
+                size: i.face.size,
+                kind: match i.face.shape {
+                    Shape::Knob | Shape::Tag | Shape::Number => Kind::Source,
+                    Shape::Input => Kind::In,
+                    Shape::Output => Kind::Out,
+                    s if s.is_plate() => Kind::Plate,
+                    _ => Kind::Op,
+                },
+                ins: i.face.inputs.iter().map(|s| s.at.y).collect(),
+                outs: i.face.outputs.iter().map(|s| s.at.y).collect(),
+            })
+            .collect();
+        let links: Vec<Link> = self
+            .wires
+            .iter()
+            .map(|w| {
+                let (out, input) = (w.edge.from.port, w.edge.to.port);
+                let source = parts[w.from].kind == Kind::Source;
+                let heard = |s: &super::Socket| s.role == Role::Audio;
+                let sound = !source && heard(&self.items[w.from].face.outputs[out]) && heard(&self.items[w.to].face.inputs[input]);
+                let back = self.items[w.to].waits && self.leads(w.to, w.from);
+                Link { from: w.from, out, to: w.to, input, sound, back }
+            })
+            .collect();
+        let at = arrange(&parts, &links);
+        self.items.iter().zip(at).map(|(i, q)| (i.id, [q.x, q.y])).collect()
     }
 
-    /// Columns are as wide as their widest node, which leaves small ones
-    /// with long cables. Pull every node towards what it feeds.
-    fn snug(&self, places: &mut HashMap<NodeId, [f32; 2]>, gap: f32) {
-        let mut at: Vec<Vec2> =
-            self.items.iter().map(|i| places.get(&i.id).map_or(Vec2::ZERO, |p| vec2(p[0], p[1]))).collect();
-        let was: Vec<f32> = at.iter().map(|p| p.x).collect();
-        let boxed = |i: usize, at: &[Vec2]| rect(at[i].x, at[i].y, self.items[i].face.size.x, self.items[i].face.size.y);
-        // Room between two boxes above each other, and beside each other.
-        let slack = |i: usize| -> f32 { if self.items[i].face.shape.is_plate() { 12.0 } else { 3.0 } };
-        let mut order: Vec<usize> = (0..at.len()).collect();
-        order.sort_by(|a, b| was[*b].total_cmp(&was[*a]));
-        let mut done: Vec<usize> = Vec::new();
-        for &i in &order {
-            let size = self.items[i].face.size;
-            // A steep cable needs more room to turn.
-            let reach = |w: &Wire| {
-                let y0 = at[w.from].y + self.items[w.from].face.outputs[w.edge.from.port].at.y;
-                let y1 = at[w.to].y + self.items[w.to].face.inputs[w.edge.to.port].at.y;
-                at[w.to].x - gap - ((y1 - y0).abs() * 0.16).min(60.0)
-            };
-            let ahead = self.wires.iter().filter(|w| w.from == i && was[w.to] > was[i] + 1.0);
-            let Some(mut right) = ahead.map(reach).reduce(f32::min) else {
-                done.push(i);
-                continue;
-            };
-            for _ in 0..self.items.len() {
-                let r = rect(right - size.x, at[i].y, size.x, size.y);
-                let hit = done.iter().find(|j| {
-                    let s = f32::max(slack(i), slack(**j));
-                    let q = boxed(**j, &at);
-                    q.y < r.bottom() + s && r.y < q.bottom() + s && q.x < r.right() + 24.0 && r.x < q.right() + 24.0
-                });
-                match hit {
-                    Some(j) => right = at[*j].x - 25.0,
-                    None => break,
-                }
+    /// Does the signal of `a` arrive at `b`?
+    fn leads(&self, a: usize, b: usize) -> bool {
+        let mut seen = vec![false; self.items.len()];
+        let mut todo = vec![a];
+        while let Some(i) = todo.pop() {
+            if i == b {
+                return true;
             }
-            at[i].x = right - size.x;
-            done.push(i);
+            if !std::mem::replace(&mut seen[i], true) {
+                todo.extend(self.wires.iter().filter(|w| w.from == i).map(|w| w.to));
+            }
         }
-        self.clear_cables(&mut at);
-        for (i, item) in self.items.iter().enumerate() {
-            places.insert(item.id, [at[i].x.round(), at[i].y.round()]);
-        }
+        false
     }
 
-    /// Boxes in the way of cables that only pass by move up or down.
-    #[allow(clippy::type_complexity)]
-    fn clear_cables(&self, at: &mut Vec<Vec2>) {
-        let (n, w) = (self.items.len(), self.wires.len());
-        if w == 0 || n < 3 {
-            return;
-        }
-        let mut budget = (15_000_000 / (n * w * 20)).clamp(4, 260);
-        let boxed = |i: usize, at: &[Vec2]| rect(at[i].x, at[i].y, self.items[i].face.size.x, self.items[i].face.size.y);
-        let ends = |w: &Wire, at: &[Vec2]| {
-            let a = at[w.from] + self.items[w.from].face.outputs[w.edge.from.port].at;
-            let b = at[w.to] + self.items[w.to].face.inputs[w.edge.to.port].at;
-            (a, b)
-        };
-        // How much of all cables is hidden, by the box that hides it, and
-        // how far they climb.
-        let look = |at: &[Vec2]| {
-            let boxes: Vec<Rect> = (0..n).map(|i| boxed(i, at).inset(-5.0)).collect();
-            let (mut cost, mut hides) = (0.0f32, vec![(0.0f32, 0.0f32); n]);
-            for w in &self.wires {
-                let (a, b) = ends(w, at);
-                let cable = Cable::new(a, b, innards_ui::theme::NEUTRAL);
-                cost += (a.y - b.y).abs();
-                let steps = (a.distance(b) / 30.0).clamp(6.0, 60.0) as usize;
-                let part = a.distance(b) / steps as f32;
-                for k in 1..steps {
-                    let q = cable.point(k as f32 / steps as f32);
-                    for (i, r) in boxes.iter().enumerate() {
-                        if r.contains(q) && i != w.from && i != w.to {
-                            hides[i].0 += part;
-                            hides[i].1 += q.y * part;
-                            cost += part * 3.0;
-                        }
-                    }
-                }
-            }
-            let all = boxes.iter().copied().reduce(|a, b| a.union(b)).unwrap_or(Rect::ZERO);
-            (cost + all.h * 0.6, hides)
-        };
-        // What only feeds a box goes along with it.
-        let company = |i: usize| {
-            let mut with = vec![false; n];
-            with[i] = true;
-            for _ in 0..12 {
-                let before = with.clone();
-                for (j, with) in with.iter_mut().enumerate() {
-                    let mut out = self.wires.iter().filter(|w| w.from == j).peekable();
-                    *with |= out.peek().is_some() && out.all(|w| before[w.to]);
-                }
-                if with == before {
-                    break;
-                }
-            }
-            with
-        };
-        let shifted = |at: &[Vec2], who: &[bool], dy: f32| {
-            let mut now = at.to_vec();
-            let mut moved: Vec<usize> = (0..n).filter(|i| who[*i]).collect();
-            for i in &moved {
-                now[*i].y += dy;
-            }
-            // Others make room in the same direction.
-            let mut k = 0;
-            while k < moved.len() && moved.len() < n * 3 {
-                let r = boxed(moved[k], &now);
-                for j in 0..n {
-                    let q = boxed(j, &now);
-                    if !moved.contains(&j) && q.inset(-6.0).intersects(r) {
-                        now[j].y = if dy < 0.0 { r.y - q.h - 14.0 } else { r.bottom() + 14.0 };
-                        moved.push(j);
-                    }
-                }
-                k += 1;
-            }
-            now
-        };
-        let clash = |at: &[Vec2]| (0..n).any(|i| (0..i).any(|j| boxed(i, at).intersects(boxed(j, at))));
-        let (mut cost, mut hides) = look(at);
-        let mut stuck = vec![false; n];
-        while budget > 0 {
-            let worst = (0..n).filter(|i| hides[*i].0 > 1.0 && !stuck[*i]).max_by(|a, b| hides[*a].0.total_cmp(&hides[*b].0));
-            let Some(i) = worst else { break };
-            let r = boxed(i, at);
-            let y = hides[i].1 / hides[i].0;
-            let (up, down) = (y - r.bottom() - 16.0, y - r.y + 16.0);
-            let mut alone = vec![false; n];
-            alone[i] = true;
-            let mut best: Option<(f32, Vec<Vec2>, Vec<(f32, f32)>)> = None;
-            // Or the ends of the cables behind it move instead.
-            let mut plans: Vec<(Vec<bool>, [f32; 4])> = Vec::new();
-            for who in [alone, company(i)] {
-                plans.push((who, [up, down, up - 34.0, down + 34.0]));
-            }
-            for w in self.wires.iter().filter(|w| w.from != i && w.to != i) {
-                let (a, b) = ends(w, at);
-                let cable = Cable::new(a, b, innards_ui::theme::NEUTRAL);
-                if plans.len() < 6 && (1..24).any(|k| r.contains(cable.point(k as f32 / 24.0))) {
-                    let over = r.y - 16.0;
-                    let under = r.bottom() + 16.0;
-                    plans.push((company(w.from), [over - a.y, under - a.y, over - a.y - 20.0, under - a.y + 20.0]));
-                    let mut to = vec![false; n];
-                    to[w.to] = true;
-                    plans.push((to, [over - b.y, under - b.y, over - b.y - 20.0, under - b.y + 20.0]));
-                }
-            }
-            for (who, by) in plans {
-                for dy in by {
-                    let now = shifted(at, &who, dy);
-                    budget = budget.saturating_sub(1);
-                    if clash(&now) {
-                        continue;
-                    }
-                    let (c, h) = look(&now);
-                    if c < cost - 4.0 && best.as_ref().is_none_or(|b| c < b.0) {
-                        best = Some((c, now, h));
-                    }
-                }
-            }
-            match best {
-                Some((c, now, h)) => {
-                    (*at, cost, hides) = (now, c, h);
-                    stuck.fill(false);
-                }
-                None => stuck[i] = true,
-            }
+    /// Cables go around what is in their way.
+    fn route(&mut self) {
+        let boxes: Vec<Rect> = self.items.iter().map(Item::rect).collect();
+        let wires: Vec<route::Wire> = self
+            .wires
+            .iter()
+            .map(|w| route::Wire {
+                a: self.items[w.from].output(w.edge.from.port),
+                b: self.items[w.to].input(w.edge.to.port),
+                from: w.from,
+                to: w.to,
+                out: w.edge.from.port,
+            })
+            .collect();
+        for (w, lane) in self.wires.iter_mut().zip(route::lanes(&boxes, &wires).0) {
+            w.lane = lane;
         }
     }
 
+    /// All parts, and cables that swing out further.
     pub fn bounds(&self) -> Rect {
-        self.items.iter().map(Item::rect).reduce(|a, b| a.union(b)).unwrap_or(rect(-200.0, -120.0, 400.0, 240.0))
+        let loops = self.wires.iter().filter(|w| w.lane.is_some()).map(|w| self.cable(w).swept());
+        self.items.iter().map(Item::rect).chain(loops).reduce(|a, b| a.union(b)).unwrap_or(rect(-200.0, -120.0, 400.0, 240.0))
     }
     /// Where everything is drawn, to be written into the patch.
     pub fn places(&self) -> HashMap<NodeId, [f32; 2]> {
         self.items.iter().map(|i| (i.id, [i.at.x, i.at.y])).collect()
+    }
+    /// The cable of a wire at rest.
+    pub fn cable(&self, w: &Wire) -> Cable<'static> {
+        let (a, b) = (self.items[w.from].output(w.edge.from.port), self.items[w.to].input(w.edge.to.port));
+        Cable::new(a, b, innards_ui::theme::NEUTRAL).lane(w.lane)
     }
     pub fn get(&self, id: NodeId) -> Option<&Item> {
         self.index.get(&id).map(|i| &self.items[*i])
@@ -352,9 +238,15 @@ impl Scene {
 
 /// A patch reduced to boxes and lines, for small pictures.
 pub struct Outline {
-    bounds: Rect,
+    pub bounds: Rect,
     boxes: Vec<(Rect, bool)>,
-    lines: Vec<(Vec2, Vec2)>,
+    lines: Vec<Line>,
+}
+
+struct Line {
+    points: Vec<Vec2>,
+    /// The output it comes from.
+    from: Port,
 }
 
 /// Where the patch is in memory, how big it is, and its name.
@@ -376,28 +268,45 @@ pub fn outline(p: &Patch) -> Rc<Outline> {
             .or_insert_with(|| {
                 let s = Scene::new(p, &mut HashMap::new());
                 let boxes = s.items.iter().map(|i| (i.rect(), i.face.shape.is_plate())).collect();
-                let line = |w: &Wire| (s.items[w.from].output(w.edge.from.port), s.items[w.to].input(w.edge.to.port));
+                let line = |w: &Wire| {
+                    let c = s.cable(w);
+                    let n = if c.lane.is_some() { 90 } else { 16 };
+                    Line { points: (0..=n).map(|i| c.point(i as f32 / n as f32)).collect(), from: w.edge.from }
+                };
                 Rc::new(Outline { bounds: s.bounds(), boxes, lines: s.wires.iter().map(line).collect() })
             })
             .clone()
     })
 }
 
-/// The inside of a patch, faintly: as if seen through its case.
-pub fn xray(p: &mut Painter, patch: &Arc<Patch>, r: Rect, hue: Hue, strength: f32) {
-    outline(patch).draw(p, r, hue, strength);
+/// The inside of a patch, faintly: as if seen through its case. `light` is
+/// how much runs through a cable, 0..1, by the output it comes from.
+pub fn xray(p: &mut Painter, patch: &Arc<Patch>, r: Rect, hue: Hue, strength: f32, light: &dyn Fn(Port) -> f32) {
+    outline(patch).draw(p, r, hue, strength, light);
 }
 
 impl Outline {
-    pub fn draw(&self, p: &mut Painter, r: Rect, hue: Hue, strength: f32) {
+    /// The outputs its cables come from.
+    pub fn signals(&self) -> impl Iterator<Item = Port> + '_ {
+        self.lines.iter().map(|l| l.from)
+    }
+
+    pub fn draw(&self, p: &mut Painter, r: Rect, hue: Hue, strength: f32, light: &dyn Fn(Port) -> f32) {
         let b = self.bounds;
         let k = (r.w / b.w.max(1.0)).min(r.h / b.h.max(1.0)).min(0.6);
         let to = |q: Vec2| r.center() + (q - b.center()) * k;
         let w = 1.0f32.min(0.4 + k * 2.0);
-        for &(a, b) in &self.lines {
-            let (a, b) = (to(a), to(b));
-            let reach = vec2(((b.x - a.x) * 0.5).abs().max(3.0), 0.0);
-            p.bezier(a, a + reach, b - reach, b, (w, hue.base.alpha(0.5 * strength)));
+        let mut points = Vec::with_capacity(91);
+        for l in &self.lines {
+            points.clear();
+            points.extend(l.points.iter().map(|q| to(*q)));
+            let lit = light(l.from).clamp(0.0, 1.0);
+            if lit > 0.02 {
+                let c = hue.base.mix(hue.bright, lit * 0.7).alpha((0.45 + 0.55 * lit) * strength.max(lit));
+                p.with_glow(lit * 1.3, |p| p.polyline(&points, (w * (1.0 + 0.7 * lit), c)));
+            } else {
+                p.polyline(&points, (w, hue.base.alpha(0.42 * strength)));
+            }
         }
         for (q, plate) in &self.boxes {
             let (a, z) = (to(q.min()), to(q.max()));

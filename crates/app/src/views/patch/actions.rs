@@ -255,7 +255,7 @@ impl PatchView {
             }
             Do::Dive(path) => desk.dive(crate::desk::Place::Patch { device: here.device, path }),
             Do::Tidy => {
-                let fresh = l.scene.arranged(p);
+                let fresh = l.scene.arranged();
                 // Hold the picture still: the middle stays the middle.
                 let old = l.scene.bounds().center();
                 let boxes = l.scene.items.iter().filter_map(|i| {

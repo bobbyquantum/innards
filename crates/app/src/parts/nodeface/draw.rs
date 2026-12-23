@@ -468,7 +468,7 @@ fn plate(ui: &mut Ui, n: &Node, face: &Face, r: Rect, live: &Live, st: &Style, o
             NodeKind::Prim(Prim::Circuit { circuit, .. }) => {
                 super::schematic(&mut ui.p, circuit, inner, st.hue, live.telemetry);
             }
-            NodeKind::Sub(s) => xray(&mut ui.p, s, inner, st.hue, if st.hovered { 1.0 } else { 0.7 }),
+            NodeKind::Sub(s) => xray(&mut ui.p, s, inner, st.hue, if st.hovered { 1.0 } else { 0.7 }, &|_| 0.0),
             _ => {}
         });
     }
@@ -619,7 +619,7 @@ pub fn mini(ui: &mut Ui, kind: &NodeKind, r: Rect, hue: Hue, time: f32) {
         }
         NodeKind::Prim(Prim::Circuit { circuit, .. }) => super::schematic(&mut ui.p, circuit, r, hue, &[]),
         NodeKind::Prim(p) => symbol(&mut ui.p, p, r.centered(r.h.min(r.w) * 1.1, r.h * 0.6), hue, None),
-        NodeKind::Sub(s) => xray(&mut ui.p, s, r, hue, 1.0),
+        NodeKind::Sub(s) => xray(&mut ui.p, s, r, hue, 1.0, &|_| 0.0),
         other => ui.p.icon(icon(other), r.center(), 16.0, theme::BONE_DIM),
     }
 }

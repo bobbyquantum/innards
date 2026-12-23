@@ -3,10 +3,14 @@
 //! [`Scene`] is the geometry of a whole patch, computed once per edit;
 //! [`draw`] paints one node of it.
 
+mod arrange;
 mod draw;
 mod pictures;
+mod route;
 mod scene;
 mod schematic;
+#[cfg(test)]
+mod tests;
 
 pub use draw::{DETAIL, Live, Style, Turned, brief, capital, draw, mini, socket, symbol};
 pub use pictures::unit_curve;
