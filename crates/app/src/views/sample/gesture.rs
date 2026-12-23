@@ -8,6 +8,7 @@ use super::subject::{Subject, Window, set_window};
 use super::{Geo, Marks, SampleView, clock};
 use crate::views::arrange::ops;
 use crate::desk::{Desk, id_of};
+use crate::sung::Wanted;
 
 /// What a drag moves.
 #[derive(Clone, Debug)]
@@ -460,7 +461,7 @@ impl SampleView {
     // ---- menu --------------------------------------------------------------------------------
 
     fn menu(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Subject, geo: &Geo, resp: &Response, small: bool) {
-        let mut op = None;
+        let (mut op, mut hear) = (None, None);
         // The menu stays where it was opened.
         if resp.secondary_clicked {
             self.cursor = s.frame(geo.at(resp.pointer.x));
@@ -504,6 +505,12 @@ impl SampleView {
                 }
             }
             m.separator();
+            for (icon, text, w) in [(Icon::Voice, "Sing this with a voice", Wanted::Voice), (Icon::Note, "Make notes from this", Wanted::Notes)] {
+                if m.item_with(icon, text, "") {
+                    hear = Some(w);
+                }
+            }
+            m.separator();
             add = m.item_with(Icon::Plus, "Mark a slice here", "m");
             if slice.is_some() {
                 remove = m.item_with(Icon::Trash, "Remove slice", "");
@@ -519,6 +526,9 @@ impl SampleView {
         });
         if let Some(op) = op {
             self.begin(ui, desk, s, op);
+        }
+        if let Some(wanted) = hear {
+            self.hear(desk, s, wanted);
         }
         if play {
             self.play_or_stop(desk, s);

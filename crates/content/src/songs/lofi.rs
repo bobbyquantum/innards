@@ -500,7 +500,8 @@ fn build() -> Project {
     // The record comes out of an older machine than the rest, and is one.
     s.fx(record, "lofi", "Twelve-bit sampler");
     let groove = s.fx(record, "vinyl", "Dusty crate");
-    s.set(groove, &[("rumble", 0.05), ("mix", 0.0)]);
+    // Its own dust, but not a second shower.
+    s.set(groove, &[("rumble", 0.05), ("crackle", 0.18), ("noise", 0.06), ("mix", 0.0)]);
     s.automate(record, groove, "mix", &[(0.0, 0.0), (RECORD - 0.01, 0.0), (RECORD, 1.0), (SOLO, 1.0), (SOLO + 0.5, 0.0)]);
     let thin = s.fx(record, "eq", "");
     s.set(thin, &[("low cut", 140.0), ("freq 1", 330.0), ("gain 1", -2.0)]);
@@ -561,10 +562,12 @@ fn build() -> Project {
     let drops = s.fx(rain, "limiter", "Safety net");
     s.set(drops, &[("ceiling", -12.0)]);
     let glass = s.fx(rain, "eq", "");
-    s.automate(rain, glass, "high cut", &[(0.0, 14_000.0), (TUNE - 1.0, 14_000.0), (TUNE, 8500.0), (RAIN, 8500.0), (RAIN + 3.0, 14_000.0)]);
-    // The window: opened a little at both ends of the song.
-    s.lane(rain, Target::Gain, &[(0.0, -60.0), (0.6, -7.0), (TUNE, -12.0), (HOME - 0.5, -12.0), (HOME - 0.3, -6.0), (HOME, -12.0), (LAST, -12.0), (RAIN + 1.0, -11.0), (RAIN + 3.0, -7.0), (END - 2.0, -7.0), (END, -60.0)]);
-    s.lane(dust, Target::Gain, &[(0.0, -60.0), (0.8, -3.0), (TUNE, -7.0), (RAIN + 1.0, -7.0), (RAIN + 2.0, -60.0)]);
+    s.automate(rain, glass, "high cut", &[(0.0, 11_000.0), (TUNE - 1.5, 9000.0), (TUNE, 4500.0), (HOME - 0.5, 4500.0), (HOME - 0.3, 9000.0), (HOME, 4500.0), (RAIN, 4500.0), (RAIN + 3.0, 11_000.0)]);
+    // The window is open at both ends of the song and shut in between, where
+    // the rain is a thing one knows about rather than hears. It gets one word
+    // in when the plug is pulled.
+    s.lane(rain, Target::Gain, &[(0.0, -60.0), (0.6, -9.0), (1.0, -10.0), (TUNE - 1.0, -15.0), (TUNE, -27.0), (HOME - 0.5, -27.0), (HOME - 0.3, -13.0), (HOME, -27.0), (LAST, -27.0), (RAIN, -24.0), (RAIN + 2.0, -14.0), (RAIN + 3.5, -10.0), (END - 2.0, -10.0), (END, -60.0)]);
+    s.lane(dust, Target::Gain, &[(0.0, -60.0), (0.8, -8.0), (TUNE, -15.0), (RAIN + 1.0, -15.0), (RAIN + 2.0, -60.0)]);
 
     let last = s.fx(MASTER, "master", "Warm vinyl cut");
     s.set(last, &[("tilt", 0.7), ("air", 1.5), ("glue", 0.35), ("loudness", 5.2), ("ceiling", -1.2)]);

@@ -100,7 +100,7 @@ impl Shell {
         }
         let at = cell(30.0);
         let red = theme::Hue { base: theme::DYE, ..NEUTRAL };
-        let tip = "Notes on an instrument track, the microphone on an audio track.";
+        let tip = "Notes on an instrument track, the microphone on an audio track, and every knob, fader and wheel you move meanwhile.";
         if Button::icon(Icon::Record).on(recording).hue(red).tip_key("Record", tip, "r").show(ui, at).clicked {
             self.desk.record();
         }

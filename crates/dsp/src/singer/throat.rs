@@ -28,6 +28,7 @@ pub const DEF: KernelDef = KernelDef {
         port("size", -0.5, -1.0, 1.0, "−1 giant, −0.5 man, 0.5 woman, 1 child"),
         port("ring", 0.3, 0.0, 1.0, "gathers the third to fifth resonance so the voice carries over a band"),
         port("bright", 0.0, -1.0, 1.0, "tilt of the highs"),
+        port("focus", 0.0, 0.0, 1.0, "joins the second and third resonance to one that whistles: overtone singing"),
     ],
     outputs: &["out"],
     telemetry: "0–4 F1–F5 in Hz, 5 jaw, 6 tongue, 7 lips, 8 nose, 9 shut",
@@ -47,6 +48,8 @@ mod inp {
     pub const SIZE: usize = 9;
     pub const RING: usize = 10;
     pub const BRIGHT: usize = 11;
+    pub const FOCUS: usize = 12;
+    pub const COUNT: usize = 13;
 }
 
 struct Throat {
@@ -116,7 +119,7 @@ impl Throat {
     }
 
     /// Take on the mouth of this moment, then run a step of sound through it.
-    fn step(&mut self, c: [f32; 12]) {
+    fn step(&mut self, c: [f32; inp::COUNT]) {
         let n = self.inner as f32;
         // Nobody changes size at once; the tube would ring.
         let k = if self.fresh { 1.0 } else { smooth_coef(0.04, self.host_sr / self.every as f32) };
@@ -134,9 +137,9 @@ impl Throat {
         self.sound();
     }
 
-    fn shape(&self, c: &[f32; 12]) -> Shape {
+    fn shape(&self, c: &[f32; inp::COUNT]) -> Shape {
         let g = self.size - mouth::MAN;
-        let place = |k: usize| c[k].clamp(-0.6, 1.6);
+        let place = |k: usize| c[k].clamp(-0.1, 1.15);
         let want = mouth::formants([place(inp::JAW), place(inp::TONGUE), place(inp::LIPS)], self.size);
         let above = |x: f32, floor: f32, width: f32| {
             let d = ((x - floor) / width).clamp(-60.0, 60.0);
@@ -147,7 +150,9 @@ impl Throat {
         let floor = if c[inp::NOTE] > 1.0 { log2(note_to_hz(c[inp::NOTE].min(127.0))) } else { 6.6 };
         let f1 = above(want[0], floor, 0.10);
         let f2 = above(want[1], f1 + 0.42, 0.08);
-        let f3 = exp2(above(want[2], f2 + 0.18, 0.05));
+        let focus = c[inp::FOCUS].clamp(0.0, 1.0);
+        let f3 = above(want[2], f2 + 0.18, 0.05);
+        let f3 = exp2(f3 + focus * (f2 + 0.09 - f3));
         let (f1, f2) = (exp2(f1), exp2(f2));
 
         let size = exp2(mouth::SIZE_OCTAVES * g);
@@ -155,7 +160,7 @@ impl Throat {
         let center = 2850.0 * exp2(0.17 * g);
         let fourth = (3400.0 * size).max(f3 + 350.0);
         let fifth = (4350.0 * size).max(fourth + 500.0);
-        let third = f3 + ring * 0.5 * (center - 260.0 - f3).max(0.0);
+        let third = f3 + ring * (1.0 - focus) * 0.5 * (center - 260.0 - f3).max(0.0);
         let f4 = (fourth + ring * (center + 180.0 - fourth)).max(third + 250.0);
         let f5 = fifth + ring * 0.8 * (center + 700.0 - fifth);
 
@@ -163,8 +168,8 @@ impl Throat {
         let wide = 1.0 + 0.12 * g;
         let bw = [
             52.0 + 0.045 * f1,
-            62.0 + 0.022 * f2 + 90.0 * nose * nose,
-            50.0 + 0.040 * f3 + 80.0 * nose * nose,
+            (62.0 + 0.022 * f2) * (1.0 - 0.8 * focus) + 90.0 * nose * nose,
+            (50.0 + 0.040 * f3) * (1.0 - 0.7 * focus) + 80.0 * nose * nose,
             190.0,
             260.0,
         ];

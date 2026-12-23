@@ -3,12 +3,13 @@
 use innards_dsp::singer::phone::{Manner, Phone};
 use innards_song::Key;
 use innards_ui::theme;
-use innards_ui::{Align, Rect, Ui, Vec2, rect, vec2};
+use innards_ui::{Align, Cursor, Edit, Rect, Sense, Tip, Ui, Vec2, rect, vec2};
 
 use super::super::Cx;
 use super::super::anatomy::Section;
 use super::{State, chip_kind, knob, name, number, screen, telemetry};
 use crate::desk::Desk;
+use crate::parts::head::{self, Pose};
 
 const HISTORY: usize = 300;
 
@@ -110,8 +111,97 @@ fn pieces(st: &State, r: Rect, k: usize, y: &impl Fn(f32) -> f32) -> Vec<Vec<Vec
     out
 }
 
+/// The head of a singer whose throat is open to everybody. Dragging in it
+/// moves the tongue and the jaw.
+fn head(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut State, r: Rect) {
+    let area = screen(ui, r);
+    let mut out = [0.0; 16];
+    let t = telemetry(desk, cx, s.source.as_ref(), &mut out).to_vec();
+    let mut x = [0.0; 1024];
+    if let Some(o) = s.source.as_ref().and_then(|s| s.outs.first()) {
+        desk.probe(cx.id, *o, &mut x);
+    }
+    let level = (super::peak(&x) * 4.0).min(1.0);
+    let wide = area.w > area.h * 1.45;
+    let place = if wide { rect(area.x + 4.0, area.y, area.h, area.h) } else { area };
+
+    let mut to = Pose::read(&t, level).unwrap_or_default();
+    let find = |name: &str| s.params.iter().copied().find(|i| cx.a.specs[*i].name == name);
+    let (tongue, jaw) = (find("tongue"), find("jaw"));
+    if level < 0.01 {
+        // Nobody sings: show what the knobs do to the mouth at rest.
+        to = Pose { tongue: 0.55 + 0.6 * tongue.map_or(0.0, |i| cx.now(i)), jaw: 0.3 + 0.6 * jaw.map_or(0.0, |i| cx.now(i)), ..Pose::default() };
+    }
+    let resp = ui.interact(ui.id("head"), place, Sense::CLICK | Sense::DRAG_NOW);
+    let edit = Edit { began: resp.drag_started, changed: resp.dragging && resp.drag != Vec2::ZERO, ended: resp.drag_stopped };
+    if edit.changed || edit.ended {
+        let fine = if ui.mods().shift { 0.2 } else { 1.0 };
+        let turned = |i: Option<usize>, by: f32| {
+            let spec = &cx.a.specs[i?];
+            Some((spec.name.clone(), (cx.values[i?] + by * fine).clamp(spec.min, spec.max)))
+        };
+        let set: Vec<_> = [turned(tongue, resp.drag.x / place.w * 5.0), turned(jaw, resp.drag.y / place.h * 5.0)].into_iter().flatten().collect();
+        let (id, key) = (cx.id, crate::desk::id_of(&("head", cx.id)));
+        cx.hand.change(desk, "Move the tongue", key, edit, |p| {
+            if let Some(d) = p.device_mut(id) {
+                d.params.extend(set);
+            }
+        });
+    }
+    if resp.hovered || resp.held {
+        ui.set_cursor(Cursor::Move);
+    }
+
+    if st.smooth.len() < 6 {
+        st.smooth = vec![to.jaw, to.tongue, to.lips, to.nose, to.shut, to.level];
+    }
+    let m = &st.smooth;
+    let mut pose = Pose { jaw: m[0], tongue: m[1], lips: m[2], nose: m[3], shut: m[4], level: m[5] };
+    pose.follow(to, 1.0 - (-28.0 * ui.dt()).exp());
+    st.smooth = vec![pose.jaw, pose.tongue, pose.lips, pose.nose, pose.shut, pose.level];
+    let time = ui.time() as f32;
+    head::draw(&mut ui.p, place, &pose, cx.hue, time);
+    if resp.hovered || resp.held {
+        ui.p.with_glow(1.2, |p| p.circle(head::tongue_at(place, &pose), 4.0, cx.hue.bright));
+    }
+    if wide {
+        let view = rect(place.right() + 10.0, area.y + 16.0, area.right() - place.right() - 14.0, area.h - 20.0);
+        resonances(ui, &t, level, cx, view);
+    }
+    name(ui, r, &s.title);
+    ui.tooltip(&resp, || Tip::new("Tongue and jaw").text("Drag sideways for the tongue, down to open the mouth. The knobs beside it do the same."));
+    let moving = (to.tongue - pose.tongue).abs() + (to.jaw - pose.jaw).abs() > 0.004;
+    if desk.playing() || level > 0.001 || moving {
+        ui.request_redraw();
+    }
+}
+
+/// The resonances of a throat over the overtones that ring in them.
+fn resonances(ui: &mut Ui, t: &[f32], level: f32, cx: &Cx, r: Rect) {
+    let peaks: Vec<f32> = t.iter().take(5).copied().filter(|f| *f > 50.0 && f.is_finite()).collect();
+    if r.w < 40.0 || peaks.is_empty() {
+        return;
+    }
+    let height = |f: f32| peaks.iter().enumerate().map(|(i, p)| 0.95 / (1.0 + ((f / p).log2() * 7.0).powi(2)) / (1.0 + i as f32 * 0.22)).fold(0.03, f32::max);
+    let line: Vec<Vec2> = (0..=120)
+        .map(|i| i as f32 / 120.0)
+        .map(|u| vec2(r.x + r.w * u, r.bottom() - r.h * height(200.0 * 25f32.powf(u))))
+        .collect();
+    let mut fill = line.clone();
+    fill.extend([vec2(r.right(), r.bottom()), vec2(r.x, r.bottom())]);
+    ui.p.polygon(&fill, cx.hue.base.alpha(0.08 + 0.16 * level));
+    ui.p.with_glow(0.25 + 0.6 * level, |p| p.polyline(&line, (1.25, cx.hue.base)));
+    for f in peaks.iter().take(3) {
+        let x = r.x + r.w * ((f / 200.0).ln() / 25f32.ln()).clamp(0.0, 1.0);
+        ui.p.line(vec2(x, r.bottom()), vec2(x, r.bottom() - r.h * height(*f)), innards_ui::Stroke::new(1.0, cx.hue.base.alpha(0.35)));
+    }
+}
+
 /// A mouth from the front: jaw from the first formant, lips from the second.
 pub fn mouth(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut State, r: Rect) {
+    if chip_kind(s) == "throat" {
+        return head(ui, desk, cx, s, st, r);
+    }
     let area = screen(ui, r);
     let mut out = [0.0; 16];
     let t = telemetry(desk, cx, s.source.as_ref(), &mut out).to_vec();

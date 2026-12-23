@@ -53,7 +53,7 @@ fn modes(kind: &str) -> Option<(u32, &'static [&'static str])> {
         "epiano" => (0, &["Tines", "Reeds"]),
         "slicer" => (0, &["Whole slice", "While held", "Repeats while held", "Plays on"]),
         "granular" => (0, &["Grains of the sample", "Grains of the input"]),
-        "singer" => (0, &["Live", "Looks ahead"]),
+        "singer" | "words" => (0, &["Live", "Looks ahead"]),
         "autotune" => (0, &["Any voice", "Voice above C3"]),
         "harmony" => (0, &["Any voice", "Voice above C3"]),
         "pitch.track" => (0, &["Voice", "High and fast", "Bass"]),
@@ -75,7 +75,7 @@ fn words(kind: &str) -> Option<(&'static str, &'static [&'static str])> {
         ]),
         "quantize" => ("Scale", &["major", "minor", "dorian", "harmonic minor", "minor pentatonic", "blues", "hirajoshi"]),
         "autotune" | "harmony" => ("Scale", &["major", "minor", "dorian", "harmonic minor", "minor pentatonic", "blues"]),
-        "singer" => ("Words", &[]),
+        "singer" | "words" => ("Words", &[]),
         _ => return None,
     })
 }
@@ -405,7 +405,7 @@ impl PatchView {
                 let mut text = edited.map_or(now.clone(), |t| t.1);
                 let hint = match kind {
                     "convolve" => "or describe it: dark stone hall",
-                    "singer" => "words to sing",
+                    "singer" | "words" => "words to sing",
                     _ => "or semitones: 0 3 5 7 10",
                 };
                 let resp = TextField::new(("set-up text", n.id)).placeholder(hint).show(ui, c.row(28.0), &mut text);

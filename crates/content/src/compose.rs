@@ -161,6 +161,13 @@ impl Composer {
         self.lane(track, Target::Param { device, name: knob.into() }, points);
     }
 
+    /// Automate a knob in jumps: every value holds until the next point.
+    pub fn switch(&mut self, track: u64, device: u64, knob: &str, points: &[(f64, f32)]) {
+        self.automate(track, device, knob, points);
+        let l = self.track(track).lane_mut(Target::Param { device, name: knob.into() });
+        l.points.iter_mut().for_each(|p| p.hold = true);
+    }
+
     /// Automate a fader, pan or send; points are (bar, value).
     pub fn lane(&mut self, track: u64, target: Target, points: &[(f64, f32)]) {
         let bar = self.bar_beats();
@@ -469,6 +476,18 @@ pub fn mel(text: &str) -> Notes {
         }
         at += len;
     }
+}
+
+/// Lay a line of lyrics onto a tune, one note per syllable. Notes that slide
+/// (`~`) carry on the vowel of the note before.
+pub fn lyrics(words: &str, tune: &str) -> Notes {
+    let mut notes = mel(tune);
+    let mut parts = innards_dsp::singer::split_line(words).into_iter();
+    for n in &mut notes {
+        n.lyric = if n.slide { "-".into() } else { parts.next().unwrap_or_else(|| panic!("more notes than syllables: {words}")) };
+    }
+    assert_eq!(parts.next(), None, "more syllables than notes: {words}");
+    notes
 }
 
 /// Play each chord of a progression as broken notes. `order` picks chord

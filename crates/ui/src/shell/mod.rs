@@ -8,6 +8,7 @@ pub mod quit;
 mod window;
 
 use std::collections::VecDeque;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::PathBuf;
 
 use anyhow::Result;
@@ -31,6 +32,12 @@ pub trait App {
     /// ask about unsaved work in the next frames).
     fn close_requested(&mut self) -> bool {
         true
+    }
+
+    /// The last frame panicked. Return true if the app has put itself in
+    /// order and the next frame can be tried; otherwise the panic goes on.
+    fn recovered(&mut self) -> bool {
+        false
     }
 
     /// Files were dropped on the window. For drops on a certain widget use
@@ -115,7 +122,14 @@ impl Driver {
             // Requests of frames that aren't shown must not get lost.
             let before = std::mem::take(&mut self.ui.out);
             self.ui.begin(size, scale, now, events);
-            app.frame(&mut self.ui);
+            let drawn = catch_unwind(AssertUnwindSafe(|| app.frame(&mut self.ui)));
+            if let Err(why) = drawn {
+                if !app.recovered() {
+                    resume_unwind(why);
+                }
+                // The next frame starts from scratch.
+                self.ui.request_redraw();
+            }
             self.ui.end();
             let out = &mut self.ui.out;
             out.quit |= before.quit;

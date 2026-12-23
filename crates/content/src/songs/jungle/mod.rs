@@ -5,7 +5,7 @@
 //! sixteenth-pairs, four times over four chords; the bass of the second drop
 //! takes that rhythm over.
 
-mod breaks;
+pub(super) mod breaks;
 mod undertow;
 
 use std::sync::Arc;
@@ -269,17 +269,17 @@ pub fn build() -> Project {
         c.marker(bar, name);
     }
     let bus = buses(&mut c);
-    let kick = drums(&mut c, &bus);
-    bass(&mut c, &bus, kick);
-    harmony(&mut c, &bus);
+    let (kick, snare) = drums(&mut c, &bus);
+    bass(&mut c, &bus, kick, snare);
+    harmony(&mut c, &bus, snare);
     melody(&mut c, &bus);
     air(&mut c, &bus);
     let m = c.fx(MASTER, "master", "");
-    c.set(m, &[("glue", 0.25), ("density", 0.12), ("mono below", 110.0), ("width", 1.05), ("weight", -1.0), ("loudness", 8.0), ("shave", 1.0), ("ceiling", -1.2)]);
+    c.set(m, &[("glue", 0.25), ("density", 0.05), ("mono below", 110.0), ("width", 1.05), ("weight", -1.0), ("loudness", 8.0), ("shave", 1.0), ("ceiling", -1.2)]);
     // Rain and rooms are close by; where the drums come in, they get the space.
     c.automate(MASTER, m, "loudness", &[
-        (MIST, 10.0), (DROPS, 9.0), (CANOPY - 0.05, 9.0), (CANOPY, 7.5), (UNDERTOW, 7.0), (CLEARING - 0.05, 7.0), (CLEARING, 10.0), (PEDAL, 9.0),
-        (FLOOD - 0.05, 9.0), (FLOOD, 7.0), (LAST, 7.5), (STILL, 10.0),
+        (MIST, 10.0), (DROPS, 9.0), (CANOPY - 0.05, 9.0), (CANOPY, 7.2), (UNDERTOW, 6.5), (CLEARING - 0.05, 6.5), (CLEARING, 10.0), (PEDAL, 9.0),
+        (FLOOD - 0.05, 9.0), (FLOOD, 6.3), (LAST, 7.2), (STILL, 10.0),
     ]);
     c.finish()
 }
@@ -293,10 +293,14 @@ fn buses(c: &mut Composer) -> Buses {
         hall: c.bus("Hall", 0.5),
         plate: c.bus("Plate", 0.12),
     };
+    // Crisp means loud and then gone. The compressor runs beside the drums, not
+    // in their way, and the blade only takes the very tips.
+    let shine = c.fx(b.drums, "eq", "");
+    c.set(shine, &[("freq 1", 320.0), ("gain 1", -2.5), ("q 1", 0.9)]);
     let glue = c.fx(b.drums, "glue", "Drum room");
-    c.set(glue, &[("mix", 0.7)]);
+    c.set(glue, &[("mix", 0.3), ("attack", 0.03)]);
     let clip = c.fx(b.drums, "clip", "Drum shaver");
-    c.set(clip, &[("drive", 7.0)]);
+    c.set(clip, &[("drive", 3.0), ("softness", 0.15)]);
     let dub = c.fx(b.dub, "dub", "Return track");
     c.set(dub, &[("note", 4.0), ("feedback", 0.52)]);
     let hall = c.fx(b.hall, "hall", "Pad halo");
@@ -307,18 +311,22 @@ fn buses(c: &mut Composer) -> Buses {
     b
 }
 
-fn drums(c: &mut Composer, bus: &Buses) -> u64 {
+/// Returns the kick and the snare, for side chains.
+fn drums(c: &mut Composer, bus: &Buses) -> (u64, u64) {
     // Runaway and Brickwork, cut on the slicer.
     let a = custom(c, "Runaway cuts", &innards_devices::samplers::slices("runaway cuts", RUNAWAY.sample), 0.05);
     let natural = 12.0 * (BPM as f32 / 160.0).log2();
-    c.tweak(a, &[("hold", 1.0), ("tune", natural), ("press", 0.35), ("drive", 0.2), ("touch", 0.35)]);
+    c.tweak(a, &[("hold", 1.0), ("tune", natural), ("press", 0.08), ("drive", 0.08), ("touch", 0.25)]);
     let b = custom(c, "Brickwork cuts", &innards_devices::samplers::slices("brickwork cuts", BRICKWORK.sample), 0.09);
-    c.tweak(b, &[("hold", 1.0), ("tune", 4.0), ("press", 0.5), ("drive", 0.35), ("touch", 0.3)]);
+    c.tweak(b, &[("hold", 1.0), ("tune", 4.0), ("press", 0.12), ("drive", 0.15), ("touch", 0.25)]);
     let edits = custom(c, "Mirror edits", &mirror(), 0.12);
     c.tweak(edits, &[("key follow", 0.0), ("cutoff", 15_000.0)]);
     for t in [a, b, edits] {
         let eq = c.fx(t, "eq", "");
-        c.set(eq, &[("low cut", 120.0), ("freq 1", 245.0), ("gain 1", -4.0), ("q 1", 1.4), ("freq 3", 2484.0), ("gain 3", -9.0), ("q 3", 6.0), ("high freq", 4500.0), ("high gain", -3.0)]);
+        c.set(eq, &[("low cut", 160.0), ("freq 1", 260.0), ("gain 1", -5.0), ("q 1", 1.0), ("freq 3", 2484.0), ("gain 3", -7.0), ("q 3", 6.0), ("high freq", 7000.0), ("high gain", -0.5)]);
+        // The one-shots bring the weight; the breaks are sticks and air.
+        let snap = c.fx(t, "transient", "");
+        c.set(snap, &[("attack", 0.45), ("sustain", -0.55), ("length", 0.012)]);
         c.route(t, bus.drums);
         c.send(t, bus.plate, -22.0);
         c.send(t, bus.dub, -60.0);
@@ -337,6 +345,7 @@ fn drums(c: &mut Composer, bus: &Buses) -> u64 {
     ];
     let kick = c.synth("Kick", "kit.tight", "", 0.02);
     let snare = c.synth("Snare", "kit.break", "", 0.03);
+    let top = c.synth("Snare top", "kit.tight", "", 0.04);
     for (bar, name, one, two) in parts {
         // Clips of eight bars are easier to read and to move about.
         for (i, part) in one.chunks(8).enumerate() {
@@ -353,23 +362,32 @@ fn drums(c: &mut Composer, bus: &Buses) -> u64 {
             // The one-shots follow whichever break has the bar.
             let both: Vec<&str> = part.iter().enumerate().map(|(k, x)| if x.is_empty() { other.get(k).copied().unwrap_or("") } else { x }).collect();
             c.clip(kick, at, len, name, n, under(&both, "KkC", 36));
-            c.clip(snare, at, len, name, n, under(&both, "S", 38).with(under(&both, "s", 38).vel(0.6)));
+            let hits = under(&both, "S", 38).with(under(&both, "s", 38).vel(0.6));
+            c.clip(snare, at, len, name, n, hits.clone());
+            c.clip(top, at, len, name, n, hits);
         }
     }
     let last: Vec<&str> = B_LAST.to_vec();
     c.clip(a, LAST, 12.0, "Last leaves", 12.0, RUNAWAY.cut(&last));
     c.clip(kick, LAST, 8.0, "Last leaves", 8.0, under(&last[..8], "KkC", 36));
-    c.clip(snare, LAST, 8.0, "Last leaves", 8.0, under(&last[..8], "S", 38));
+    for t in [snare, top] {
+        c.clip(t, LAST, 8.0, "Last leaves", 8.0, under(&last[..8], "S", 38));
+    }
 
     c.tweak(kick, &[("kick decay", 0.62), ("punch", 0.3), ("room", 0.0), ("glue", 0.1), ("drive", 0.2)]);
     let eq = c.fx(kick, "eq", "");
-    c.set(eq, &[("low cut", 38.0), ("freq 1", 280.0), ("gain 1", -4.0), ("freq 3", 3500.0), ("gain 3", 2.5)]);
-    c.tweak(snare, &[("snare tune", 1.0), ("snare decay", 0.6), ("punch", 0.35), ("room", 0.06), ("drive", 0.25)]);
+    c.set(eq, &[("low cut", 38.0), ("freq 1", 280.0), ("gain 1", -4.0), ("freq 3", 4200.0), ("gain 3", 5.0)]);
+    c.tweak(snare, &[("snare tune", 1.0), ("snare decay", 0.45), ("punch", 0.4), ("room", 0.03), ("drive", 0.12), ("glue", 0.0)]);
     let eq = c.fx(snare, "eq", "Snare crack");
-    c.set(eq, &[("low cut", 140.0), ("gain 4", 6.0)]);
+    c.set(eq, &[("low cut", 150.0), ("freq 2", 420.0), ("gain 2", -3.0), ("q 2", 1.2), ("gain 4", 5.0)]);
+    // Wires and stick only, short: the crack in front of the body.
+    c.tweak(top, &[("snare tune", 2.0), ("snare decay", 0.32), ("punch", 0.5), ("room", 0.0), ("glue", 0.0), ("touch", 0.2)]);
+    let eq = c.fx(top, "eq", "");
+    c.set(eq, &[("low cut", 1100.0), ("freq 4", 4200.0), ("gain 4", 1.5), ("high freq", 9000.0), ("high gain", 3.0)]);
+    c.route(top, bus.drums);
     c.route(kick, bus.drums);
     c.route(snare, bus.drums);
-    c.send(snare, bus.plate, -13.0);
+    c.send(snare, bus.plate, -15.0);
     c.send(snare, bus.dub, -60.0);
 
     // Doors opening and closing in front of the break.
@@ -412,8 +430,8 @@ fn drums(c: &mut Composer, bus: &Buses) -> u64 {
     c.clip(edits, LAST + 11.0, 1.0, "Goodbye", 1.0, vec![Note::new(3.0, 1.0, 40, 0.9)]);
 
     let hats = c.synth("Hats", "kit.tight", "", 0.14);
-    c.tweak(hats, &[("hats decay", 0.6), ("room", 0.05), ("cymbals", -5.0), ("glue", 0.0)]);
-    c.mix(hats, -9.0, 0.0);
+    c.tweak(hats, &[("hats decay", 0.5), ("hats tune", 1.0), ("punch", 0.4), ("touch", 0.3), ("room", 0.02), ("cymbals", -7.0), ("glue", 0.0)]);
+    c.mix(hats, -10.0, 0.0);
     let soft = metal("x.X-x.X-x.X-x.Xo", 42);
     let busy = metal("oxX-oxX-oxX-oxXx", 42);
     let ride = metal("x.o.X.o.x.o.X.oo", 51);
@@ -443,17 +461,18 @@ fn drums(c: &mut Composer, bus: &Buses) -> u64 {
     c.clip(hands, LAST + 4.0, 8.0, "Hands, leaving", 2.0, congas);
     for t in [hats, hands] {
         let eq = c.fx(t, "eq", "");
-        c.set(eq, &[("low cut", 300.0)]);
+        c.set(eq, &[("low cut", 300.0), ("freq 4", 7500.0), ("gain 4", -2.0)]);
         c.route(t, bus.drums);
     }
     c.send(hands, bus.hall, -12.0);
 
-    c.mix(a, -5.5, 0.0);
-    c.mix(b, -3.0, 0.0);
+    c.mix(a, -7.5, 0.0);
+    c.mix(b, -5.5, 0.0);
+    c.mix(top, -6.0, 0.0);
     c.mix(edits, -4.0, 0.0);
     c.mix(kick, -3.5, 0.0);
     c.mix(snare, -2.0, 0.0);
-    c.lane(a, Target::Gain, &[(0.0, -17.5), (DROPS, -13.5), (CANOPY - 1.0, -7.5), (CANOPY, -5.5), (LAST + 8.0, -5.5), (STILL, -14.0)]);
+    c.lane(a, Target::Gain, &[(0.0, -17.5), (DROPS, -13.5), (CANOPY - 1.0, -8.0), (CANOPY, -7.5), (LAST + 8.0, -7.5), (STILL, -14.0)]);
     // The first drop has company but not yet its full weight.
     c.lane(bus.drums, Target::Gain, &[(0.0, 0.0), (CANOPY, -2.0), (UNDERTOW - 1.0, -2.5), (UNDERTOW - 0.02, -4.0), (UNDERTOW, 0.0),
         (CLEARING, 0.0), (PEDAL, -2.0), (FLOOD - 0.02, -4.5), (FLOOD, 0.0), (LAST, 0.0), (LAST + 1.0, -1.5)]);
@@ -461,10 +480,10 @@ fn drums(c: &mut Composer, bus: &Buses) -> u64 {
     let throw = |at: &[f64], db: f32| at.iter().flat_map(|b| [(b - 0.01, -60.0), (*b, db), (b + 0.2, db), (b + 0.22, -60.0)]).collect::<Vec<_>>();
     c.lane(snare, Target::Send(1), &throw(&[CANOPY + 7.75, UNDERTOW + 3.75, UNDERTOW + 11.25, CLEARING - 0.625, FLOOD + 7.125, SLOW + 1.5, SLOW + 2.5, HIGH + 5.25, LAST + 7.25], -3.0));
     c.lane(a, Target::Send(1), &throw(&[DROPS + 7.25, LAST + 3.625, LAST + 11.5], -8.0));
-    kick
+    (kick, snare)
 }
 
-fn bass(c: &mut Composer, bus: &Buses, kick: u64) {
+fn bass(c: &mut Composer, bus: &Buses, kick: u64, snare: u64) {
     let sub = c.synth("Sub", "subline", "deep end", 0.96);
     c.tweak(sub, &[("wave", 0.6), ("cutoff", 240.0), ("release", 0.09)]);
     c.track(sub).strip.width = 0.0;
@@ -477,6 +496,9 @@ fn bass(c: &mut Composer, bus: &Buses, kick: u64) {
     }
     c.lane(bus.bass, Target::Gain, &[(DROPS, -5.0), (CANOPY - 0.05, -5.0), (CANOPY, -2.5), (UNDERTOW - 0.05, -2.5), (UNDERTOW, 0.0),
         (CLEARING, 0.0), (CLEARING + 4.0, -7.0), (PEDAL, -7.0), (FLOOD - 0.05, -7.0), (FLOOD, 0.0), (LAST, 0.0), (LAST + 1.0, -1.5)]);
+    let hole = c.fx(reese, "duck", "Follow the kick track");
+    c.set(hole, &[("depth", 0.4), ("release", 0.1)]);
+    c.sidechain(hole, snare);
     let body = c.fx(reese, "eq", "");
     c.set(body, &[("freq 1", 140.0), ("gain 1", 4.0), ("q 1", 0.8), ("freq 4", 2400.0), ("gain 4", 2.0)]);
     c.mix(sub, -5.5, 0.0);
@@ -524,7 +546,7 @@ fn bass(c: &mut Composer, bus: &Buses, kick: u64) {
     jumps(c, reese, d, "flow", &[(0.0, 2.0), (u + 7.0, 4.0), (u + 8.0, 3.0), (u + 15.0, 5.0), (u + 16.0, 2.0), (FLOOD, 3.0), (FLOOD + 3.0, 4.0), (FLOOD + 4.0, 3.0), (TUNE, 2.0), (SLOW, 4.0), (SLOW + 2.0, 5.0), (SLOW + 4.0, 3.0), (HIGH, 3.0)]);
 }
 
-fn harmony(c: &mut Composer, bus: &Buses) {
+fn harmony(c: &mut Composer, bus: &Buses, snare: u64) {
     let pad = c.synth("Haze pad", "haze", "soft horizon", 0.56);
     c.tweak(pad, &[("thin", 190.0), ("release", 1.8), ("space", 0.35)]);
     let d = c.instrument(pad);
@@ -568,8 +590,10 @@ fn harmony(c: &mut Composer, bus: &Buses) {
     c.clip(sung, FLOOD, 8.0, "Calls", 8.0, mel("a5:.75 .:11.25 .:3 a5:.5 .:.5 | .:1.5 f3:.75 .:9.75"));
     c.clip(sung, HIGH, 8.0, "Calls", 8.0, mel(".:6.5 a5:.75 .:.75 | .:6.5 f3:.75 .:.75 | .:6.5 d5:.75 .:.75"));
 
-    let bus_duck = c.fx(bus.music, "duck", "Just a nod");
-    c.set(bus_duck, &[("depth", 0.18)]);
+    // Every snare opens a small hole in the music and stands in it.
+    let bus_duck = c.fx(bus.music, "duck", "Follow the kick track");
+    c.set(bus_duck, &[("depth", 0.3), ("release", 0.11)]);
+    c.sidechain(bus_duck, snare);
     for (t, db, hall) in [(pad, -7.0, -14.0), (mist, -10.0, -12.0), (choir, -5.0, -12.0), (sung, -2.5, -10.0)] {
         let eq = c.fx(t, "eq", "");
         c.set(eq, &[("low cut", 170.0), ("freq 1", 330.0), ("gain 1", -2.5)]);

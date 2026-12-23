@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use innards_engine::View as Look;
-use innards_song::TrackKind;
-use innards_ui::{Headless, Rect, View, rect, vec2};
+use innards_song::{Target, TrackKind};
+use innards_ui::{Headless, MouseButton, Rect, View, rect, vec2};
 
 use super::*;
 
@@ -188,6 +188,43 @@ impl Stage {
     }
 }
 
+/// What one does first: press record and turn a knob.
+#[test]
+fn a_knob_turned_while_recording_is_written_into_its_lane() {
+    let mut s = Stage::new(false);
+    let was = s.shell.desk.p.clone();
+    let frames = |s: &mut Stage, n: usize| {
+        for _ in 0..n {
+            s.shell.desk.run(1.0 / 60.0);
+            s.h.frame(&mut s.shell);
+        }
+    };
+    let at = s.at("drive");
+    s.shell.desk.record();
+    frames(&mut s, 30);
+    s.h.move_to(at).press(MouseButton::Primary);
+    frames(&mut s, 1);
+    for i in 1..=60 {
+        s.h.move_to(at - vec2(0.0, i as f32));
+        frames(&mut s, 1);
+    }
+    let target = Target::Param { device: s.clipper, name: "drive".into() };
+    // The curve grows while the knob turns.
+    let points = |s: &Stage| s.shell.desk.p.track(s.track).and_then(|t| t.lane(&target)).map_or(0, |l| l.points.len());
+    assert!(points(&s) > 1);
+    s.picture("recording-a-knob");
+    s.h.release(MouseButton::Primary);
+    frames(&mut s, 30);
+    s.shell.desk.stop_recording();
+    s.settle();
+    let turned = s.param(s.clipper, "drive");
+    let t = s.shell.desk.p.track(s.track).expect("track").clone();
+    let l = t.lane(&target).expect("lane");
+    assert!(t.show_automation && (2..20).contains(&l.points.len()), "{:?}", l.points);
+    assert!((l.points.last().expect("point").value - turned).abs() < 1e-3);
+    s.undone(&was);
+}
+
 #[test]
 fn knobs_turn_in_one_step_and_escape_lets_go() {
     for full in [false, true] {
@@ -363,6 +400,15 @@ fn names_menus_and_values() {
     let t = s.shell.desk.p.track(s.track).expect("track").clone();
     assert!(t.show_automation && t.automation.len() == 1 && t.automation[0].points.len() == 1);
     assert_eq!(*s.shell.desk.place(), Place::Song);
+    // The knob carries a sign that leads back there.
+    s.shell.desk.edit("Fold", |p| p.track_mut(s.track).expect("track").show_automation = false);
+    s.settle();
+    s.picture("knob-automated");
+    s.h.click_on("automation of drive");
+    s.settle();
+    let t = s.shell.desk.p.track(s.track).expect("track");
+    assert!(t.show_automation && t.automation[0].points.len() == 1);
+    assert_eq!(s.shell.desk.can_undo(), Some("Show automation"));
 }
 
 /// Make a device far too loud and play it for a moment.

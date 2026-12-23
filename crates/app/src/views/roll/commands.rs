@@ -115,7 +115,7 @@ impl Roll {
         }
         // The other delete key.
         let other = Command::new("Delete notes forward").shortcut("delete").hidden();
-        if ui.command(other.enabled(!self.pick().is_empty())) {
+        if ui.command(other.enabled(!self.pick().is_empty() || self.curves.has_chosen())) {
             self.act(ui, desk, Do::Delete);
         }
         for (what, name) in MORE {
@@ -182,7 +182,7 @@ impl Roll {
             // Without a choice, arrows move the cursor.
             Do::Nudge(t, _) => some || t != 0,
             Do::Split => some,
-            Do::Delete => some || self.prefs.step,
+            Do::Delete => some || self.prefs.step || self.curves.has_chosen(),
             Do::Join => self.pick().len() > 1,
             Do::Tool(Tool::Chords | Tool::Rhythm | Tool::Melody) => true,
             Do::Tool(_) | Do::Once(_) => !s.notes.is_empty(),
@@ -198,6 +198,9 @@ impl Roll {
         }
         if let Do::Once(o) = what {
             return self.once(desk, o);
+        }
+        if what == Do::Delete && self.curves.has_chosen() {
+            return self.curves.delete(desk);
         }
         let mut p = self.phrase(&s);
         let grid = desk.grid.step;
