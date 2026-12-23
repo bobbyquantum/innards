@@ -277,3 +277,29 @@ fn a_swelling_choir_changes_chords_without_a_click() {
     println!("curvature {usual:.5}, at the change {change:.5}");
     assert!(change < 1.6 * usual, "{change} against {usual}");
 }
+
+#[test]
+fn dynamics_are_in_time_with_the_notes() {
+    // Two seconds of one note; the knob falls at 1.0 s of the song.
+    let p = patch("singer").unwrap();
+    let (host, mut engine) = Host::new(&p, CompileOptions::new(SR, 1), p.meta.voice.unwrap_or_default()).unwrap();
+    assert!(host.set_param("own expression", 0.0));
+    let late = host.latency();
+    let mut out = vec![0.0; 2 * SR as usize + late];
+    let mut other = vec![0.0; out.len()];
+    for from in (0..out.len()).step_by(480) {
+        let to = (from + 480).min(out.len());
+        if from == SR as usize {
+            host.set_param("dynamics", -12.0);
+        }
+        let on = Event::NoteOn { key: 57, velocity: 0.8, syllable: 0, slide: false };
+        let now = [Timed { frame: 0, event: on }];
+        let clock = Clock { bpm: BPM, beat: 0.0, playing: true };
+        engine.process(&clock, &[], if from == 0 { &now } else { &[] }, &mut [&mut out[from..to], &mut other[from..to]]);
+    }
+    let x = &out[late..];
+    let level = |from: f64| db(rms(part(x, from, from + 0.03)));
+    let (before, after) = (level(0.955), level(1.045));
+    println!("{before:.1} dB until the knob falls, {after:.1} dB from then on");
+    assert!((before - level(0.8)).abs() < 1.5 && (before - after - 12.0).abs() < 2.0);
+}
