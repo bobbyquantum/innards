@@ -430,7 +430,7 @@ pub fn tube_gain(hz: f32, freq: &[f32; FORMANTS], bw: &[f32; FORMANTS], size: f3
 
 /// Converts the voice's internal rate (44.1–72 kHz) to the host's.
 pub struct Rate {
-    /// Internal samples per four host samples: 8, 4, 2 or 1.
+    /// Samples in per four samples out: 8, 4, 2 or 1; 16 on the way [`back`](Self::back).
     pub per4: usize,
     taps: [f32; TAPS],
     hist: [f32; 2 * TAPS],
@@ -441,12 +441,18 @@ const TAPS: usize = 48;
 
 impl Rate {
     pub fn new(sr: f32) -> Self {
-        let per4 = match sr {
+        Self::with(match sr {
             r if r < 36_000.0 => 8,
             r if r < 72_000.0 => 4,
             r if r < 144_000.0 => 2,
             _ => 1,
-        };
+        })
+    }
+    /// The other way: from the host's rate to the internal one.
+    pub fn back(&self) -> Self {
+        Self::with(16 / self.per4)
+    }
+    fn with(per4: usize) -> Self {
         // Windowed sinc at the higher of both rates, cutting at the lower
         // rate's Nyquist.
         let ratio = match per4 {
@@ -484,10 +490,9 @@ impl Rate {
     pub fn convert(&mut self, input: &[f32], out: &mut [f32]) {
         match self.per4 {
             4 => out.copy_from_slice(input),
-            8 => {
-                for (x, o) in input.chunks_exact(2).zip(out) {
-                    self.feed(x[0]);
-                    self.feed(x[1]);
+            8 | 16 => {
+                for (x, o) in input.chunks_exact(self.per4 / 4).zip(out) {
+                    x.iter().for_each(|x| self.feed(*x));
                     *o = self.taste();
                 }
             }
