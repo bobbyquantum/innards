@@ -204,6 +204,8 @@ pub(crate) struct TrackRt {
     now: [f32; 3],
     send_now: Vec<f32>,
     rms: [f32; 2],
+    /// Of the last buffer, while profiling.
+    cost: u64,
 }
 
 impl TrackRt {
@@ -232,6 +234,7 @@ impl TrackRt {
             send_now: vec![f32::NAN; sends.len()],
             sends,
             rms: [0.0; 2],
+            cost: 0,
         }
     }
 }
@@ -308,6 +311,7 @@ struct Round<'a> {
     frames: usize,
     release: bool,
     sr: f32,
+    clock: Option<fn() -> u64>,
 }
 
 impl Jobs for Round<'_> {
@@ -322,7 +326,11 @@ impl Jobs for Round<'_> {
         // depends on are finished and only read from here on.
         let t = unsafe { &mut *self.rig.tracks[job].get() };
         let other = |j: usize| unsafe { &*self.rig.tracks[j].get() };
+        let before = self.clock.map(|c| c());
         render_track(t, &other, self);
+        if let (Some(c), Some(b)) = (self.clock, before) {
+            t.cost = c() - b;
+        }
     }
 }
 
@@ -615,6 +623,7 @@ pub struct AudioSide {
     tick_sound: Option<(usize, f32)>,
     /// Auditioned sample and how far it has played, in its own frames.
     audition: Option<(Arc<Sample>, f64)>,
+    clock: Option<fn() -> u64>,
 }
 
 impl AudioSide {
@@ -639,6 +648,7 @@ impl AudioSide {
             live: Vec::with_capacity(1024),
             tick_sound: None,
             audition: None,
+            clock: None,
         }
     }
 
@@ -818,6 +828,7 @@ impl AudioSide {
             frames,
             release: std::mem::take(&mut self.release),
             sr: self.sr,
+            clock: self.clock,
         };
         self.pool.run(&round);
         self.live.clear();
@@ -880,5 +891,29 @@ impl AudioSide {
 
     pub fn playing(&self) -> bool {
         self.playing
+    }
+
+    /// For profiling tools: every device's engine with (track id, device id).
+    pub fn engines(&mut self) -> impl Iterator<Item = (u64, u64, &mut Engine)> {
+        self.poll();
+        self.rig.iter_mut().flat_map(|t| {
+            let id = t.id;
+            t.slots.iter_mut().filter_map(move |s| Some((id, s.id, &mut **s.engine.as_mut()?)))
+        })
+    }
+
+    /// For profiling tools: measure from now on what every track costs.
+    /// Only meaningful without helper threads.
+    pub fn profile(&mut self, clock: fn() -> u64) {
+        self.clock = Some(clock);
+    }
+    /// Track, the tracks it waits for (as positions in this list) and what
+    /// it cost in the last buffer.
+    pub fn jobs(&mut self) -> impl Iterator<Item = (u64, &[usize], u64)> {
+        let Rig { tracks, deps } = &mut *self.rig;
+        tracks.iter_mut().zip(deps).map(|(t, d)| {
+            let t = t.get_mut();
+            (t.id, &d[..], t.cost)
+        })
     }
 }

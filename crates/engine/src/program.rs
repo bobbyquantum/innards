@@ -200,6 +200,18 @@ pub struct GlobalRegs {
     pub audio: Vec<(u32, u32)>,
 }
 
+/// Where a program's time goes, for profiling tools. The clock counts
+/// whatever the tool likes (instructions, cycles, nanoseconds).
+pub struct Costs {
+    pub clock: fn() -> u64,
+    /// Spent in each step so far, the clock's own cost included.
+    pub steps: Vec<u64>,
+    /// How often each step ran.
+    pub runs: u64,
+    /// Voices computed, summed over all runs.
+    pub voices: u64,
+}
+
 pub struct KernelNode {
     pub key: u64,
     /// One instance per lane. `None` only until migration fills it in.
@@ -255,6 +267,9 @@ pub struct Program {
     pub(crate) choke: Option<Box<[u8; 128]>>,
     pub(crate) lanes: Lanes,
     pub(crate) probing: bool,
+    /// What each step computes: path and kind of the node.
+    pub(crate) labels: Vec<String>,
+    pub(crate) costs: Option<Box<Costs>>,
     /// Copies applied when swapping in over generation `migrate_from`.
     pub(crate) migrate_from: u64,
     pub(crate) migrate_map: Vec<(u32, u32)>,
@@ -431,13 +446,34 @@ impl Program {
         Ok(())
     }
 
+    /// What each step computes: path and kind of the node.
+    pub fn labels(&self) -> &[String] {
+        &self.labels
+    }
+
     /// Run `n` frames (`1..=BLOCK`).
     pub(crate) fn run(&mut self, n: usize) {
         debug_assert!((1..=BLOCK).contains(&n));
+        self.lanes.peak = [0.0; MAX_VOICES];
+        let count = self.steps.len();
+        let Some(mut costs) = self.costs.take() else {
+            return self.run_steps(0..count, n);
+        };
+        costs.steps.resize(count, 0);
+        costs.runs += 1;
+        costs.voices += self.lanes.count as u64;
+        for i in 0..count {
+            let before = (costs.clock)();
+            self.run_steps(i..i + 1, n);
+            costs.steps[i] += (costs.clock)() - before;
+        }
+        self.costs = Some(costs);
+    }
+
+    fn run_steps(&mut self, which: Range<usize>, n: usize) {
         let Program { regs, state, scratch, steps, kernels, lanes, probing, .. } = self;
-        lanes.peak = [0.0; MAX_VOICES];
         let r = Regs(regs.as_mut_ptr());
-        for step in steps.iter() {
+        for step in &steps[which] {
             // SAFETY: `validate` proved that every operand is in range and
             // that destinations don't overlap sources.
             unsafe {

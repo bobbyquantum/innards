@@ -18,7 +18,7 @@ use crate::compile::{
     compile_with, migration_map,
 };
 use crate::graph::Patch;
-use crate::program::{Operand, Program, StateEntry};
+use crate::program::{Costs, Operand, Program, StateEntry};
 use crate::voices::{Hand, VoiceAllocator, VoiceMode};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -435,6 +435,14 @@ impl Engine {
     /// Is the device currently skipping work because nothing is audible?
     pub fn asleep(&self) -> bool {
         self.quiet as f32 > SLEEP_SECONDS * self.sr
+    }
+
+    /// Measure from now on what every step costs. Allocates: for tools only.
+    pub fn profile(&mut self, clock: fn() -> u64) {
+        self.program.costs = Some(Box::new(Costs { clock, steps: Vec::new(), runs: 0, voices: 0 }));
+    }
+    pub fn costs(&self) -> Option<&Costs> {
+        self.program.costs.as_deref()
     }
 
     /// Override parameter `slot` (automation); NaN hands it back to the knob.

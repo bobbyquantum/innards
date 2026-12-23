@@ -36,7 +36,7 @@ pub use innards_circuit as circuit;
 pub use innards_dsp as dsp;
 pub use layout::layout;
 pub use prim::{Curve, ParamSpec, Prim, Unit};
-pub use program::Program;
+pub use program::{Costs, Program};
 pub use voices::{Hand, VoiceMode};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

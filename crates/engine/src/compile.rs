@@ -398,6 +398,7 @@ struct Emitter<'a> {
     consts: HashMap<u32, u32>,
     node_reg: Vec<u32>,
     steps: Vec<Step>,
+    labels: Vec<String>,
     state_layout: Vec<StateEntry>,
     state_len: u32,
     chips: HashMap<u64, u32>,
@@ -426,6 +427,7 @@ impl<'a> Emitter<'a> {
             consts: HashMap::new(),
             node_reg: vec![u32::MAX; flat.nodes.len()],
             steps: Vec::new(),
+            labels: Vec::new(),
             state_layout: Vec::new(),
             state_len: 0,
             chips: HashMap::new(),
@@ -538,6 +540,11 @@ impl<'a> Emitter<'a> {
             } else {
                 self.emit_block(i);
             }
+            if self.labels.len() < self.steps.len() {
+                let nd = &flat.nodes[i];
+                let what = if c.len() > 1 { format!("loop of {}", c.len()) } else { kind_of(&nd.prim) };
+                self.labels.push(format!("{} [{what}]", nd.path));
+            }
         }
 
         let outputs: Vec<u32> = flat
@@ -578,6 +585,8 @@ impl<'a> Emitter<'a> {
             choke,
             lanes: Lanes::default(),
             probing: false,
+            labels: self.labels,
+            costs: None,
             migrate_from: u64::MAX,
             migrate_map: Vec::new(),
             migrate_kernels: Vec::new(),
@@ -817,6 +826,15 @@ impl<'a> Emitter<'a> {
             }
         }
         self.flat.outputs.iter().flatten().map(|r| at[r.node]).max().unwrap_or(0)
+    }
+}
+
+/// Short name of what a node does, for profiles.
+fn kind_of(p: &Prim) -> String {
+    match p {
+        Prim::Kernel(k) => k.kind.clone(),
+        Prim::Circuit { .. } => "circuit".into(),
+        p => format!("{p:?}").to_lowercase(),
     }
 }
 
