@@ -4,17 +4,18 @@
 
 use std::collections::BTreeSet;
 
-use innards_song::{Content, MASTER, Marker, PPQ, Project, Target, Tick, Track, TrackKind};
+use innards_song::{Content, MASTER, Marker, PPQ, Project, Tick, Track, TrackKind};
 use innards_ui::widgets::{Menu, MenuRow};
-use innards_ui::{Command, Icon, Key, Response, Ui, theme};
+use innards_ui::{Command, Icon, Key, Response, Ui, theme, vec2};
 
 use super::gesture::sort_markers;
 use super::input::Hit;
-use super::lanes::{self, Grab};
+use super::lanes::{self, Grab, LaneAct};
 use super::layout::Layout;
 use super::{Arrange, Named, ops, song_end};
 use crate::desk::{Clipboard, Desk, Place, id_of};
 use crate::parts::bounce::Order;
+use crate::sung::{Recording, Wanted};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
@@ -30,6 +31,8 @@ pub enum Act {
     RenameClip,
     LoopClips,
     Reverse,
+    /// A recording becomes notes, sung or not.
+    Hear(Wanted),
     /// Grid steps or bars.
     Nudge(Tick, bool),
     Transpose(i8),
@@ -66,16 +69,6 @@ pub enum Act {
     Lane(LaneAct),
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum LaneAct {
-    Add(Target),
-    Remove,
-    Clear,
-    TurnOff,
-    Straight,
-    Hold,
-}
-
 /// Name, category, shortcut, icon, whether it repeats.
 type Row = (Act, &'static str, &'static str, &'static str, Icon, bool);
 
@@ -92,6 +85,8 @@ const ACTS: &[Row] = &[
     (Act::MuteClips, "Mute clips", "Clip", "0", Icon::Mute, false),
     (Act::RenameClip, "Rename clip", "Clip", "cmd+r", Icon::Pencil, false),
     (Act::LoopClips, "Repeat clip content", "Clip", "", Icon::Loop, false),
+    (Act::Hear(Wanted::Voice), "Sing this with a voice", "Clip", "", Icon::Voice, false),
+    (Act::Hear(Wanted::Notes), "Make notes from this", "Clip", "", Icon::Note, false),
     (Act::Nudge(-1, false), "Move clips left", "Clip", "left", Icon::ChevronLeft, true),
     (Act::Nudge(1, false), "Move clips right", "Clip", "right", Icon::ChevronRight, true),
     (Act::Nudge(-1, true), "Move clips a bar left", "Clip", "shift+left", Icon::ChevronLeft, true),
@@ -144,6 +139,13 @@ fn check(m: &mut Menu, out: &mut Option<Act>, act: Act, text: &str, on: bool) {
     }
 }
 
+/// The selected clip, if it is one and a recording.
+fn recording(desk: &Desk) -> Option<Recording> {
+    let mut ids = desk.sel.clips.iter();
+    let (_, c) = desk.p.clip(*ids.next()?)?;
+    (ids.next().is_none() && matches!(c.content, Content::Audio(_))).then(|| Recording::Clip(c.clone()))
+}
+
 /// Seconds after which a nudge is a new undo step.
 const NUDGE_PAUSE: f64 = 0.8;
 
@@ -155,6 +157,7 @@ impl Arrange {
             Act::Cut | Act::Copy | Act::Duplicate | Act::MuteClips | Act::RenameClip | Act::LoopClips | Act::Nudge(..) | Act::Transpose(_) | Act::ClipsToAudio => clips,
             Act::TrackToAudio => track.is_some_and(|t| !t.clips.is_empty()),
             Act::Join => desk.sel.clips.len() > 1,
+            Act::Hear(_) => recording(desk).is_some(),
             Act::Delete => clips || !self.chosen.ticks.is_empty(),
             Act::Paste | Act::PasteAt(_) => matches!(desk.clipboard, Clipboard::Clips(_)),
             Act::DeleteTime => desk.sel.range.is_some(),
@@ -257,6 +260,11 @@ impl Arrange {
             Act::Reverse => desk.edit("Reverse", |p| reverse(p, &ids)),
             Act::ClipsToAudio => desk.wants_audio = Order::clips(&desk.p, &ids),
             Act::TrackToAudio => desk.wants_audio = vec![Order { track, clips: None }],
+            Act::Hear(wanted) => {
+                if let Some(of) = recording(desk) {
+                    desk.hear(of, wanted);
+                }
+            }
             Act::Nudge(n, bar) => {
                 let grid = self.grid(desk);
                 let step = if bar { desk.p.bar() } else if grid.on { grid.step } else { PPQ / 16 };
@@ -353,7 +361,12 @@ impl Arrange {
         match act {
             Act::MuteTrack => change(desk, "Mute track", &|t| t.strip.mute = !t.strip.mute),
             Act::SoloTrack => change(desk, "Solo track", &|t| t.strip.solo = !t.strip.solo),
-            Act::ShowAutomation => change(desk, "Show automation", &|t| t.show_automation = !t.show_automation),
+            Act::ShowAutomation => {
+                change(desk, "Show automation", &|t| t.show_automation = !t.show_automation);
+                if desk.p.track(track).is_some_and(|t| t.show_automation) {
+                    desk.show_lane = Some((track, None));
+                }
+            }
             Act::Output(to) => change(desk, "Set output", &|t| t.output = to),
             Act::RenameTrack => {
                 let name = desk.p.track(track).map(|t| t.name.clone()).unwrap_or_default();
@@ -390,40 +403,21 @@ impl Arrange {
             desk.edit("Add automation", |p| {
                 if let Some(t) = p.track_mut(track) {
                     t.show_automation = true;
-                    t.lane_mut(target);
+                    t.lane_mut(target.clone());
                 }
             });
+            desk.show_lane = Some((track, Some(target)));
             return;
         }
         let Hit::Lane { track, lane, grab } = self.menu_on.0 else { return };
+        if act == LaneAct::DeletePoints {
+            return self.delete(desk, &BTreeSet::new());
+        }
         self.change_lane(desk, track, lane, grab, act);
     }
 
     pub(super) fn change_lane(&mut self, desk: &mut Desk, track: u64, lane: usize, grab: Grab, act: LaneAct) {
-        let name = match act {
-            LaneAct::Remove => "Remove automation",
-            LaneAct::Clear => "Clear automation",
-            _ => "Change automation",
-        };
-        desk.edit(name, |p| {
-            let Some(t) = p.track_mut(track).filter(|t| lane < t.automation.len()) else { return };
-            if act == LaneAct::Remove {
-                t.automation.remove(lane);
-                return;
-            }
-            let l = &mut t.automation[lane];
-            let at = match grab {
-                Grab::Point(i) | Grab::Segment(i) => l.points.get_mut(i),
-                _ => None,
-            };
-            match (act, at) {
-                (LaneAct::Clear, _) => l.points.clear(),
-                (LaneAct::TurnOff, _) => l.off = !l.off,
-                (LaneAct::Straight, Some(q)) => (q.bend, q.hold) = (0.0, false),
-                (LaneAct::Hold, Some(q)) => q.hold = !q.hold,
-                _ => {}
-            }
-        });
+        lanes::act(desk, track, lane, grab, act);
         self.chosen.ticks.clear();
     }
 
@@ -442,12 +436,7 @@ impl Arrange {
             desk.sel.clips.clear();
             return;
         }
-        let c = std::mem::take(&mut self.chosen);
-        desk.edit("Delete points", |p| {
-            if let Some(l) = p.track_mut(c.track).and_then(|t| t.automation.get_mut(c.lane)) {
-                l.points.retain(|q| !c.ticks.contains(&q.tick));
-            }
-        });
+        lanes::delete(desk, &mut self.chosen);
     }
 
     fn paste(&mut self, ui: &mut Ui, desk: &mut Desk, at: Tick) {
@@ -518,11 +507,30 @@ impl Arrange {
     fn show_row(&mut self, track: u64) {
         let l = &self.layout;
         let Some(r) = l.row(track).filter(|r| r.track != MASTER) else { return };
+        let below = r.bottom() - l.lanes.bottom();
         if r.main.y < l.lanes.y {
             self.scroll -= l.lanes.y - r.main.y;
-        } else if r.bottom() > l.lanes.bottom() {
-            self.scroll += r.bottom() - l.lanes.bottom();
+        } else if below > 0.0 {
+            // The track itself stays, however many lanes it has.
+            self.scroll += below.min(r.main.y - l.lanes.y);
         }
+    }
+
+    /// Bring a lane that was asked for elsewhere into view and light it up.
+    pub(super) fn show_lane(&mut self, ui: &Ui, desk: &mut Desk, lay: &Layout) {
+        let Some((track, target)) = desk.show_lane.take() else { return };
+        self.layout = lay.clone();
+        let from = self.scroll;
+        self.show_row(track);
+        let Some(target) = target else { return };
+        let lane = desk.p.track(track).and_then(|t| t.automation.iter().position(|l| l.target == target));
+        let Some(r) = lane.and_then(|i| lay.row(track)?.lanes.get(i).copied()) else { return };
+        if track != MASTER {
+            let r = r.translate(vec2(0.0, from - self.scroll));
+            self.scroll -= (lay.lanes.y - r.y).max(0.0);
+            self.scroll += (r.bottom() - lay.lanes.bottom()).max(0.0);
+        }
+        self.lit = Some((track, target, ui.time()));
     }
 
     fn clip_rect(&self, desk: &Desk, clip: u64) -> Option<innards_ui::Rect> {
@@ -564,6 +572,9 @@ impl Arrange {
         check(m, out, Act::MuteClips, "Mute", c.muted);
         if let Content::Audio(a) = &c.content {
             check(m, out, Act::Reverse, "Reverse", a.reverse);
+            m.separator();
+            row(m, out, Act::Hear(Wanted::Voice), "Sing this with a voice", self.can(desk, &Act::Hear(Wanted::Voice)));
+            row(m, out, Act::Hear(Wanted::Notes), "Make notes from this", self.can(desk, &Act::Hear(Wanted::Notes)));
         } else {
             m.submenu("Transpose", |m| {
                 for (n, text) in [(12, "Octave up"), (1, "Semitone up"), (-1, "Semitone down"), (-12, "Octave down")] {
@@ -599,17 +610,7 @@ impl Arrange {
     fn lane_menu(&self, m: &mut Menu, desk: &Desk, track: u64, lane: usize, grab: Grab, out: &mut Option<Act>) {
         let Some(t) = desk.p.track(track) else { return };
         let Some(l) = t.automation.get(lane) else { return };
-        if let Grab::Point(i) | Grab::Segment(i) = grab
-            && let Some(q) = l.points.get(i)
-        {
-            check(m, out, Act::Lane(LaneAct::Hold), "Hold until the next point", q.hold);
-            row(m, out, Act::Lane(LaneAct::Straight), "Straighten", q.hold || q.bend != 0.0);
-        }
-        row(m, out, Act::Delete, "Delete chosen points", !self.chosen.ticks.is_empty());
-        m.separator();
-        check(m, out, Act::Lane(LaneAct::TurnOff), "Turn off", l.off);
-        row(m, out, Act::Lane(LaneAct::Clear), "Clear", !l.points.is_empty());
-        row(m, out, Act::Lane(LaneAct::Remove), "Remove lane", true);
+        *out = lanes::rows(m, l, grab, !self.chosen.ticks.is_empty()).map(Act::Lane);
         m.separator();
         m.submenu("Add lane for", |m| {
             if let Some(target) = lanes::menu(m, &desk.p, t) {

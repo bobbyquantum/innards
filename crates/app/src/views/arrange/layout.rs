@@ -1,48 +1,10 @@
 //! Where everything is: time across, tracks down.
 
-use innards_song::{MASTER, PPQ, Project, Tick, TrackKind};
-use innards_ui::widgets::Axis;
+use innards_song::{MASTER, Project, TrackKind};
 use innards_ui::{Rect, rect};
 
 use super::ops::is_bus;
-
-/// The horizontal axis on screen. The axis itself counts quarter notes.
-#[derive(Clone, Copy, Debug)]
-pub struct Time {
-    pub x: f32,
-    pub w: f32,
-    pub axis: Axis,
-}
-
-impl Time {
-    pub fn px(&self, t: Tick) -> f32 {
-        self.pxf(t as f64)
-    }
-    pub fn pxf(&self, t: f64) -> f32 {
-        self.x + self.axis.px(t / PPQ as f64)
-    }
-    pub fn tick(&self, x: f32) -> f64 {
-        self.axis.at(x - self.x) * PPQ as f64
-    }
-    /// Width of a stretch of time.
-    pub fn width(&self, t: Tick) -> f32 {
-        (t as f64 * self.scale()) as f32
-    }
-    /// Pixels per tick.
-    pub fn scale(&self) -> f64 {
-        self.axis.scale / PPQ as f64
-    }
-    pub fn right(&self) -> f32 {
-        self.x + self.w
-    }
-    /// First and last visible tick.
-    pub fn visible(&self) -> (f64, f64) {
-        (self.tick(self.x), self.tick(self.right()))
-    }
-    pub fn sees(&self, a: Tick, b: Tick) -> bool {
-        self.px(b) >= self.x && self.px(a) <= self.right()
-    }
-}
+pub use crate::parts::lanes::Time;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {

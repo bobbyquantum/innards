@@ -7,6 +7,7 @@ mod dialogs;
 mod keys;
 mod sheet;
 mod steps;
+mod stumble;
 #[cfg(test)]
 mod tests;
 mod top;
@@ -44,6 +45,11 @@ pub struct Shell {
     pub browser_open: bool,
     pub browser_w: f32,
     travel: Travel,
+    stumbles: stumble::Stumbles,
+    /// Get up after a stumble even without a person in front of it.
+    pub(crate) forgiving: bool,
+    #[cfg(test)]
+    trip: bool,
     pub steps: steps::Steps,
     /// Times of the taps that set the tempo.
     taps: Vec<f64>,
@@ -139,6 +145,10 @@ impl Shell {
             browser_open: false,
             browser_w: 300.0,
             travel: Travel::default(),
+            stumbles: Default::default(),
+            forgiving: false,
+            #[cfg(test)]
+            trip: false,
         }
     }
 
@@ -314,6 +324,9 @@ impl Shell {
 impl App for Shell {
     fn frame(&mut self, ui: &mut Ui) {
         self.desk.tick(ui.dt());
+        if !ui.pointer_down() && self.desk.no_button(ui.dt()) {
+            ui.request_redraw_after(0.1);
+        }
         self.ear.listen(&self.desk, ui.dt());
         self.keys.play(ui, &self.desk);
         self.commands(ui);
@@ -333,6 +346,8 @@ impl App for Shell {
             }
         }
         self.stage(ui, r);
+        #[cfg(test)]
+        assert!(!self.trip || self.desk.depth().len() < 3, "tripped");
         self.rail(ui, rail);
         self.top(ui, top);
         self.picker.show(ui, &mut self.desk);
@@ -351,12 +366,17 @@ impl App for Shell {
         self.notices(ui);
         self.title(ui);
 
-        if self.desk.playing() || self.ear.hears() || self.desk.exporting().is_some() || self.desk.opening().is_some() || self.desk.saving().is_some() {
+        if self.desk.playing() || self.ear.hears() || self.desk.exporting().is_some() || self.desk.opening().is_some() || self.desk.saving().is_some() || self.desk.hearing().is_some() {
             ui.request_redraw();
         } else {
             // Notice MIDI playing and unplugged sound cards.
             ui.request_redraw_after(0.1);
         }
+    }
+
+    fn recovered(&mut self) -> bool {
+        // Tests and pictures should fail loudly.
+        (self.desk.is_live() || self.forgiving) && self.get_up()
     }
 
     fn close_requested(&mut self) -> bool {

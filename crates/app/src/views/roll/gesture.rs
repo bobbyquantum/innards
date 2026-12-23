@@ -163,6 +163,7 @@ impl Roll {
         self.pan(ui, id, &resp, geo, place, true);
         let stamping = self.tools.stamping();
         if resp.pressed {
+            self.curves.let_go();
             self.press_grid(ui, desk, &s, geo, face, &resp);
         }
         if resp.drag_started && self.hold.is_none() {

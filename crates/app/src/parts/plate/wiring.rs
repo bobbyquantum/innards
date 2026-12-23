@@ -73,7 +73,7 @@ pub fn kernel_icon(kind: &str) -> Icon {
         "adsr" | "ahd" | "env.points" | "follow" => Icon::Envelope,
         "steps" | "s&h" => Icon::Steps,
         "lfo" => Icon::Sine,
-        "singer" | "robot" | "autotune" | "harmony" | "vocoder" => Icon::Voice,
+        "singer" | "words" | "cords" | "throat" | "robot" | "autotune" | "harmony" | "vocoder" => Icon::Voice,
         "sampler" | "slicer" | "granular" | "tapedeck" | "convolve" => Icon::Waveform,
         "delay" | "echo" | "multitap" => Icon::Clock,
         _ => match group {

@@ -8,7 +8,7 @@ use innards_ui::{Align, Cursor, Edit, Icon, Rect, Sense, Tip, Ui, rect, vec2};
 
 use crate::desk::{Desk, Place, id_of};
 use crate::parts::hand::Hand;
-use crate::parts::{dive, hue_of, tight_name};
+use crate::parts::{dive, hue_of, lanes, tight_name};
 
 /// Quietest and loudest a fader goes.
 const FADER: (f32, f32) = (-60.0, 6.0);
@@ -47,10 +47,19 @@ pub fn level(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, group: &[
     r.take_right(4.0);
     let mut gain = t.strip.gain_db;
     let label = format!("{} volume", t.name);
-    let f = Fader::new(&label).id("level").hue(hue);
+    let f = Fader::new(&label).id("level").hue(hue).tip(lanes::note(t.lane(&Target::Gain)));
     let f = if wide { f } else { f.no_scale() };
-    let edit = f.show(ui, r, &mut gain).edit;
-    move_faders(desk, hand, t.id, group, gain, edit);
+    let resp = f.show(ui, r, &mut gain);
+    move_faders(desk, hand, t.id, group, gain, resp.edit);
+    if let Some(now) = lanes::moved(desk, t, &Target::Gain) {
+        // Where automation has it, beside where it was left.
+        let way = Fader::travel(r);
+        let gutter = if wide { 18.0 } else { 0.0 };
+        let at = vec2(r.x + gutter + (r.w - gutter) * 0.5, way.bottom() - way.h * ValueRange::FADER.position(now));
+        ui.p.with_glow(1.2, |p| p.circle(at, 2.5, hue.bright));
+    }
+    lanes::offer(ui, desk, &resp, t.id, &Target::Gain);
+    lanes::mark(ui, desk, t.id, &Target::Gain, resp.id, vec2(r.right() - 5.0, r.y + 4.0));
     let m = desk.level(t.id);
     let levels = [0, 1].map(|i| Level { peak: m.peak[i], rms: m.rms[i] });
     Meter::new("meter").hue(hue).show(ui, meter, &levels);
@@ -100,8 +109,14 @@ pub fn move_faders(desk: &mut Desk, hand: &mut Hand, id: u64, group: &[u64], gai
 /// Pan as a line with the position lit from the middle.
 pub fn pan(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, r: Rect) {
     let mut v = t.strip.pan;
-    let edit = Slider::new("Pan").id(("pan", t.id)).range(ValueRange::linear(-1.0, 1.0)).unit(Unit::Pan).default(0.0).hue(hue_of(t)).show(ui, r, &mut v).edit;
-    change(desk, hand, t.id, "Pan", edit, |s| s.pan = v);
+    let mut slider = Slider::new("Pan").id(("pan", t.id)).range(ValueRange::linear(-1.0, 1.0)).unit(Unit::Pan).default(0.0).hue(hue_of(t));
+    if let Some(now) = lanes::moved(desk, t, &Target::Pan) {
+        slider = slider.modulated(now);
+    }
+    let resp = slider.tip(lanes::note(t.lane(&Target::Pan))).show(ui, r, &mut v);
+    change(desk, hand, t.id, "Pan", resp.edit, |s| s.pan = v);
+    lanes::offer(ui, desk, &resp, t.id, &Target::Pan);
+    lanes::mark(ui, desk, t.id, &Target::Pan, resp.id, vec2(r.x + 32.0, r.y + 7.0));
 }
 
 pub fn width(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, r: Rect) {
@@ -296,7 +311,12 @@ fn send(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, i: usize, s: &
             }
         });
     }
-    let (mut pre, mut remove) = (false, false);
+    let target = Target::Send(i);
+    if let Some(now) = lanes::moved(desk, t, &target) {
+        let x = r.x + r.w * range.position(now);
+        ui.p.with_glow(1.2, |p| p.vline(x, r.y + 2.0, r.bottom() - 2.0, 1.5, hue.bright));
+    }
+    let (mut pre, mut remove, mut automation) = (false, false, None);
     if mark.w > 0.0 {
         let q = mark.centered(mark.w, 13.0);
         let m = ui.interact(ui.id(("pre", t.id, i)), q, Sense::CLICK);
@@ -313,9 +333,14 @@ fn send(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, i: usize, s: &
     }
     ui.context_menu(&resp, |m| {
         m.heading(&format!("Send to {name}"));
+        automation = lanes::knob_rows(m, t.lane(&target));
+        m.separator();
         pre |= m.check("Before the fader", s.pre);
         remove = m.item_with(Icon::Trash, "Remove send", "");
     });
+    if let Some(act) = automation {
+        lanes::knob_act(desk, id, &target, act);
+    }
     if pre {
         desk.edit("Change send", |p| {
             if let Some(s) = p.track_mut(id).and_then(|t| t.sends.get_mut(i)) {
@@ -341,7 +366,7 @@ fn send(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, i: usize, s: &
             }
         });
     }
-    ui.tooltip(&resp, || Tip::new(format!("Send to {name}")).value(format!("{} dB", db(s.gain_db))).text("Drag sideways; double-click for 0 dB; right-click for more."));
+    ui.tooltip(&resp, || Tip::new(format!("Send to {name}")).value(format!("{} dB", db(s.gain_db))).text("Drag sideways; double-click for 0 dB; right-click to automate it and for more."));
 }
 
 /// Where the channel goes.

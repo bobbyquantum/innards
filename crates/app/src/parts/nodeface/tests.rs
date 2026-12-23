@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use innards_engine::{NodeKind, Patch};
-use innards_ui::{Align, App, Headless, Ui, rect, theme};
+use innards_ui::{Align, App, Headless, Ui, rect, theme, vec2};
 
 use super::{Scene, arrange::VIEW, outline};
 
@@ -88,5 +88,44 @@ fn sheets_of_layouts() {
         view.frame(&mut sheet);
         view.frame(&mut sheet);
         view.screenshot(&std::path::Path::new(&dir).join(format!("sheet{k:02}.png"))).unwrap();
+    }
+}
+
+/// A picture gets whatever the engine has at the moment: nothing yet, a few
+/// samples, slow signals instead of sound, garbage from a wild patch.
+#[test]
+fn pictures_take_what_they_get() {
+    use innards_dsp::KernelSpec;
+    use super::{Live, pictures};
+    let mut h = Headless::new(600, 400, 1.0).unwrap();
+    let wild = |i: usize| match i % 5 {
+        0 => f32::NAN,
+        1 => f32::INFINITY,
+        2 => -1e30,
+        _ => 0.5,
+    };
+    let lengths = [0, 1, 2, 3, 9, 17, 239, 240, 401, 2048];
+    for d in innards_dsp::registry() {
+        let spec = KernelSpec::new(d.kind);
+        h.frame(&mut innards_ui::View(|ui: &mut Ui| {
+            for (n, len) in lengths.into_iter().enumerate() {
+                for mad in [false, true] {
+                    let f = |i: usize| if mad { wild(i) } else { (i as f32 * 0.37).sin() };
+                    let x: Vec<f32> = (0..len).map(f).collect();
+                    let t: Vec<f32> = (0..lengths[(n + 3) % lengths.len()]).map(f).collect();
+                    for size in [vec2(3.0, 2.0), vec2(120.0, 60.0)] {
+                        let live = Live {
+                            values: d.inputs.iter().enumerate().map(|(i, p)| if mad { wild(i) } else { p.default }).collect(),
+                            telemetry: &t,
+                            outs: vec![Some(&x); d.outputs.len()],
+                            history: &x,
+                            sample: &x,
+                            ..Default::default()
+                        };
+                        pictures::chip(&mut ui.p, rect(20.0, 20.0, size.x, size.y), &spec, d, &live, theme::NEUTRAL);
+                    }
+                }
+            }
+        }));
     }
 }

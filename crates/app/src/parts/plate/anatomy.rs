@@ -234,7 +234,7 @@ pub fn shown_by(view: View) -> &'static [&'static str] {
         View::Eq => &["eq8"],
         View::Sample | View::Pads => &["sampler", "slicer", "granular", "tapedeck"],
         View::Steps => &["steps", "env.points"],
-        View::Voice => &["singer"],
+        View::Voice => &["throat", "singer"],
         View::Grains => &["granular", "cloud"],
         View::Space => &["plate", "hall", "room", "spring", "shimmer", "convolve", "nonlin"],
         View::Reduction => &["comp", "glue", "limiter", "clipper", "gate", "transient"],

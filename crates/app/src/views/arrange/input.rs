@@ -14,7 +14,7 @@ use innards_ui::{Align, Cursor, Icon, Key, Mods, Rect, Response, Stroke, Ui, Vec
 
 use super::clips::{self, Zone};
 use super::gesture::{Gesture, Part, PointEdit, Press};
-use super::lanes::{self, Chosen, Grab};
+use super::lanes::{self, Chosen, Grab, Seat, settle};
 use super::layout::{BUS_SHARE, Class, Layout, Row, Time};
 use super::ops::{self, Across};
 use super::sound;
@@ -48,16 +48,6 @@ impl Dropping {
     pub fn apply(&self, p: &mut Project) -> u64 {
         ops::add_sample(p, self.track, self.at, &self.name, &self.sample, self.hue).1
     }
-}
-
-/// Snap `start + by`, but let things that are off the grid stay there.
-fn settle(grid: Grid, free: bool, start: Tick, by: f64) -> Tick {
-    let raw = by.round() as Tick;
-    if free || !grid.on {
-        return raw;
-    }
-    let to = grid.snap(start + raw);
-    if raw.abs() < (start + raw - to).abs() { 0 } else { to - start }
 }
 
 /// Lines of the grid draw things near them without forcing them there.
@@ -111,16 +101,13 @@ impl Arrange {
         }
     }
 
-    fn hit(&self, p: &Project, lay: &Layout, time: &Time, at: Vec2, selected: &BTreeSet<u64>) -> Hit {
+    fn hit(&self, desk: &Desk, lay: &Layout, time: &Time, at: Vec2) -> Hit {
+        let (p, selected) = (&desk.p, &desk.sel.clips);
         let Some(row) = lay.row_at(at.y) else { return Hit::Empty(None) };
         let Some(t) = p.track(row.track) else { return Hit::Nothing };
         if let Some((lane, r)) = row.lanes.iter().enumerate().find(|(_, r)| at.y >= r.y && at.y < r.bottom()) {
-            let Some(l) = t.automation.get(lane) else { return Hit::Nothing };
-            let Some(spec) = lanes::spec(t, &l.target) else { return Hit::Nothing };
-            let mine = self.chosen.track == t.id && self.chosen.lane == lane;
-            let rest = lanes::resting(t, &l.target, &spec);
-            let grab = lanes::pick(l, &spec, rest, time, *r, at, mine.then_some(&self.chosen.ticks));
-            return Hit::Lane { track: t.id, lane, grab };
+            let seat = Seat { track: t.id, lane, r: *r, time: *time, grid: self.grid(desk) };
+            return seat.grab(p, &self.chosen, at).map_or(Hit::Nothing, |grab| Hit::Lane { track: t.id, lane, grab });
         }
         let body = row.body();
         let on = |c: &&Arc<Clip>| {
@@ -148,13 +135,13 @@ impl Arrange {
 
     pub(super) fn stage_input(&mut self, ui: &mut Ui, desk: &mut Desk, lay: &Layout, time: &Time, stage: &Response) {
         let at = stage.pointer;
-        self.hot = if stage.hovered { self.hit(&desk.p, lay, time, at, &desk.sel.clips) } else { Hit::Nothing };
+        self.hot = if stage.hovered { self.hit(desk, lay, time, at) } else { Hit::Nothing };
         if !ui.pointer_down() && !stage.released {
             self.press = None;
         }
         if stage.pressed {
             let m = ui.mods();
-            let press = Press { at, tick: time.tick(at.x), shift: m.shift, alt: m.alt, cmd: m.cmd };
+            let press = Press::new(at, time.tick(at.x), m);
             self.press = Some((press, self.hot));
             self.pressed(ui, desk, press);
         }
@@ -190,10 +177,7 @@ impl Arrange {
             (_, Hit::Clip { zone: Zone::Body, .. }) => Cursor::Default,
             (_, Hit::Clip { zone: Zone::Level, .. }) => Cursor::ResizeY,
             (_, Hit::Clip { .. }) => Cursor::ResizeX,
-            (_, Hit::Lane { .. }) if m.alt => Cursor::Crosshair,
-            (_, Hit::Lane { grab: Grab::Point(_), .. }) => Cursor::Move,
-            (_, Hit::Lane { grab: Grab::Segment(_) | Grab::Edge { .. } | Grab::Rest, .. }) => Cursor::ResizeY,
-            (_, Hit::Lane { .. }) => Cursor::Crosshair,
+            (_, Hit::Lane { grab, .. }) => grab.cursor(m.alt),
             _ => return,
         };
         ui.set_cursor(c);
@@ -285,19 +269,11 @@ impl Arrange {
                     desk.dock = Dock::Clip;
                 }
             }
-            Hit::Lane { track, lane, grab } => match grab {
-                Grab::Segment(_) | Grab::Rest if ui.click_count() == 1 => self.add_point(ui, desk, track, lane, press, time),
-                Grab::Point(i) => {
-                    let Some(q) = point(desk, track, lane, i) else { return };
-                    if !press.shift {
-                        self.chosen.ticks.clear();
-                    }
-                    if !self.chosen.ticks.remove(&q) {
-                        self.chosen.ticks.insert(q);
-                    }
-                }
-                _ => self.chosen.ticks.clear(),
-            },
+            Hit::Lane { track, lane, grab } => {
+                let Some(seat) = self.seat(desk, &self.layout, time, track, lane) else { return };
+                let edit = seat.click(&desk.p, &mut self.chosen, &press, grab, ui.click_count() == 1);
+                self.change_points(ui, desk, track, lane, edit);
+            }
             Hit::Empty(track) if ui.click_count() == 1 => {
                 if !press.shift {
                     desk.sel.clips.clear();
@@ -327,15 +303,12 @@ impl Arrange {
                 desk.sel.clips = [id].into();
                 crate::parts::dive(ui, desk, Place::Clip(id), r);
             }
-            Hit::Lane { track, lane, grab: Grab::Point(i) } if ui.time() - self.added > 0.6 => {
-                desk.edit("Delete point", |p| {
-                    if let Some(l) = p.track_mut(track).and_then(|t| t.automation.get_mut(lane)).filter(|l| i < l.points.len()) {
-                        l.points.remove(i);
-                    }
-                });
-                self.chosen.ticks.clear();
+            Hit::Lane { track, lane, grab } => {
+                let Some(seat) = self.seat(desk, lay, time, track, lane) else { return };
+                let fresh = ui.time() - self.added < 0.6;
+                let edit = seat.double_click(&desk.p, &press, grab, fresh);
+                self.change_points(ui, desk, track, lane, edit);
             }
-            Hit::Lane { track, lane, grab: Grab::Nothing } => self.add_point(ui, desk, track, lane, press, time),
             _ => {}
         }
     }
@@ -351,23 +324,19 @@ impl Arrange {
         }
     }
 
-    fn add_point(&mut self, ui: &Ui, desk: &mut Desk, track: u64, lane: usize, press: Press, time: &Time) {
-        let Some(edit) = self.point_here(desk, track, lane, press.at, time, press.cmd) else { return };
-        if let PointEdit::Add { tick, .. } = edit {
-            self.chosen = Chosen { track, lane, ticks: [tick].into() };
-        }
-        desk.edit("Add point", |p| lanes::apply(p, track, lane, &edit));
-        self.added = ui.time();
+    /// A lane as the pointer meets it.
+    fn seat(&self, desk: &Desk, lay: &Layout, time: &Time, track: u64, lane: usize) -> Option<Seat> {
+        let r = *lay.row(track)?.lanes.get(lane)?;
+        Some(Seat { track, lane, r, time: *time, grid: self.grid(desk) })
     }
 
-    fn point_here(&self, desk: &Desk, track: u64, lane: usize, at: Vec2, time: &Time, free: bool) -> Option<PointEdit> {
-        let r = *self.layout.row(track)?.lanes.get(lane)?;
-        let t = time.tick(at.x).round().max(0.0) as Tick;
-        let tick = if free { t } else { self.grid(desk).snap(t) };
-        let track = desk.p.track(track)?;
-        let target = &track.automation.get(lane)?.target;
-        let unit = lanes::whole(target, &lanes::spec(track, target)?, lanes::unit_at(lanes::area(r), at.y), free);
-        Some(PointEdit::Add { tick, unit })
+    fn change_points(&mut self, ui: &Ui, desk: &mut Desk, track: u64, lane: usize, edit: Option<PointEdit>) {
+        let Some((edit, name)) = edit.and_then(|e| Some((e.clone(), e.name()?))) else { return };
+        desk.edit(name, |p| lanes::apply(p, track, lane, &edit));
+        edit.settle(track, lane, &mut self.chosen);
+        if matches!(edit, PointEdit::Add { .. }) {
+            self.added = ui.time();
+        }
     }
 
     // ---- drags -------------------------------------------------------------------------
@@ -415,54 +384,14 @@ impl Arrange {
                 Some(Gesture::Band { from: (from, y), to: (from, y), before })
             }
             Hit::Lane { track, lane, grab } => {
-                let edit = self.begin_points(desk, lay, time, press, track, lane, grab)?;
+                let edit = self.seat(desk, lay, time, track, lane)?.begin(&desk.p, &mut self.chosen, &press, grab)?;
+                if matches!(edit, PointEdit::Choose { .. }) {
+                    desk.sel.clips.clear();
+                }
                 Some(Gesture::Points { track, lane, edit })
             }
             Hit::Nothing => None,
         }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn begin_points(
-        &mut self,
-        desk: &mut Desk,
-        lay: &Layout,
-        time: &Time,
-        press: Press,
-        track: u64,
-        lane: usize,
-        grab: Grab,
-    ) -> Option<PointEdit> {
-        let r = *lay.row(track)?.lanes.get(lane)?;
-        let unit = lanes::unit_at(lanes::area(r), press.at.y);
-        let at = (press.tick, unit);
-        if press.alt {
-            return Some(PointEdit::Free { drawn: Default::default(), last: at });
-        }
-        let t = desk.p.track(track)?;
-        let l = t.automation.get(lane)?;
-        Some(match grab {
-            Grab::Point(i) => {
-                let tick = l.points.get(i)?.tick;
-                if !self.chosen.ticks.contains(&tick) {
-                    self.chosen.ticks = [tick].into();
-                }
-                PointEdit::Move { held: lanes::indices(l, &self.chosen.ticks), lead: i, from: at, by: (0, 0.0) }
-            }
-            Grab::Segment(i) => {
-                let bend = l.points.get(i)?.bend;
-                PointEdit::Bend { index: i, from: press.at.y, start: bend, bend }
-            }
-            Grab::Edge { top } => lanes::scale_from(l, &lanes::spec(t, &l.target)?, &self.chosen.ticks, top)?,
-            Grab::Rest => self.point_here(desk, track, lane, press.at, time, press.cmd)?,
-            // Nothing to choose yet, so it can only be meant as drawing.
-            Grab::Nothing if l.points.is_empty() => PointEdit::Free { drawn: Default::default(), last: at },
-            Grab::Nothing => {
-                desk.sel.clips.clear();
-                self.chosen.ticks.clear();
-                PointEdit::Choose { from: press.tick, to: press.tick }
-            }
-        })
     }
 
     /// Bring the gesture up to date, or finish it if the button is up.
@@ -582,65 +511,10 @@ impl Arrange {
                 };
                 *h = (*start + (at.y - *from) / k).clamp(24.0, 320.0).round();
             }
-            Gesture::Points { track, lane, edit } => self.update_points(edit, desk, lay, *track, *lane, (now, at), m, time),
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn update_points(
-        &mut self,
-        edit: &mut PointEdit,
-        desk: &Desk,
-        lay: &Layout,
-        track: u64,
-        lane: usize,
-        (now, at): (f64, Vec2),
-        m: Mods,
-        time: &Time,
-    ) {
-        let Some(area) = lay.row(track).and_then(|r| r.lanes.get(lane)).map(|r| lanes::area(*r)) else { return };
-        let Some(t) = desk.p.track(track) else { return };
-        let Some((l, spec)) = t.automation.get(lane).and_then(|l| Some((l, lanes::spec(t, &l.target)?))) else { return };
-        let grid = self.grid(desk);
-        let unit = lanes::unit_at(area, at.y);
-        match edit {
-            PointEdit::Move { lead, from, by, .. } => {
-                let Some(q) = l.points.get(*lead) else { return };
-                let was = spec.to_unit(q.value);
-                let to = lanes::whole(&l.target, &spec, was + unit - from.1, m.cmd);
-                let mut d = (settle(grid, m.cmd, q.tick, now - from.0), to - was);
-                if m.shift {
-                    // One direction only: the one that was moved more.
-                    let dx = (now - from.0).abs() * time.scale();
-                    if dx > ((unit - from.1).abs() * area.h) as f64 { d.1 = 0.0 } else { d.0 = 0 }
+            Gesture::Points { track, lane, edit } => {
+                if let Some(seat) = self.seat(desk, lay, time, *track, *lane) {
+                    seat.pull(&desk.p, edit, &mut self.chosen, at, m);
                 }
-                *by = d;
-            }
-            PointEdit::Add { tick, unit: u } => {
-                let t = now.round().max(0.0) as Tick;
-                (*tick, *u) = (if m.cmd { t } else { grid.snap(t) }, lanes::whole(&l.target, &spec, unit, m.cmd));
-            }
-            PointEdit::Bend { index, from, start, bend } => {
-                let rising = match (l.points.get(*index), l.points.get(*index + 1)) {
-                    (Some(a), Some(b)) => b.value >= a.value,
-                    _ => return,
-                };
-                let d = (at.y - *from) / area.h.max(1.0) * 2.0;
-                *bend = (*start + if rising { d } else { -d }).clamp(-1.0, 1.0);
-            }
-            PointEdit::Free { drawn, last } => {
-                draw_line(drawn, *last, (now, unit), free_step(grid, time));
-                *last = (now, unit);
-            }
-            PointEdit::Scale { pivot, edge, by, .. } => {
-                let span = *edge - *pivot;
-                *by = if span.abs() < 1e-3 { 1.0 } else { ((unit - *pivot) / span).clamp(0.0, 20.0) };
-            }
-            PointEdit::Choose { from, to } => {
-                *to = now;
-                let (a, b) = (from.min(*to), from.max(*to));
-                let inside = l.points.iter().map(|q| q.tick).filter(|t| (a..=b).contains(&(*t as f64)));
-                self.chosen = Chosen { track, lane, ticks: inside.collect() };
             }
         }
     }
@@ -676,16 +550,7 @@ impl Arrange {
                     desk.dock = Dock::Clip;
                 }
             }
-            Gesture::Points { track, lane, edit } => match edit {
-                PointEdit::Move { by, .. } => {
-                    self.chosen.ticks = self.chosen.ticks.iter().map(|t| (t + by.0).max(0)).collect();
-                }
-                PointEdit::Add { tick, .. } => {
-                    self.chosen = Chosen { track: *track, lane: *lane, ticks: [*tick].into() };
-                }
-                PointEdit::Free { .. } => self.chosen.ticks.clear(),
-                _ => {}
-            },
+            Gesture::Points { track, lane, edit } => edit.settle(*track, *lane, &mut self.chosen),
             _ => {}
         }
     }
@@ -898,10 +763,6 @@ fn device_aim(desk: &Desk, lay: &Layout, y: f32, effect: bool) -> Aim {
     Aim { row, tick: None, text: if row.is_some() { "Play this track with it" } else { "New track" } }
 }
 
-fn point(desk: &Desk, track: u64, lane: usize, i: usize) -> Option<Tick> {
-    Some(desk.p.track(track)?.automation.get(lane)?.points.get(i)?.tick)
-}
-
 /// Which track clips from `home` go to with the pointer at `y`.
 fn across_to(p: &Project, lay: &Layout, home: u64, y: f32) -> Across {
     let Some(kind) = p.track(home).map(|t| t.kind) else { return Across::Same };
@@ -927,25 +788,4 @@ fn place_at(lay: &Layout, track: u64, y: f32) -> usize {
     let Some(class) = lay.row(track).map(|r| r.class) else { return 0 };
     let others = lay.rows.iter().filter(|r| r.class == class && r.track != track);
     others.filter(|r| y > (r.main.y + r.bottom()) * 0.5).count()
-}
-
-/// Steps of freehand drawing: fine, but on the grid.
-fn free_step(grid: Grid, time: &Time) -> Tick {
-    let mut step = if grid.on { grid.step } else { PPQ };
-    while step > PPQ / 32 && time.width(step) > 8.0 {
-        step /= 2;
-    }
-    step.max(1)
-}
-
-/// Values on every step between two pointer positions.
-fn draw_line(drawn: &mut std::collections::BTreeMap<Tick, f32>, a: (f64, f32), b: (f64, f32), step: Tick) {
-    let at = |t: f64| (t.max(0.0) / step as f64).round() as Tick;
-    let (from, to) = (at(a.0), at(b.0));
-    let n = (to - from).abs();
-    for i in 0..=n {
-        let k = if n == 0 { 1.0 } else { i as f32 / n as f32 };
-        let t = from + (to - from).signum() * i;
-        drawn.insert(t * step, a.1 + (b.1 - a.1) * k);
-    }
 }

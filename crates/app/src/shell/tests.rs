@@ -734,3 +734,24 @@ fn a_track_and_a_clip_become_audio() {
     assert!(shell.desk.p.clip(clip).expect("clip").1.muted);
     assert!(!shell.desk.p.track(drums.id).expect("old").strip.mute);
 }
+
+/// One broken picture must not take the song and the music with it.
+#[test]
+fn a_view_that_breaks_leads_back_to_the_song() {
+    let (mut shell, mut h) = home("stumble", 0);
+    let film = at(&h, "Night Bus");
+    h.click(film.center()).frame(&mut shell);
+    arrive(&mut shell, &mut h);
+    (shell.trip, shell.forgiving) = (true, true);
+    let id = shell.desk.p.tracks[0].id;
+    let name = shell.desk.p.name.clone();
+    shell.desk.dive(Place::Track(id));
+    h.wait(400).frame(&mut shell);
+    assert_eq!((shell.desk.place(), &shell.desk.p.name), (&Place::Song, &name));
+    shell.desk.run(0.1);
+    assert!(shell.desk.playing(), "the music goes on");
+    // And everything still works.
+    let back = at(&h, "Settings");
+    h.click(back.center()).wait(300).frame(&mut shell);
+    assert!(h.find("Close").is_some());
+}

@@ -593,3 +593,43 @@ fn notes_are_spelled_by_the_key() {
         }
     }
 }
+
+/// What is automated moves together with what it moves, however far a device
+/// in front of it looks ahead.
+#[test]
+fn automation_waits_for_what_looks_ahead() {
+    use innards_engine::dsp::Config;
+    let mut b = PatchBuilder::new("ahead");
+    let [l, r] = ["left", "right"].map(|n| b.input(n));
+    let k = b.kernel("limit", "limiter", Config { mode: 2, ..Default::default() }, &[("left", l), ("right", r)]);
+    b.output("left", k.out("left"));
+    b.output("right", k.out("right"));
+    let ahead = b.build();
+    let drop = |look: bool, knob: bool| {
+        let (mut p, t) = song(vec![Note::new(0.0, 4.0, 60, 0.5)]);
+        if look {
+            for _ in 0..4 {
+                p.add_insert(t, &ahead);
+            }
+        }
+        let target = if knob {
+            let fx = p.add_insert(t, &gain_fx());
+            Target::Param { device: fx, name: "amount".into() }
+        } else {
+            Target::Gain
+        };
+        let (high, low) = if knob { (1.0, 0.0) } else { (0.0, -90.0) };
+        let lane = p.track_mut(t).unwrap().lane_mut(target);
+        for (at, v) in [(0.0, high), (2.0, high), (2.001, low)] {
+            lane.insert(Point::new(at, v));
+        }
+        let x = bounce(&p).left;
+        let full = x[20_000].abs();
+        assert!(full > 0.05);
+        x.iter().rposition(|v| v.abs() > 0.5 * full).unwrap() as i64
+    };
+    for knob in [false, true] {
+        let (plain, late) = (drop(false, knob), drop(true, knob));
+        assert!((plain - late).abs() < 200, "knob {knob}: {plain} and {late}");
+    }
+}
