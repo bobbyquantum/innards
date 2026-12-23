@@ -58,6 +58,7 @@ const CHOIR: Section = Section {
     air: 0.045,
     air_tone: &[(300.0, -30.0), (900.0, -8.0), (1300.0, -7.0), (2700.0, -6.0), (4200.0, -8.0), (9000.0, -18.0), (16_000.0, -34.0)],
     width: 0.85,
+    top: 14_000.0,
 };
 
 fn choir(name: &str, note: f32, vowel: fn(Partial) -> f32) -> Sample {
@@ -89,6 +90,7 @@ pub const STRINGS: Section = Section {
     air: 0.022,
     air_tone: &[(400.0, -24.0), (1200.0, -10.0), (3000.0, 0.0), (6000.0, -4.0), (12_000.0, -14.0), (18_000.0, -34.0)],
     width: 0.9,
+    top: 14_000.0,
 };
 
 fn strings(name: &str, note: f32) -> Sample {
@@ -115,6 +117,7 @@ pub const BRASS: Section = Section {
     air: 0.008,
     air_tone: &[(500.0, -20.0), (2000.0, 0.0), (6000.0, -8.0), (15_000.0, -30.0)],
     width: 0.6,
+    top: 14_000.0,
 };
 
 /// The attack overshoots, then settles.
@@ -154,6 +157,7 @@ pub const FLUTE: Section = Section {
     air: 0.05,
     air_tone: &[(300.0, -24.0), (700.0, -10.0), (1500.0, -4.0), (3000.0, 0.0), (5000.0, -6.0), (8000.0, -26.0)],
     width: 0.5,
+    top: 14_000.0,
 };
 
 /// Worn oxide: compresses, dulls, hisses.
@@ -274,6 +278,7 @@ const SOLO: Section = Section {
     air: 0.03,
     air_tone: CHOIR.air_tone,
     width: 0.4,
+    top: 14_000.0,
 };
 
 fn chop(name: &str, c: Chop, seed: u64) -> Sample {
@@ -310,7 +315,7 @@ fn flat(_: f32) -> f32 {
 
 fn texture(name: &str, note: f32, s: Section, level: f32, wet: f32) -> Sample {
     let seconds = 8.0;
-    let mut x = s.play(math::note_to_hz(note), frames(seconds), None, |t| level * rise(t, 0.05), 200 + note as u64);
+    let mut x = s.play(math::note_to_hz(note), frames(seconds), None, |t| level * rise(t, 0.02), 200 + note as u64);
     x.through("plate", None, &[("decay", 2.0), ("mix", wet), ("motion", 0.0)]);
     x.shape(|t| 1.0 - ((t - 7.8).max(0.0) / 0.2).powi(2));
     let mut out = matched(one_shot(name, x), HELD);
@@ -349,7 +354,7 @@ fn glass_garden(name: &str) -> Sample {
         let swell = 0.5 + 0.5 * math::sin2pi((p.t * (0.13 + 0.05 * (p.h * 1.7).fract()) + p.h * 0.37).fract());
         swell * swell * p.h.powf(-0.55)
     };
-    let s = Section { players: 3, detune: 4.0, vibrato: (3.1, 3.0), wander: 5.0, scoop: 0.0, tone, air: 0.01, air_tone: CHOIR.air_tone, width: 1.0 };
+    let s = Section { players: 3, detune: 4.0, vibrato: (3.1, 3.0), wander: 5.0, scoop: 0.0, tone, air: 0.01, air_tone: CHOIR.air_tone, width: 1.0, top: 14_000.0 };
     texture(name, 60.0, s, 0.9, 0.35)
 }
 
@@ -498,7 +503,7 @@ tones! { HITS, "hits", ["hit", "one-shot", "big"],
     "choir shout" staged("choir shout", 48.0, chord(&Section { players: 4, scoop: 80.0, tone: |p| sing(&AH, p), ..CHOIR }, 48.0, &[0.0, 7.0, 12.0, 15.0, 19.0], frames(0.8), short(0.012, 0.28, 0.07), 13), 1.8, 0.3);
     "organ stab" {
         // Drawbars through a hot preamp: the chord of a thousand warehouses.
-        let organ = Section { players: 2, detune: 6.0, vibrato: (6.4, 6.0), wander: 0.0, scoop: 0.0, tone: |p| [1.0, 0.8, 0.7, 0.45, 0.0, 0.35, 0.0, 0.3].get(p.h as usize - 1).copied().unwrap_or(0.0), air: 0.0, air_tone: &[], width: 0.5 };
+        let organ = Section { players: 2, detune: 6.0, vibrato: (6.4, 6.0), wander: 0.0, scoop: 0.0, tone: |p| [1.0, 0.8, 0.7, 0.45, 0.0, 0.35, 0.0, 0.3].get(p.h as usize - 1).copied().unwrap_or(0.0), air: 0.0, air_tone: &[], width: 0.5, top: 14_000.0 };
         let mut x = chord(&organ, 48.0, &[0.0, 3.0, 7.0, 10.0, 14.0], frames(0.45), short(0.001, 0.13, 0.045), 21).level();
         x.each(|c| warm(c, 10.0));
         staged("organ stab", 48.0, x, 0.9, 0.16)
@@ -514,7 +519,7 @@ tones! { HITS, "hits", ["hit", "one-shot", "big"],
         staged("piano octave", 48.0, x, 1.4, 0.15)
     };
     "rave chord" {
-        let saws = Section { players: 5, detune: 16.0, vibrato: (0.0, 0.0), wander: 0.0, scoop: 0.0, tone: |p| 1.0 / p.h / (1.0 + (p.hz / (900.0 + 9000.0 * (-p.t / 0.07).exp())).powi(4)).sqrt(), air: 0.0, air_tone: &[], width: 1.0 };
+        let saws = Section { players: 5, detune: 16.0, vibrato: (0.0, 0.0), wander: 0.0, scoop: 0.0, tone: |p| 1.0 / p.h / (1.0 + (p.hz / (900.0 + 9000.0 * (-p.t / 0.07).exp())).powi(4)).sqrt(), air: 0.0, air_tone: &[], width: 1.0, top: 14_000.0 };
         staged("rave chord", 48.0, chord(&saws, 48.0, &[-12.0, 0.0, 3.0, 7.0, 10.0], frames(0.6), short(0.0008, 0.2, 0.06), 31), 1.0, 0.2)
     };
     "bell choir" {
