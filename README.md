@@ -56,8 +56,13 @@ sounds come from this program, including the samples and the singers.
 | What the Ice Kept | film score | the score: five notes return in many disguises |
 | The Tide Took the Drummer | dub | the automation: the mixing desk is the instrument |
 | Understorey | jungle | Undertow: a bass with a river in it |
+| The Last Train Can Wait | anthem drum & bass | Rails: every joint in the track shakes the bass twice |
+| The Centipede Works Nights | dark neurofunk | Centipede: six notches take the same step one after another |
 | Miles of Humming Wire | desert rock | Guitar left, then its preamp: starve the valves |
 | Four Pixels of Moon | chiptune | Pulse two: a counter and three little tables |
+| The Other Nickel | americana | Flat-top, then its soundbox: turn the wood up and down |
+| Goat on the Church Roof | porch picking | any player: one string model in five different boxes |
+| Look, No Instruments | a cappella | a singer: pull the tongue around while it plays |
 
 ## What is in it
 
@@ -69,11 +74,13 @@ sounds come from this program, including the samples and the singers.
   or recorded by turning the knob while the song runs.
 * **Notes**: piano roll, drum grid, step input, scales and chords, humanise,
   swing, bends and slides per note, and lyrics written on the notes.
-* **120 devices** (listed by `innards devices`): synths, electric pianos,
+* **125 devices** (listed by `innards devices`): synths, electric pianos,
   modelled strings, winds, brass and mallets, samplers, drum kits, singers, and
   effects from equaliser to spectral freeze. Each one is a patch you can open.
 * **Voices**: singers and a choir that sing the words on their notes, pitch
-  correction from invisible to full robot, harmonies, vocoder, talkbox.
+  correction from invisible to full robot, harmonies, vocoder, talkbox. A
+  recording can be turned into notes and words for a singer, and `puppet` lets
+  another singer follow your voice as you sing.
 * **Circuits**: amplifiers, pedals, filters and drums simulated from schematics.
   Swap a capacitor or a transistor while the song plays and probe any wire.
 * **Samples**: record, trim, slice, stretch, loop, or turn into an instrument.
