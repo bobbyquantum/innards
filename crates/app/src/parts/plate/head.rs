@@ -1,7 +1,7 @@
 //! The top edge of a faceplate: power, name, presets, voices, side chain.
 
 use innards_devices::Preset;
-use innards_song::{Device, proper_name};
+use innards_song::{Device, Track, proper_name, side_chain_loops};
 use innards_ui::widgets::*;
 use innards_ui::{Align, Edit, Icon, Id, Key, Placement, Rect, Sense, Tip, Ui, rect, theme, vec2};
 
@@ -21,6 +21,8 @@ pub struct State {
     fresh: bool,
     /// Name for the user's library.
     save: Option<String>,
+    /// A device of the user's has that name: may it be replaced?
+    replace: Option<Saved>,
     query: String,
     tag: Option<&'static str>,
     /// Highlighted row in the picker.
@@ -364,22 +366,45 @@ impl Plate {
     fn save(&mut self, ui: &mut Ui, desk: &mut Desk, d: &Device) {
         let id = ui.id("save");
         if !ui.is_open(id) {
-            self.head.save = None;
+            (self.head.save, self.head.replace) = (None, None);
             return;
         }
         let Some(name) = &mut self.head.save else { return };
-        let mut done = false;
+        let replace = &mut self.head.replace;
+        let (mut save, mut sure) = (false, false);
         ui.popover(id, vec2(272.0, 116.0), Placement::Below, |ui, r| {
             let mut r = r;
-            ui.p.text_in(r.take_top(16.0), Align::Left, "Keep it for other songs as", &theme::small());
+            let line = r.take_top(16.0);
             r.take_top(4.0);
             let t = TextField::new("save name").placeholder("Name").show(ui, r.take_top(28.0), name);
+            if t.changed() {
+                *replace = None;
+            }
             r.take_top(10.0);
             let mut foot = r.take_top(28.0);
-            let b = Button::new("Save").primary().enabled(!name.trim().is_empty());
-            done = b.show(ui, foot.take_right(72.0)).clicked || t.submitted();
+            if let Some(old) = replace {
+                let text = ui.p.ellipsize(&format!("You already have “{}”. Replace it?", old.name), &theme::small(), line.w);
+                ui.p.text_in(line, Align::Left, &text, &theme::small().color(theme::WARN));
+                // By hand only: Enter comes too easily for something that
+                // can't be undone.
+                sure = Button::new("Replace").show(ui, foot.take_right(80.0)).clicked;
+                foot.take_right(8.0);
+                if Button::new("Keep both").primary().show(ui, foot.take_right(96.0)).clicked {
+                    *name = desk.library.free_name(name);
+                    save = true;
+                }
+            } else {
+                ui.p.text_in(line, Align::Left, "Keep it for other songs as", &theme::small());
+                let b = Button::new("Save").primary().enabled(!name.trim().is_empty());
+                save = b.show(ui, foot.take_right(72.0)).clicked || t.submitted();
+            }
         });
-        if done {
+        if save {
+            *replace = desk.library.in_the_way(name);
+            sure = replace.is_none();
+            ui.request_redraw();
+        }
+        if sure {
             match desk.library.save_device(d, name) {
                 Ok(s) => desk.notice(format!("Saved {} to your devices", s.name)),
                 Err(e) => desk.complain(format!("Couldn't save it: {e}")),
@@ -391,7 +416,11 @@ impl Plate {
     fn side_chain(&mut self, ui: &mut Ui, desk: &mut Desk, d: &Device, cx: &Cx, r: Rect) {
         let menu = ui.id("side");
         let from = d.sidechain.and_then(|t| desk.p.track(t)).map(|t| (t.name.clone(), theme::hue(t.hue)));
+        let loops = |t: u64| side_chain_loops(&desk.p, cx.id, t);
         let tip = match &from {
+            Some((name, _)) if d.sidechain.is_some_and(loops) => {
+                format!("Can't listen to {name}, which already hears this track: nothing arrives.")
+            }
             Some((name, _)) => format!("Listens to {name}."),
             None => "Choose a track for it to listen to.".into(),
         };
@@ -405,12 +434,19 @@ impl Plate {
             if m.check("Nothing", d.sidechain.is_none()) {
                 pick = Some(None);
             }
-            for t in desk.p.tracks.iter().filter(|t| t.id != cx.track) {
-                let on = d.sidechain == Some(t.id);
-                let hue = Some(theme::hue(t.hue));
-                if m.row(MenuRow { text: &t.name, hue, checked: on.then_some(true), ..Default::default() }) {
+            let others = desk.p.tracks.iter().filter(|t| t.id != cx.track);
+            let (never, fine): (Vec<_>, Vec<_>) = others.partition(|t| loops(t.id));
+            let mut row = |m: &mut Menu, t: &Track, disabled| {
+                let checked = (d.sidechain == Some(t.id)).then_some(true);
+                if m.row(MenuRow { text: &t.name, hue: Some(theme::hue(t.hue)), checked, disabled, ..Default::default() }) {
                     pick = Some(Some(t.id));
                 }
+            };
+            fine.iter().for_each(|t| row(m, t, false));
+            if !never.is_empty() {
+                m.separator();
+                m.heading("Not possible: they hear this track");
+                never.iter().for_each(|t| row(m, t, true));
             }
         });
         if let Some(to) = pick {

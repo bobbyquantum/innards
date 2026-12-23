@@ -272,17 +272,7 @@ impl Studio {
         let tracks: Vec<&Arc<Track>> = p.all_tracks().collect();
         let index: HashMap<u64, usize> = tracks.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
         let master = tracks.len() - 1;
-        // What each track hears: (from, send index).
-        let mut hears: Vec<Vec<(usize, Option<usize>)>> = vec![Vec::new(); tracks.len()];
-        for (i, t) in tracks.iter().enumerate().take(master) {
-            let to = t.output.and_then(|o| index.get(&o).copied()).filter(|&o| tracks[o].kind == TrackKind::Bus);
-            hears[to.unwrap_or(master)].push((i, None));
-            for (k, s) in t.sends.iter().enumerate().take(MAX_SENDS) {
-                if let Some(&b) = index.get(&s.to).filter(|&&b| tracks[b].kind == TrackKind::Bus && b != i) {
-                    hears[b].push((i, Some(k)));
-                }
-            }
-        }
+        let hears = hears(&tracks, &index);
         let sides = side_chains(&tracks, &index, &hears);
         // Depth-first order; an edge that would close a loop is dropped.
         let mut order = Vec::new();
@@ -578,12 +568,46 @@ fn score_changed(a: &Project, b: &Project) -> bool {
     })
 }
 
+/// Which tracks send their sound where: per track, what it hears as (from,
+/// send index). The master comes last and hears what goes nowhere else.
+type Hears = Vec<Vec<(usize, Option<usize>)>>;
+
+fn hears(tracks: &[&Arc<Track>], index: &HashMap<u64, usize>) -> Hears {
+    let master = tracks.len() - 1;
+    let mut hears = vec![Vec::new(); tracks.len()];
+    for (i, t) in tracks.iter().enumerate().take(master) {
+        let to = t.output.and_then(|o| index.get(&o).copied()).filter(|&o| tracks[o].kind == TrackKind::Bus);
+        hears[to.unwrap_or(master)].push((i, None));
+        for (k, s) in t.sends.iter().enumerate().take(MAX_SENDS) {
+            if let Some(&b) = index.get(&s.to).filter(|&&b| tracks[b].kind == TrackKind::Bus && b != i) {
+                hears[b].push((i, Some(k)));
+            }
+        }
+    }
+    hears
+}
+
+/// Would `device` hear itself if its side chain listened to the track `from`?
+/// Such a side chain stays silent.
+pub fn side_chain_loops(p: &Project, device: u64, from: u64) -> bool {
+    let tracks: Vec<&Arc<Track>> = p.all_tracks().collect();
+    let index: HashMap<u64, usize> = tracks.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
+    let on = tracks.iter().position(|t| t.devices().any(|d| d.id == device));
+    let (Some(on), Some(&from)) = (on, index.get(&from)) else { return false };
+    let hears = hears(&tracks, &index);
+    let mut all: Vec<Vec<usize>> = hears.iter().map(|h| h.iter().map(|x| x.0).collect()).collect();
+    for (i, sides) in side_chains(&tracks, &index, &hears).into_iter().enumerate() {
+        all[i].extend(sides.into_iter().filter(|s| s.0 != device).map(|s| s.1));
+    }
+    is_heard_by(&all, on, from)
+}
+
 /// (device, track it listens to) for every track, without those that would
 /// close a loop: they give way, not the tracks that are heard.
 fn side_chains(
     tracks: &[&Arc<Track>],
     index: &HashMap<u64, usize>,
-    hears: &[Vec<(usize, Option<usize>)>],
+    hears: &Hears,
 ) -> Vec<Vec<(u64, usize)>> {
     let mut all: Vec<Vec<usize>> = hears.iter().map(|h| h.iter().map(|x| x.0).collect()).collect();
     let mut out = vec![Vec::new(); tracks.len()];

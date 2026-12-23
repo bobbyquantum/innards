@@ -69,22 +69,38 @@ impl Library {
         v
     }
 
-    /// Keep a device with its wiring; the knob settings become its defaults.
-    pub fn save_device(&self, d: &Device, name: &str) -> Result<Saved, String> {
+    /// What a device would be called and where it would be kept.
+    fn place_for(&self, name: &str) -> Option<Saved> {
         let name: String = name.chars().map(|c| if "/:\\".contains(c) { '-' } else { c }).collect();
         let name = name.trim().trim_start_matches('.');
-        if name.is_empty() {
-            return Err("it needs a name".into());
-        }
+        (!name.is_empty()).then(|| Saved { name: name.into(), path: self.devices_dir().join(format!("{name}.device")) })
+    }
+
+    /// The device that [`Self::save_device`] would replace.
+    pub fn in_the_way(&self, name: &str) -> Option<Saved> {
+        // Some disks tell capitals apart and some don't; people don't.
+        let new = self.place_for(name)?.name.to_lowercase();
+        self.devices().into_iter().find(|s| s.name.to_lowercase() == new)
+    }
+
+    /// A name like this one that is still free.
+    pub fn free_name(&self, name: &str) -> String {
+        let all = (2..).map(|i| format!("{} {i}", name.trim()));
+        std::iter::once(name.to_string()).chain(all).find(|n| self.in_the_way(n).is_none()).unwrap_or_default()
+    }
+
+    /// Keep a device with its wiring; the knob settings become its defaults.
+    /// Replaces one of the same name: ask first, see [`Self::in_the_way`].
+    pub fn save_device(&self, d: &Device, name: &str) -> Result<Saved, String> {
+        let new = self.place_for(name).ok_or("it needs a name")?;
         let mut patch = d.patch.clone();
         bake(&mut patch, d);
         let p = Arc::make_mut(&mut patch);
-        p.name = name.into();
+        p.name = new.name.clone();
         p.meta.voice = Some(d.voice);
         std::fs::create_dir_all(self.devices_dir()).map_err(|e| e.to_string())?;
-        let path = self.devices_dir().join(format!("{name}.device"));
-        write_text(&path, &file::save(&patch))?;
-        Ok(Saved { name: name.into(), path })
+        write_text(&new.path, &file::save(&patch))?;
+        Ok(new)
     }
 
     pub fn load_device(&self, s: &Saved) -> Result<Arc<innards_engine::Patch>, String> {
@@ -158,6 +174,9 @@ mod tests {
         let back = Device::new(6, lib.load_device(&s).unwrap());
         assert_eq!((back.name.as_str(), back.param("bite")), ("My - thing", Some(0.7)));
         assert_eq!(d.patch.name, "thing");
+        assert_eq!(lib.in_the_way(" my / Thing "), Some(s));
+        assert!(lib.in_the_way("thing").is_none() && lib.in_the_way("").is_none());
+        assert_eq!((lib.free_name("thing"), lib.free_name("My - thing")), ("thing".into(), "My - thing 2".into()));
 
         std::fs::create_dir_all(dir.join("a")).unwrap();
         std::fs::write(dir.join("a/project.ron"), "").unwrap();

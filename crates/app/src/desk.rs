@@ -107,7 +107,8 @@ impl Grid {
 /// Work on another thread whose result replaces or extends the project.
 enum Job {
     Open(Opening),
-    Export { result: Receiver<Result<(PathBuf, f32), String>>, progress: Arc<AtomicU32>, cancel: Arc<AtomicBool> },
+    /// The result is how many dB it is too loud, or `None` if it was cancelled.
+    Export { to: PathBuf, result: Receiver<Result<Option<f32>, String>>, progress: Arc<AtomicU32>, cancel: Arc<AtomicBool> },
 }
 
 struct Opening {
@@ -1127,13 +1128,14 @@ impl Desk {
                     Ok(Err(e)) => self.complain(format!("Can't open {}: {e}", o.title)),
                     Err(_) => self.complain(format!("Can't open {}", o.title)),
                 },
-                Job::Export { result, progress, cancel } => match result.try_recv() {
-                    Err(std::sync::mpsc::TryRecvError::Empty) => self.jobs.push(Job::Export { result, progress, cancel }),
-                    Ok(Ok((path, over))) if over > 0.05 => self.complain(format!(
+                Job::Export { to, result, progress, cancel } => match result.try_recv() {
+                    Err(std::sync::mpsc::TryRecvError::Empty) => self.jobs.push(Job::Export { to, result, progress, cancel }),
+                    Ok(Ok(Some(over))) if over > 0.05 => self.complain(format!(
                         "Exported {}, but it is up to {over:.1} dB too loud and distorts there: turn the master down",
-                        path.display()
+                        to.display()
                     )),
-                    Ok(Ok((path, _))) => self.notice(format!("Exported {}", path.display())),
+                    Ok(Ok(Some(_))) => self.notice(format!("Exported {}", to.display())),
+                    Ok(Ok(None)) => self.notice("Export cancelled"),
                     Ok(Err(e)) => self.complain(format!("Export failed: {e}")),
                     Err(_) => self.complain("Export failed"),
                 },
@@ -1227,24 +1229,18 @@ impl Desk {
         let (tx, result) = channel();
         let progress = Arc::new(AtomicU32::new(0));
         let cancel = Arc::new(AtomicBool::new(false));
-        let (pr, ca) = (progress.clone(), cancel.clone());
+        let (pr, ca, file) = (progress.clone(), cancel.clone(), to.clone());
         std::thread::spawn(move || {
             // Some may still have been on their way.
             factory::fill(&mut p);
             let o = RenderOptions { sample_rate, range, stems, helpers: 2, tail: LONGEST_TAIL };
-            let r = render(&p, &o, |x| {
+            let done = write_files(&p, &o, &file, |x| {
                 pr.store(x.to_bits(), Ordering::Relaxed);
                 !ca.load(Ordering::Relaxed)
             });
-            let done = if ca.load(Ordering::Relaxed) {
-                Err("cancelled".into())
-            } else {
-                let over = 20.0 * r.peak().max(1.0).log10();
-                write_files(&p, r, &to).map(|_| (to, over))
-            };
             let _ = tx.send(done);
         });
-        self.jobs.push(Job::Export { result, progress, cancel });
+        self.jobs.push(Job::Export { to, result, progress, cancel });
     }
 
     /// Progress of a running export.
@@ -1264,22 +1260,16 @@ impl Desk {
     }
 }
 
-fn write_files(p: &Project, r: Rendered, to: &Path) -> Result<(), String> {
-    r.save_wav(to)?;
-    if r.stems.is_empty() { Ok(()) } else { write_stems(p, r, &to.with_extension("stems")) }
-}
-
-/// One WAV per track.
-pub fn write_stems(p: &Project, r: Rendered, dir: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let sample_rate = r.sample_rate;
-    for (i, (id, left, right)) in r.stems.into_iter().enumerate() {
-        let mut name = p.track(id).map_or(String::new(), |t| t.name.replace(['/', ':'], "-"));
-        name.truncate(name.floor_char_boundary(100));
-        let one = Rendered { sample_rate, left, right, stems: Vec::new(), errors: Vec::new(), took: 0.0 };
-        one.save_wav(&dir.join(format!("{:02} {name}.wav", i + 1)))?;
+/// Render into a WAV file, with the stems in a folder beside it. Tells how
+/// many dB too loud it is; `None` if it was cancelled.
+fn write_files(p: &Project, o: &RenderOptions, to: &Path, progress: impl FnMut(f32) -> bool) -> Result<Option<f32>, String> {
+    let stems = o.stems.then(|| to.with_extension("stems"));
+    let mut files = Files::create(p, o.sample_rate, to, stems.as_deref())?;
+    if render_into(p, o, progress, |part, l, r| files.add(part, l, r))?.stopped {
+        return Ok(None);
     }
-    Ok(())
+    let over = 20.0 * files.peak.max(1.0).log10();
+    files.finish().map(|_| Some(over))
 }
 
 /// The track a recording goes to: if it was removed meanwhile, a new one.
@@ -1497,6 +1487,25 @@ mod tests {
         d.finish_jobs();
         assert_eq!(d.p.name, "Edited");
         assert!(d.notices.iter().any(|n| n.bad));
+    }
+
+    #[test]
+    fn a_cancelled_export_leaves_nothing_behind() {
+        let dir = folder("cancel");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut d = Desk::offline_at(Library::at(&dir.join("library")));
+        d.open(crate::fixture::song(), None);
+        let here = || std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).filter(|n| n != "library").count();
+        d.export(dir.join("a.wav"), None, true);
+        d.cancel_export();
+        d.finish_jobs();
+        assert_eq!(here(), 0);
+        assert!(d.notices.iter().all(|n| !n.bad), "{:?}", d.notices);
+        d.export(dir.join("a.wav"), Some((0, PPQ)), true);
+        d.finish_jobs();
+        assert_eq!(here(), 2, "the mix and the folder of stems");
+        assert_eq!(std::fs::read_dir(dir.join("a.stems")).unwrap().count(), d.p.tracks.len());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
