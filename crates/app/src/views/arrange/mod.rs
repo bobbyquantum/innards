@@ -6,14 +6,14 @@
 //! * [`input`] — what the pointer does on the stage.
 //! * [`sound`] — handles on recordings: fades, level, stretching.
 //! * [`acts`] — commands and context menus.
-//! * [`ruler`], [`heads`], [`clips`], [`lanes`] — drawing and their controls.
+//! * [`ruler`], [`heads`], [`clips`] — drawing and their controls. Lanes are
+//!   in `parts/lanes`, since the note editor shows them as well.
 
 mod acts;
 mod clips;
 mod gesture;
 mod heads;
 mod input;
-mod lanes;
 mod layout;
 mod light;
 pub(crate) mod ops;
@@ -24,13 +24,13 @@ mod tests;
 
 use std::collections::BTreeSet;
 
-use innards_song::{PPQ, Project, Tick, TrackKind};
+use innards_song::{Target, PPQ, Project, Tick, TrackKind};
 use innards_ui::theme;
 use innards_ui::widgets::{Axis, Button, playhead};
 use innards_ui::{Align, Cursor, Icon, Id, Key, Paint, Rect, Sense, Stroke, Tip, Ui, Vec2, ease_out_expo, rect, vec2};
 
 use crate::desk::{Desk, Dock, Grid, id_of};
-use crate::parts::hue_of;
+use crate::parts::{hue_of, lanes};
 use clips::{Pictures, Scene};
 use gesture::{Gesture, Press};
 use input::Hit;
@@ -124,9 +124,13 @@ pub struct Arrange {
     /// The text field has had the focus.
     renamed: bool,
     chosen: Chosen,
+    /// Chooses what a lane moves.
+    picker: lanes::Picker,
     /// When a point was added by a click, so that the second click of a
     /// double-click doesn't remove it.
     added: f64,
+    /// A lane just opened from elsewhere glows for a moment.
+    lit: Option<(u64, Target, f64)>,
     /// When clips were last moved or transposed by key.
     nudged: f64,
     /// Track whose colour is being chosen.
@@ -166,7 +170,9 @@ impl Default for Arrange {
             rename: None,
             renamed: false,
             chosen: Chosen::default(),
+            picker: lanes::Picker::default(),
             added: -1.0,
+            lit: None,
             nudged: -1.0,
             dyeing: 0,
             pull: None,
@@ -206,7 +212,11 @@ impl Arrange {
             ui.consume_key(Key::Escape);
         }
 
-        let lay = self.lay_out(&desk.p, below);
+        let mut lay = self.lay_out(&desk.p, below);
+        if desk.show_lane.is_some() {
+            self.show_lane(ui, desk, &lay);
+            lay = self.lay_out(&desk.p, below);
+        }
         let stage = ui.interact(ui.id("stage"), lay.stage(), Sense::CLICK | Sense::DRAG | Sense::SCROLL);
         self.navigate(ui, desk, &lay);
         let lay = self.lay_out(&desk.p, below);
@@ -569,10 +579,22 @@ impl Arrange {
                 }
             }
         }
+        if row.lanes.is_empty() {
+            self.hint(ui, s, &t, row.body());
+        }
         for (i, r) in row.lanes.iter().enumerate() {
             self.draw_lane(ui, desk, s, &t, i, *r, heard);
         }
         ui.p.hline(row.main.x, row.main.right(), row.bottom() - hair, hair, theme::EDGE.alpha(0.8));
+    }
+
+    /// Folded lanes shimmer through the track: something moves here.
+    fn hint(&self, ui: &mut Ui, s: &Scene, t: &innards_song::Track, r: Rect) {
+        for l in t.automation.iter().filter(|l| !l.off && l.points.len() > 1) {
+            let Some(spec) = lanes::spec(t, &l.target) else { continue };
+            let line = lanes::outline(&l.points, &spec, &s.time, r.inset_xy(0.0, 4.0));
+            ui.p.polyline(&line, (1.0, hue_of(t).bright.alpha(0.28)));
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -587,12 +609,21 @@ impl Arrange {
             ui.p.fill(c, 2.0, hue.ink.alpha(0.38));
         }
         let Some(l) = t.automation.get(i) else { return };
+        if let Some((track, target, since)) = &self.lit
+            && (*track, target) == (t.id, &l.target)
+        {
+            let k = 1.0 - ((ui.time() - since) / 1.6) as f32;
+            if k > 0.0 {
+                ui.p.fill(r, 0.0, hue.base.alpha(0.16 * k));
+                ui.request_redraw();
+            }
+        }
         let mine = self.chosen.track == t.id && self.chosen.lane == i;
-        let mut flag = None;
+        let (mut flag, mut sweep) = (None, None);
         if let Some(Gesture::Points { track, lane, edit }) = &self.gesture
             && (*track, *lane) == (t.id, i)
         {
-            flag = lanes_flag(desk, *track, *lane, edit);
+            (flag, sweep) = (edit.flag(&desk.p, *track, *lane), edit.sweep());
         }
         let hover = match self.hover() {
             Hit::Lane { track, lane, grab } if (track, lane) == (t.id, i) => Some(grab),
@@ -605,14 +636,9 @@ impl Arrange {
             hover,
             chosen: mine.then_some(&self.chosen.ticks),
             flag,
+            sweep,
         };
         lanes::draw(ui, t, l, r, &look);
-        if let Some(Gesture::Points { track, lane, edit: gesture::PointEdit::Choose { from, to } }) = &self.gesture
-            && (*track, *lane) == (t.id, i)
-        {
-            let (a, b) = (s.time.pxf(from.min(*to)), s.time.pxf(from.max(*to)));
-            ui.p.plate(rect(a, r.y + 2.0, b - a, r.h - 4.0), 2.0, theme::DYE.alpha(0.08), 1.0, theme::DYE.alpha(0.6));
-        }
     }
 
     /// A clip near the middle of what is to be seen, to point at.
@@ -757,7 +783,7 @@ impl Arrange {
         }
         if let Some((track, target)) = picked {
             desk.select_track(track);
-            self.run(ui, desk, acts::Act::Lane(acts::LaneAct::Add(target)));
+            self.run(ui, desk, acts::Act::Lane(lanes::LaneAct::Add(target)));
         }
     }
 
@@ -800,27 +826,6 @@ impl Arrange {
         let gap = rect(r.x + self.head_w - 3.0, r.y, 1.0, r.h);
         let most = (r.w * 0.5).max(150.0);
         innards_ui::widgets::splitter(ui, "heads", gap, &mut self.head_w, 150.0..=most, false);
-    }
-}
-
-/// Readout beside the point being moved.
-fn lanes_flag(desk: &Desk, track: u64, lane: usize, edit: &gesture::PointEdit) -> Option<(Tick, f32)> {
-    use gesture::PointEdit;
-    let t = desk.p.track(track)?;
-    let l = t.automation.get(lane)?;
-    let spec = lanes::spec(t, &l.target)?;
-    match edit {
-        PointEdit::Move { lead, by, .. } => {
-            let q = l.points.get(*lead)?;
-            Some(((q.tick + by.0).max(0), (spec.to_unit(q.value) + by.1).clamp(0.0, 1.0)))
-        }
-        PointEdit::Add { tick, unit } => Some((*tick, *unit)),
-        PointEdit::Free { last, .. } => Some((last.0 as Tick, last.1)),
-        PointEdit::Scale { held, pivot, edge, by } => {
-            let q = l.points.get(*held.first()?)?;
-            Some((q.tick, (pivot + (edge - pivot) * by).clamp(0.0, 1.0)))
-        }
-        _ => None,
     }
 }
 

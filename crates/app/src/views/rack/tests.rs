@@ -363,6 +363,15 @@ fn names_menus_and_values() {
     let t = s.shell.desk.p.track(s.track).expect("track").clone();
     assert!(t.show_automation && t.automation.len() == 1 && t.automation[0].points.len() == 1);
     assert_eq!(*s.shell.desk.place(), Place::Song);
+    // The knob carries a sign that leads back there.
+    s.shell.desk.edit("Fold", |p| p.track_mut(s.track).expect("track").show_automation = false);
+    s.settle();
+    s.picture("knob-automated");
+    s.h.click_on("automation of drive");
+    s.settle();
+    let t = s.shell.desk.p.track(s.track).expect("track");
+    assert!(t.show_automation && t.automation[0].points.len() == 1);
+    assert_eq!(s.shell.desk.can_undo(), Some("Show automation"));
 }
 
 /// Make a device far too loud and play it for a moment.

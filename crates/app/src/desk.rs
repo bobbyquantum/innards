@@ -200,6 +200,9 @@ pub struct Desk {
     pub moves: u64,
     /// Where on the window the next dive starts (see `parts::dive`).
     pub dive_from: Option<Rect>,
+    /// Automation of a track to bring into view in the arrangement: this
+    /// control's, or all of it.
+    pub show_lane: Option<(u64, Option<Target>)>,
     levels: HashMap<u64, Meter>,
     listen: Option<Listen>,
     /// Live events (MIDI, letter keys) of this frame.
@@ -311,6 +314,7 @@ impl Desk {
             depth: vec![Place::Home],
             moves: 0,
             dive_from: None,
+            show_lane: None,
             levels: HashMap::new(),
             listen: None,
             heard: Vec::new(),

@@ -1,5 +1,10 @@
-//! Automation under a track: curves in the track's hue over the faint shape
-//! of its clips.
+//! Automation: curves in the track's hue. The arrangement shows them under
+//! their track, the note editor under the notes; drawing, editing and choosing
+//! a control are the same in both.
+
+mod edit;
+mod knob;
+mod picker;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -7,11 +12,51 @@ use innards_engine::{Hand, NodeKind, ParamSpec, Patch, Prim, Unit};
 use innards_song::score::{bend, gain_spec, hand_spec, pan_spec};
 use innards_song::{Device, Lane, PPQ, Point, Project, Target, Tick, Track, proper_name};
 use innards_ui::theme::{self, Hue};
-use innards_ui::widgets::{Menu, value_flag};
+use innards_ui::widgets::{Axis, Menu, value_flag};
 use innards_ui::{Rect, Stroke, Ui, Vec2, rect, vec2};
 
-use super::gesture::{PointEdit, sort_points};
-use super::layout::Time;
+pub use edit::{LaneAct, PointEdit, Press, Seat, act, delete, rows, settle};
+use edit::sort_points;
+pub use knob::{knob_act, knob_rows, mark, moved, note, offer};
+pub use picker::Picker;
+
+/// The horizontal axis on screen. The axis itself counts quarter notes.
+#[derive(Clone, Copy, Debug)]
+pub struct Time {
+    pub x: f32,
+    pub w: f32,
+    pub axis: Axis,
+}
+
+impl Time {
+    pub fn px(&self, t: Tick) -> f32 {
+        self.pxf(t as f64)
+    }
+    pub fn pxf(&self, t: f64) -> f32 {
+        self.x + self.axis.px(t / PPQ as f64)
+    }
+    pub fn tick(&self, x: f32) -> f64 {
+        self.axis.at(x - self.x) * PPQ as f64
+    }
+    /// Width of a stretch of time.
+    pub fn width(&self, t: Tick) -> f32 {
+        (t as f64 * self.scale()) as f32
+    }
+    /// Pixels per tick.
+    pub fn scale(&self) -> f64 {
+        self.axis.scale / PPQ as f64
+    }
+    pub fn right(&self) -> f32 {
+        self.x + self.w
+    }
+    /// First and last visible tick.
+    pub fn visible(&self) -> (f64, f64) {
+        (self.tick(self.x), self.tick(self.right()))
+    }
+    pub fn sees(&self, a: Tick, b: Tick) -> bool {
+        self.px(b) >= self.x && self.px(a) <= self.right()
+    }
+}
 
 /// Points chosen for moving together.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -254,6 +299,10 @@ pub fn apply(p: &mut Project, track: u64, lane: usize, edit: &PointEdit) {
                 q.value = spec.from_unit(pivot + (spec.to_unit(q.value) - pivot) * by);
             }
         }
+        PointEdit::Delete { held } => {
+            let mut i = 0;
+            l.points.retain(|_| (!held.contains(&i), i += 1).0);
+        }
         PointEdit::Choose { .. } => {}
     }
 }
@@ -329,10 +378,16 @@ pub struct Look<'a> {
     pub chosen: Option<&'a BTreeSet<Tick>>,
     /// Knob position being drawn by hand or moved, for the readout.
     pub flag: Option<(Tick, f32)>,
+    /// Time swept to choose points.
+    pub sweep: Option<(f64, f64)>,
 }
 
 pub fn draw(ui: &mut Ui, t: &Track, l: &Lane, r: Rect, look: &Look) {
     let Some(spec) = spec(t, &l.target) else { return };
+    if let Some((from, to)) = look.sweep {
+        let (x0, x1) = (look.time.pxf(from), look.time.pxf(to));
+        ui.p.plate(rect(x0, r.y + 2.0, x1 - x0, r.h - 4.0), 2.0, theme::DYE.alpha(0.08), 1.0, theme::DYE.alpha(0.6));
+    }
     let (a, time, hue) = (area(r), &look.time, look.hue);
     let hair = ui.p.hair();
     let bipolar = spec.min < 0.0 && spec.max == -spec.min;
@@ -397,7 +452,7 @@ fn semitones(ui: &mut Ui, spec: &ParamSpec, r: Rect) {
 }
 
 /// The visible curve as points on screen.
-fn outline(points: &[Point], spec: &ParamSpec, time: &Time, a: Rect) -> Vec<Vec2> {
+pub fn outline(points: &[Point], spec: &ParamSpec, time: &Time, a: Rect) -> Vec<Vec2> {
     let (from, to) = time.visible();
     let first = points.partition_point(|q| (q.tick as f64) < from).saturating_sub(1);
     let last = (points.partition_point(|q| (q.tick as f64) <= to) + 1).min(points.len());

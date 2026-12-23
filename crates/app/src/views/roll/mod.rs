@@ -4,6 +4,7 @@
 //! Per frame: controls and gestures first, then the notes as they are now.
 
 mod commands;
+mod curve;
 mod draw;
 mod gesture;
 mod info;
@@ -115,6 +116,7 @@ pub struct Roll {
     prefs: Prefs,
     tools: tools::Tools,
     words: words::Words,
+    curves: curve::Curves,
     info: info::Info,
     hold: Option<gesture::Hold>,
     press: Option<gesture::Press>,
@@ -145,6 +147,8 @@ struct Plan {
     head: Rect,
     panel: Rect,
     words: Rect,
+    /// Chooses what the lane shows.
+    bar: Rect,
     lane: Rect,
     lane_head: Rect,
     ruler: Rect,
@@ -168,6 +172,7 @@ impl Roll {
     pub fn wants_escape(&self) -> bool {
         self.hold.is_some()
             || self.tools.is_busy()
+            || self.curves.is_busy()
             || (self.prefs.pencil && !self.prefs.eager)
             || self.prefs.step
             || self.picks.get(&self.clip).is_some_and(|p| !p.pick.is_empty())
@@ -217,7 +222,12 @@ impl Roll {
         ui.scope(place, |ui| {
             self.grid_input(ui, desk, &geo, face, place);
             self.ruler_input(ui, desk, &geo, plan.ruler, place);
-            self.lane_input(ui, desk, &geo, plan.lane, place);
+            self.curve_bar(ui, desk, &s, plan.bar);
+            let shown = self.curves.shown(&s.track).cloned();
+            match &shown {
+                Some(target) => self.curve_input(ui, desk, &geo, plan.lane, place, target),
+                None => self.lane_input(ui, desk, &geo, plan.lane, place),
+            }
             let Some(s) = Scene::of(&desk.p, clip) else { return };
             self.keep_up(desk, &s);
             // Gestures may have scrolled.
@@ -242,16 +252,18 @@ impl Roll {
             (_, true) => 48.0,
         };
         let h = &mut self.prefs.lane[small as usize];
-        let most = (r.h - 90.0).max(30.0);
+        const BAR: f32 = 22.0;
+        let most = (r.h - 90.0 - BAR).max(30.0);
         *h = h.clamp(30.0, most);
         let mut lane = r.take_bottom(*h);
+        let bar = r.take_bottom(BAR);
         let gap = r.take_bottom(5.0);
         splitter(ui, ("lane", small), gap, h, 30.0..=most, true);
         let lane_head = lane.take_left(side);
         let mut ruler = r.take_top(if small { 20.0 } else { 24.0 });
         let corner = ruler.take_left(side);
         let keys = r.take_left(side);
-        Plan { head, panel, words, lane, lane_head, ruler, corner, keys, grid: r, small }
+        Plan { head, panel, words, bar, lane, lane_head, ruler, corner, keys, grid: r, small }
     }
 
     // ---- selection --------------------------------------------------------------------
@@ -266,6 +278,7 @@ impl Roll {
             self.press = None;
             self.tools.leave();
             self.words.leave();
+            self.curves.let_go();
             self.info.leave();
             self.clip = s.id;
             // In an empty clip there is nothing to do but draw.
@@ -423,6 +436,8 @@ impl Roll {
         ui.request_redraw();
         if self.hold.is_some() {
             self.cancel(desk);
+        } else if self.curves.is_busy() {
+            self.curves.escape();
         } else if self.tools.is_busy() {
             self.revert_tool(desk);
         } else if self.prefs.pencil {
@@ -536,8 +551,14 @@ impl Roll {
         let hair = ui.p.hair();
         self.draw_grid(ui, desk, s, geo, face);
         self.draw_ruler(ui, s, geo, plan);
-        self.draw_lane(ui, desk, s, geo, plan);
-        ui.p.vline(plan.keys.right(), plan.ruler.y, plan.lane.bottom(), hair, theme::EDGE);
+        match self.curves.shown(&s.track).cloned() {
+            Some(target) => self.draw_curve(ui, desk, s, geo, plan, &target),
+            None => self.draw_lane(ui, desk, s, geo, plan),
+        }
+        for (top, bottom) in [(plan.ruler.y, plan.keys.bottom()), (plan.lane.y, plan.lane.bottom())] {
+            ui.p.vline(plan.keys.right(), top, bottom, hair, theme::EDGE);
+        }
+        ui.p.hline(plan.bar.x, plan.bar.right(), plan.lane.y, hair, theme::EDGE);
         ui.p.hline(plan.corner.x, plan.ruler.right(), plan.ruler.bottom(), hair, theme::EDGE);
         if desk.playing() {
             ui.request_redraw();
