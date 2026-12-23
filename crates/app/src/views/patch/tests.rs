@@ -663,6 +663,13 @@ fn in_the_middle_of_things() {
     h.view.drag(h.at("ladder.lp4"), h.at("oscillators.detune"));
     h.wait(700);
     h.shot("mid-problem");
+    // On the way into a patch, and what it looks like when it opens.
+    h.view.key("cmd+z").wait(300);
+    h.view.double_click(h.head("oscillators"));
+    for i in 0..6 {
+        h.wait(66);
+        h.shot(&format!("mid-dive-{i}"));
+    }
 }
 
 /// What someone does on their first evening, and all of it can be undone.

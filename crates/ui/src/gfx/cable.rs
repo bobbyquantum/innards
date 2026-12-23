@@ -281,9 +281,9 @@ impl<'a> Cable<'a> {
             }
             CableKind::Mono => self.strand(p, 0.0, 0.0, 1.0),
             CableKind::Poly => {
-                let n = self.strands.clamp(2, 6);
+                let n = self.strands.clamp(2, 5);
                 // Many strands make a thicker rope of finer threads.
-                let wide = (n as f32 / 3.0).sqrt();
+                let wide = (n as f32 / 3.0).powf(0.3);
                 for i in 0..n {
                     self.strand(p, wide, i as f32 / n as f32 * TAU, 0.72 / wide.sqrt());
                 }

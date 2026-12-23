@@ -36,8 +36,29 @@ default hues have equal weight on film. Everything belonging to a track (clips,
 cables, meters, knob arcs) is in its hue. Never put two different hues on one
 element. Signal is additive light: draw it with glow.
 
-Signal kinds are told apart by form, not hue: mono = one strand, poly = three
-braided strands, constant = thin dotted, unused = barely there.
+Signal kinds are told apart by form, not hue:
+
+| Signal | Form |
+|---|---|
+| sound | thick and bright, bent by its own waveform; louder is brighter |
+| control | thin and calm, its level is its brightness |
+| gate, trigger | dashes; they join into one bright line while the gate is open |
+| constant | thin, dotted |
+| polyphonic | a rope with a strand for each sounding voice, five at most |
+| leads nowhere | a dim plain line |
+
+Sound is the brightest thing on the wiring screen. Parts that do nothing recede,
+but their names stay readable.
+
+## Wiring
+
+* An automatic layout is made for the shape of the view (16:10). A long chain
+  folds into rows that all read from left to right. Knobs, notes and constants
+  stand next to where they are used.
+* Cables keep out from behind parts. One that has to go back or around takes a
+  street between the rows. Positions set by hand are never changed.
+* Seen from afar a part shows its name, one picture and one value; a sub-patch
+  shows its output across its miniature wiring. Sockets and values come closer up.
 
 ## Type
 
@@ -61,7 +82,9 @@ Minimum on-screen text size 10. Contrast of anything that must be read ≥ 4.5:1
 Motion means signal or causality, nothing else. Values spring (critically
 damped, ~120 ms). Playhead leaves a short afterglow on clips. Notes ignite when
 struck and decay with their velocity. Cables carry the *actual* waveform of the
-signal as displacement and brightness. When idle and stopped, nothing moves and
+signal as displacement and brightness; a struck note runs along them as a bead of
+light. Going into a sub-patch, its miniature grows into the real wiring, which
+then lights up from the inputs on. When idle and stopped, nothing moves and
 nothing is redrawn.
 
 ## Ease
