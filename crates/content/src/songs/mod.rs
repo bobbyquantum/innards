@@ -3,6 +3,7 @@
 use innards_song::Project;
 
 mod lofi;
+mod synthwave;
 
 #[derive(Clone, Copy)]
 pub struct Song {
@@ -17,7 +18,10 @@ pub struct Song {
 }
 
 /// In start screen order.
-pub const SONGS: &[Song] = &[lofi::SONG];
+pub const SONGS: &[Song] = &[
+    synthwave::SONG,
+    lofi::SONG,
+];
 
 pub fn find(id: &str) -> Option<&'static Song> {
     SONGS.iter().find(|s| s.id == id)
