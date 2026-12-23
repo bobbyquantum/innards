@@ -8,6 +8,7 @@ pub mod desk;
 pub mod fixture;
 pub mod history;
 pub mod library;
+pub mod notes;
 pub mod parts;
 pub mod shell;
 pub mod shot;
