@@ -463,7 +463,10 @@ fn stage(s: &mut Composer) -> Band {
     let d = s.instrument(clavi);
     rewire::wah_per_key(s.p.device_mut(d).expect("just made"));
     let d = s.instrument(guitar);
-    rewire::left_hand(s.p.device_mut(d).expect("just made"));
+    let strings = s.p.device_mut(d).expect("just made");
+    rewire::left_hand(strings);
+    // Two chords' worth: a stroke stops the one before.
+    strings.voice.voices = 8;
 
     // Faders and pans.
     for (t, db, pan) in [
