@@ -26,7 +26,8 @@ pub const SONG: Song = Song {
     build,
 };
 
-/// Where the sections begin. The theme always starts with a pickup, a beat
+/// Where the sections begin, counted from 0 as everywhere in this file (the
+/// app counts from 1). The theme always starts with a pickup, a beat
 /// before the bar line.
 const FELT: f64 = 1.0;
 const THAW: f64 = 9.0;
@@ -101,7 +102,7 @@ fn build() -> Project {
     let mut s = Composer::new(SONG.title, 60.0, "D", "minor");
     s.p.tempo = tempo_map();
     s.p.notes = "A theme of eight bars: from the same low A it leaps a sixth, a seventh, an octave. \
-        Bar 17 turns it upside down, and minor becomes major. Bar 25 is a canon at the ninth. \
+        Bar 18 turns it upside down, and minor becomes major. Bar 26 is a canon at the ninth. \
         At bar 71 the piano finds the note the theme was looking for.\n\
         Open a string or horn track: the mod wheel inside was rewired to a knob, `conductor`, that the arrangement plays."
         .into();
