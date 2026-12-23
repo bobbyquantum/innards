@@ -46,6 +46,7 @@ fn start_phase(i: usize) -> f32 {
 }
 
 impl Fx<N> for Chorus {
+    const MIX: Option<usize> = Some(MIX);
     fn new(c: &MakeCtx, _: &Config) -> Self {
         let sr = c.sample_rate;
         let ring = || Ring::seconds(0.09, sr);
@@ -127,6 +128,18 @@ impl Fx<N> for Chorus {
             self.back = [self.rings[0].read(first), self.rings[1].read(first)];
             *y = blend(*x, self.after.low(wet), c.v[MIX]);
         }
+    }
+
+    fn rest(&mut self, c: &Ctl<N>) {
+        for (p, speed) in self.phase.iter_mut().zip(SPEED) {
+            *p = (*p + c.v[RATE] * speed * PERIOD as f32 / self.sr).fract();
+        }
+    }
+
+    fn forget(&mut self) {
+        let phase = self.phase;
+        self.reset();
+        self.phase = phase;
     }
 
     fn reset(&mut self) {

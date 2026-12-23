@@ -59,6 +59,7 @@ impl Speakers {
         let channels = config.channels as usize;
         let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
         let (studio, mut audio) = Studio::new(config.sample_rate as f32, (cores / 2).saturating_sub(1).min(5));
+        audio.go_live();
         let (mut l, mut r) = (vec![0.0f32; MAX_FRAMES], vec![0.0f32; MAX_FRAMES]);
         let news = Arc::new(AtomicU8::new(News::None as u8));
         let flag = news.clone();

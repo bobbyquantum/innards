@@ -45,6 +45,7 @@ fn cutoff(amount: f32, rate: f32, sr: f32) -> f32 {
 }
 
 impl Fx<N> for Lofi {
+    const MIX: Option<usize> = Some(MIX);
     fn new(c: &MakeCtx, _: &Config) -> Self {
         let seed = c.seed ^ ((c.lane as u64) << 32);
         Self {

@@ -112,6 +112,12 @@ fn bin(x: &[f32], hz: f64) -> (f64, f64) {
     })
 }
 
+/// Level of the partial at `hz`, dB.
+pub fn partial(x: &[f32], hz: f32) -> f32 {
+    let (re, im) = bin(x, hz as f64);
+    dbs((re.hypot(im) * 4.0 / x.len() as f64) as f32)
+}
+
 /// How many cents the partial near `hz` is off, from its phase in two
 /// windows. Coarse to fine, so ±60 cents are read correctly.
 pub fn cents_off(x: &[f32], hz: f32) -> f32 {

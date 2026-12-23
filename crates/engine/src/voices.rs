@@ -401,9 +401,10 @@ impl VoiceAllocator {
             }
             // A voice that starts mid-block was silent before that.
             let fresh = v.trigger && from > 0;
+            let whole = from == 0 && to == BLOCK;
             let mut put = |reg: Option<u32>, x: f32| {
-                if let Some(reg) = reg {
-                    p.reg_mut(reg + i as u32)[from..to].fill(x);
+                if let Some(reg) = reg.map(|r| r + i as u32) {
+                    if whole { p.set(reg, x) } else { p.reg_mut(reg)[from..to].fill(x) }
                 }
             };
             put(r.gate, v.gate as u8 as f32);
@@ -418,7 +419,13 @@ impl VoiceAllocator {
             {
                 p.reg_mut(reg + i as u32)[from] = 1.0;
             }
-            if let Some(reg) = r.note {
+            if let Some(reg) = r.note
+                && whole
+                && v.rate == 0.0
+                && bend_step == 0.0
+            {
+                p.set(reg + i as u32, v.pitch + v.detune + self.bend);
+            } else if let Some(reg) = r.note {
                 let (mut pitch, mut bend) = (v.pitch, self.bend);
                 for x in &mut p.reg_mut(reg + i as u32)[from..to] {
                     if v.rate != 0.0 {

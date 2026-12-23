@@ -6,9 +6,10 @@
 
 use super::line::{Doze, Line, Loss, MIN_DELAY, Tuner};
 use super::string::BodyFilter;
-use crate::kernel::{Config, Kernel, KernelDef, MakeCtx, Rng, port};
+use crate::kernel::{BLOCK, Batch, Config, Job, Kernel, KernelDef, MakeCtx, Rng, port};
 use crate::osc::LEVEL;
 use crate::osc::util::{DcBlock, fin, lane_seed};
+use crate::simd::F4;
 
 pub const BOW: KernelDef = KernelDef {
     kind: "bow",
@@ -182,7 +183,247 @@ impl Bow {
     }
 }
 
+/// A number for each of four strings.
+type Four = [f32; 4];
+
+/// What moves in four bowed strings, lane by lane, while a block is computed.
+struct FourBows {
+    noise: F4,
+    damp: F4,
+    loss: F4,
+    delay: F4,
+    key: [F4; 2],
+    trim: F4,
+    phase: F4,
+    turns: F4,
+    z: [F4; 4],
+    dc: [F4; 2],
+    dc_k: F4,
+    quiet: F4,
+}
+
+impl FourBows {
+    fn load(b: &[Option<&mut Bow>; 4]) -> Self {
+        let get = |f: fn(&Bow) -> f32| {
+            let mut x: Four = [0.0; 4];
+            x.iter_mut().zip(b).for_each(|(x, b)| *x = b.as_ref().map_or(0.0, |b| f(b)));
+            F4::new(x)
+        };
+        Self {
+            noise: get(|b| b.noise),
+            damp: get(|b| b.damp.y),
+            loss: get(|b| b.damp.loss.a),
+            delay: get(|b| b.damp.delay),
+            key: [get(|b| b.damp.key.0), get(|b| b.damp.key.1)],
+            trim: get(|b| b.tuner.trim),
+            phase: get(|b| b.tuner.phase),
+            turns: get(|b| b.tuner.turns),
+            z: [get(|b| b.tuner.z[0].0), get(|b| b.tuner.z[0].1), get(|b| b.tuner.z[1].0), get(|b| b.tuner.z[1].1)],
+            dc: [get(|b| b.dc.x), get(|b| b.dc.y)],
+            dc_k: get(|b| b.dc.k),
+            quiet: get(|b| b.doze.quiet),
+        }
+    }
+
+    fn store(&self, b: &mut [Option<&mut Bow>; 4]) {
+        let mut put = |x: F4, f: fn(&mut Bow) -> &mut f32| {
+            for (b, x) in b.iter_mut().zip(x.array()) {
+                if let Some(b) = b {
+                    *f(b) = x;
+                }
+            }
+        };
+        put(self.noise, |b| &mut b.noise);
+        put(self.damp, |b| &mut b.damp.y);
+        put(self.phase, |b| &mut b.tuner.phase);
+        put(self.turns, |b| &mut b.tuner.turns);
+        put(self.z[0], |b| &mut b.tuner.z[0].0);
+        put(self.z[1], |b| &mut b.tuner.z[0].1);
+        put(self.z[2], |b| &mut b.tuner.z[1].0);
+        put(self.z[3], |b| &mut b.tuner.z[1].1);
+        put(self.dc[0], |b| &mut b.dc.x);
+        put(self.dc[1], |b| &mut b.dc.y);
+        put(self.quiet, |b| &mut b.doze.quiet);
+    }
+
+    /// [`Damper::set`]
+    #[inline(always)]
+    fn set_damper(&mut self, b: &mut [Option<&mut Bow>; 4], cut: F4, f: F4) {
+        let off = |x: F4, key: F4, by: f32| (x - key).abs().gt(F4::splat(by) * x);
+        // A key that is NaN has never been set.
+        let same = self.key[0].ge(F4::ZERO);
+        if off(cut, self.key[0], 1e-4).any() || off(f, self.key[1], 1e-3).any() || !same.all() {
+            for (b, (cut, f)) in b.iter_mut().zip(cut.array().into_iter().zip(f.array())) {
+                if let Some(b) = b {
+                    b.damp.set(cut, f);
+                }
+            }
+            let now = Self::load(b);
+            (self.loss, self.delay, self.key) = (now.loss, now.delay, now.key);
+        }
+    }
+
+    /// [`Tuner::next`]
+    #[inline(always)]
+    fn tune(&mut self, b: &mut [Option<&mut Bow>; 4], x: F4, f: F4) {
+        self.phase += f;
+        self.phase -= self.phase.floor();
+        let (c, s) = ((self.phase + F4::splat(0.25)).sine(), self.phase.sine());
+        let k = (f * F4::splat(0.7)).min(F4::splat(0.2));
+        let z = &mut self.z;
+        let (re, im) = (x * c, -x * s);
+        z[0] += (re - z[0]) * k;
+        z[1] += (im - z[1]) * k;
+        z[2] += (z[0] - z[2]) * k;
+        z[3] += (z[1] - z[3]) * k;
+        self.turns += f;
+        if self.turns.ge(F4::splat(Tuner::TURNS)).any() {
+            let turns = self.turns.array();
+            self.store(b);
+            for (b, turns) in b.iter_mut().zip(turns) {
+                if let Some(b) = b.as_mut().filter(|_| turns >= Tuner::TURNS) {
+                    b.tuner.compare();
+                }
+            }
+            let now = Self::load(b);
+            (self.turns, self.trim) = (now.turns, now.trim);
+        }
+    }
+}
+
+/// Inputs of four strings, by port and frame.
+type Ports4 = [[F4; BLOCK]; 7];
+
+impl Bow {
+    /// Will the string certainly sound for the whole block? Then it can be
+    /// computed together with others.
+    fn sounds(&self, bow: &[f32]) -> bool {
+        bow.iter().all(|b| *b > 0.0) || self.doze.awake_for(bow.len())
+    }
+
+    fn batch(jobs: &mut [Job]) {
+        let mut group: [Option<&mut Job>; 4] = Default::default();
+        let mut count = 0;
+        for j in jobs {
+            let bow = j.inputs[1];
+            if !j.get::<Self>().is_some_and(|b| b.sounds(bow)) {
+                j.alone(7, 1);
+                continue;
+            }
+            group[count] = Some(j);
+            count += 1;
+            if count == 4 {
+                Self::run4(&mut group);
+                (group, count) = (Default::default(), 0);
+            }
+        }
+        match &mut group {
+            [Some(j), None, ..] => j.alone(7, 1),
+            [None, ..] => {}
+            _ => Self::run4(&mut group),
+        }
+    }
+
+    /// [`Kernel::process`] for two to four strings, all awake.
+    fn run4(group: &mut [Option<&mut Job>; 4]) {
+        let mut ports: Ports4 = [[F4::ZERO; BLOCK]; 7];
+        let mut n = 0;
+        const REST: [f32; BLOCK] = [0.0; BLOCK];
+        for (p, port) in ports.iter_mut().enumerate() {
+            let mut x: [&[f32]; 4] = [&REST; 4];
+            for (x, j) in x.iter_mut().zip(group.iter()) {
+                if let Some(j) = j {
+                    *x = j.inputs[p];
+                    n = x.len();
+                }
+            }
+            for (s, v) in port[..n].iter_mut().enumerate() {
+                *v = F4::new([x[0][s], x[1][s], x[2][s], x[3][s]]);
+            }
+        }
+        let mut bows: [Option<&mut Bow>; 4] = [None, None, None, None];
+        let mut outs: [Option<&mut [f32]>; 4] = [None, None, None, None];
+        for (l, j) in group.iter_mut().enumerate() {
+            if let Some(j) = j {
+                let Job { kernel, outputs, .. } = &mut **j;
+                bows[l] = kernel.as_any_mut().and_then(|k| k.downcast_mut());
+                outs[l] = Some(&mut *outputs[0]);
+            }
+        }
+        let sr = bows.iter().flatten().next().map_or(48_000.0, |b| b.sr);
+        let mut m = FourBows::load(&bows);
+        let s4 = F4::splat;
+        let one = s4(1.0);
+        for s in 0..n {
+            let f = ports[0][s].lim(20.0, 0.1 * sr).div(s4(sr));
+            let bow = ports[1][s].lim(0.0, 1.0);
+            let pressure = ports[2][s].lim(0.0, 1.0);
+            let damping = ports[4][s].lim(0.0, 1.0);
+            let cut = (s4(9000.0) - s4(6500.0) * damping).div(s4(sr));
+            m.set_damper(&mut bows, cut.max(s4(1.5) * f), f);
+            let total = (one.div(f) - m.delay) * m.trim;
+            let beta = s4(0.11) + s4(0.12) * ports[3][s].lim(0.0, 1.0);
+            let near = (beta * total).max(s4(MIN_DELAY)).min(s4(0.5) * total);
+            let (at_bridge, at_nut) = (near.array(), (total - near).array());
+            let mut read = [[0.0f32; 4]; 3];
+            for (l, b) in bows.iter_mut().enumerate() {
+                if let Some(b) = b {
+                    read[0][l] = b.bridge.read(at_bridge[l]);
+                    read[1][l] = b.neck.read(at_nut[l]);
+                    read[2][l] = b.rng.bipolar();
+                }
+            }
+            let [bridge, neck, rosin] = [F4::new(read[0]), F4::new(read[1]), F4::new(read[2])];
+            m.damp = bridge + (m.damp - bridge) * m.loss;
+            let from_bridge = s4(-0.985) * m.damp;
+            let from_nut = s4(-0.995) * neck;
+            m.noise += (rosin - m.noise) * s4(0.3);
+            let v = s4(0.2) * bow.sqrt() * (one + s4(0.9) * ports[5][s].lim(0.0, 1.0) * m.noise);
+            let string = from_bridge + from_nut;
+            let slip = v - string;
+            let steep = s4(3.9) - s4(2.5) * pressure;
+            let g = slip.abs() * steep + s4(0.75);
+            let g = g * g;
+            let g = one.div(g * g).min(s4(0.98));
+            let push = slip * g * (bow * s4(40.0)).min(one);
+            let (to_neck, to_bridge) = ((from_bridge + push).array(), (from_nut + push).array());
+            m.tune(&mut bows, from_bridge, f);
+            let y = from_bridge - m.dc[0] + m.dc_k * m.dc[1];
+            m.dc = [from_bridge, y.abs().gt(s4(1e-15)).keep(y)];
+            let y = (m.dc[1] * (s4(0.35) + s4(0.65) * bow)).array();
+            let amount = ports[6][s].lim(0.0, 1.0).array();
+            let speed = string.array();
+            let mut loud = [0.0f32; 4];
+            for (l, (b, o)) in bows.iter_mut().zip(&mut outs).enumerate() {
+                if let (Some(b), Some(o)) = (b, o) {
+                    b.neck.push(to_neck[l]);
+                    b.bridge.push(to_bridge[l]);
+                    b.speed = speed[l];
+                    o[s] = b.body.next(y[l], amount[l]) * BOW_GAIN;
+                    loud[l] = o[s];
+                }
+            }
+            let driven = bow.gt(F4::ZERO);
+            let quiet = driven.pick(F4::ZERO, m.quiet);
+            let loud = F4::new(loud).abs().max(string.abs());
+            m.quiet = loud.lt(s4(Doze::SILENCE)).keep(quiet + one);
+        }
+        for (b, bow) in bows.iter_mut().zip(ports[1][n - 1].array()) {
+            if let Some(b) = b.as_mut().filter(|_| bow > 0.0) {
+                b.doze.sleeps(true);
+            }
+        }
+        m.store(&mut bows);
+    }
+}
+
 impl Kernel for Bow {
+    fn batch(&self) -> Option<Batch> {
+        Some(Self::batch)
+    }
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
     fn process(&mut self, inp: &[&[f32]], out: &mut [&mut [f32]]) {
         for i in 0..out[0].len() {
             let f = fin(inp[0][i], 20.0, 0.1 * self.sr) / self.sr;

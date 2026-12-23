@@ -37,6 +37,7 @@ struct Phaser {
 }
 
 impl Fx<N> for Phaser {
+    const MIX: Option<usize> = Some(MIX);
     const RAW: &'static [usize] = &[MOD];
 
     fn new(c: &MakeCtx, _: &Config) -> Self {
@@ -104,6 +105,16 @@ impl Fx<N> for Phaser {
             let trim = 1.0 + 1.2 * m * (1.0 - m) - 0.3 * c.v[FEEDBACK].abs() * m;
             *y = lerp(*x, wet, m).map(|v| v * trim);
         }
+    }
+
+    fn rest(&mut self, c: &Ctl<N>) {
+        self.phase = (self.phase + c.v[RATE] * PERIOD as f32 / self.sr).fract();
+    }
+
+    fn forget(&mut self) {
+        let phase = self.phase;
+        self.reset();
+        self.phase = phase;
     }
 
     fn reset(&mut self) {

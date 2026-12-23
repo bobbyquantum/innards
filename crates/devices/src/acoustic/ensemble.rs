@@ -50,10 +50,8 @@ fn desk() -> Arc<Patch> {
     let pizz = b.instance1("pizzicato", &pizzicato(), &[hz, vel, note]);
     let out = [b.add(section[0], pizz), b.add(section[1], pizz)];
     let width = b.knob(width_knob());
-    let gain = b.instance1("key balance", &parts::key_gain(-0.5, 0.0), &[]);
-    let (l, r) = (b.mul(out[0], gain), b.mul(out[1], gain));
     // Violins sit on the left, cellos and basses on the right.
-    let seat = b.instance("seat", &parts::seat(false), &[l, r, width]);
+    let seat = b.instance("seat", &parts::seat(false), &[out[0], out[1], width]);
     b.stereo_out(seat[0], seat[1]);
     b.build()
 }
@@ -93,10 +91,10 @@ fn bows() -> Arc<Patch> {
         &[("decay", 0.24), ("curve", 0.4)],
     );
     let accent = b.part("accent", "ahd", 0, &[("trig", trig), ("attack", rise)], &[("hold", 0.03), ("decay", 0.35)]);
-    let grow = b.part("growth", "ahd", 0, &[("trig", trig)], &[("attack", 2.2), ("hold", 2.0), ("decay", 8.0), ("curve", 0.1)]);
+    let grow = parts::growth(&mut b, [2.2, 2.0, 8.0]);
     let lean = b.mul(accent.first(), bite);
     let lean = b.scale(lean, 0.8);
-    let later = b.mul(grow.first(), swell);
+    let later = b.mul(grow, swell);
     let later = b.scale(later, 0.7);
     // The conductor's hand.
     let wheel = b.mod_wheel();
@@ -140,9 +138,11 @@ fn section() -> Arc<Patch> {
     let rosin = b.knob(pct("rosin", 0.25, "Bow noise of the whole section."));
     let detune = b.ratio(players, 0.04, 0.34);
     let mix = b.line(players, 0.55, 0.9);
-    let flock = b.part("players", "supersaw", 7, &[("hz", hz), ("detune", detune), ("mix", mix)], &[("spread", 0.85)]);
+    // A fresh start for every note, or chance would make some much louder.
+    let trig = b.voice_trigger();
+    let flock = b.part("players", "supersaw", 7, &[("hz", hz), ("detune", detune), ("mix", mix), ("trig", trig)], &[("spread", 0.85)]);
     let low_hz = b.scale(hz, 0.5);
-    let low = b.part("basses", "supersaw", 3, &[("hz", low_hz)], &[("detune", 0.12), ("mix", 0.6), ("spread", 0.3)]);
+    let low = b.part("basses", "supersaw", 3, &[("hz", low_hz), ("trig", trig)], &[("detune", 0.12), ("mix", 0.6), ("spread", 0.3)]);
     // Only notes below the G over middle C have basses under them.
     let reach = b.scale(note, -1.0 / 12.0);
     let reach = b.offset(reach, 67.0 / 12.0);
@@ -176,7 +176,11 @@ fn front_desk() -> Arc<Patch> {
     let amount = b.knob(pct("front desk", 0.35, "One real bow close to the microphone, for grain and edge."));
     let speed = b.limit(level, 0.0, 0.9);
     let bow = b.part("bow", "bow", 0, &[("hz", hz), ("bow", speed)], &[("pressure", 0.4), ("position", 0.45), ("damping", 0.35), ("noise", 0.35), ("body", 0.0)]);
-    let y = b.mul(bow.first(), amount);
+    // Its deepest tone would now add to that of the section, now cancel it,
+    // and no two notes would be equally loud; the section has plenty of it.
+    let above = b.scale(hz, 1.4);
+    let edge = b.part("edge", "svf", 0, &[("in", bow.first()), ("cutoff", above)], &[("resonance", 0.1)]);
+    let y = b.mul(edge.out("high"), amount);
     let y = b.scale(y, 0.8);
     b.output("out", y);
     b.build()

@@ -1,9 +1,9 @@
 //! A few helper threads for the audio callback.
 //!
-//! Jobs are numbered so that a job only depends on lower numbers. Everyone,
-//! including the caller, takes the next number and, if needed, spins until
-//! its dependencies are done; since they were all taken earlier, that can't
-//! deadlock.
+//! Jobs come in an order in which a job only depends on earlier ones.
+//! Everyone, including the caller, takes the next one and, if needed, spins
+//! until its dependencies are done; since they were all taken earlier, that
+//! can't deadlock.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
@@ -12,6 +12,11 @@ use std::thread::{JoinHandle, Thread};
 /// Work that can be run from several threads at once.
 pub(crate) trait Jobs: Sync {
     fn count(&self) -> usize;
+    /// The job to be taken as number `turn`. The best order starts with what
+    /// the most work waits for.
+    fn turn(&self, turn: usize) -> usize {
+        turn
+    }
     fn deps(&self, job: usize) -> &[usize];
     /// # Safety
     /// Called exactly once per job per round, after all its dependencies.
@@ -30,6 +35,8 @@ struct Round {
     /// Helpers currently inside the round.
     inside: AtomicUsize,
     quit: AtomicBool,
+    /// Helpers work for a sound card and have deadlines.
+    live: AtomicBool,
 }
 
 pub(crate) struct Pool {
@@ -47,6 +54,7 @@ impl Pool {
             round: AtomicU32::new(0),
             inside: AtomicUsize::new(0),
             quit: AtomicBool::new(false),
+            live: AtomicBool::new(false),
         });
         let joins: Vec<_> = (0..helpers)
             .filter_map(|i| {
@@ -58,6 +66,11 @@ impl Pool {
             })
             .collect();
         Self { shared, threads: joins.iter().map(|j| j.thread().clone()).collect(), joins }
+    }
+
+    /// From now on this is for a sound card, not for a file.
+    pub fn go_live(&self) {
+        self.shared.live.store(true, Ordering::Relaxed);
     }
 
     /// Run all jobs and return when every one is done.
@@ -122,6 +135,7 @@ fn work(s: &Round, jobs: &dyn Jobs, n: usize, round: u32) {
         if i >= n {
             return;
         }
+        let i = jobs.turn(i);
         for &d in jobs.deps(i) {
             wait(|| s.done[d].load(Ordering::Acquire) == round);
         }
@@ -134,6 +148,8 @@ fn work(s: &Round, jobs: &dyn Jobs, n: usize, round: u32) {
 
 fn helper(s: &Round) {
     raise_priority();
+    let _flush = Flush::on();
+    let mut live = false;
     while !s.quit.load(Ordering::SeqCst) {
         s.inside.fetch_add(1, Ordering::SeqCst);
         let p = s.jobs.load(Ordering::SeqCst);
@@ -145,6 +161,10 @@ fn helper(s: &Round) {
             work(s, jobs, n, s.round.load(Ordering::Relaxed));
         }
         s.inside.fetch_sub(1, Ordering::SeqCst);
+        if !live && s.live.load(Ordering::Relaxed) {
+            live = true;
+            meet_deadlines();
+        }
         std::thread::park();
     }
 }
@@ -160,6 +180,103 @@ fn raise_priority() {
 }
 #[cfg(not(target_os = "macos"))]
 fn raise_priority() {}
+
+/// Ask for the scheduling that the sound card's own thread has. Without it a
+/// busy machine lets the callback wait for a helper that waits for a core.
+/// Returns whether the system agreed.
+#[cfg(target_os = "macos")]
+fn meet_deadlines() -> bool {
+    #[repr(C)]
+    struct Timebase {
+        numer: u32,
+        denom: u32,
+    }
+    /// `thread_time_constraint_policy`, in ticks of the machine's clock.
+    #[repr(C)]
+    struct Constraint {
+        period: u32,
+        computation: u32,
+        constraint: u32,
+        preemptible: i32,
+    }
+    unsafe extern "C" {
+        fn mach_timebase_info(info: *mut Timebase) -> i32;
+        fn pthread_self() -> *mut std::ffi::c_void;
+        fn pthread_mach_thread_np(thread: *mut std::ffi::c_void) -> u32;
+        fn thread_policy_set(thread: u32, flavor: u32, policy: *const Constraint, count: u32) -> i32;
+    }
+    const TIME_CONSTRAINT: u32 = 2;
+    let mut base = Timebase { numer: 1, denom: 1 };
+    // SAFETY: plain system calls that only affect the calling thread; the
+    // structures have the layout of the system headers. If the request is
+    // refused the thread keeps its priority.
+    unsafe {
+        mach_timebase_info(&mut base);
+        let ticks = |ms: f64| (ms * 1e6 * base.denom as f64 / base.numer.max(1) as f64) as u32;
+        // Buffers of 10 ms are usual, and nothing may need more than half.
+        let wish = Constraint { period: ticks(10.0), computation: ticks(5.0), constraint: ticks(10.0), preemptible: 1 };
+        thread_policy_set(pthread_mach_thread_np(pthread_self()), TIME_CONSTRAINT, &wish, 4) == 0
+    }
+}
+#[cfg(not(target_os = "macos"))]
+fn meet_deadlines() -> bool {
+    false
+}
+
+/// While this lives, the thread treats numbers too small to matter as zero.
+/// Decaying filters and tails end up there, and processors may take a
+/// hundred times longer for them.
+pub(crate) struct Flush {
+    before: u64,
+}
+
+impl Flush {
+    #[cfg(target_arch = "aarch64")]
+    pub fn on() -> Self {
+        const FZ: u64 = 1 << 24;
+        let before: u64;
+        // SAFETY: the register only affects floating point in this thread,
+        // and no code here relies on denormals.
+        unsafe {
+            std::arch::asm!("mrs {}, fpcr", out(reg) before, options(nomem, nostack));
+            std::arch::asm!("msr fpcr, {}", in(reg) before | FZ, options(nomem, nostack));
+        }
+        Self { before }
+    }
+    #[cfg(target_arch = "x86_64")]
+    pub fn on() -> Self {
+        const FTZ_AND_DAZ: u32 = 1 << 15 | 1 << 6;
+        let mut before = 0u32;
+        // SAFETY: as above.
+        unsafe {
+            std::arch::asm!("stmxcsr [{}]", in(reg) &mut before, options(nostack));
+            let now = before | FTZ_AND_DAZ;
+            std::arch::asm!("ldmxcsr [{}]", in(reg) &now, options(nostack));
+        }
+        Self { before: before as u64 }
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    pub fn on() -> Self {
+        Self { before: 0 }
+    }
+}
+
+impl Drop for Flush {
+    fn drop(&mut self) {
+        // SAFETY: puts back what `on` found.
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            std::arch::asm!("msr fpcr, {}", in(reg) self.before, options(nomem, nostack));
+        }
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            let before = self.before as u32;
+            std::arch::asm!("ldmxcsr [{}]", in(reg) &before, options(nostack));
+        }
+        #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+        let _ = self.before;
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -186,9 +303,30 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
+    fn the_system_grants_deadlines() {
+        assert!(std::thread::spawn(meet_deadlines).join().expect("no panic"));
+    }
+
+    #[test]
+    fn denormals_are_flushed_only_meanwhile() {
+        let tiny = std::hint::black_box(1e-40f32);
+        let half = std::hint::black_box(0.5f32);
+        assert!(tiny * half > 0.0);
+        {
+            let _flush = Flush::on();
+            assert_eq!(std::hint::black_box(tiny) * std::hint::black_box(half), 0.0);
+        }
+        assert!(std::hint::black_box(tiny) * std::hint::black_box(half) > 0.0);
+    }
+
+    #[test]
     fn respects_dependencies_every_round() {
         let pool = Pool::new(3);
-        for _ in 0..5000 {
+        for round in 0..5000 {
+            if round == 2500 {
+                pool.go_live();
+            }
             let deps = (0..12).map(|i| if i < 8 { vec![] } else { vec![i - 8, i - 7, i - 1] }).collect();
             let t = Tree { deps, at: (0..12).map(|_| AtomicUsize::new(0)).collect(), clock: AtomicUsize::new(0) };
             pool.run(&t);

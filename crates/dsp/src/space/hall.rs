@@ -61,6 +61,7 @@ struct Hall {
 }
 
 impl Fx<N> for Hall {
+    const MIX: Option<usize> = Some(MIX);
     fn new(c: &MakeCtx, _: &Config) -> Self {
         let sr = c.sample_rate;
         let ring = || Ring::seconds(0.5 + 0.09 * 1.7, sr);
@@ -116,16 +117,16 @@ impl Fx<N> for Hall {
         let mut early = [[0.0; 2]; PERIOD];
         self.door.run(&self.before, &mut late[..m]);
         self.early.run(&self.before, &mut early[..m]);
+        let [diffusion, level, freeze, width, mix] = c.rows(m, [DIFFUSION, EARLY, FREEZE, WIDTH, MIX]);
+        self.diffuser.run(&mut late[..m], |k| 0.72 * diffusion[k]);
+        let mut wet = [[0.0; 2]; PERIOD];
+        self.tank.run(&late[..m], &mut wet[..m]);
         for k in 0..m {
-            c.tick();
-            let g = 0.72 * c.v[DIFFUSION];
-            let into = self.diffuser.tick(late[k], g);
-            let tail = self.tank.tick(into);
-            let e = 0.45 * c.v[EARLY] * (1.0 - c.v[FREEZE]);
-            let wet = [1.1 * tail[0] + e * early[k][0], 1.1 * tail[1] + e * early[k][1]];
-            let wet = widen(self.cuts.tick(wet), c.v[WIDTH]);
-            y[k] = blend(x[k], wet, c.v[MIX]);
+            let e = 0.45 * level[k] * (1.0 - freeze[k]);
+            wet[k] = [1.1 * wet[k][0] + e * early[k][0], 1.1 * wet[k][1] + e * early[k][1]];
         }
+        self.cuts.run(&mut wet[..m]);
+        finish(x, &wet[..m], &width, &mix, y);
     }
 
     fn reset(&mut self) {

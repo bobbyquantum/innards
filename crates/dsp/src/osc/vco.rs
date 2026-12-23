@@ -3,7 +3,7 @@
 use super::LEVEL;
 use super::blep::Blep;
 use super::util::{bi, fin, hash, lane_seed, sine};
-use crate::kernel::{Kernel, KernelDef, MakeCtx, port};
+use crate::kernel::{BLOCK, Kernel, KernelDef, MakeCtx, port};
 
 pub const DEF: KernelDef = KernelDef {
     kind: "osc",
@@ -235,7 +235,87 @@ impl Vco {
     }
 }
 
+/// Pulse width that leaves the edges room to be drawn, for a phase that
+/// moves by `delta` a sample.
+#[inline(always)]
+fn width(w: f32, delta: f32) -> f32 {
+    let room = (1.2 * delta.abs()).clamp(0.02, 0.45);
+    fin(w, room, 1.0 - room)
+}
+
+impl Vco {
+    /// Without sync and phase modulation: first the phase, looking closer
+    /// only when it passes a corner, then all waves from it.
+    fn run_free(&mut self, inp: &[&[f32]], out: &mut [&mut [f32]], n: usize) {
+        let mut delta = [0.0; BLOCK];
+        for (d, amount) in delta[..n].iter_mut().zip(inp[6]) {
+            *d = self.drift.next(*amount);
+        }
+        let mut pw = [0.0; BLOCK];
+        for i in 0..n {
+            let hz = fin(inp[0][i], 0.0, 0.45 * self.sr) * delta[i];
+            delta[i] = bi(hz * (1.0 + bi(inp[3][i], 64.0)) / self.sr, 0.45);
+            pw[i] = width(inp[2][i], delta[i]);
+        }
+        self.hz = delta[n - 1] * self.sr;
+        let phase = &mut *out[5];
+        for i in 0..n {
+            let e = self.p + delta[i];
+            // Within a quarter nothing bends or jumps but the pulse.
+            if (self.p * 4.0).floor() == (e * 4.0).floor() && pulse(self.p, self.pw) == pulse(e, pw[i]) {
+                (self.p, self.pw) = (e, pw[i]);
+            } else {
+                self.advance(i, delta[i], 0.0, 1.0, pw[i]);
+            }
+            phase[i] = self.p;
+        }
+        let [b_sine, b_tri, b_saw, b_pulse] = &mut self.b;
+        for (y, p) in b_sine.naive_block(n).iter_mut().zip(&*phase) {
+            *y += sine(*p);
+        }
+        for (y, p) in b_tri.naive_block(n).iter_mut().zip(&*phase) {
+            *y += tri(*p);
+        }
+        for (y, p) in b_saw.naive_block(n).iter_mut().zip(&*phase) {
+            *y += saw(*p);
+        }
+        for ((y, p), w) in b_pulse.naive_block(n).iter_mut().zip(&*phase).zip(&pw) {
+            *y += pulse(*p, *w) - (2.0 * w - 1.0);
+        }
+    }
+
+    /// Emit the mix and the single waves.
+    fn finish(&mut self, shape: &[f32], steady: bool, out: &mut [&mut [f32]]) {
+        let n = out[0].len();
+        for k in 0..4 {
+            self.b[k].finish(out[k + 1]);
+        }
+        let [mix, a, b, c, d, ..] = out else { return };
+        if steady {
+            let w = morph(shape[0]);
+            for i in 0..n {
+                mix[i] = w[0] * a[i] + w[1] * b[i] + w[2] * c[i] + w[3] * d[i];
+            }
+        } else {
+            for i in 0..n {
+                let w = morph(shape[i]);
+                mix[i] = w[0] * a[i] + w[1] * b[i] + w[2] * c[i] + w[3] * d[i];
+            }
+        }
+    }
+}
+
 impl Kernel for Vco {
+    fn process_steady(&mut self, steady: u32, inp: &[&[f32]], out: &mut [&mut [f32]]) {
+        let n = out[0].len();
+        let (pm, sync) = (bi(inp[4][0], 1000.0), bi(inp[5][0], 1e6));
+        if steady & 0b11_0000 != 0b11_0000 || pm != self.pm || self.sync <= 0.0 && sync > 0.0 || n > BLOCK {
+            return self.process(inp, out);
+        }
+        self.sync = sync;
+        self.run_free(inp, out, n);
+        self.finish(inp[1], steady >> 1 & 1 == 1, out);
+    }
     fn process(&mut self, inp: &[&[f32]], out: &mut [&mut [f32]]) {
         let n = out[0].len();
         for i in 0..n {
@@ -246,8 +326,7 @@ impl Kernel for Vco {
             let dpm = pm - self.pm;
             self.pm = pm;
             let delta = f + (dpm - dpm.round());
-            let room = (1.2 * delta.abs()).clamp(0.02, 0.45);
-            let pw = fin(inp[2][i], room, 1.0 - room);
+            let pw = width(inp[2][i], delta);
             let sync = bi(inp[5][i], 1e6);
             if self.sync <= 0.0 && sync > 0.0 {
                 let t = fin(self.sync / (self.sync - sync), 0.0, 0.999);
@@ -266,13 +345,7 @@ impl Kernel for Vco {
             self.b[3].naive(i, pulse(p, pw) - (2.0 * pw - 1.0));
             out[5][i] = p;
         }
-        for i in 0..n {
-            let w = morph(inp[1][i]);
-            out[0][i] = (0..4).map(|k| w[k] * self.b[k].ready(i)).sum();
-        }
-        for k in 0..4 {
-            self.b[k].finish(out[k + 1]);
-        }
+        self.finish(inp[1], false, out);
     }
 
     fn reset(&mut self) {

@@ -1,7 +1,8 @@
 //! Level detection shared by the dynamics kernels, and the two compressors.
 
 use crate::filter::parts::{Tpt2, audio, flush, lim, prewarp, time_coef, to_db};
-use crate::kernel::Kernel;
+use crate::kernel::{BLOCK, Kernel};
+use crate::time::parts::Linger;
 use crate::math::db_to_gain;
 
 /// Averaging time of the RMS detector.
@@ -59,6 +60,26 @@ impl Detector {
         self.power += self.rms_coef * (peak * peak - self.power);
         let mean = (2.0 * self.power).sqrt();
         to_db(peak + (mean - peak) * lim(rms, 0.0, 1.0))
+    }
+
+    /// [`Self::level`] for a block with resting knobs.
+    fn levels(&mut self, x: &[[f32; 2]], g: f32, cut: bool, rms: f32, out: &mut [f32; BLOCK]) {
+        let mut peak = [0.0f32; BLOCK];
+        let mut power = [0.0f32; BLOCK];
+        for ((x, peak), power) in x.iter().zip(&mut peak).zip(&mut power) {
+            let x = if cut { self.hp.run(*x, g, std::f32::consts::SQRT_2).0 } else { *x };
+            *peak = x[0].abs().max(x[1].abs());
+            self.power += self.rms_coef * (*peak * *peak - self.power);
+            *power = self.power;
+        }
+        let rms = lim(rms, 0.0, 1.0);
+        for ((out, peak), power) in out.iter_mut().zip(&peak).zip(&power) {
+            let mean = (2.0 * power).sqrt();
+            *out = to_db(peak + (mean - peak) * rms);
+        }
+    }
+    fn still(&self) -> bool {
+        self.power == 0.0 && self.hp.still()
     }
     pub fn flush(&mut self) {
         self.hp.flush();
@@ -126,6 +147,19 @@ impl Core {
             meters: [Meter::new(sr); 2],
         }
     }
+    /// Read both channels; the peak of them.
+    fn listen(i: &[&[f32]], x: &mut [[f32; 2]; BLOCK]) -> f32 {
+        let mut peak = 0.0f32;
+        for (x, (l, r)) in x.iter_mut().zip(i[0].iter().zip(i[1])) {
+            *x = [audio(*l), audio(*r)];
+            peak = peak.max(x[0].abs()).max(x[1].abs());
+        }
+        peak
+    }
+    /// Nothing to compress and no reduction left to let go of.
+    fn still(&self) -> bool {
+        self.det.still() && self.env.held == 0.0 && self.env.slow == 0.0 && self.env.out == 0.0
+    }
     fn finish(&mut self, peaks: [f32; 2], frames: usize) {
         self.det.flush();
         self.env.flush();
@@ -167,7 +201,53 @@ impl Comp {
     }
 }
 
+/// The peak of a stereo block.
+fn loudest(o: &[&mut [f32]]) -> f32 {
+    o[0].iter().zip(&*o[1]).fold(0.0, |p, (l, r)| p.max(l.abs()).max(r.abs()))
+}
+
+impl Comp {
+    /// Bits of all ports but the audio.
+    const KNOBS: u32 = 0b111_1111_1111_0000;
+}
+
 impl Kernel for Comp {
+    fn process_steady(&mut self, steady: u32, i: &[&[f32]], o: &mut [&mut [f32]]) {
+        let n = o[0].len();
+        if steady & Self::KNOBS != Self::KNOBS || n > BLOCK {
+            return self.process(i, o);
+        }
+        let c = &mut self.0;
+        let mut x = [[0.0; 2]; BLOCK];
+        let peak = Core::listen(i, &mut x);
+        let mut key = x;
+        if i[4][0] > 0.5 {
+            Core::listen(&i[2..4], &mut key);
+        }
+        let g = prewarp(&i[12][..1], 1.0 / c.sr, 5.0)[0];
+        let mut level = [0.0; BLOCK];
+        c.det.levels(&key[..n], g, i[12][0] > 20.0, i[13][0], &mut level);
+        let threshold = lim(i[5][0], -120.0, 24.0);
+        let slope = 1.0 - 1.0 / lim(i[6][0], 1.0, 1000.0);
+        let width = lim(i[7][0], 0.0, 48.0);
+        let (attack, release) = (time_coef(i[8][0], c.sr), time_coef(i[9][0], c.sr));
+        let auto = lim(i[14][0], 0.0, 1.0);
+        let mut db = level.map(|l| slope * knee(l - threshold, width));
+        for db in &mut db[..n] {
+            *db = c.env.run(*db, attack, release, auto, c.charge, c.drain);
+        }
+        let makeup = lim(i[10][0], -60.0, 60.0);
+        let mix = lim(i[11][0], 0.0, 1.0);
+        for s in 0..n {
+            o[2][s] = db_to_gain(makeup - db[s]);
+        }
+        for s in 0..n {
+            let amount = 1.0 + mix * (o[2][s] - 1.0);
+            o[0][s] = x[s][0] * amount;
+            o[1][s] = x[s][1] * amount;
+        }
+        c.finish([peak, loudest(o)], n);
+    }
     fn process(&mut self, i: &[&[f32]], o: &mut [&mut [f32]]) {
         let c = &mut self.0;
         let n = o[0].len();
@@ -211,16 +291,112 @@ pub struct Glue {
     c: Core,
     /// Previous sample per channel, for the antialiased output stage.
     x1: [f32; 2],
+    linger: Linger,
 }
 
 impl Glue {
     pub fn new(sr: f32) -> Self {
-        Self { c: Core::new(sr), x1: [0.0; 2] }
+        Self { c: Core::new(sr), x1: [0.0; 2], linger: Linger::default() }
+    }
+
+    /// With the mix at zero for long: pass the signal, reduce nothing.
+    fn bypass(&mut self, i: &[&[f32]], o: &mut [&mut [f32]]) -> bool {
+        let n = o[0].len();
+        let sr = self.c.sr;
+        let closed = i[11].iter().all(|m| *m <= 0.0);
+        let (c, x1) = (&mut self.c, &mut self.x1);
+        let forget = || {
+            c.reset();
+            *x1 = [0.0; 2];
+        };
+        if !self.linger.asleep(closed, n, sr, forget) {
+            return false;
+        }
+        for (o, i) in o.iter_mut().zip(i) {
+            o.iter_mut().zip(*i).for_each(|(o, i)| *o = audio(*i));
+        }
+        let peak = loudest(o);
+        o[2].fill(1.0);
+        self.c.finish([peak; 2], n);
+        true
     }
 }
 
+impl Glue {
+    /// Bits of all ports but the audio.
+    const KNOBS: u32 = 0b11_1111_1111_0000;
+}
+
 impl Kernel for Glue {
+    fn process_steady(&mut self, steady: u32, i: &[&[f32]], o: &mut [&mut [f32]]) {
+        let n = o[0].len();
+        if steady & Self::KNOBS != Self::KNOBS || n > BLOCK {
+            return self.process(i, o);
+        }
+        if self.bypass(i, o) {
+            return;
+        }
+        let c = &mut self.c;
+        let makeup = lim(i[10][0], -60.0, 60.0);
+        let mut x = [[0.0; 2]; BLOCK];
+        let peak = Core::listen(i, &mut x);
+        let external = i[4][0] > 0.5;
+        if peak == 0.0 && !external && self.x1 == [0.0; 2] && c.still() {
+            o[0].fill(0.0);
+            o[1].fill(0.0);
+            o[2].fill(db_to_gain(makeup));
+            return c.finish([0.0; 2], n);
+        }
+        let mut key = x;
+        if external {
+            Core::listen(&i[2..4], &mut key);
+        }
+        let g = prewarp(&i[12][..1], 1.0 / c.sr, 5.0)[0];
+        let mut level = [0.0; BLOCK];
+        c.det.levels(&key[..n], g, i[12][0] > 20.0, 0.5, &mut level);
+
+        // As in `process`, where it is explained.
+        let ratio = lim(i[6][0], 1.0, 100.0);
+        let (slope, speed, width) =
+            if external { (1.0 - 1.0 / ratio, 1.0, GLUE_KNEE) } else { (ratio - 1.0, 1.0 / ratio, GLUE_KNEE / ratio) };
+        let threshold = lim(i[5][0], -120.0, 24.0);
+        let (attack, release) = (time_coef(i[7][0], c.sr) * speed, time_coef(i[8][0], c.sr));
+        let auto = lim(i[9][0], 0.0, 1.0);
+        for level in &mut level[..n] {
+            let seen = if external { *level } else { *level - c.env.out };
+            let want = (slope * knee(seen - threshold, width)).min(120.0);
+            *level = c.env.run(want, attack, release, auto, c.charge, c.drain);
+        }
+        for (gain, gr) in o[2].iter_mut().zip(&level) {
+            *gain = db_to_gain(makeup - gr);
+        }
+        let color = lim(i[13][0], 0.0, 1.0);
+        let mix = lim(i[11][0], 0.0, 1.0);
+        for l in 0..2 {
+            // One longer: starts with the last sample of the block before.
+            let mut v = [0.0; BLOCK + 1];
+            v[0] = self.x1[l];
+            for s in 0..n {
+                v[s + 1] = x[s][l] * o[2][s];
+            }
+            self.x1[l] = v[n];
+            let mut root = [0.0; BLOCK + 1];
+            for (r, v) in root.iter_mut().zip(&v) {
+                let a = v * color;
+                *r = (1.0 + a * a).sqrt();
+            }
+            for s in 0..n {
+                let sum = v[s + 1] + v[s];
+                let wet = v[s + 1] + sum / (root[s + 1] + root[s]) - 0.5 * sum;
+                o[l][s] = x[s][l] + mix * (wet - x[s][l]);
+            }
+        }
+        self.c.finish([peak, loudest(o)], n);
+    }
     fn process(&mut self, i: &[&[f32]], o: &mut [&mut [f32]]) {
+        if self.bypass(i, o) {
+            return;
+        }
         let c = &mut self.c;
         let n = o[0].len();
         let g = prewarp(i[12], 1.0 / c.sr, 5.0);
@@ -271,6 +447,7 @@ impl Kernel for Glue {
     fn reset(&mut self) {
         self.c.reset();
         self.x1 = [0.0; 2];
+        self.linger = Linger::default();
     }
     fn telemetry(&self, out: &mut [f32]) -> usize {
         self.c.telemetry(out)

@@ -28,6 +28,15 @@ can rewire component by component**. Nothing is sealed.
   rate from 22.05k to 192k: output stays finite. Flush denormals.
 * **Blocks.** Programs run in chunks of at most `BLOCK` (64) frames. A kernel is
   called with any `1..=BLOCK` frames; inside a feedback loop it is called with 1.
+* **Speed.** Most signals stand still: knobs, held notes, envelopes at rest.
+  Registers know it, arithmetic on them is done once per block, and a kernel
+  can offer a short way for resting inputs (`process_steady`). Kernels of one
+  kind that don't depend on each other run together and may share SIMD
+  registers (`batch`). Every short way gives the same sound as the long one;
+  `crates/dsp/tests/fast_paths.rs` checks it for all kernels. Effects that
+  nobody has turned up sleep. To see what costs what:
+  `cargo run --release -p innards-content --example profile -- SONG [from_bar
+  to_bar] [--devices | --steps [NAME] | --kernels]`.
 * **Determinism.** Same project, same render, bit for bit. Seed all noise.
 * **Stable identity.** State is keyed by path of node ids, so editing a patch
   while it plays keeps phases, envelopes and delay lines alive.

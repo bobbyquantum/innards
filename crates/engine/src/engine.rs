@@ -18,7 +18,7 @@ use crate::compile::{
     compile_with, migration_map,
 };
 use crate::graph::Patch;
-use crate::program::{Operand, Program, StateEntry};
+use crate::program::{Costs, Operand, Program, StateEntry};
 use crate::voices::{Hand, VoiceAllocator, VoiceMode};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -429,6 +429,10 @@ const SLEEP_SECONDS: f32 = 5.0;
 const QUIET: f32 = 1e-6;
 
 impl Engine {
+    #[cfg(test)]
+    pub(crate) fn program_mut(&mut self) -> &mut Program {
+        &mut self.program
+    }
     pub fn program(&self) -> &Program {
         &self.program
     }
@@ -441,6 +445,14 @@ impl Engine {
     /// Is the device currently skipping work because nothing is audible?
     pub fn asleep(&self) -> bool {
         self.quiet as f32 > SLEEP_SECONDS * self.sr
+    }
+
+    /// Measure from now on what every step costs. Allocates: for tools only.
+    pub fn profile(&mut self, clock: fn() -> u64) {
+        self.program.costs = Some(Box::new(Costs { clock, steps: Vec::new(), runs: 0, voices: 0 }));
+    }
+    pub fn costs(&self) -> Option<&Costs> {
+        self.program.costs.as_deref()
     }
 
     /// Override parameter `slot` (automation); NaN hands it back to the knob.
@@ -593,7 +605,7 @@ impl Engine {
         let (tempo, beats, playing, wheel) =
             (p.globals.tempo, p.globals.beat, p.globals.playing, p.globals.mod_wheel);
         if let Some(r) = tempo {
-            p.reg_mut(r).fill(clock.bpm);
+            p.set(r, clock.bpm);
         }
         if let Some(r) = beats {
             for (i, x) in p.reg_mut(r)[..n].iter_mut().enumerate() {
@@ -601,17 +613,16 @@ impl Engine {
             }
         }
         if let Some(r) = playing {
-            p.reg_mut(r).fill(clock.playing as u8 as f32);
+            p.set(r, clock.playing as u8 as f32);
         }
         if let Some(r) = wheel {
-            p.reg_mut(r).fill(self.voices.hand(Hand::Wheel));
+            p.set(r, self.voices.hand(Hand::Wheel));
         }
         for i in 0..p.globals.audio.len() {
             let (k, r) = p.globals.audio[i];
-            let reg = &mut p.reg_mut(r)[..n];
-            match inputs.get(k as usize) {
-                Some(x) => reg.copy_from_slice(&x[at..at + n]),
-                None => reg.fill(0.0),
+            match inputs.get(k as usize).map(|x| &x[at..at + n]) {
+                Some(x) if n < BLOCK || x.iter().any(|x| *x != 0.0) => p.reg_mut(r)[..n].copy_from_slice(x),
+                _ => p.set(r, 0.0),
             }
         }
     }

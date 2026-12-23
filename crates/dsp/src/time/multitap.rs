@@ -81,6 +81,7 @@ impl Multitap {
 }
 
 impl Fx<N> for Multitap {
+    const MIX: Option<usize> = Some(MIX);
     fn new(c: &MakeCtx, cfg: &Config) -> Self {
         let sr = c.sample_rate;
         let mut rng = Rng::new(c.seed);

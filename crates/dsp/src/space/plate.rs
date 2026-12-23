@@ -44,6 +44,7 @@ struct Plate {
 }
 
 impl Fx<N> for Plate {
+    const MIX: Option<usize> = Some(MIX);
     fn new(c: &MakeCtx, _: &Config) -> Self {
         let sr = c.sample_rate;
         Self {
@@ -86,16 +87,21 @@ impl Fx<N> for Plate {
             self.before[0].push(x[0]);
             self.before[1].push(x[1]);
         }
+        let m = x.len();
         let mut into = [[0.0; 2]; PERIOD];
-        self.door.run(&self.before, &mut into[..x.len()]);
-        for ((x, y), into) in x.iter().zip(y).zip(into) {
-            c.tick();
-            let v = self.chirp.tick(into, -0.62 * c.v[ZING]);
-            let v = self.diffuser.tick(v, 0.7);
-            let tail = self.tank.tick(v).map(|v| 1.15 * v);
-            let wet = widen(self.cuts.tick(tail), c.v[WIDTH]);
-            *y = blend(*x, wet, c.v[MIX]);
+        self.door.run(&self.before, &mut into[..m]);
+        let [zing, width, mix] = c.rows(m, [ZING, WIDTH, MIX]);
+        for (v, zing) in into[..m].iter_mut().zip(zing) {
+            *v = self.chirp.tick(*v, -0.62 * zing);
         }
+        self.diffuser.run(&mut into[..m], |_| 0.7);
+        let mut wet = [[0.0; 2]; PERIOD];
+        self.tank.run(&into[..m], &mut wet[..m]);
+        for w in &mut wet[..m] {
+            *w = [1.15 * w[0], 1.15 * w[1]];
+        }
+        self.cuts.run(&mut wet[..m]);
+        finish(x, &wet[..m], &width, &mix, y);
     }
 
     fn reset(&mut self) {

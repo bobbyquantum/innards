@@ -149,6 +149,19 @@ struct Click {
 }
 
 impl Kernel for Click {
+    fn process_steady(&mut self, _: u32, inp: &[&[f32]], out: &mut [&mut [f32]]) {
+        // Rung out, and nobody strikes: only the dice keep rolling.
+        if self.env == 0.0 && self.slip.is_over() && inp[0].iter().all(|t| *t <= 0.5) {
+            self.edge.rise(0.0);
+            self.last = 0.0;
+            out[0].iter_mut().for_each(|y| {
+                self.rng.next_u32();
+                *y = 0.0;
+            });
+        } else {
+            self.process(inp, out);
+        }
+    }
     fn process(&mut self, inp: &[&[f32]], out: &mut [&mut [f32]]) {
         for i in 0..out[0].len() {
             if self.edge.rise(inp[0][i]) {
@@ -470,6 +483,34 @@ struct Slew {
 }
 
 impl Kernel for Slew {
+    fn process_steady(&mut self, steady: u32, inp: &[&[f32]], out: &mut [&mut [f32]]) {
+        if steady & 0b1110 != 0b1110 {
+            return self.process(inp, out);
+        }
+        // The first frame works out the coefficients of its direction.
+        let curve = fin(inp[3][0], 0.0, 1.0);
+        let times = [1, 2].map(|p| fin(inp[p][0], 0.0, 1000.0));
+        let line = times.map(|t| 1.0 / (t * self.sr).max(1e-3) * (1.0 - curve));
+        for i in 0..out[0].len() {
+            let x = bi(inp[0][i], 1e9);
+            let d = x - self.y;
+            let side = (d < 0.0) as usize;
+            if self.fresh || self.k[side].0 != times[side] {
+                let one = [0, 1, 2, 3].map(|p| &inp[p][i..i + 1]);
+                self.process(&one, &mut [&mut out[0][i..i + 1]]);
+                continue;
+            }
+            let before = self.y;
+            let step = line[side] + d.abs() * self.k[side].1 * curve;
+            self.y += step.min(d.abs()).copysign(d);
+            out[0][i] = self.y;
+            if self.y == before && steady & 1 == 1 {
+                // Arrived, or as near as rounding lets it come.
+                out[0][i..].fill(self.y);
+                break;
+            }
+        }
+    }
     fn process(&mut self, inp: &[&[f32]], out: &mut [&mut [f32]]) {
         for i in 0..out[0].len() {
             let x = bi(inp[0][i], 1e9);
@@ -831,5 +872,25 @@ mod tests {
             );
             assert!((0.45..0.99).contains(&o[0][12_000]) && (o[0][25_000] - 1.0).abs() < 0.03);
         }
+    }
+
+    /// The shortcut of a click that has rung out gives the same sound, also
+    /// in the strikes after it.
+    #[test]
+    fn a_click_rests_unheard() {
+        let build = || make("click", &Config::default(), SR, &SamplePool::default());
+        let (mut plain, mut quick) = (build(), build());
+        let (mut heard, mut rested) = (0, 0);
+        for block in 0..1200 {
+            let trig = [(block % 400 == 3) as u8 as f32; 64];
+            let ports = [trig, [0.9; 64], [2500.0; 64], [0.02; 64], [0.5; 64]];
+            let ins: Vec<&[f32]> = ports.iter().map(|p| &p[..]).collect();
+            let (mut a, mut b) = ([1.0; 64], [1.0; 64]);
+            plain.process(&ins, &mut [&mut a]);
+            quick.process_steady(0b11111, &ins, &mut [&mut b]);
+            assert!(a.iter().zip(&b).all(|(x, y)| x == y), "block {block}");
+            if a.iter().all(|x| *x == 0.0) { rested += 1 } else { heard += 1 }
+        }
+        assert!(heard > 30 && rested > 600, "{heard} blocks heard, {rested} at rest");
     }
 }

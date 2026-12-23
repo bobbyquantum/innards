@@ -145,13 +145,17 @@ pub(crate) fn allpass_delay(c: f32, w: f32) -> f32 {
 /// nobody plays cost nothing.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Doze {
-    quiet: f32,
+    pub quiet: f32,
     asleep: bool,
 }
 
 impl Doze {
+    /// Awake, and certain to stay so for the next `n` frames.
+    pub fn awake_for(&self, n: usize) -> bool {
+        !self.asleep && self.quiet + (n as f32) < 64.0
+    }
     /// Well below what 24 bits can hold.
-    const SILENCE: f32 = 1e-7;
+    pub const SILENCE: f32 = 1e-7;
 
     /// True while there is nothing to compute. `driven`: something excites
     /// the loop right now.
@@ -177,11 +181,11 @@ impl Doze {
 /// reference at the wanted frequency and trims the loop length by the drift
 /// between the two, slowly enough to leave vibrato and bends alone.
 pub(crate) struct Tuner {
-    phase: f32,
-    z: [(f32, f32); 2],
+    pub phase: f32,
+    pub z: [(f32, f32); 2],
     angle: f32,
     /// Cycles since the last comparison.
-    turns: f32,
+    pub turns: f32,
     settle: u32,
     pub trim: f32,
 }
@@ -211,14 +215,16 @@ impl Tuner {
         self.z[1].0 += (self.z[0].0 - self.z[1].0) * k;
         self.z[1].1 += (self.z[0].1 - self.z[1].1) * k;
         self.turns += f;
-        if self.turns >= 8.0 {
+        if self.turns >= Self::TURNS {
             self.compare();
         }
         self.trim
     }
+    /// Cycles between comparisons.
+    pub const TURNS: f32 = 8.0;
 
     #[cold]
-    fn compare(&mut self) {
+    pub fn compare(&mut self) {
         let (re, im) = self.z[1];
         let angle = im.atan2(re);
         let mut d = (angle - self.angle) / std::f32::consts::TAU;

@@ -12,6 +12,7 @@
 //!   is then lossless and holds a sound indefinitely.
 
 use crate::math::{clean, exp2, hermite, sin2pi, smooth_coef};
+use crate::simd::{F4, turn};
 use crate::time::parts::{Frame, PERIOD, period_coef};
 
 pub(crate) const LINES: usize = 16;
@@ -87,6 +88,18 @@ pub(crate) struct Tank {
 const OUT_L: Lines = signs(0b0110_1001_1001_0110);
 const OUT_R: Lines = signs(0b0011_1100_0101_1010);
 const IN_SIGN: Lines = signs(0b0101_0011_1010_1100);
+
+/// Every line drifts at its own pace.
+const SPEED: Lines = {
+    let mut s = [0.0; LINES];
+    let mut i = 0;
+    while i < LINES {
+        let x = i as f32 * 0.381_966;
+        s[i] = 0.7 + 0.6 * (x - (x as i32) as f32);
+        i += 1;
+    }
+    s
+};
 
 const fn signs(bits: u16) -> Lines {
     let mut s = [1.0; LINES];
@@ -191,13 +204,17 @@ impl Tank {
         let depth = t.drift.min(MAX_DRIFT) * self.sr * (1.0 - still);
         let mut to = [0.0; LINES];
         for i in 0..LINES {
-            let hz = t.rate * (0.7 + 0.6 * ((i as f32 * 0.381_966).fract()));
-            self.phase[i] = (self.phase[i] + hz * PERIOD as f32 / self.sr).fract();
-            let lfo = sin2pi(self.phase[i]);
-            let len = (self.base[i] * self.size).max(8.0);
-            // Whole samples only: read without interpolation loss at rest.
-            let len = if still > 0.999 { len.round() } else { len };
-            to[i] = len + depth * (1.0 + lfo);
+            let hz = t.rate * SPEED[i];
+            let p = self.phase[i] + hz * PERIOD as f32 / self.sr;
+            self.phase[i] = p - p.floor();
+            to[i] = (self.base[i] * self.size).max(8.0);
+        }
+        // Whole samples only: read without interpolation loss at rest.
+        if still > 0.999 {
+            to = to.map(f32::round);
+        }
+        for i in 0..LINES {
+            to[i] += depth * (1.0 + sin2pi(self.phase[i]));
         }
         self.aim_reads(&to);
 
@@ -222,30 +239,33 @@ impl Tank {
         let per = -9.965_784 / (t.decay.max(0.01) * self.sr);
         let (bass, treble) = (per / t.bass.max(0.02), per / t.treble.max(0.02));
         let fix = self.crossover_gain(t);
-        let mut feed = 0.0;
+        let mut to = [[0.0; LINES]; 4];
+        let mut energy = [0.0; LINES];
         for i in 0..LINES {
-            let line = self.at[i];
-            let whole = line + self.ap_len[i] as f32;
+            let ap = self.ap_len[i] as f32;
+            let whole = self.at[i] + ap;
             // The allpass carries the loss of its own delay (mid band), the
             // filter that of the line, plus what the allpass got wrong in
             // the outer bands.
-            let inside = exp2(per * self.ap_len[i] as f32);
-            let share = |p: f32| exp2(p * whole) / inside;
-            let mid = share(per);
-            let (lo, hi) = (share(bass), share(treble));
+            let inside = exp2(per * ap);
+            let (mid, lo, hi) = (exp2(per * whole) / inside, exp2(bass * whole) / inside, exp2(treble * whole) / inside);
             let c = 1.0 / fix.at_1k(lo, mid, hi, mid);
-            let to = [lo * c, mid * c, hi * c, inside];
-            for (b, g) in to.into_iter().enumerate() {
-                let g = g.min(0.999_99);
+            to[0][i] = lo * c;
+            to[1][i] = mid * c;
+            to[2][i] = hi * c;
+            to[3][i] = inside;
+            energy[i] = exp2(2.0 * per * whole);
+        }
+        for ((to, loss), inc) in to.iter().zip(&mut self.loss).zip(&mut self.loss_inc) {
+            for i in 0..LINES {
+                let g = to[i].min(0.999_99);
                 let g = g + (1.0 - g) * hold;
                 let g = if hold >= 1.0 { 1.0 } else { g };
-                if self.fresh {
-                    self.loss[b][i] = g;
-                }
-                self.loss_inc[b][i] = (g - self.loss[b][i]) * (1.0 / PERIOD as f32);
+                loss[i] = if self.fresh { g } else { loss[i] };
+                inc[i] = (g - loss[i]) * (1.0 / PERIOD as f32);
             }
-            feed += exp2(2.0 * per * whole) * (1.0 / LINES as f32);
         }
+        let feed = energy.iter().sum::<f32>() * (1.0 / LINES as f32);
         // Halfway between constant steady level (exponent 0.5) and constant
         // onset: long reverbs are a little louder, short ones not lost.
         let feed = (1.0 - feed).max(1e-4).powf(0.35) * (1.0 - hold);
@@ -332,6 +352,157 @@ impl Tank {
         [l * 0.25, r * 0.25]
     }
 
+    /// Up to [`PERIOD`] frames at once: the same as [`Self::tick`] for each,
+    /// bit for bit, but worked out line by line instead of frame by frame.
+    /// That is possible because nothing gets round a line within a period.
+    pub fn run(&mut self, x: &[Frame], y: &mut [Frame]) {
+        let m = x.len();
+        let far = (m + 2) as f32;
+        let apart = self.ap_len.iter().all(|l| *l >= m)
+            && (0..LINES).all(|i| self.at[i].min(self.at[i] + self.at_inc[i] * m as f32) > far);
+        if !apart || m != PERIOD || y.len() != PERIOD {
+            for (x, y) in x.iter().zip(y) {
+                *y = self.tick(*x);
+            }
+            return;
+        }
+
+        // Four lines or four frames make an `F4`; `turn` swaps them. Blocks
+        // are [frame][lines / 4] or [line][frames / 4].
+        let mut whole = [[0i32; LINES]; 2];
+        let mut frac = [[F4::ZERO; 4]; PERIOD];
+        let mut at = pack(&self.at);
+        let inc = pack(&self.at_inc);
+        for (k, frac) in frac.iter_mut().enumerate() {
+            for q in 0..4 {
+                let w = at[q].trunc();
+                frac[q] = at[q] - w;
+                if k == 0 || k == PERIOD - 1 {
+                    let w = w.array();
+                    (0..4).for_each(|i| whole[(k > 0) as usize][4 * q + i] = w[i] as i32);
+                }
+                at[q] += inc[q];
+            }
+        }
+        let frac = turn16(&frac);
+        let mask = self.span - 1;
+        let mut v = [[F4::ZERO; 4]; LINES];
+        for i in 0..LINES {
+            let line = &self.buf[i * self.span..(i + 1) * self.span];
+            let first = whole[0][i];
+            let r = self.w.wrapping_sub(first as usize + 2) & mask;
+            // Reads creep through the line, so mostly all share their whole
+            // part and lie side by side.
+            if let Some(near) = line.get(r..r + PERIOD + 3).filter(|_| whole[1][i] == first) {
+                let near: &[f32; PERIOD + 3] = near.try_into().expect("cut to length");
+                for q in 0..4 {
+                    let p = |d: usize| F4::load(&near[4 * q + 3 - d..]);
+                    v[i][q] = hermite4(p(0), p(1), p(2), p(3), frac[i][q]);
+                }
+            } else {
+                let mut at = self.at[i];
+                let mut y = [0.0f32; PERIOD];
+                for (k, y) in y.iter_mut().enumerate() {
+                    let whole = at as usize;
+                    let r = self.w.wrapping_add(k).wrapping_sub(whole);
+                    let p = |d: usize| line[r.wrapping_add(1).wrapping_sub(d) & mask];
+                    *y = hermite(p(0), p(1), p(2), p(3), at - whole as f32);
+                    at += self.at_inc[i];
+                }
+                v[i] = pack(&y);
+            }
+        }
+        unpack(&at, &mut self.at);
+
+        let (mut l, mut r) = ([F4::ZERO; 4], [F4::ZERO; 4]);
+        for i in 0..LINES {
+            let (gl, gr) = (F4::splat(OUT_L[i]), F4::splat(OUT_R[i]));
+            for q in 0..4 {
+                l[q] += gl * v[i][q];
+                r[q] += gr * v[i][q];
+            }
+        }
+
+        let mut f = turn16(&v);
+        let mut inner = [[F4::ZERO; 4]; PERIOD];
+        let mut feed = [0.0f32; PERIOD];
+        let [a, b, c, d] = &self.loss;
+        let mut loss = [pack(a), pack(b), pack(c), pack(d)];
+        let [a, b, c, d] = &self.loss_inc;
+        let inc = [pack(a), pack(b), pack(c), pack(d)];
+        let (mut low, mut high) = (pack(&self.low), pack(&self.high));
+        let (low_k, high_k) = (F4::splat(self.low_k), F4::splat(self.high_k));
+        for k in 0..PERIOD {
+            for q in 0..4 {
+                for b in 0..4 {
+                    loss[b][q] += inc[b][q];
+                }
+                let y = f[k][q];
+                low[q] += low_k * (y - low[q]);
+                high[q] += high_k * (y - high[q]);
+                let (lo, mid, hi) = (loss[0][q], loss[1][q], loss[2][q]);
+                f[k][q] = hi * y + (mid - hi) * high[q] + (lo - mid) * low[q];
+                inner[k][q] = loss[3][q];
+            }
+            self.feed += self.feed_inc;
+            feed[k] = self.feed;
+        }
+        (0..4).for_each(|b| unpack(&loss[b], &mut self.loss[b]));
+        unpack(&low, &mut self.low);
+        unpack(&high, &mut self.high);
+
+        let mut v = turn16(&f);
+        let inner = turn16(&inner);
+        let ap_mask = self.ap_span - 1;
+        let g = F4::splat(self.ap_gain);
+        for i in 0..LINES {
+            let ring = &mut self.ap[i * self.ap_span..(i + 1) * self.ap_span];
+            let d = fetch(ring, self.w.wrapping_sub(self.ap_len[i]) & ap_mask);
+            let mut into = [F4::ZERO; 4];
+            for q in 0..4 {
+                let back = d[q] * inner[i][q];
+                into[q] = (v[i][q] - g * back).clean();
+                v[i][q] = back + g * into[q];
+            }
+            store(ring, self.w & ap_mask, &into);
+        }
+
+        let mut into = [[0.0; PERIOD]; 2];
+        for k in 0..PERIOD {
+            into[0][k] = x[k][0] * feed[k];
+            into[1][k] = x[k][1] * feed[k];
+        }
+        let into = [pack(&into[0]), pack(&into[1])];
+        for q in 0..4 {
+            // The same butterflies as `hadamard`, for four frames.
+            let mut u = [F4::ZERO; LINES];
+            for i in 0..LINES {
+                u[i] = v[i][q];
+            }
+            for _ in 0..4 {
+                let mut out = [F4::ZERO; LINES];
+                for i in 0..LINES / 2 {
+                    out[2 * i] = u[i] + u[i + LINES / 2];
+                    out[2 * i + 1] = u[i] - u[i + LINES / 2];
+                }
+                u = out;
+            }
+            for i in 0..LINES {
+                v[i][q] = (u[i] * F4::splat(0.25) + F4::splat(IN_SIGN[i]) * into[i & 1][q]).clean();
+            }
+        }
+        for i in 0..LINES {
+            store(&mut self.buf[i * self.span..(i + 1) * self.span], self.w & mask, &v[i]);
+        }
+        self.w = self.w.wrapping_add(PERIOD);
+        for q in 0..4 {
+            let (l, r) = (l[q].array(), r[q].array());
+            for i in 0..4 {
+                y[4 * q + i] = [l[i] * 0.25, r[i] * 0.25];
+            }
+        }
+    }
+
     /// How much of the input is let in right now (falls as decay grows).
     pub fn feed(&self) -> f32 {
         self.feed
@@ -357,6 +528,73 @@ fn start_phases() -> Lines {
     std::array::from_fn(|i| (i as f32 * 0.618_034).fract())
 }
 
+/// Sixteen lines or a period of frames.
+type Sixteen = [F4; 4];
+
+const _: () = assert!(PERIOD == 16 && LINES == 16);
+
+#[inline(always)]
+fn pack(x: &[f32; 16]) -> Sixteen {
+    // Written out, as elsewhere here: LLVM leaves `map` on arrays a call.
+    [F4::load(x), F4::load(&x[4..]), F4::load(&x[8..]), F4::load(&x[12..])]
+}
+#[inline(always)]
+fn unpack(x: &Sixteen, out: &mut [f32; 16]) {
+    (0..4).for_each(|q| x[q].store(&mut out[4 * q..]));
+}
+
+/// Swap rows and columns.
+#[inline(always)]
+fn turn16(x: &[Sixteen; 16]) -> [Sixteen; 16] {
+    let mut y = [[F4::ZERO; 4]; 16];
+    for r in 0..4 {
+        for c in 0..4 {
+            let t = turn([x[4 * r][c], x[4 * r + 1][c], x[4 * r + 2][c], x[4 * r + 3][c]]);
+            for k in 0..4 {
+                y[4 * c + k][r] = t[k];
+            }
+        }
+    }
+    y
+}
+
+/// Read a period from a ring whose length is a power of two.
+#[inline(always)]
+fn fetch(ring: &[f32], at: usize) -> Sixteen {
+    match ring.get(at..at + PERIOD) {
+        Some(x) => pack(x.try_into().expect("a period")),
+        None => {
+            let mut x = [0.0; PERIOD];
+            x.iter_mut().enumerate().for_each(|(k, x)| *x = ring[(at + k) & (ring.len() - 1)]);
+            pack(&x)
+        }
+    }
+}
+
+/// Write a period into such a ring.
+#[inline(always)]
+fn store(ring: &mut [f32], at: usize, x: &Sixteen) {
+    let mask = ring.len() - 1;
+    match ring.get_mut(at..at + PERIOD) {
+        Some(o) => (0..4).for_each(|q| x[q].store(&mut o[4 * q..])),
+        None => {
+            let mut plain = [0.0; PERIOD];
+            unpack(x, &mut plain);
+            plain.iter().enumerate().for_each(|(k, x)| ring[(at + k) & mask] = *x);
+        }
+    }
+}
+
+/// [`hermite`], four times.
+#[inline(always)]
+fn hermite4(a: F4, b: F4, c: F4, d: F4, t: F4) -> F4 {
+    let s = F4::splat;
+    let c1 = s(0.5) * (c - a);
+    let c2 = a - s(2.5) * b + s(2.0) * c - s(0.5) * d;
+    let c3 = s(0.5) * (d - a) + s(1.5) * (b - c);
+    ((c3 * t + c2) * t + c1) * t + b
+}
+
 /// Complex response of the two band-splitting poles at 1 kHz.
 struct Split {
     low: (f32, f32),
@@ -365,10 +603,11 @@ struct Split {
 
 impl Split {
     /// Gain at 1 kHz relative to `want` for the given band gains.
+    #[inline(always)]
     fn at_1k(&self, lo: f32, mid: f32, hi: f32, want: f32) -> f32 {
         let re = hi + (mid - hi) * self.high.0 + (lo - mid) * self.low.0;
         let im = (mid - hi) * self.high.1 + (lo - mid) * self.low.1;
-        re.hypot(im) / want.max(1e-9)
+        (re * re + im * im).sqrt() / want.max(1e-9)
     }
 }
 
@@ -384,6 +623,35 @@ mod tests {
         let f: f32 = v.iter().map(|x| x * x).sum();
         assert!((e / f - 1.0).abs() < 1e-5);
         assert_eq!(OUT_L.iter().zip(&OUT_R).map(|(a, b)| a * b).sum::<f32>(), 0.0);
+    }
+
+    #[test]
+    fn periods_equal_single_frames() {
+        let shape = Shape { shortest: 0.0072, longest: 0.0305, ap_shortest: 0.0017, ap_longest: 0.0069, ap_gain: 0.6, max_size: 3.4 };
+        let (mut a, mut b) = (Tank::new(&shape, 48_000.0), Tank::new(&shape, 48_000.0));
+        let mut rng = crate::kernel::Rng::new(5);
+        for p in 0..3000 {
+            let t = Tuning {
+                size: if p < 1000 { 1.0 } else { 0.25 },
+                decay: if p < 2000 { 0.8 } else { 3.0 },
+                bass: 1.2,
+                treble: 0.4,
+                low_hz: 250.0,
+                high_hz: 4000.0,
+                drift: 0.0005,
+                rate: 1.0,
+                freeze: 0.0,
+            };
+            a.tune(&t);
+            b.tune(&t);
+            let x: [Frame; PERIOD] = std::array::from_fn(|_| [rng.bipolar(), rng.bipolar()]);
+            let mut y = [[0.0; 2]; PERIOD];
+            // Now and then in unequal parts, as short callbacks ask for.
+            let cut = if p % 7 == 0 { 5 } else { PERIOD };
+            a.run(&x[..cut], &mut y[..cut]);
+            a.run(&x[cut..], &mut y[cut..]);
+            assert_eq!(y, x.map(|x| b.tick(x)), "period {p}");
+        }
     }
 
     #[test]

@@ -20,6 +20,7 @@ pub mod physical;
 pub mod pitch;
 pub mod sample;
 pub mod sampler;
+pub(crate) mod simd;
 pub mod singer;
 pub mod space;
 pub mod spectral;

@@ -135,6 +135,29 @@ fn helper_threads_do_not_change_the_sound() {
 }
 
 #[test]
+fn tracks_are_handed_out_by_how_much_waits_for_them() {
+    let (mut p, t) = song(vec![Note::new(0.0, 4.0, 60, 1.0)]);
+    let last = p.add_track("alone", TrackKind::Instrument, 0.0);
+    let bus = p.add_track("bus", TrackKind::Bus, 0.5);
+    p.add_insert(bus, &gain_fx());
+    p.track_mut(t).unwrap().output = Some(bus);
+    let (mut s, mut a) = Studio::new(SR, 2);
+    s.sync(&p);
+    s.play();
+    for _ in 0..20 {
+        play(&mut a, 512);
+        let jobs: Vec<_> = a.jobs().map(|(id, deps, _)| (id, deps.to_vec())).collect();
+        let order = a.order().to_vec();
+        let turn = |job: usize| order.iter().position(|o| *o == job).expect("everyone has a turn");
+        assert_eq!(order.len(), jobs.len());
+        for (i, (_, deps)) in jobs.iter().enumerate() {
+            assert!(deps.iter().all(|d| turn(*d) < turn(i)), "{order:?}");
+        }
+        assert!(jobs.iter().any(|(id, _)| *id == last));
+    }
+}
+
+#[test]
 fn faders_buses_sends_mute_and_solo() {
     let mut p = Project::new("t", 120.0);
     let a = p.add_track("a", TrackKind::Instrument, 0.0);

@@ -51,12 +51,22 @@ pub(crate) trait Fx<const N: usize>: Send + Sized {
     /// Ports delivered sample by sample instead of smoothed (gates, audio
     /// rate modulation). At most four.
     const RAW: &'static [usize] = &[];
+    /// The port that at zero leaves nothing but the dry signal, without
+    /// delay. An effect that has been turned down for long doesn't run.
+    const MIX: Option<usize> = None;
     fn new(c: &MakeCtx, cfg: &Config) -> Self;
     /// Start of a control period: turn control values into coefficients.
     fn update(&mut self, c: &Ctl<N>);
     /// Process up to [`PERIOD`] frames. Call `c.tick()` once per frame.
     fn run(&mut self, c: &mut Ctl<N>, x: &[Frame], y: &mut [Frame]);
     fn reset(&mut self);
+    /// Called instead of the two above once per period of sleep, so that
+    /// slow movements are where they would have been when it ends.
+    fn rest(&mut self, _c: &Ctl<N>) {}
+    /// Fall asleep: let go of all sound.
+    fn forget(&mut self) {
+        self.reset();
+    }
     fn latency(&self) -> usize {
         0
     }
@@ -65,10 +75,42 @@ pub(crate) trait Fx<const N: usize>: Send + Sized {
     }
 }
 
+/// Decides when an effect whose mix is at zero may stop working.
+///
+/// One that was never turned up never runs. After that it goes on by itself
+/// for a while, because an automated mix that opens now and then has to find
+/// the effect warm: a throw into a reverb brings the tail of what was played
+/// before.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Linger {
+    left: usize,
+}
+
+impl Linger {
+    const SECONDS: f32 = 20.0;
+
+    /// For the next `n` frames: is there nothing to do? `forget` clears the
+    /// effect when it goes to sleep.
+    pub fn asleep(&mut self, closed: bool, n: usize, sr: f32, forget: impl FnOnce()) -> bool {
+        if !closed {
+            self.left = (Self::SECONDS * sr) as usize;
+        } else if self.left > 0 {
+            self.left = self.left.saturating_sub(n);
+            if self.left == 0 {
+                forget();
+            }
+        }
+        self.left == 0
+    }
+}
+
 /// Runs an [`Fx`] as a [`Kernel`].
 pub(crate) struct Node<F, const N: usize> {
     fx: F,
     ctl: Ctl<N>,
+    sr: f32,
+    linger: Linger,
+    sleeping: bool,
 }
 
 impl<F: Fx<N>, const N: usize> Node<F, N> {
@@ -76,7 +118,18 @@ impl<F: Fx<N>, const N: usize> Node<F, N> {
         Self {
             fx: F::new(c, cfg),
             ctl: Ctl::new(ports, F::RAW, c.sample_rate),
+            sr: c.sample_rate,
+            linger: Linger::default(),
+            sleeping: false,
         }
+    }
+
+    /// Would this period only pass the dry signal, and has it been so for
+    /// long enough to stop working on the wet one?
+    fn asleep(&mut self) -> bool {
+        let Some(mix) = F::MIX else { return false };
+        let closed = self.ctl.rests_at(mix, 0.0);
+        self.linger.asleep(closed, PERIOD, self.sr, || self.fx.forget())
     }
 }
 
@@ -89,7 +142,23 @@ impl<F: Fx<N>, const N: usize> Kernel for Node<F, N> {
             let new_period = self.ctl.phase == 0;
             self.ctl.begin(i, at, m);
             if new_period {
-                self.fx.update(&self.ctl);
+                self.sleeping = self.asleep();
+                if self.sleeping {
+                    self.fx.rest(&self.ctl);
+                } else {
+                    self.fx.update(&self.ctl);
+                }
+            }
+            if self.sleeping {
+                let dry = sin2pi(0.25);
+                for c in 0..2 {
+                    for (o, x) in o[c][at..at + m].iter_mut().zip(&i[c][at..at + m]) {
+                        *o = audio(*x) * dry;
+                    }
+                }
+                self.ctl.phase = (self.ctl.phase + m) % PERIOD;
+                at += m;
+                continue;
             }
             let mut x = [[0.0; 2]; PERIOD];
             let mut y = [[0.0; 2]; PERIOD];
@@ -108,6 +177,8 @@ impl<F: Fx<N>, const N: usize> Kernel for Node<F, N> {
     fn reset(&mut self) {
         self.ctl.reset();
         self.fx.reset();
+        self.linger = Linger::default();
+        self.sleeping = false;
     }
     fn latency(&self) -> usize {
         self.fx.latency()
@@ -207,11 +278,40 @@ impl<const N: usize> Ctl<N> {
         self.row_at += 1;
     }
 
+    /// Advance `m` frames and write down what some ports did meanwhile.
+    pub fn rows<const K: usize>(&mut self, m: usize, ports: [usize; K]) -> [[f32; PERIOD]; K] {
+        let mut out = [[0.0; PERIOD]; K];
+        if self.raw.is_empty() && self.inc.iter().all(|i| *i == 0.0) {
+            self.row_at += m;
+            return ports.map(|p| [self.v[p]; PERIOD]);
+        }
+        for k in 0..m.min(PERIOD) {
+            self.tick();
+            for (row, p) in out.iter_mut().zip(ports) {
+                row[k] = self.v[p];
+            }
+        }
+        out
+    }
+
     /// Where a port is heading, unsmoothed. For things with their own idea
     /// of a transition: delay times, tap layouts, switches.
     #[inline(always)]
     pub fn target(&self, port: usize) -> f32 {
         self.target[port]
+    }
+
+    /// Does a port stand still at this value for the whole period?
+    pub fn rests_at(&self, port: usize, value: f32) -> bool {
+        self.v[port] == value && self.to[port] == value
+    }
+
+    /// Advance `m` frames without looking.
+    pub fn skip(&mut self, m: usize) {
+        for (v, d) in self.v.iter_mut().zip(&self.inc) {
+            *v += d * m as f32;
+        }
+        self.row_at += m;
     }
 
     /// Is a switch-like port on?
@@ -237,6 +337,17 @@ pub(crate) fn blend(dry: Frame, wet: Frame, mix: f32) -> Frame {
     let w = sin2pi(mix * 0.25);
     let d = sin2pi(0.25 - mix * 0.25);
     [dry[0] * d + wet[0] * w, dry[1] * d + wet[1] * w]
+}
+
+/// [`blend`] and [`widen`] for a period of frames: `wet` is widened and `dry`
+/// mixed in.
+pub(crate) fn finish(dry: &[Frame], wet: &[Frame], width: &[f32; PERIOD], mix: &[f32; PERIOD], y: &mut [Frame]) {
+    let w = mix.map(|m| sin2pi(m * 0.25));
+    let d = mix.map(|m| sin2pi(0.25 - m * 0.25));
+    for (k, ((dry, wet), y)) in dry.iter().zip(wet).zip(y).enumerate().take(PERIOD) {
+        let wet = widen(*wet, width[k]);
+        *y = [dry[0] * d[k] + wet[0] * w[k], dry[1] * d[k] + wet[1] * w[k]];
+    }
 }
 
 /// Straight blend, for wet signals that interfere with the dry one.
@@ -341,6 +452,15 @@ impl Ring {
     fn accumulate(&self, delay: usize, gain: f32, slope: f32, out: &mut [f32]) {
         let m = out.len();
         let start = self.w.wrapping_sub(delay + m - 1) & self.mask();
+        if slope == 0.0
+            && let Ok(out) = <&mut [f32; PERIOD]>::try_from(&mut *out)
+            && let Some(src) = self.buf.get(start..start + PERIOD)
+        {
+            for (o, x) in out.iter_mut().zip(src) {
+                *o += x * gain;
+            }
+            return;
+        }
         if let Some(src) = self.buf.get(start..start + m) {
             for (k, (o, x)) in out.iter_mut().zip(src).enumerate() {
                 *o += x * (gain + slope * k as f32);
@@ -373,6 +493,34 @@ impl Allpass {
         let v = x - g * d;
         self.ring.push(clean(v));
         d + g * v
+    }
+    /// [`Self::tick`] for up to a period of samples, in place.
+    pub fn run(&mut self, x: &mut [f32], g: &[f32; PERIOD]) {
+        let m = x.len();
+        if self.len < PERIOD || m != PERIOD {
+            x.iter_mut().zip(g).for_each(|(x, g)| *x = self.tick(*x, *g));
+            return;
+        }
+        // The delay is longer than a period: nothing written now is read.
+        let mask = self.ring.mask();
+        let (w, buf) = (self.ring.w, &mut self.ring.buf);
+        let (from, to) = ((w + 1).wrapping_sub(self.len) & mask, (w + 1) & mask);
+        let mut d = [0.0f32; PERIOD];
+        match buf.get(from..from + PERIOD) {
+            Some(b) => d.copy_from_slice(b),
+            None => (0..PERIOD).for_each(|k| d[k] = buf[(from + k) & mask]),
+        }
+        let mut v = [0.0f32; PERIOD];
+        for k in 0..PERIOD {
+            let y = x[k] - g[k] * d[k];
+            v[k] = clean(y);
+            x[k] = d[k] + g[k] * y;
+        }
+        match buf.get_mut(to..to + PERIOD) {
+            Some(b) => b.copy_from_slice(&v),
+            None => (0..PERIOD).for_each(|k| buf[(to + k) & mask] = v[k]),
+        }
+        self.ring.w = (w + PERIOD) & mask;
     }
     pub fn clear(&mut self) {
         self.ring.clear();
@@ -435,6 +583,23 @@ impl Svf {
     pub fn high(&mut self, x: Frame) -> Frame {
         self.tick(x).high
     }
+    /// Up to a period of frames in place. Unlike [`Self::tick`] it sweeps up
+    /// denormals only once, at the end, which keeps the recursion short.
+    pub fn run(&mut self, x: &mut [Frame], high: bool) {
+        let Self { a1, a2, a3, k, mut s1, mut s2 } = *self;
+        for x in x {
+            for c in 0..2 {
+                let v3 = x[c] - s2[c];
+                let v1 = a1 * s1[c] + a2 * v3;
+                let v2 = s2[c] + a2 * s1[c] + a3 * v3;
+                s1[c] = v1 + v1 - s1[c];
+                s2[c] = v2 + v2 - s2[c];
+                x[c] = if high { x[c] - k * v1 - v2 } else { v2 };
+            }
+        }
+        self.s1 = [clean(s1[0]), clean(s1[1])];
+        self.s2 = [clean(s2[0]), clean(s2[1])];
+    }
     /// Boost (or cut) around the centre by a linear amount.
     #[inline(always)]
     pub fn bell(&mut self, x: Frame, amount: f32) -> Frame {
@@ -464,6 +629,11 @@ impl Cuts {
     pub fn tick(&mut self, x: Frame) -> Frame {
         let y = self.hp.high(x);
         self.lp.low(y)
+    }
+    /// Up to a period of frames in place.
+    pub fn run(&mut self, x: &mut [Frame]) {
+        self.hp.run(x, true);
+        self.lp.run(x, false);
     }
     pub fn clear(&mut self) {
         self.hp.clear();
@@ -711,6 +881,43 @@ mod tests {
         // x³ of 15 kHz makes 45 kHz, which must not fold back to 3 kHz.
         let y = through(15_000.0, |x| x * x * x);
         assert!(tone(&y, 3000.0, sr) < 2e-4, "alias {}", tone(&y, 3000.0, sr));
+    }
+
+    /// Effects never turned up cost nothing and pass the dry signal; turned
+    /// up they work from the next period on; long after they were turned
+    /// down they sleep and have forgotten everything.
+    #[test]
+    fn a_closed_mix_lets_effects_sleep() {
+        for name in ["hall", "room", "plate", "nonlin", "shimmer", "cloud", "spring", "echo", "multitap", "chorus", "ensemble", "lofi", "phaser"] {
+            let sr = 8000.0;
+            let def = crate::find(name).expect(name);
+            let ctx = MakeCtx { sample_rate: sr, lane: 0, seed: 1, samples: &Default::default() };
+            let mut k = (def.make)(&ctx, &Config::default());
+            let mut rng = Rng::new(7);
+            // Largest difference to the dry signal over some blocks.
+            let mut run = |mix: f32, loud: f32, blocks: usize| {
+                let mut worst = 0.0f32;
+                for _ in 0..blocks {
+                    let x: [f32; 64] = std::array::from_fn(|_| rng.bipolar() * loud);
+                    let ins: Vec<[f32; 64]> = def.inputs.iter().map(|p| match p.name {
+                        "left" | "right" => x,
+                        "mix" => [mix; 64],
+                        _ => [p.default; 64],
+                    }).collect();
+                    let ins: Vec<&[f32]> = ins.iter().map(|x| &x[..]).collect();
+                    let (mut l, mut r) = ([0.0; 64], [0.0; 64]);
+                    k.process(&ins, &mut [&mut l, &mut r]);
+                    worst = l.iter().chain(&r).zip(x.iter().chain(&x)).fold(worst, |w, (y, x)| w.max((y - x).abs()));
+                }
+                worst
+            };
+            assert!(run(0.0, 0.5, 50) < 1e-6, "{name} is dry");
+            assert!(run(1.0, 0.5, 100) > 0.05, "{name} opens");
+            run(0.0, 0.5, 60);
+            assert!(run(0.0, 0.5, 21 * 8000 / 64) < 1e-6, "{name} is dry again");
+            // Whatever it held is gone.
+            assert!(run(1.0, 0.0, 100) < 0.02, "{name} has slept");
+        }
     }
 
     #[test]

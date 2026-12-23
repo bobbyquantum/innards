@@ -25,6 +25,10 @@ const BETA: f64 = 0.96;
 /// Pots follow their port with this time constant, seconds: fast enough for
 /// envelopes and audio-rate wobble, slow enough to hide stepped values.
 const POT_SECONDS: f64 = 0.4e-3;
+/// A turning pot is worth a new matrix once a conductance is off by this
+/// part: a sixth of a hundredth of a decibel. Slow sweeps need one only every
+/// few samples.
+const POT_STEP: f64 = 2e-4;
 /// Frames between updates of the voltages and currents shown in the UI.
 const PROBE_FRAMES: usize = 64;
 /// Corner of the DC blocker on `ac` outputs, hertz.
@@ -128,6 +132,8 @@ pub struct CircuitSim {
     latency: usize,
     noise: u32,
     pot_coef: f64,
+    /// [`POT_STEP`], or 0 to follow every movement.
+    pot_step: f64,
     ac_coef: f64,
     /// Pots jump to their port's value on the first frame.
     primed: bool,
@@ -266,6 +272,7 @@ impl CircuitSim {
             outs,
             latency: delay.round() as usize,
             noise: 1,
+            pot_step: POT_STEP,
             pot_coef: 1.0 - (-1.0 / (POT_SECONDS * sample_rate as f64)).exp(),
             ac_coef: 1.0 - (-2.0 * std::f64::consts::PI * AC_HZ / sample_rate as f64).exp(),
             primed: false,
@@ -514,24 +521,22 @@ impl CircuitSim {
                 continue;
             }
             self.rest.stirred = true;
-            pot.at = if gap.abs() < 1e-6 || !self.primed {
-                target
-            } else {
-                pot.at + self.pot_coef * gap
-            };
-            self.sync_pot(k);
+            let arrived = gap.abs() < 1e-6 || !self.primed;
+            pot.at = if arrived { target } else { pot.at + self.pot_coef * gap };
+            self.sync_pot(k, if arrived { 0.0 } else { self.pot_step });
         }
         self.primed = true;
     }
 
-    /// Bring the matrix in line with pot `k`'s position.
-    fn sync_pot(&mut self, k: usize) {
+    /// Bring the matrix in line with pot `k`'s position, unless it is right
+    /// but for a fraction `slack`.
+    fn sync_pot(&mut self, k: usize, slack: f64) {
         let shaft = &self.pots[k].shaft;
         let segs = shaft.segs;
         let g = shaft.conductances(self.pots[k].at);
         for (seg, g) in segs.into_iter().zip(g) {
             if let Some(seg) = seg
-                && g != self.core.seg_now[seg]
+                && (g - self.core.seg_now[seg]).abs() > slack * g
             {
                 self.core.set_segment(seg, g);
             }
@@ -540,7 +545,7 @@ impl CircuitSim {
 
     fn sync_pots(&mut self) {
         for k in 0..self.pots.len() {
-            self.sync_pot(k);
+            self.sync_pot(k, 0.0);
         }
     }
 
@@ -651,7 +656,7 @@ impl CircuitSim {
             let id = self.pots[k].shaft.part;
             if let Some(o) = old.pots.iter().find(|o| o.shaft.part == id) {
                 self.pots[k].at = o.at;
-                self.sync_pot(k);
+                self.sync_pot(k, 0.0);
             }
         }
         let (core, was) = (&mut self.core, &old.core);
@@ -739,4 +744,36 @@ fn main_terminals(circuit: &Circuit, nets: &Netlist) -> Vec<Option<(usize, f32)>
             Some((t0 + t, sign))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stock;
+
+    /// A sweep that skips tiny pot movements against one that doesn't.
+    #[test]
+    fn lazy_pots_sound_the_same() {
+        let circuit = stock::by_key("diode-ladder").expect("factory circuit").circuit;
+        let cutoff = circuit.inputs().iter().position(|p| p.name == "Cutoff").expect("a cutoff pot");
+        let n = 24_000;
+        let sweep = |step: f64| {
+            let mut sim = CircuitSim::new(&circuit, 48_000.0, 1).expect("it runs");
+            sim.pot_step = step;
+            let saw: Vec<f32> = (0..n).map(|i| (i as f32 * 98.0 / 48_000.0).fract() * 0.6 - 0.3).collect();
+            let pot: Vec<f32> = (0..n).map(|i| 0.2 + 0.6 * (-((i % 8000) as f32) / 3000.0).exp()).collect();
+            let rest: Vec<Vec<f32>> = circuit.inputs().iter().map(|p| vec![p.default; n]).collect();
+            let mut inputs: Vec<&[f32]> = rest.iter().map(|r| &r[..]).collect();
+            (inputs[0], inputs[cutoff]) = (&saw, &pot);
+            let mut out = vec![0.0; n];
+            sim.process(&inputs, &mut [&mut out]);
+            out
+        };
+        let (exact, lazy) = (sweep(0.0), sweep(POT_STEP));
+        let rms = |x: &mut dyn Iterator<Item = f32>| (x.map(|x| (x * x) as f64).sum::<f64>() / n as f64).sqrt();
+        let level = rms(&mut exact.iter().copied());
+        let error = rms(&mut exact.iter().zip(&lazy).map(|(a, b)| a - b));
+        assert!(level > 1e-3 && error > 0.0, "{level} {error}");
+        assert!(20.0 * (error / level).log10() < -70.0, "{} dB", 20.0 * (error / level).log10());
+    }
 }

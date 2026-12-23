@@ -133,6 +133,7 @@ impl Spring {
 }
 
 impl Fx<N> for Spring {
+    const MIX: Option<usize> = Some(MIX);
     const RAW: &'static [usize] = &[SHAKE];
 
     fn new(c: &MakeCtx, _: &Config) -> Self {
