@@ -162,7 +162,7 @@ fn pulse_one(s: &mut Composer, to: &Buses) {
     s.clip(t, DOWNSTAIRS, STAIRS, "Down four flights in 7/8", STAIRS, stairs(flight(), DOWN).breathe());
     s.clip(t, DOWNSTAIRS + STAIRS, 1.0, "The step that isn't there", 1.0, mel("d4:1 c#4:1.5~ .:1.5"));
     s.clip(t, LULLABY_1, 8.0, "The tune, asleep", 8.0, tender().breathe());
-    s.clip(t, ZOOM, 2.0, "A♭ … A", 2.0, mel("ab4:4.5 a4:3.5").breathe());
+    s.clip(t, ZOOM, 2.0, "A♭ … A", 2.0, mel("ab4:2 a4:6").breathe());
     s.clip(t, WIDE, 8.0, "The tune, outdoors", 8.0, tune().breathe());
     s.clip(t, SOLO, 8.0, "Solo", 8.0, solo().breathe());
     s.clip(t, ANTHEM_2, 8.0, "Garlands", 8.0, garlands().up(IN_B_FLAT).breathe());
@@ -176,9 +176,10 @@ fn pulse_one(s: &mut Composer, to: &Buses) {
     s.clip(t, ALONE, 2.0, "The question again", 2.0, half(tune()).up(IN_E).breathe());
     s.clip(t, ALONE + 2.0, 1.75, "Wrong. Right.", 1.75, mel(".:1.5 d#5:.75 .:1.75 e5:.25!"));
 
-    // The A is struck a semitone low and climbs in forty small steps.
-    switch(s, t, d, "sweep", &[(QUESTION, 0.0), (ZOOM + 1.1, -1.0 / 40.0), (WIDE - 0.05, 0.0)]);
-    switch(s, t, d, "sweep frames", &[(QUESTION, 0.0), (ZOOM + 1.1, 40.0), (WIDE - 0.05, 0.0)]);
+    // The A is struck a semitone low and climbs in forty small steps; the
+    // chord under it follows when it gets there.
+    switch(s, t, d, "sweep", &[(QUESTION, 0.0), (ZOOM + 0.45, -1.0 / 40.0), (WIDE - 0.05, 0.0)]);
+    switch(s, t, d, "sweep frames", &[(QUESTION, 0.0), (ZOOM + 0.45, 40.0), (WIDE - 0.05, 0.0)]);
     // Hollow and quiet for the lullabies, nasal for the solo.
     switch(s, t, d, "wave", &[(QUESTION, 1.0), (ANTHEM_1, 0.0), (DOWNSTAIRS, 1.0), (LULLABY_1, 2.0), (WIDE, 1.0), (SOLO, 3.0), (ANTHEM_2, 1.0), (LULLABY_2, 2.0), (BOTH, 1.0)]);
     // Out in the open the voice gets a twin, and each of them a side.
@@ -558,7 +559,7 @@ fn levels(s: &mut Composer, to: &Buses) {
         ("Noise", 0.0, 0.0),
         ("Crushed drum", 4.5, 0.0),
         ("Kick", 0.0, 0.0),
-        ("Snare", 4.0, 0.0),
+        ("Snare", 6.5, 0.0),
         ("Cymbals", -4.0, 0.0),
         ("Crashes", -5.0, 0.0),
         ("Toms", -1.5, 0.0),
@@ -588,8 +589,8 @@ fn levels(s: &mut Composer, to: &Buses) {
     let id = find(s, "Bass");
     ride(s, id, Target::Gain, &[(WIDE, -2.0), (LULLABY_2, -7.0), (SAME, -4.0), (BOTH, -1.0)]);
     // The box is a small thing in a quiet room.
-    ride(s, to.cartridge, Target::Gain, &[(QUESTION, -7.5), (WIDE, 0.0), (LULLABY_2, -2.0), (BOTH, 0.0), (ALONE, -6.0)]);
-    ride(s, to.world, Target::Gain, &[(QUESTION, 0.0), (LULLABY_2, -4.0), (SAME, -2.5), (BOTH, 0.0)]);
+    ride(s, to.cartridge, Target::Gain, &[(QUESTION, -12.0), (WIDE, -3.0), (LULLABY_2, -5.0), (BOTH, -3.0), (ALONE, -9.0)]);
+    ride(s, to.world, Target::Gain, &[(QUESTION, -3.0), (LULLABY_2, -7.0), (SAME, -5.5), (BOTH, -3.0)]);
 }
 
 /// What the cartridge plays through, and how it stops being one.
@@ -637,5 +638,5 @@ fn returns(s: &mut Composer, to: &Buses) {
     s.set(echo, &[("mix", 1.0), ("feedback", 0.35), ("low cut", 350.0), ("high cut", 4500.0), ("clean jumps", 1.0)]);
 
     let end = s.fx(MASTER, "master", "Gentle finish");
-    s.set(end, &[("glue", 0.3), ("density", 0.12), ("air", 1.0), ("loudness", 6.0)]);
+    s.set(end, &[("glue", 0.3), ("density", 0.12), ("air", 1.0), ("loudness", 9.0)]);
 }

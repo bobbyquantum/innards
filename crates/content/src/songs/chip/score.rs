@@ -206,7 +206,7 @@ pub fn broken(c: Changes, center: u8, step: f64, order: &[usize]) -> Notes {
             let n = (at / step).round() as usize + i;
             let tone = order[n % order.len()];
             let key = keys[tone % keys.len()] + 12 * (tone / keys.len()) as u8;
-            let vel = if n % 4 == 0 { 0.8 } else { 0.6 };
+            let vel = if n.is_multiple_of(4) { 0.8 } else { 0.6 };
             out.push(Note::new(at + i as f64 * step, step * 0.92, key, vel));
         }
     }
