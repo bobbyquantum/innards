@@ -67,7 +67,8 @@ pub(super) struct Toasts {
 impl Ui {
     /// Show a message at the bottom of the window for a few seconds.
     pub fn toast(&mut self, toast: Toast) {
-        let until = self.time() + toast.seconds;
+        // Long ones need longer to read.
+        let until = self.time() + toast.seconds.max(toast.text.chars().count() as f64 * 0.06);
         // The same message again just stays longer.
         if let Some(l) = self
             .toasts
@@ -103,12 +104,12 @@ impl Ui {
                 self.request_redraw_after((l.until - now) as f32);
             }
             let y = self.animate(id.with("y"), offset);
-            offset += 42.0;
-            let close = self.overlay(layer::TOAST, |ui| {
+            let (close, h) = self.overlay(layer::TOAST, |ui| {
                 ui.p.mul_opacity(t);
                 let bottom = win.bottom() - 20.0 - y + (1.0 - t) * 8.0;
                 draw(ui, id, &l.toast, win, bottom)
             });
+            offset += h + 6.0;
             !close
         });
         live.append(&mut self.toasts.live);
@@ -116,8 +117,8 @@ impl Ui {
     }
 }
 
-/// Returns true if the toast was used or dismissed.
-fn draw(ui: &mut Ui, id: Id, t: &Toast, win: Rect, bottom: f32) -> bool {
+/// Whether the toast was used or dismissed, and its height.
+fn draw(ui: &mut Ui, id: Id, t: &Toast, win: Rect, bottom: f32) -> (bool, f32) {
     let (icon, color) = match t.kind {
         ToastKind::Info => (Icon::Info, theme::BONE_DIM),
         ToastKind::Ok => (Icon::Check, theme::OK),
@@ -126,19 +127,29 @@ fn draw(ui: &mut Ui, id: Id, t: &Toast, win: Rect, bottom: f32) -> bool {
     };
     let text = theme::body();
     let action = theme::strong().color(theme::BONE);
-    let tw = ui.p.text_width(&t.text, &text).min(480.0);
+    let mut lines = ui.p.wrap(&t.text, &text, 480.0);
+    if lines.len() > 5 {
+        let rest = lines.split_off(4).join(" ");
+        lines.push(rest);
+    }
+    let tw = lines.iter().map(|l| ui.p.text_width(l, &text)).fold(0.0, f32::max).min(480.0);
+    let lh = ui.p.line_height(&text);
+    let h = 36.0 + lh * (lines.len() - 1) as f32;
     let aw = t
         .action
         .as_ref()
         .map_or(0.0, |(l, _)| ui.p.text_width(l, &action) + 28.0);
     let w = 40.0 + tw + 14.0 + aw;
-    let r = rect((win.w - w) * 0.5, bottom - 36.0, w, 36.0);
+    let r = rect((win.w - w) * 0.5, bottom - h, w, h);
     let resp = ui.interact(id, r, Sense::CLICK);
     super::popup_plate(ui, r);
     ui.p.icon(icon, r.min() + vec2(20.0, 18.0), 16.0, color);
     let mut line = r;
     line.take_left(38.0);
-    ui.p.text_in(line.take_left(tw + 1.0), Align::Left, &t.text, &text);
+    let column = line.take_left(tw + 1.0);
+    for (i, l) in lines.iter().enumerate() {
+        ui.p.text_in(rect(column.x, r.y + lh * i as f32, column.w, 36.0), Align::Left, l, &text);
+    }
     if let Some((label, command)) = &t.action {
         let b = line.take_right(aw);
         ui.p.vline(
@@ -160,8 +171,8 @@ fn draw(ui: &mut Ui, id: Id, t: &Toast, win: Rect, bottom: f32) -> bool {
         }
         if hit.clicked {
             ui.invoke(*command);
-            return true;
+            return (true, h);
         }
     }
-    resp.clicked
+    (resp.clicked, h)
 }

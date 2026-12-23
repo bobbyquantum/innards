@@ -46,6 +46,8 @@ pub enum Act {
     Copy,
     Paste,
     Replace,
+    /// Into the voice of the synth before it.
+    Inside,
     Remove,
 }
 
@@ -227,7 +229,7 @@ impl Plate {
         let edge = theme::BONE_FAINT.alpha(0.75).mix(theme::BONE, ui.animate_bool(ui.id("selected"), selected));
         ui.p.plate(r, theme::R_PLATE, theme::PLATE_HI.alpha(0.2), hair.max(0.75), edge);
         ui.p.hline(head.x + 12.0, head.right() - 12.0, head.bottom(), hair, theme::EDGE);
-        ui.context_menu(&ground, |m| act = head::device_menu(m, desk).or(act));
+        ui.context_menu(&ground, |m| act = head::device_menu(m, desk, cx.id).or(act));
 
         let height = body.bottom() - 1.0;
         ui.opacity(0.4 + 0.6 * dim.min(1.0), |ui| {

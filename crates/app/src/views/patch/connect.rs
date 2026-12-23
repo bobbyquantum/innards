@@ -166,7 +166,7 @@ fn round(p: &mut Patch, from: Port, out: &mut Plugged) {
 
 /// Stand `id` in front of the input it feeds, level with it. What is right
 /// of there moves on if that takes more room than there is.
-fn stand_before(p: &mut Patch, id: NodeId, to: Port) {
+pub(super) fn stand_before(p: &mut Patch, id: NodeId, to: Port) {
     const AIR: f32 = 40.0;
     let face = |p: &Patch, n: NodeId| super::actions::face_of(p, n);
     let (Some(me), Some(q)) = (face(p, id), p.node(to.node).and_then(|n| n.pos)) else { return };
@@ -307,7 +307,7 @@ fn plug_into(p: &mut Patch, site: Site, from: Port, to: Port, out: &mut Plugged)
     let _ = p.connect(from, to);
 }
 
-fn other_side(name: &str) -> Option<String> {
+pub(super) fn other_side(name: &str) -> Option<String> {
     match name {
         "left" => Some("right".into()),
         "l" => Some("r".into()),
@@ -416,7 +416,7 @@ fn pitch_source(p: &Patch, but: NodeId) -> Option<Port> {
 }
 
 /// Things that play a note at `hz`.
-fn sings(k: &NodeKind) -> bool {
+pub(super) fn sings(k: &NodeKind) -> bool {
     match k {
         NodeKind::Sub(s) => s.name == "tuned loop" && s.meta.category == blocks::CATEGORY,
         k => kernel_group(k).is_some_and(|(k, g)| matches!(g, "oscillator" | "physical" | "voice") && k != "pulse.train"),

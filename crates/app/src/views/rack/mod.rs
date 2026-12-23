@@ -359,6 +359,9 @@ impl Rack {
             Act::Copy => chain::copy(desk, id),
             Act::Paste => chain::paste(desk, track, Some(id)),
             Act::Replace => self.adder.open(ui, desk, Purpose::Replace { device: id }, Rect::from_center(ui.pointer().unwrap_or(view.center()), 2.0, 2.0)),
+            Act::Inside => {
+                super::patch::inside::move_in(desk, id, None);
+            }
             Act::Remove => chain::remove(desk, id),
         }
     }
@@ -375,6 +378,8 @@ impl Rack {
         let open = ui.command(key(c("Open the wiring").icon(Icon::DiveIn), "cmd+down"));
         let bypass = ui.command(c("Bypass device").icon(Icon::Power));
         let copy = ui.command(key(c("Copy device").icon(Icon::Copy), "cmd+c"));
+        let behind = chosen.is_some_and(|id| desk.p.track(track).is_some_and(|t| t.instrument.is_some() && t.inserts.iter().any(|d| d.id == id)));
+        let inside = ui.command(c("Move into the voice").icon(Icon::Layers).enabled(behind));
         let double = ui.command(key(c("Duplicate device").icon(Icon::Duplicate), "cmd+d"));
         let delete = ui.command(key(c("Delete device").icon(Icon::Trash), "backspace"));
         let has = matches!(desk.clipboard, Clipboard::Device(_));
@@ -393,7 +398,7 @@ impl Rack {
                 }
             });
         }
-        for (hit, a) in [(open, Act::Open), (copy, Act::Copy), (double, Act::Duplicate), (delete, Act::Remove)] {
+        for (hit, a) in [(open, Act::Open), (copy, Act::Copy), (double, Act::Duplicate), (inside, Act::Inside), (delete, Act::Remove)] {
             if hit {
                 self.act(ui, desk, track, id, a, r);
             }

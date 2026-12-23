@@ -365,6 +365,32 @@ fn names_menus_and_values() {
     assert_eq!(*s.shell.desk.place(), Place::Song);
 }
 
+/// Two clicks: the menu of an effect, and “Move into the voice”.
+#[test]
+fn an_effect_moves_into_the_voice_of_its_synth() {
+    let mut s = Stage::new(true);
+    let was = s.shell.desk.p.clone();
+    let at = s.plate(s.clipper);
+    s.h.right_click(at);
+    s.settle();
+    s.picture("into-the-voice");
+    s.h.click_on("Move into the voice");
+    s.settle();
+    s.picture("in-the-voice");
+    assert!(s.chain().is_empty());
+    let d = s.shell.desk.p.device(s.synth).expect("synth").1.clone();
+    assert!(d.param_specs().iter().any(|k| k.name == "drive"));
+    assert_eq!(s.shell.desk.sel.device, Some(s.synth));
+    assert!(s.h.find("drive").is_some(), "its knobs are on the synth's front now");
+    s.undone(&was);
+    s.settle();
+    // The synth itself has nowhere to go.
+    let at = s.plate(s.synth);
+    s.h.right_click(at);
+    s.settle();
+    assert!(s.h.find("Move into the voice").is_none());
+}
+
 #[test]
 fn double_click_dives_and_vanishing_devices_are_survived() {
     let mut s = Stage::new(true);
