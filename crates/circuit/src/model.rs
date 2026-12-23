@@ -82,8 +82,12 @@ pub enum PartKind {
     Inductor(f64),
     /// Three terminals: a, wiper, b. Becomes a control port of the circuit
     /// node, named by the part's label; `set` (0..1) is its resting place.
+    /// At 1 the wiper sits at `a`, at 0 at `b` (a volume control has the
+    /// signal on `a` and ground on `b`). Pots and rheostats that share a
+    /// label are ganged: one port moves them all, like a dual-gang pot.
     Pot { ohms: f64, taper: Taper, set: f64 },
-    /// Two-terminal variable resistor, otherwise like `Pot`.
+    /// Two-terminal variable resistor, otherwise like `Pot`: 0 Ω at 0 and
+    /// `ohms` at 1.
     Rheostat { ohms: f64, taper: Taper, set: f64 },
     Diode(DiodeKind),
     Npn(BjtKind),
@@ -185,10 +189,11 @@ impl Part {
     }
     /// Is this part a control or signal input port of the node?
     pub fn is_port(&self) -> bool {
-        matches!(
-            self.kind,
-            PartKind::Input { .. } | PartKind::Pot { .. } | PartKind::Rheostat { .. }
-        )
+        self.is_control() || matches!(self.kind, PartKind::Input { .. })
+    }
+    /// Is this a pot or rheostat?
+    pub fn is_control(&self) -> bool {
+        matches!(self.kind, PartKind::Pot { .. } | PartKind::Rheostat { .. })
     }
 }
 
@@ -205,11 +210,21 @@ impl Circuit {
 
     /// Input ports of the circuit node: audio `Input`s first, then pots and
     /// rheostats, each in part-id order. Ports are addressed by position.
+    /// A gang (several pots with one label) is a single port, listed as its
+    /// first member.
     pub fn inputs(&self) -> Vec<PortInfo> {
         let mut parts: Vec<&Part> = self.parts.iter().filter(|p| p.is_port()).collect();
         parts.sort_by_key(|p| (!matches!(p.kind, PartKind::Input { .. }), p.id));
+        let leads = |i: usize, p: &Part| {
+            !p.is_control()
+                || p.label.is_empty()
+                || !parts[..i].iter().any(|q| q.is_control() && q.label == p.label)
+        };
         parts
-            .into_iter()
+            .iter()
+            .enumerate()
+            .filter(|(i, p)| leads(*i, p))
+            .map(|(_, p)| p)
             .map(|p| {
                 let (default, min, max) = match p.kind {
                     PartKind::Pot { set, .. } | PartKind::Rheostat { set, .. } => {
