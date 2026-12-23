@@ -52,7 +52,8 @@ pub fn check(family: &[DeviceDef], samples: &SamplePool) {
     assert_eq!(bad, 0, "{bad} problems, see above");
 }
 
-fn params(p: &Patch, out: &mut Vec<ParamSpec>) {
+/// Every knob of a patch, once.
+pub(crate) fn params(p: &Patch, out: &mut Vec<ParamSpec>) {
     for n in &p.nodes {
         match &n.kind {
             NodeKind::Prim(Prim::Param(s)) if !out.iter().any(|o| o.name == s.name) => out.push(s.clone()),

@@ -40,7 +40,7 @@ fn build() -> Arc<Patch> {
 /// 0 for ordinary notes, rising to 1 for hard ones.
 fn accent() -> Arc<Patch> {
     let mut b = P::new("accent");
-    let v = b.voice_velocity();
+    let v = parts::eased_velocity(&mut b);
     let above = b.offset(v, -0.72);
     let above = b.scale(above, 1.0 / 0.28);
     let (lo, hi) = (b.konst(0.0), b.konst(1.0));
@@ -134,7 +134,7 @@ fn amp() -> Arc<Patch> {
     let punch = b.scale(accent, 0.9);
     let punch = b.offset(punch, 0.75);
     // Soft notes are quieter, but accents own the loud end.
-    let v = b.voice_velocity();
+    let v = parts::eased_velocity(&mut b);
     let v = b.scale(v, 0.4);
     let v = b.offset(v, 0.6);
     let gain = b.mul(env.first(), punch);

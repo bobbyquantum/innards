@@ -225,7 +225,7 @@ fn presets() -> Vec<Preset> {
             ],
         ),
         Preset::new(
-            "whiter room",
+            "late candle",
             &["organ", "ballad", "mellow"],
             &[
                 ("16'", 6.0), ("5⅓'", 8.0), ("8'", 8.0), ("4'", 6.0), ("2⅔'", 0.0), ("2'", 0.0),

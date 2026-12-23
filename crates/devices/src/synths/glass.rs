@@ -172,7 +172,12 @@ fn operator(k: usize) -> Arc<Patch> {
     let off = b.offset(off, 1.0);
     let f = b.mul(hz, ratio);
     let f = b.mul(f, off);
-    let sine = b.kernel("sine", "op", Config::default(), &[("hz", f), ("pm", pm), ("feedback", feedback), ("trig", trig)]);
+    // Fresh notes start in phase, so every attack sounds the same. A voice
+    // taken over while it still rings keeps its phase, or it would click.
+    let loud = b.konst(0.05);
+    let quiet = b.gt(loud, env.first());
+    let fresh = b.mul(trig, quiet);
+    let sine = b.kernel("sine", "op", Config::default(), &[("hz", f), ("pm", pm), ("feedback", feedback), ("trig", fresh)]);
     let amount = b.mul(level, env.first());
     let y = b.mul(sine.first(), amount);
     b.output("heard", y);
@@ -262,7 +267,7 @@ fn presets() -> Vec<Preset> {
             &[
                 ("routing", 2.0), ("brightness", 0.55), ("feedback", 0.25), ("detune", 0.5),
                 ("ratio 1", 0.5), ("decay 1", 11.0), ("level 1", 0.9), ("ratio 2", 0.7),
-                ("decay 2", 9.0), ("level 2", 0.6), ("ratio 3", 1.4142), ("decay 3", 5.0),
+                ("decay 2", 9.0), ("level 2", 0.6), ("ratio 3", 1.41), ("decay 3", 5.0),
                 ("level 3", 0.45), ("ratio 4", 2.76), ("decay 4", 1.6), ("level 4", 0.4),
                 ("release", 5.0), ("velocity", 0.6), ("chorus", 0.2), ("spread", 0.5), ("level", -3.0),
             ],

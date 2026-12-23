@@ -67,10 +67,21 @@ pub fn pick(b: &mut P, choice: Sig, values: &[f32]) -> Sig {
     out
 }
 
+/// Velocity that takes a moment to arrive. A single voice is often struck
+/// again while it sounds; a jump in loudness would click.
+pub fn eased_velocity(b: &mut P) -> Sig {
+    let (v, time) = (b.voice_velocity(), b.konst(0.004));
+    b.kernel("ease", "slew", Config::default(), &[("in", v), ("up", time), ("down", time)]).first()
+}
+
 /// How hard the key was hit as a gain: 1 at velocity 0.8, following the
 /// square of the velocity as far as `amount` asks for.
 pub fn touch(b: &mut P, amount: Sig) -> Sig {
     let v = b.voice_velocity();
+    touch_of(b, v, amount)
+}
+
+pub fn touch_of(b: &mut P, v: Sig, amount: Sig) -> Sig {
     let v = b.scale(v, 1.25);
     let v = b.mul(v, v);
     let one = b.konst(1.0);

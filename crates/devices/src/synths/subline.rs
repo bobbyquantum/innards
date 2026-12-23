@@ -154,7 +154,8 @@ fn amp() -> Arc<Patch> {
     let mut b = P::new("amp");
     let (body, sub, env) = (b.input("body"), b.input("sub"), b.input("envelope"));
     let vel = b.knob(pct("velocity", 0.5, "How much a harder touch is louder and brighter."));
-    let hit = parts::touch(&mut b, vel);
+    let v = parts::eased_velocity(&mut b);
+    let hit = parts::touch_of(&mut b, v, vel);
     let gain = b.mul(env, hit);
     let gain = b.scale(gain, 0.85);
     let body = b.mul(body, gain);
