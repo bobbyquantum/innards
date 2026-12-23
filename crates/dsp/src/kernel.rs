@@ -17,7 +17,7 @@ use crate::sample::Sample;
 pub const BLOCK: usize = 64;
 /// Limits on ports per kernel.
 pub const MAX_INPUTS: usize = 24;
-pub const MAX_OUTPUTS: usize = 8;
+pub const MAX_OUTPUTS: usize = 12;
 
 /// One lane of a native node. See the crate docs for the real-time rules.
 pub trait Kernel: Send {

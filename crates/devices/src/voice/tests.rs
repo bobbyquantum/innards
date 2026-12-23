@@ -125,7 +125,8 @@ fn sheet(id: &str, preset: &str, knobs: &[(&str, f32)]) -> String {
 
 #[test]
 fn balance_sheet() {
-    for d in DEVICES {
+    let only = std::env::var("ONLY").unwrap_or_default();
+    for d in DEVICES.iter().filter(|d| d.id.contains(&only)) {
         println!("{}", sheet(d.id, "", &[]));
         for p in (d.presets)() {
             println!("{}", sheet(d.id, p.name, &[]));

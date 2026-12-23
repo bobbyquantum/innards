@@ -139,7 +139,7 @@ impl Throat {
 
     fn shape(&self, c: &[f32; inp::COUNT]) -> Shape {
         let g = self.size - mouth::MAN;
-        let place = |k: usize| c[k].clamp(-0.6, 1.6);
+        let place = |k: usize| c[k].clamp(-0.1, 1.15);
         let want = mouth::formants([place(inp::JAW), place(inp::TONGUE), place(inp::LIPS)], self.size);
         let above = |x: f32, floor: f32, width: f32| {
             let d = ((x - floor) / width).clamp(-60.0, 60.0);
