@@ -1,0 +1,9 @@
+[package]
+name = "innards-dsp"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+innards-circuit.workspace = true
+serde.workspace = true
+hound.workspace = true

@@ -1,19 +1,26 @@
 [package]
 name = "innards"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 
 [dependencies]
-anyhow = "1.0.105"
+innards-circuit.workspace = true
+innards-content.workspace = true
+innards-devices.workspace = true
+innards-dsp.workspace = true
+innards-engine.workspace = true
+innards-song.workspace = true
+innards-ui.workspace = true
+anyhow.workspace = true
+crossbeam-queue.workspace = true
+hound.workspace = true
+ron.workspace = true
+serde.workspace = true
 bytemuck = { version = "1.25.2", features = ["derive"] }
 cpal = "0.18.2"
-crossbeam-queue = "0.3.14"
 fontdue = "0.9.5"
-hound = "3.5.1"
-innards-engine = { version = "0.1.0", path = "../engine" }
 midir = "0.11.2"
 png = "0.18.1"
 pollster = "1.0.3"
-ron = "0.12.3"
 wgpu = "30.0.2"
 winit = "0.30.13"

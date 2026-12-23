@@ -1,0 +1,57 @@
+# innards: architecture
+
+A music studio where every device opens. The song contains tracks, a track
+contains devices, a device is a patch, a patch contains patches, and at the
+bottom are primitive operations, native kernels and **electrical circuits you
+can rewire component by component**. Nothing is sealed.
+
+## Crates (dependency order)
+
+| crate | what it is | depends on |
+|---|---|---|
+| `innards-circuit` | netlists + real-time circuit solver (MNA/K-method, Newton) | – |
+| `innards-dsp` | the `Kernel` trait, native kernels, samples, FFT, analysis | circuit |
+| `innards-engine` | patch graph → flat block program; voices; state migration | dsp |
+| `innards-devices` | stock synths, samplers, effects and presets, built as patches | engine |
+| `innards-song` | project model, sequencer, mixer, threaded engine, offline render, file format | engine |
+| `innards-content` | generated factory samples + demo songs | devices, song |
+| `innards-ui` | renderer (wgpu), theme, immediate-mode widgets, headless driver | – |
+| `innards` (`crates/app`) | the studio application and CLI | all |
+
+## Ground rules
+
+* **Real-time safety.** Code reached from the audio callback never allocates,
+  frees, locks, does I/O or panics. Allocate in constructors. Memory goes back
+  to the host thread through a graveyard queue.
+* **Numbers.** Audio is `f32`, nominal ±1. Internals may use `f64`. Every
+  kernel must survive silence, NaN/inf input, extreme parameters and any sample
+  rate from 22.05k to 192k: output stays finite. Flush denormals.
+* **Blocks.** Programs run in chunks of at most `BLOCK` (64) frames. A kernel is
+  called with any `1..=BLOCK` frames; inside a feedback loop it is called with 1.
+* **Determinism.** Same project, same render, bit for bit. Seed all noise.
+* **Stable identity.** State is keyed by path of node ids, so editing a patch
+  while it plays keeps phases, envelopes and delay lines alive.
+* **Dogfooding.** Stock devices are patches made from primitives + kernels, with
+  meaningful sub-patches ("voice", "filter env", …). A user who opens one must
+  be able to follow and rewire it.
+* **Everything tested by measurement.** We can't listen, so tests assert
+  frequency, level, aliasing, THD, decay time, stability.
+* No downloaded assets. All samples are synthesised by our code. All demo
+  music is original.
+
+## Domains
+
+Mono and poly regions are inferred. Voice sources (`voice.note`, …) make a
+region poly; mono broadcasts into poly; poly → mono needs an explicit
+`voice.sum`. Device outputs are mono-domain (left, right). Voice allocation,
+glide and unison live outside the graph.
+
+## Devices
+
+A device is a `Patch` with a `Meta` (category, blurb, hue, faceplate sections).
+
+* Instruments: no inputs, outputs `left`, `right`, use voice sources.
+* Effects: inputs `left`, `right` (optionally `side l`, `side r`), outputs
+  `left`, `right`.
+
+Parameters are `Prim::Param` nodes anywhere in the patch. Same name = same knob.

@@ -1,0 +1,129 @@
+//! Recorded or generated audio, immutable once shared.
+
+use std::path::Path;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sample {
+    pub name: String,
+    pub sample_rate: f32,
+    /// 1 or 2 channels of equal length.
+    pub channels: Vec<Vec<f32>>,
+    /// Note at which it sounds natural.
+    pub root: f32,
+    /// Loop region in frames.
+    pub loop_points: Option<(usize, usize)>,
+    /// Slice start positions in frames, ascending.
+    pub slices: Vec<usize>,
+    /// Tempo, if it is a rhythmic loop.
+    pub bpm: Option<f32>,
+}
+
+impl Sample {
+    pub fn mono(name: &str, sample_rate: f32, data: Vec<f32>) -> Self {
+        Self {
+            name: name.into(),
+            sample_rate,
+            channels: vec![data],
+            root: 60.0,
+            ..Default::default()
+        }
+    }
+    pub fn stereo(name: &str, sample_rate: f32, l: Vec<f32>, r: Vec<f32>) -> Self {
+        assert_eq!(l.len(), r.len());
+        Self {
+            name: name.into(),
+            sample_rate,
+            channels: vec![l, r],
+            root: 60.0,
+            ..Default::default()
+        }
+    }
+    pub fn len(&self) -> usize {
+        self.channels.first().map_or(0, |c| c.len())
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    pub fn seconds(&self) -> f32 {
+        self.len() as f32 / self.sample_rate.max(1.0)
+    }
+    /// Left, or the mono channel.
+    pub fn left(&self) -> &[f32] {
+        self.channels.first().map_or(&[], |c| c)
+    }
+    /// Right, or the mono channel.
+    pub fn right(&self) -> &[f32] {
+        self.channels.get(1).or(self.channels.first()).map_or(&[], |c| c)
+    }
+    pub fn peak(&self) -> f32 {
+        self.channels.iter().flatten().fold(0.0, |m, x| m.max(x.abs()))
+    }
+
+    /// (min, max) per column over a frame range, for waveform drawing.
+    pub fn overview(&self, from: usize, to: usize, columns: usize) -> Vec<(f32, f32)> {
+        let to = to.min(self.len());
+        let from = from.min(to);
+        let span = (to - from) as f64 / columns.max(1) as f64;
+        (0..columns)
+            .map(|c| {
+                let a = from + (c as f64 * span) as usize;
+                let b = (from + ((c + 1) as f64 * span) as usize).clamp(a + 1, to.max(a + 1));
+                self.channels.iter().fold((0.0f32, 0.0f32), |acc, ch| {
+                    ch[a.min(ch.len())..b.min(ch.len())]
+                        .iter()
+                        .fold(acc, |(lo, hi), &x| (lo.min(x), hi.max(x)))
+                })
+            })
+            .collect()
+    }
+
+    pub fn load_wav(path: &Path) -> Result<Sample, String> {
+        let mut r = hound::WavReader::open(path).map_err(|e| e.to_string())?;
+        let spec = r.spec();
+        let data: Vec<f32> = match spec.sample_format {
+            hound::SampleFormat::Float => r
+                .samples::<f32>()
+                .collect::<Result<_, _>>()
+                .map_err(|e| e.to_string())?,
+            hound::SampleFormat::Int => {
+                let k = 1.0 / (1i64 << (spec.bits_per_sample - 1)) as f32;
+                r.samples::<i32>()
+                    .map(|s| s.map(|v| v as f32 * k))
+                    .collect::<Result<_, _>>()
+                    .map_err(|e| e.to_string())?
+            }
+        };
+        let ch = spec.channels.max(1) as usize;
+        let channels = (0..ch.min(2))
+            .map(|c| data.iter().skip(c).step_by(ch).copied().collect())
+            .collect::<Vec<Vec<f32>>>();
+        let name = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Ok(Sample {
+            name,
+            sample_rate: spec.sample_rate as f32,
+            channels,
+            root: 60.0,
+            ..Default::default()
+        })
+    }
+
+    /// 32-bit float WAV.
+    pub fn save_wav(&self, path: &Path) -> Result<(), String> {
+        let spec = hound::WavSpec {
+            channels: self.channels.len().max(1) as u16,
+            sample_rate: self.sample_rate as u32,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
+        let mut w = hound::WavWriter::create(path, spec).map_err(|e| e.to_string())?;
+        for i in 0..self.len() {
+            for c in &self.channels {
+                w.write_sample(c[i]).map_err(|e| e.to_string())?;
+            }
+        }
+        w.finalize().map_err(|e| e.to_string())
+    }
+}

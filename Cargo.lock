@@ -793,7 +793,7 @@ dependencies = [
 
 [[package]]
 name = "innards"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -801,22 +801,92 @@ dependencies = [
  "crossbeam-queue",
  "fontdue",
  "hound",
+ "innards-circuit",
+ "innards-content",
+ "innards-devices",
+ "innards-dsp",
  "innards-engine",
+ "innards-song",
+ "innards-ui",
  "midir",
  "png",
  "pollster",
  "ron",
+ "serde",
  "wgpu",
  "winit",
 ]
 
 [[package]]
+name = "innards-circuit"
+version = "0.2.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "innards-content"
+version = "0.2.0"
+dependencies = [
+ "innards-circuit",
+ "innards-devices",
+ "innards-dsp",
+ "innards-engine",
+ "innards-song",
+]
+
+[[package]]
+name = "innards-devices"
+version = "0.2.0"
+dependencies = [
+ "innards-circuit",
+ "innards-dsp",
+ "innards-engine",
+]
+
+[[package]]
+name = "innards-dsp"
+version = "0.2.0"
+dependencies = [
+ "hound",
+ "innards-circuit",
+ "serde",
+]
+
+[[package]]
 name = "innards-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "crossbeam-queue",
+ "innards-circuit",
+ "innards-dsp",
  "ron",
  "serde",
+]
+
+[[package]]
+name = "innards-song"
+version = "0.2.0"
+dependencies = [
+ "crossbeam-queue",
+ "hound",
+ "innards-dsp",
+ "innards-engine",
+ "ron",
+ "serde",
+]
+
+[[package]]
+name = "innards-ui"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "fontdue",
+ "png",
+ "pollster",
+ "wgpu",
+ "winit",
 ]
 
 [[package]]

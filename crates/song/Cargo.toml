@@ -1,0 +1,12 @@
+[package]
+name = "innards-song"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+innards-dsp.workspace = true
+innards-engine.workspace = true
+crossbeam-queue.workspace = true
+ron.workspace = true
+serde.workspace = true
+hound.workspace = true

@@ -1,0 +1,9 @@
+[package]
+name = "innards-devices"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+innards-circuit.workspace = true
+innards-dsp.workspace = true
+innards-engine.workspace = true

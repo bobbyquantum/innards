@@ -1,6 +1,40 @@
 [workspace]
 resolver = "2"
-members = ["crates/engine", "crates/app"]
+members = [
+    "crates/circuit",
+    "crates/dsp",
+    "crates/engine",
+    "crates/devices",
+    "crates/song",
+    "crates/content",
+    "crates/ui",
+    "crates/app",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+
+[workspace.dependencies]
+innards-circuit = { path = "crates/circuit" }
+innards-dsp = { path = "crates/dsp" }
+innards-engine = { path = "crates/engine" }
+innards-devices = { path = "crates/devices" }
+innards-song = { path = "crates/song" }
+innards-content = { path = "crates/content" }
+innards-ui = { path = "crates/ui" }
+crossbeam-queue = "0.3.14"
+ron = "0.12.3"
+serde = { version = "1.0.229", features = ["derive", "rc"] }
+hound = "3.5.1"
+anyhow = "1.0.105"
+
+# Signal code is unusable unoptimised, so dev builds are optimised too.
+[profile.dev]
+opt-level = 2
+debug = "line-tables-only"
 
 [profile.release]
-debug = 1
+opt-level = 3
+debug = 0
+codegen-units = 4

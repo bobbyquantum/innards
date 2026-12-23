@@ -1,0 +1,11 @@
+[package]
+name = "innards-content"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+innards-circuit.workspace = true
+innards-devices.workspace = true
+innards-dsp.workspace = true
+innards-engine.workspace = true
+innards-song.workspace = true

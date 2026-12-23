@@ -1,0 +1,46 @@
+//! Native signal processing for innards.
+//!
+//! Real-time rules for everything reachable from [`Kernel::process`]: no
+//! allocation, no locks, no I/O, no panics; output stays finite whatever
+//! comes in. See `docs/ARCHITECTURE.md`.
+//!
+//! Each module owns a `DEFS` table; add it to [`TABLES`] to register it.
+
+pub mod core;
+pub mod dynamics;
+pub mod fft;
+pub mod filter;
+pub mod kernel;
+pub mod math;
+pub mod measure;
+pub mod osc;
+pub mod physical;
+pub mod pitch;
+pub mod sample;
+pub mod sampler;
+pub mod singer;
+pub mod space;
+pub mod spectral;
+pub mod testkit;
+pub mod time;
+
+pub use kernel::{
+    BLOCK, Config, Kernel, KernelDef, KernelSpec, MAX_INPUTS, MAX_OUTPUTS, MakeCtx, PortDef, Rng,
+    SamplePool, Zone, find, port, registry,
+};
+pub use sample::Sample;
+
+/// All kernel tables, in palette order.
+pub(crate) static TABLES: &[&[KernelDef]] = &[
+    core::DEFS,
+    osc::DEFS,
+    physical::DEFS,
+    sampler::DEFS,
+    singer::DEFS,
+    filter::DEFS,
+    dynamics::DEFS,
+    time::DEFS,
+    space::DEFS,
+    pitch::DEFS,
+    spectral::DEFS,
+];

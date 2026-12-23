@@ -1,9 +1,11 @@
 [package]
 name = "innards-engine"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 
 [dependencies]
-crossbeam-queue = "0.3.14"
-ron = "0.12.3"
-serde = { version = "1.0.229", features = ["derive"] }
+innards-circuit.workspace = true
+innards-dsp.workspace = true
+crossbeam-queue.workspace = true
+ron.workspace = true
+serde.workspace = true
