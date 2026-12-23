@@ -221,7 +221,7 @@ impl Lab {
         let Some(host) = desk.studio.device(s.site.device) else { return };
         let (head, rate) = (host.probe_head(), host.sample_rate());
         // Recording starts a moment after it is asked for.
-        let ready = taps.iter().fold(true, |all, t| desk.probe(s.site.device, *t, &mut []) && all);
+        let ready = taps.iter().filter(|t| !desk.probe(s.site.device, **t, &mut [])).count() == 0;
         if !ready {
             (self.head, self.capture) = (None, None);
             return;

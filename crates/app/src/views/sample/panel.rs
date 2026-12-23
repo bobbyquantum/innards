@@ -199,7 +199,7 @@ impl SampleView {
 
     fn edit_section(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Subject, area: &mut Rect, tight: bool) {
         let picked = self.pick.is_some();
-        let mut rows = Rows::new(ui, area, (288.0, 230.0), tight, if picked { "Edit the selection" } else { "Edit" });
+        let mut rows = Rows::new(ui, area, (288.0, 246.0), tight, if picked { "Edit the selection" } else { "Edit" });
         let grid = [
             [
                 ("Keep only", picked, Op::Trim, "Remove everything outside the selection.", "t"),
@@ -234,7 +234,7 @@ impl SampleView {
         }
         // The last place of the grid: gain.
         let mut last = rect(rows.0.x, rows.0.y - ROW - GAP, rows.0.w, ROW).col(2, 3, GAP);
-        let apply = last.take_right(26.0);
+        let apply = last.take_right(if tight { 22.0 } else { 26.0 });
         last.take_right(2.0);
         let gain = NumberField::new("Gain").range(ValueRange::linear(-36.0, 36.0)).unit(Unit::Db).default(-3.0).tip("Louder or quieter by this much.");
         number(ui, last, gain, &mut self.prefs.gain);
@@ -247,7 +247,7 @@ impl SampleView {
     }
 
     fn time_section(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Subject, area: &mut Rect, tight: bool) {
-        let mut rows = Rows::new(ui, area, (262.0, 246.0), tight, "Time and pitch");
+        let mut rows = Rows::new(ui, area, (262.0, 236.0), tight, "Time and pitch");
         let mut row = rows.labelled(ui, "Length", 48.0);
         let length = NumberField::new("Length").range(ValueRange::log(25.0, 400.0)).unit(Unit::Count(" %")).default(100.0);
         number(ui, row.take_left(64.0), length.tip("Longer or shorter at the same pitch."), &mut self.prefs.length);
@@ -336,7 +336,7 @@ impl SampleView {
     }
 
     fn slice_section(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Subject, area: &mut Rect, tight: bool) {
-        let mut rows = Rows::new(ui, area, (186.0, 166.0), tight, "Slices");
+        let mut rows = Rows::new(ui, area, (186.0, 160.0), tight, "Slices");
         let row = rows.next();
         let slider = Slider::new("Sensitivity").range(ValueRange::UNIT).hue(s.hue);
         let released = slider.show(ui, row, &mut self.prefs.keen).edit.ended;
@@ -359,7 +359,7 @@ impl SampleView {
     }
 
     fn instrument_section(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Subject, area: &mut Rect, tight: bool) {
-        let mut rows = Rows::new(ui, area, (200.0, 180.0), tight, "Play it");
+        let mut rows = Rows::new(ui, area, (200.0, 170.0), tight, "Play it");
         let mut row = rows.labelled(ui, "Root note", 64.0);
         let find = row.take_right(56.0);
         ui.p.text_in(row, Align::Left, &facts::root_name(s.sample.root), &theme::number().color(theme::BONE));
