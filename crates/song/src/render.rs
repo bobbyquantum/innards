@@ -10,7 +10,8 @@ pub struct RenderOptions {
     pub sample_rate: f32,
     /// Range in ticks; `None` = whole song.
     pub range: Option<(Tick, Tick)>,
-    /// Longest tail after the end, in seconds; stops earlier once silent.
+    /// Longest tail after the end, in seconds; stops earlier once silent, and
+    /// fades out if something still sounds then.
     pub tail: f32,
     /// Also collect every track's post-fader output.
     pub stems: bool,
@@ -34,6 +35,9 @@ pub struct Rendered {
     /// Wall-clock seconds spent.
     pub took: f32,
 }
+
+/// Seconds in which a tail without end fades out.
+const MOST_FADE: f32 = 4.0;
 
 /// Render a project. `progress` receives 0..=1 and may return `false` to
 /// stop early.
@@ -106,12 +110,30 @@ pub fn render(p: &Project, o: &RenderOptions, mut progress: impl FnMut(f32) -> b
             x.resize(out.left.len(), 0.0);
         }
     }
+    if at >= total {
+        out.fade((o.tail * 0.5).min(MOST_FADE));
+    }
     progress(1.0);
     out.took = started.elapsed().as_secs_f32();
     out
 }
 
 impl Rendered {
+    fn fade(&mut self, seconds: f32) {
+        let stems = self.stems.iter_mut().flat_map(|(_, l, r)| [l, r]);
+        for x in [&mut self.left, &mut self.right].into_iter().chain(stems) {
+            let n = ((seconds * self.sample_rate) as usize).min(x.len());
+            for (i, y) in x.iter_mut().rev().take(n).enumerate() {
+                *y *= i as f32 / n as f32;
+            }
+        }
+    }
+
+    /// Loudest sample; above 1 a file can't hold it.
+    pub fn peak(&self) -> f32 {
+        self.left.iter().chain(&self.right).fold(0.0, |m, x| m.max(x.abs()))
+    }
+
     pub fn seconds(&self) -> f32 {
         self.left.len() as f32 / self.sample_rate
     }

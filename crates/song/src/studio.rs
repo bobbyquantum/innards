@@ -204,11 +204,10 @@ impl Studio {
         };
         r.resample |= !stale.is_empty() && uses_samples(&d.patch, stale);
         r.host.set_samples(p.samples.clone(), r.resample);
-        if !Arc::ptr_eq(&r.patch, &d.patch) || r.resample || r.voice != d.voice {
-            if r.host.is_busy() {
-                self.behind = true;
-                return;
-            }
+        let changed = !Arc::ptr_eq(&r.patch, &d.patch) || r.resample || r.voice != d.voice;
+        if changed && r.host.is_busy() {
+            self.behind = true;
+            return;
         }
         if !Arc::ptr_eq(&r.patch, &d.patch) || r.resample {
             r.resample = false;
@@ -284,11 +283,8 @@ impl Studio {
                 }
             }
         }
+        let sides = side_chains(&tracks, &index, &hears);
         // Depth-first order; an edge that would close a loop is dropped.
-        let sides: Vec<Vec<(u64, usize)>> = tracks
-            .iter()
-            .map(|t| t.devices().filter_map(|d| Some((d.id, *index.get(&d.sidechain?)?))).collect())
-            .collect();
         let mut order = Vec::new();
         let mut mark = vec![0u8; tracks.len()];
         let mut dropped = HashSet::new();
@@ -571,4 +567,39 @@ fn score_changed(a: &Project, b: &Project) -> bool {
                 || (!b.automation.is_empty()
                     && a.devices().map(|d| (d.id, Arc::as_ptr(&d.patch))).ne(b.devices().map(|d| (d.id, Arc::as_ptr(&d.patch))))))
     })
+}
+
+/// (device, track it listens to) for every track, without those that would
+/// close a loop: they give way, not the tracks that are heard.
+fn side_chains(
+    tracks: &[&Arc<Track>],
+    index: &HashMap<u64, usize>,
+    hears: &[Vec<(usize, Option<usize>)>],
+) -> Vec<Vec<(u64, usize)>> {
+    let mut all: Vec<Vec<usize>> = hears.iter().map(|h| h.iter().map(|x| x.0).collect()).collect();
+    let mut out = vec![Vec::new(); tracks.len()];
+    for (i, t) in tracks.iter().enumerate() {
+        for d in t.devices() {
+            let from = d.sidechain.and_then(|s| index.get(&s).copied());
+            if let Some(from) = from.filter(|&f| !is_heard_by(&all, i, f)) {
+                all[i].push(from);
+                out[i].push((d.id, from));
+            }
+        }
+    }
+    out
+}
+
+/// Does what `a` plays arrive at `b`, directly or through others?
+fn is_heard_by(hears: &[Vec<usize>], a: usize, b: usize) -> bool {
+    let (mut seen, mut next) = (vec![false; hears.len()], vec![b]);
+    while let Some(i) = next.pop() {
+        if i == a {
+            return true;
+        }
+        if !std::mem::replace(&mut seen[i], true) {
+            next.extend(&hears[i]);
+        }
+    }
+    false
 }

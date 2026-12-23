@@ -107,7 +107,7 @@ impl Grid {
 /// Work on another thread whose result replaces or extends the project.
 enum Job {
     Open(Opening),
-    Export { result: Receiver<Result<PathBuf, String>>, progress: Arc<AtomicU32>, cancel: Arc<AtomicBool> },
+    Export { result: Receiver<Result<(PathBuf, f32), String>>, progress: Arc<AtomicU32>, cancel: Arc<AtomicBool> },
 }
 
 struct Opening {
@@ -152,6 +152,8 @@ enum Sound {
 
 /// Seconds between two copies of unsaved work.
 const AUTOSAVE: u64 = 15;
+/// Seconds that an exported song may go on after its end.
+const LONGEST_TAIL: f32 = 30.0;
 /// Seconds between two looks for an output if there is none.
 const LOOK_AGAIN: f32 = 3.0;
 
@@ -1113,7 +1115,11 @@ impl Desk {
                 },
                 Job::Export { result, progress, cancel } => match result.try_recv() {
                     Err(std::sync::mpsc::TryRecvError::Empty) => self.jobs.push(Job::Export { result, progress, cancel }),
-                    Ok(Ok(path)) => self.notice(format!("Exported {}", path.display())),
+                    Ok(Ok((path, over))) if over > 0.05 => self.complain(format!(
+                        "Exported {}, but it is up to {over:.1} dB too loud and distorts there: turn the master down",
+                        path.display()
+                    )),
+                    Ok(Ok((path, _))) => self.notice(format!("Exported {}", path.display())),
                     Ok(Err(e)) => self.complain(format!("Export failed: {e}")),
                     Err(_) => self.complain("Export failed"),
                 },
@@ -1211,7 +1217,7 @@ impl Desk {
         std::thread::spawn(move || {
             // Some may still have been on their way.
             factory::fill(&mut p);
-            let o = RenderOptions { sample_rate, range, stems, helpers: 2, ..Default::default() };
+            let o = RenderOptions { sample_rate, range, stems, helpers: 2, tail: LONGEST_TAIL };
             let r = render(&p, &o, |x| {
                 pr.store(x.to_bits(), Ordering::Relaxed);
                 !ca.load(Ordering::Relaxed)
@@ -1219,7 +1225,8 @@ impl Desk {
             let done = if ca.load(Ordering::Relaxed) {
                 Err("cancelled".into())
             } else {
-                write_files(&p, r, &to).map(|_| to)
+                let over = 20.0 * r.peak().max(1.0).log10();
+                write_files(&p, r, &to).map(|_| (to, over))
             };
             let _ = tx.send(done);
         });

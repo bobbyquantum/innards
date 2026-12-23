@@ -305,3 +305,131 @@ fn a_burst_of_rewiring_ends_with_the_last_version() {
     }
     assert!(near(last(&mut a), 0.4));
 }
+
+#[test]
+fn a_tail_without_end_fades_out() {
+    let (mut p, t, c) = long_note();
+    p.clip_mut(c).unwrap().notes_mut().unwrap()[0].len = PPQ;
+    p.clip_mut(c).unwrap().len = PPQ;
+    let d = p.add_insert(t, &feedback());
+    p.device_mut(d).unwrap().params.insert("again".into(), 1.0);
+    let r = render(&p, &RenderOptions { tail: 2.0, stems: true, helpers: 0, ..Default::default() }, |_| true);
+    assert_eq!(r.left.len(), 3 * BEAT + 2 * BEAT);
+    for x in [&r.left, &r.stems[0].1] {
+        assert!(x[2 * BEAT].abs() > 0.99 && x.last().unwrap().abs() < 1e-3);
+        assert!((x[x.len() - 2400] / x[2 * BEAT] - 0.05).abs() < 0.01);
+    }
+}
+
+#[test]
+fn odd_songs_play() {
+    let mut p = Project::new("", 999.0);
+    let quick = |p: &Project| render(p, &RenderOptions { tail: 0.2, helpers: 1, ..Default::default() }, |_| true);
+    // Nothing at all.
+    assert!(quick(&p).peak() == 0.0);
+    let t = p.add_track(&"\u{1F3B9}名".repeat(5000), TrackKind::Instrument, 0.1);
+    assert!(quick(&p).peak() == 0.0);
+    p.set_instrument(t, &gate());
+    let n = |start: Tick, len: Tick, key: u8| Note { start, len, key, vel: 1.0, ..Default::default() };
+    let notes = vec![n(0, PPQ, 0), n(0, PPQ, 127), n(-5 * PPQ, PPQ * 2, 60), n(1 << 45, 1, 60), n(PPQ, 0, 61), n(PPQ, 1, 62)];
+    p.add_notes(t, 0, 4 * PPQ, "", notes);
+    // Keys at the ends of the range sound, and end.
+    let r = quick(&p);
+    assert!(near(r.left[1000], 0.5), "{}", r.left[1000]);
+    assert!(near(*r.left.last().unwrap(), 0.0));
+    // Clips of no length, before the song, and beyond all reason.
+    for (start, len) in [(0, 0), (-9 * PPQ, PPQ), (-PPQ, 2 * PPQ), (0, -5)] {
+        let id = p.add_notes(t, start, len, "", vec![n(0, PPQ, 60)]);
+        for l in [None, Some(0), Some(-3), Some(1)] {
+            p.clip_mut(id).unwrap().loop_len = l;
+            assert!(quick(&p).peak().is_finite());
+        }
+    }
+    // Loops of nothing, tempos of nothing.
+    for (range, bpm) in [((0, 0), 1.0), ((PPQ, 0), 0.0), ((0, 1), -5.0), ((-4, 4), 1e9)] {
+        (p.loop_range, p.loop_on) = (range, true);
+        p.tempo[0].bpm = bpm;
+        let (mut s, mut a) = Studio::new(SR, 0);
+        s.sync(&p);
+        s.play();
+        assert!(play(&mut a, BEAT).iter().all(|x| x.is_finite()), "{range:?} {bpm}");
+        s.seek(-100);
+        play(&mut a, 512);
+        s.seek(1 << 40);
+        assert!(play(&mut a, 512).iter().all(|x| x.is_finite()));
+    }
+}
+
+#[test]
+fn tracks_that_hear_each_other_do_not_blow_up() {
+    // The app doesn't offer this, but a file may say it.
+    let (mut p, t, _) = long_note();
+    let (a, b) = (p.add_track("a", TrackKind::Bus, 0.0), p.add_track("b", TrackKind::Bus, 0.0));
+    p.track_mut(t).unwrap().output = Some(a);
+    p.track_mut(a).unwrap().output = Some(b);
+    p.track_mut(b).unwrap().sends.push(Send { to: a, gain_db: 6.0, pre: true });
+    p.track_mut(b).unwrap().sends.push(Send { to: b, gain_db: 6.0, pre: false });
+    p.track_mut(b).unwrap().sends.push(Send { to: 777, gain_db: 0.0, pre: false });
+    p.track_mut(MASTER).unwrap().output = Some(b);
+    let r = render(&p, &RenderOptions { tail: 0.5, ..Default::default() }, |_| true);
+    assert!(r.peak() < 2.0, "{}", r.peak());
+}
+
+/// One input pair and a side chain: what comes in goes out, plus the side.
+fn sidechained() -> Arc<Patch> {
+    let mut b = PatchBuilder::new("side");
+    let x = [b.input("left"), b.input("right")];
+    let side = [b.input("side l"), b.input("side r")];
+    for (i, name) in ["left", "right"].into_iter().enumerate() {
+        let y = b.add(x[i], side[i]);
+        b.output(name, y);
+    }
+    b.build()
+}
+
+#[test]
+fn a_side_chain_never_silences_a_track() {
+    // Listening to the bus the track itself plays into can't work, but it
+    // must not cost the track its place in the mix.
+    let (mut p, t, _) = long_note();
+    let bus = p.add_track("bus", TrackKind::Bus, 0.0);
+    p.track_mut(t).unwrap().output = Some(bus);
+    let d = p.add_insert(t, &sidechained());
+    p.device_mut(d).unwrap().sidechain = Some(bus);
+    let quick = |p: &Project| render(p, &RenderOptions { tail: 0.0, helpers: 0, ..Default::default() }, |_| true).left[BEAT];
+    assert!(near(quick(&p), 0.25), "{}", quick(&p));
+    // Two tracks that listen to each other: both are still heard.
+    let (mut p, t, _) = long_note();
+    let u = p.add_track("b", TrackKind::Instrument, 0.0);
+    for (a, b) in [(t, u), (u, t)] {
+        let d = p.add_insert(a, &sidechained());
+        p.device_mut(d).unwrap().sidechain = Some(b);
+    }
+    assert!(near(quick(&p), 0.25), "{}", quick(&p));
+}
+
+#[test]
+fn a_song_sounds_the_same_at_every_rate_and_buffer_size() {
+    let (mut p, t, _) = long_note();
+    p.add_insert(t, &late());
+    for sr in [8_000.0, 22_050.0, 44_100.0, 96_000.0, 192_000.0] {
+        let (mut s, mut a) = Studio::new(sr, 0);
+        s.sync(&p);
+        s.play();
+        let whole = play(&mut a, sr as usize);
+        let second = whole[sr as usize - 1];
+        assert!(second.is_finite() && second > 0.1, "{sr}: {second}");
+        let (mut s, mut a) = Studio::new(sr, 0);
+        s.sync(&p);
+        s.play();
+        let mut parts = Vec::new();
+        for n in [1, 7, 64, 1000, 4096, 9000].iter().cycle() {
+            parts.extend(play(&mut a, *n));
+            if parts.len() >= whole.len() {
+                break;
+            }
+        }
+        let worst = whole.iter().zip(&parts).fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+        assert!(worst < 0.02, "{sr}: {worst}");
+    }
+}
