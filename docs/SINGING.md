@@ -13,8 +13,10 @@ Five devices sing the words written on notes:
 Percentages in this guide are the share of words a speech recogniser wrote down
 correctly from sung test lines of 5–9 words, one syllable every 0.42 s. It is
 stricter than a listener, and it counts "1000" for "thousand" as wrong. One
-figure is good to about ±4 points, so read them as a ranking. On 55 lines that
-were never used to tune anything, sung by six voices, it is 80 %.
+figure is good to about ±4 points, so read them as a ranking. The tables use
+lines the voices were tuned on, which flatters them: those give 86 % over six
+voices, 55 lines never used for tuning give 80 %. Expect the lower one of your
+own words.
 
 ## Voice and range
 
