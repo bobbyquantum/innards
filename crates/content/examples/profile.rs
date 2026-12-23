@@ -8,9 +8,14 @@
 //! * `--devices`: every device's share
 //! * `--steps [NAME]`: the costliest steps inside the devices (whose track or
 //!   device name contains NAME)
+//! * `--kernels`: the same summed over all devices by kind of step
 //! * `--runs N`: play N times and keep the cheapest (default 2)
 //!
 //! `profile -- device NAME [PRESET] [--steps]` plays a chord on stock devices.
+//!
+//! `profile -- kernel KIND [MODE] [PORT=VALUE ...] [--seconds N]` runs a bare
+//! kernel on noise with its other ports at their defaults, for N seconds (default 0.3), so that
+//! there is time to look at it with `sample`.
 //!
 //! "% of a core" takes a core at 3.2 GHz, an M1 performance core at full
 //! speed. "with 3 helpers" replays the track costs on four threads the way
@@ -20,7 +25,7 @@ use std::collections::HashMap;
 
 use innards_content::{factory, songs};
 use innards_devices as devices;
-use innards_dsp::{Rng, SamplePool};
+use innards_dsp::{Config, MakeCtx, Rng, SamplePool};
 use innards_engine::{Clock, CompileOptions, Event, Host};
 use innards_song::{Project, Studio};
 
@@ -119,6 +124,9 @@ fn main() -> Result<(), String> {
     if args.first().is_some_and(|a| a == "device") {
         return device(&args[1..]);
     }
+    if args.first().is_some_and(|a| a == "kernel") {
+        return kernel(&args[1..]);
+    }
     let flag = |name: &str| args.iter().position(|a| a == name);
     let numbers: Vec<f64> = args.iter().skip(1).map_while(|a| a.parse().ok()).collect();
     let id = args.first().ok_or("usage: profile ID [from_bar to_bar] [--devices] [--steps [NAME]] [--runs N]")?;
@@ -133,9 +141,14 @@ fn main() -> Result<(), String> {
     let frames = ((map.seconds(to as f64) - map.seconds(from as f64)) * SR) as usize;
     let runs = flag("--runs").and_then(|i| args.get(i + 1)?.parse().ok()).unwrap_or(2usize);
 
-    if flag("--steps").is_some() || flag("--devices").is_some() {
+    if ["--steps", "--devices", "--kernels"].iter().any(|f| flag(f).is_some()) {
         let name = flag("--steps").and_then(|i| args.get(i + 1)).map_or("", |s| s).to_lowercase();
-        inside(&p, from, frames, flag("--steps").is_some().then_some(&name[..]));
+        let view = match () {
+            _ if flag("--kernels").is_some() => View::Kernels,
+            _ if flag("--steps").is_some() => View::Steps(&name),
+            _ => View::Devices,
+        };
+        inside(&p, from, frames, view);
         return Ok(());
     }
 
@@ -190,8 +203,14 @@ fn main() -> Result<(), String> {
     Ok(())
 }
 
+enum View<'a> {
+    Devices,
+    Steps(&'a str),
+    Kernels,
+}
+
 /// Profile the steps of every device.
-fn inside(p: &Project, from: i64, frames: usize, steps: Option<&str>) {
+fn inside(p: &Project, from: i64, frames: usize, view: View) {
     let extra = overhead(cycles);
     let mut found: Vec<(f64, String, Vec<(f64, String)>)> = Vec::new();
     let names: HashMap<u64, (String, String)> =
@@ -216,13 +235,25 @@ fn inside(p: &Project, from: i64, frames: usize, steps: Option<&str>) {
         }
     });
     found.sort_by(|a, b| b.0.total_cmp(&a.0));
-    match steps {
-        None => {
+    match view {
+        View::Kernels => {
+            let mut kinds: HashMap<&str, f64> = HashMap::new();
+            for (x, l) in found.iter().flat_map(|f| &f.2) {
+                *kinds.entry(l.rsplit(" [").next().unwrap_or(l).trim_end_matches(']')).or_default() += x;
+            }
+            let mut kinds: Vec<_> = kinds.into_iter().collect();
+            kinds.sort_by(|a, b| b.1.total_cmp(&a.1));
+            println!("{:6.2} %  everything", kinds.iter().map(|k| k.1).sum::<f64>());
+            for (k, x) in kinds.iter().take(40) {
+                println!("{x:6.2} %  {k}");
+            }
+        }
+        View::Devices => {
             for (x, title, _) in &found {
                 println!("{x:6.2} %  {title}");
             }
         }
-        Some(name) => {
+        View::Steps(name) => {
             for (x, title, own) in found.iter_mut().filter(|f| f.1.to_lowercase().contains(name)) {
                 println!("{x:6.2} %  {title}");
                 own.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -289,6 +320,60 @@ fn device(args: &[String]) -> Result<(), String> {
                 }
             }
         }
+    }
+    Ok(())
+}
+
+/// Cycles and instructions per sample of a kernel by itself.
+fn kernel(args: &[String]) -> Result<(), String> {
+    let name = args.first().ok_or("which kernel?")?;
+    let mode = args.get(1).and_then(|a| a.parse().ok()).unwrap_or(0);
+    let seconds = args.iter().position(|a| a == "--seconds").and_then(|i| args.get(i + 1)?.parse().ok()).unwrap_or(0.3);
+    let set = |port: &str| {
+        let value = |a: &String| a.split_once('=').filter(|(p, _)| *p == port).and_then(|(_, v)| v.parse().ok());
+        args.iter().find_map(value)
+    };
+    let mut rng = Rng::new(1);
+    let noise: [f32; 64] = std::array::from_fn(|_| rng.bipolar() * 0.2);
+    let samples = SamplePool::default();
+    for def in innards_dsp::kernel::registry().filter(|d| d.kind == name || name == "all") {
+        let ctx = MakeCtx { sample_rate: SR as f32, lane: 0, seed: 1, samples: &samples };
+        let mut k = (def.make)(&ctx, &Config { mode, ..Default::default() });
+        let mut steady = 0;
+        let ins: Vec<[f32; 64]> = def
+            .inputs
+            .iter()
+            .enumerate()
+            .map(|(i, p)| match p.name {
+                _ if let Some(x) = set(p.name) => {
+                    steady |= 1 << i;
+                    [x; 64]
+                }
+                "in" | "left" | "right" => noise,
+                "gate" => [1.0; 64],
+                _ => {
+                    steady |= 1 << i;
+                    [p.default; 64]
+                }
+            })
+            .collect();
+        let ins: Vec<&[f32]> = ins.iter().map(|x| &x[..]).collect();
+        let mut outs = vec![[0.0f32; 64]; def.outputs.len()];
+        let mut best = [f64::MAX; 2];
+        let start = std::time::Instant::now();
+        while start.elapsed().as_secs_f64() < seconds {
+            let before = counters();
+            for _ in 0..200 {
+                let mut o: [&mut [f32]; 8] = Default::default();
+                o.iter_mut().zip(&mut outs).for_each(|(o, x)| *o = x);
+                k.process_steady(steady, &ins, &mut o[..def.outputs.len()]);
+            }
+            let after = counters();
+            for i in 0..2 {
+                best[i] = best[i].min((after[i] - before[i]) as f64 / (200.0 * 64.0));
+            }
+        }
+        println!("{:<14} {:7.1} cycles {:8.1} instructions per sample  {:5.2} %", def.kind, best[1], best[0], best[1] * SR / CORE_HZ * 100.0);
     }
     Ok(())
 }
