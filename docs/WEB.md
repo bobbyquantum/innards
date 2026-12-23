@@ -89,7 +89,10 @@ innards.quantum.observer, as plain files without any code on the server.
     cargo web
     cd crates/web/online && cf deploy ../../../dist
 
-This needs `cf` 1.0 or later and `cf auth login`. `page/_headers` holds the
+This needs `cf` 1.0 or later and `cf auth login`. Without them the same can
+be done over Cloudflare's API (“Direct uploads” in the docs of Workers static
+assets), which is how it went online on 23 December 2026. Then the lines of
+`_headers` go into `assets.config._headers`. `page/_headers` holds the
 headers. Paths on the building computer are replaced in the program, and the
 build stops if the home folder is named anywhere in `dist/`.
 
