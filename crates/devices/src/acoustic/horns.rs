@@ -43,13 +43,25 @@ fn desk() -> Arc<Patch> {
     let blower = player();
     // Everybody watches the first player, and follows a moment later.
     let follow = b.part("the others follow", "slew", 0, &[("in", lungs[0])], &[("up", 0.02), ("down", 0.02), ("curve", 1.0)]);
-    // Semitones off, and where they stand.
-    const PEOPLE: [(&str, f32, f32); 3] = [("first", 0.0, 0.0), ("second", 0.07, -0.8), ("third", -0.085, 0.8)];
+    let hz = b.instance1("pitch", &parts::pitch(), &[note]);
+    // How far into the cycle they start, how often they sway around that per
+    // second, and where they stand. Constant detuning would let the section
+    // swell and fade as the players meet and part; starting a quarter and a
+    // third of a cycle apart and never straying far, they add up to the same
+    // loudness all the time, while the high overtones shimmer.
+    const PEOPLE: [(&str, f32, f32, f32); 3] =
+        [("first", 0.0, 0.0, 0.0), ("second", 0.25, 1.05, -0.8), ("third", 0.35, 1.42, 0.8)];
+    let sway = sway();
     let mut sides = [Vec::new(), Vec::new()];
-    for (k, (name, off, place)) in PEOPLE.into_iter().enumerate() {
-        let off = b.konst(off);
-        let loud = if k == 0 { lungs[0] } else { follow.first() };
-        let y = b.instance1(name, &blower, &[note, loud, off]);
+    for (k, (name, start, pace, place)) in PEOPLE.into_iter().enumerate() {
+        let (loud, hz) = if k == 0 {
+            (lungs[0], hz)
+        } else {
+            let pace = b.konst(pace);
+            (follow.first(), b.instance1(&format!("{name} sways"), &sway, &[hz, pace]))
+        };
+        let start = b.konst(start);
+        let y = b.instance1(name, &blower, &[hz, loud, start]);
         let y = if k == 0 {
             y
         } else {
@@ -95,8 +107,8 @@ fn lungs() -> Arc<Patch> {
         &[("gate", gate), ("trig", trig), ("attack", rise), ("sustain", hold), ("release", release)],
         &[("decay", 0.22), ("curve", 0.35)],
     );
-    let grow = b.part("growth", "ahd", 0, &[("trig", trig)], &[("attack", 1.8), ("hold", 1.0), ("decay", 5.0), ("curve", 0.1)]);
-    let later = b.mul(grow.first(), swell);
+    let grow = parts::growth(&mut b, [1.8, 1.0, 5.0]);
+    let later = b.mul(grow, swell);
     let later = b.scale(later, 0.55);
     let wheel = b.mod_wheel();
     let hand = b.scale(wheel, 0.4);
@@ -137,17 +149,34 @@ fn embouchure() -> Arc<Patch> {
     b.build()
 }
 
-/// One player: a buzz of all overtones, never quite in tune with the
-/// others.
+/// A player's ear: now a little ahead of the others, now behind, never by
+/// more than a twelfth of a cycle. No two notes sway alike.
+fn sway() -> Arc<Patch> {
+    const REACH: f32 = 0.04;
+    let mut b = B::new("sway");
+    let (hz, pace) = (b.input("hz"), b.input("pace"));
+    let (trig, dice) = (b.voice_trigger(), b.voice_random());
+    let uneven = b.line(dice, 0.8, 1.25);
+    let pace = b.mul(pace, uneven);
+    let lean = b.part("leaning", "lfo", 0, &[("hz", pace), ("trig", trig)], &[]);
+    // Speed is the slope of the way: a sway of so many cycles takes this
+    // many Hz. Low notes are easier to throw off, so they sway less.
+    let speed = b.scale(pace, REACH * std::f32::consts::TAU);
+    let low = b.scale(hz, 1.0 / 165.0);
+    let low = b.limit(low, 0.0, 1.0);
+    let speed = b.mul(speed, low);
+    let off = b.mul(lean.first(), speed);
+    let hz = b.add(hz, off);
+    b.output("hz", hz);
+    b.build()
+}
+
+/// One player: a buzz of all overtones.
 fn player() -> Arc<Patch> {
     let mut b = B::new("player");
-    let (note, loud, off) = (b.input("note"), b.input("loudness"), b.input("semitones off"));
-    let dice = b.voice_random();
-    let uneven = b.line(dice, 1.0, 1.6);
-    let off = b.mul(off, uneven);
-    let note = b.add(note, off);
-    let hz = b.instance1("pitch", &parts::pitch(), &[note]);
-    let buzz = b.part("buzz", "osc", 0, &[("hz", hz)], &[]);
+    let (hz, loud, start) = (b.input("hz"), b.input("loudness"), b.input("start"));
+    let trig = b.voice_trigger();
+    let buzz = b.part("buzz", "osc", 0, &[("hz", hz), ("sync", trig), ("pm", start)], &[("drift", 0.0)]);
     let y = b.mul(buzz.out("saw"), loud);
     b.output("out", y);
     b.build()
@@ -259,7 +288,7 @@ fn presets() -> Vec<Preset> {
     vec![
         p("city stabs", &["section", "funk", "bright"], &[("attack", 0.014), ("punch", 0.8), ("players", 1.0), ("brass", 0.7), ("release", 0.07), ("scoop", 0.5), ("room", 0.2), ("room size", 0.4), ("level", 1.0)]),
         p("slow sunrise", &["swell", "cinematic", "warm"], &[("instrument", 2.0), ("attack", 0.9), ("release", 0.8), ("swell", 0.9), ("punch", 0.0), ("players", 1.0), ("scoop", 0.0), ("room", 0.55), ("room size", 1.0), ("level", -6.5)]),
-        p("hunting call", &["french horn", "solo", "noble"], &[("instrument", 2.0), ("players", 0.0), ("brass", 0.35), ("attack", 0.06), ("vibrato", 0.03), ("room", 0.6), ("room size", 1.0), ("level", 2.5)]).voice(VoiceMode::mono(0.03, true)),
+        p("hunting call", &["french horn", "solo", "noble"], &[("instrument", 2.0), ("players", 0.0), ("brass", 0.35), ("attack", 0.06), ("vibrato", 0.03), ("room", 0.6), ("room size", 1.0), ("level", 2.5)]).voice(VoiceMode::poly(4)),
         p("smoke-filled cup", &["muted", "jazz", "solo"], &[("instrument", 0.0), ("players", 0.0), ("mute", 0.85), ("scoop", 1.0), ("vibrato", 0.25), ("brass", 0.55), ("air", 0.35), ("room", 0.3), ("level", 6.5)]).voice(VoiceMode::mono(0.05, true)),
         p("impending", &["low", "cinematic", "aggressive"], &[("instrument", 3.0), ("players", 1.0), ("brass", 0.95), ("crackle", 0.8), ("punch", 0.6), ("growl", 0.2), ("room", 0.45), ("room size", 1.0), ("level", 2.0)]),
         p("falling off", &["section", "swing"], &[("instrument", 0.0), ("players", 1.0), ("fall", 9.0), ("release", 0.7), ("scoop", 1.2), ("punch", 0.6), ("brass", 0.75), ("vibrato", 0.2), ("level", 1.5)]),

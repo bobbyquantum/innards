@@ -188,6 +188,15 @@ pub fn vibrato(depth: f32, rate: f32, delay: f32) -> Arc<Patch> {
     b.build()
 }
 
+/// A slow swell that every note begins anew: up, stay, down, in seconds.
+/// One that went on from where the last note left it would make repeated
+/// notes louder and louder.
+pub fn growth(b: &mut B, [up, stay, down]: [f32; 3]) -> Sig {
+    let points = vec![[0.0, 0.0], [up, 1.0], [up + stay, 1.0], [up + stay + down, 0.0]];
+    let trig = b.voice_trigger();
+    b.kernel("growth", "env.points", Config { points, ..Default::default() }, &[("trig", trig)]).first()
+}
+
 /// Seats a voice on stage: low notes to one side, high ones to the other, as
 /// far as `width` goes. Mono voices are wired to both inputs.
 pub fn seat(low_left: bool) -> Arc<Patch> {
