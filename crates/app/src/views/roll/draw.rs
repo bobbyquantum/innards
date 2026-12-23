@@ -274,7 +274,7 @@ fn word_style(row_h: f32) -> TextStyle {
 }
 
 fn fits(p: &mut Painter, note: Rect, word: &str, st: &TextStyle) -> bool {
-    p.text_width(word, st) <= note.w - 7.0
+    p.text_width(word, st) <= note.w - 8.0
 }
 
 /// Rows: the scale's tones are lighter, its root carries a line of light.

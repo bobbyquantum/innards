@@ -57,6 +57,8 @@ pub struct Board {
     pub grounds: Vec<(usize, Mix)>,
     pub junctions: Vec<(Vec2, usize)>,
     pub loose: Vec<Vec2>,
+    /// From each terminal to the middle of its part: the parts seen from afar.
+    pub stubs: Vec<[Vec2; 2]>,
     pub labels: Vec<Option<Label>>,
     /// Size of the lettering, 1 = normal.
     pub text: f32,
@@ -102,7 +104,9 @@ impl Board {
         let (mut branches, joints) = wires(&circuit, &nets);
         let grounds = spread(&circuit, &offsets, &mut branches, &joints);
         let (junctions, loose) = dots(&circuit, &nets, &joints);
+        let stub = |p: &Part| p.terminal_points().into_iter().map(|t| [world(t), world(p.at)]).collect::<Vec<_>>();
         let mut b = Board {
+            stubs: circuit.parts.iter().flat_map(stub).collect(),
             labels: Vec::new(),
             text: 1.0,
             bounds: Rect::default(),

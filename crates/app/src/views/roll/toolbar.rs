@@ -28,7 +28,8 @@ const NAMES: [&str; 11] = ["Bar", "1/2", "1/4", "1/4T", "1/8", "1/8T", "1/16", "
 const H: f32 = 24.0;
 
 impl Roll {
-    pub(super) fn toolbar(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Scene, r: Rect, small: bool, face: &mut Face) {
+    /// Returns the room it leaves free.
+    pub(super) fn toolbar(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Scene, r: Rect, small: bool, face: &mut Face) -> Rect {
         let mut r = r;
         if !small {
             ui.p.fill(r, 0.0, theme::PLATE.alpha(0.6));
@@ -121,6 +122,7 @@ impl Roll {
             let c = r.take_right(info);
             self.info(ui, desk, s, &rows, c);
         }
+        r
     }
 
     pub(super) fn set_face(&mut self, desk: &mut Desk, s: &Scene, face: Face) {

@@ -63,7 +63,10 @@ pub fn called(key: u8, sample: &str) -> String {
 pub fn tell_apart(sounds: &mut [Sound]) {
     for i in 1..sounds.len() {
         let (before, rest) = sounds.split_at_mut(i);
-        let name = rest[0].name.clone();
+        // "Crash 2" on the wrong key becomes another "Crash 3", not "Crash 2 2".
+        let own = &rest[0].name;
+        let name = own.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end();
+        let name = if name.is_empty() { own.clone() } else { name.to_string() };
         let mut n = 1;
         while before.iter().any(|b| b.name == rest[0].name) {
             n += 1;

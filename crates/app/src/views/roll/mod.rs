@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use innards_song::{Content, Event, Note, PPQ, Tick};
 use innards_ui::widgets::{Axis, Button, splitter};
-use innards_ui::{Icon, Id, Key, Rect, Ui, rect, theme};
+use innards_ui::{Icon, Id, Key, Rect, Ui, theme};
 
 use crate::desk::{Desk, Place};
 use crate::notes::{Phrase, Pick, harmony};
@@ -191,7 +191,8 @@ impl Roll {
         };
         let mut face = self.faces.get(&s.track.id).copied().unwrap_or(own);
         let plan = self.plan(ui, r, head, face);
-        self.toolbar(ui, desk, &s, plan.head, plan.small, &mut face);
+        let free = self.toolbar(ui, desk, &s, plan.head, plan.small, &mut face);
+        self.elsewhere(ui, desk, &s, free, head.is_some());
         if self.keyboard {
             self.escape(ui, desk);
             self.commands(ui, desk, &s, face);
@@ -223,7 +224,6 @@ impl Roll {
             let geo = self.geometry(&s, place, &plan, face, desk.grid.step);
             self.draw(ui, desk, &s, &geo, &plan, face);
             self.syllable(ui, desk, &s, &geo);
-            self.elsewhere(ui, desk, &s, &geo, head.is_some());
             self.keys(ui, desk, &s, &geo, &plan, place);
             self.geo = Some(geo);
         });
@@ -375,20 +375,19 @@ impl Roll {
 
     /// The editor stays with the clip one works on. When the song has moved on
     /// to another one of the track, that is a click away.
-    fn elsewhere(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Scene, geo: &Geo, docked: bool) {
+    fn elsewhere(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Scene, mut free: Rect, docked: bool) {
         let now = desk.now() as Tick;
         let on = |c: &innards_song::Clip| c.start <= now && now < c.end();
-        if !desk.playing() || desk.is_recording() || on(&s.clip) || self.hold.is_some() {
+        if !desk.playing() || desk.is_recording() || on(&s.clip) || free.w < 110.0 {
             return;
         }
         let Some(c) = s.track.clips.iter().find(|c| on(c) && c.notes().is_some()) else { return };
         let text = format!("Playing: {}", c.name);
         let b = Button::new(&text).id("elsewhere").with_icon(Icon::Play).hue(s.hue);
         let b = b.tip("Go along", "Shows the clip that plays now. The editor stays with a clip once you click into it.");
-        let (w, g) = (b.width(ui, 24.0).min(geo.grid.w * 0.6), geo.grid);
-        let r = rect(g.right() - w - 12.0, g.y + 10.0, w, 24.0);
-        ui.p.fill(r.inset(-2.0), theme::R_CONTROL + 2.0, theme::FILM.alpha(0.85));
-        if b.show(ui, r).clicked {
+        free.take_right(8.0);
+        let w = b.width(ui, free.h).min(free.w - 8.0);
+        if b.show(ui, free.take_right(w)).clicked {
             if docked {
                 // With no clip chosen the dock follows the song.
                 desk.sel.clips.clear();

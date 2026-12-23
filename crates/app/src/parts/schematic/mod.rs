@@ -193,10 +193,19 @@ impl Default for Style<'_> {
 /// wires, dots for the parts. `px` is the size of a pixel.
 fn speck(p: &mut Painter, b: &Board, px: f32, ink: Color) {
     for br in &b.branches {
-        p.polyline(&br.points, (0.5 * px, ink));
+        p.polyline(&br.points, (0.8 * px, ink));
     }
+    for [from, to] in &b.stubs {
+        p.line(*from, *to, (0.8 * px, ink));
+    }
+    // Too small for symbols: every part is a block on the line.
     for part in b.circuit.parts.iter().filter(|p| !matches!(p.kind, PartKind::Ground)) {
-        p.circle(world(part.at), 0.75 * px, theme::BONE.alpha(0.8));
+        let r = board::body(part);
+        if r.w.min(r.h) > 1.5 * px {
+            p.plate(r, 1.0 * px, theme::PLATE, 0.8 * px, theme::BONE.alpha(0.75));
+        } else {
+            p.circle(world(part.at), 0.75 * px, theme::BONE.alpha(0.8));
+        }
     }
 }
 
