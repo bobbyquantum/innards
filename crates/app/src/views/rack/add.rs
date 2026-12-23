@@ -122,6 +122,7 @@ impl Adder {
             let mut r = r.inset(10.0);
             let hint = if instruments { "Search instruments" } else { "Search effects and presets" };
             let t = Self::field(id).placeholder(hint).show(ui, r.take_top(28.0), &mut self.query);
+            crate::parts::space_plays(desk, &mut self.query);
             if t.changed() {
                 self.row = 0;
             }

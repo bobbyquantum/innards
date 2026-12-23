@@ -91,6 +91,34 @@ pub fn dress(d: &mut innards_song::Device, preset: Option<&innards_devices::Pres
     }
 }
 
+/// A setting that listens to a side chain needs one: the drums, unless a track
+/// was chosen. Without it such a setting would do nothing at all.
+pub fn listen(p: &mut innards_song::Project, id: u64) {
+    let Some((track, d)) = p.device(id) else { return };
+    if d.sidechain.is_some() || !d.has_sidechain() || d.params.get("sidechain").is_none_or(|v| *v < 0.5) {
+        return;
+    }
+    let me = track.id;
+    let drums = p.tracks.iter().find(|t| {
+        let kit = t.instrument.as_ref().is_some_and(|d| d.patch.meta.category == "drums");
+        // It must not listen to us in turn.
+        kit && t.id != me && t.devices().all(|d| d.sidechain != Some(me))
+    });
+    let drums = drums.map(|t| t.id);
+    if let Some(d) = p.device_mut(id) {
+        d.sidechain = drums;
+    }
+}
+
+/// Space in an empty search is not a word but the wish to hear the song, as
+/// everywhere else.
+pub fn space_plays(desk: &mut Desk, query: &mut String) {
+    if !query.is_empty() && query.trim().is_empty() {
+        query.clear();
+        desk.toggle_play();
+    }
+}
+
 /// What people call a sample: factory sounds are files in folders, but read
 /// as names; the user's own keep their spelling.
 pub fn sample_name(name: &str) -> String {

@@ -544,6 +544,9 @@ impl Desk {
             if let Some(d) = p.device_mut(device) {
                 d.params.insert(knob.into(), value);
             }
+            if knob == "sidechain" {
+                crate::parts::listen(p, device);
+            }
         });
     }
 
@@ -889,6 +892,7 @@ impl Desk {
                 if let Some(d) = p.device_mut(id) {
                     crate::parts::dress(d, settings, key);
                 }
+                crate::parts::listen(p, id);
                 return (track, id);
             }
             let id = name_after_sound(p, track, |p| {

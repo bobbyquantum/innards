@@ -82,6 +82,7 @@ fn wear(desk: &mut Desk, id: u64, preset: &Preset) {
             if let Some(d) = p.device_mut(id) {
                 crate::parts::dress(d, Some(preset), key);
             }
+            crate::parts::listen(p, id);
         });
     });
 }
@@ -292,6 +293,7 @@ impl Plate {
             let mut r = r.inset(10.0);
             let field = TextField::search(id).placeholder("Search presets").keep_focus();
             let t = field.show(ui, r.take_top(28.0), &mut head.query);
+            crate::parts::space_plays(desk, &mut head.query);
             if t.changed() {
                 head.row = 0;
             }

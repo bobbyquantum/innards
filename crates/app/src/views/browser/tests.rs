@@ -226,3 +226,38 @@ fn tuning_effects_know_the_key_of_the_song() {
     let of = |desk: &Desk, k: &str| desk.p.device(id).expect("device").1.params.get(k).copied();
     assert_eq!((of(&desk, "key"), of(&desk, "scale")), (Some(9.0), Some(2.0)));
 }
+
+#[test]
+fn ducking_settings_listen_to_the_drums() {
+    let mut desk = Desk::offline();
+    desk.open(innards_song::Project::default(), None);
+    desk.add_stock("kit", None);
+    let drums = desk.sel.track.expect("drums");
+    desk.sel.track = None;
+    desk.add_stock("subline", None);
+    let bass = desk.sel.track.expect("bass");
+    assert_ne!(bass, drums);
+    desk.add_stock("comp", Some("Duck under the kick"));
+    let id = desk.sel.device.expect("added");
+    let ear = |desk: &Desk, id| desk.p.device(id).map(|d| (d.0.id, d.1.sidechain));
+    assert_eq!(ear(&desk, id), Some((bass, Some(drums))));
+    // Turning it on by hand asks for the same.
+    desk.add_stock("comp", None);
+    let id = desk.sel.device.expect("added");
+    assert_eq!(ear(&desk, id), Some((bass, None)));
+    desk.turn(id, "sidechain", 1.0);
+    assert_eq!(ear(&desk, id), Some((bass, Some(drums))));
+}
+
+#[test]
+fn space_in_an_empty_search_plays() {
+    let mut desk = Desk::offline();
+    desk.open(innards_song::Project::default(), None);
+    let mut query = String::from(" ");
+    crate::parts::space_plays(&mut desk, &mut query);
+    desk.tick(0.05);
+    assert!(desk.playing() && query.is_empty());
+    query.push_str("warm ");
+    crate::parts::space_plays(&mut desk, &mut query);
+    assert!(desk.playing() && query == "warm ");
+}

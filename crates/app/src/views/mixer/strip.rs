@@ -165,7 +165,7 @@ pub fn sends(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, r: Rect, 
             ui.toggle_popup(menu, row);
         }
         let mut to = None;
-        let mut new = false;
+        let mut new: Option<&Shared> = None;
         ui.menu(menu, |m| {
             m.heading("Send to");
             for b in &free {
@@ -175,15 +175,19 @@ pub fn sends(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, r: Rect, 
                     to = Some(b.id);
                 }
             }
-            new = m.item_with(Icon::Plus, "New bus", "");
+            if !free.is_empty() {
+                m.separator();
+            }
+            for s in SHARED {
+                if m.item_with(s.icon, &format!("New {}", s.name.to_lowercase()), "") {
+                    new = Some(s);
+                }
+            }
         });
-        if new || to.is_some() {
+        if new.is_some() || to.is_some() {
             let hue = desk.next_hue();
             desk.edit("Add send", |p| {
-                let to = to.unwrap_or_else(|| {
-                    let n = p.tracks.iter().filter(|t| t.kind == TrackKind::Bus).count();
-                    p.add_track(&format!("Bus {}", n + 1), TrackKind::Bus, hue)
-                });
+                let to = to.unwrap_or_else(|| shared_bus(p, new, hue));
                 if let Some(t) = p.track_mut(t.id) {
                     t.sends.push(Send { to, gain_db: -12.0, pre: false });
                 }
@@ -191,6 +195,35 @@ pub fn sends(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, r: Rect, 
         }
     }
     y - r.y
+}
+
+/// What several tracks usually share through a bus.
+struct Shared {
+    name: &'static str,
+    icon: Icon,
+    device: Option<&'static str>,
+}
+
+const SHARED: &[Shared] = &[
+    Shared { name: "Reverb", icon: Icon::Fx, device: Some("hall") },
+    Shared { name: "Echo", icon: Icon::Fx, device: Some("echo") },
+    Shared { name: "Bus", icon: Icon::Plus, device: None },
+];
+
+/// A bus with the effect on it, which gives nothing but the effect: the sound
+/// itself goes its own way.
+fn shared_bus(p: &mut Project, what: Option<&Shared>, hue: f32) -> u64 {
+    let patch = what.and_then(|s| Some((s.name, innards_devices::patch(s.device?)?)));
+    let Some((name, patch)) = patch else {
+        let n = p.tracks.iter().filter(|t| t.kind == TrackKind::Bus).count();
+        return p.add_track(&format!("Bus {}", n + 1), TrackKind::Bus, hue);
+    };
+    let bus = p.add_track(name, TrackKind::Bus, hue);
+    let id = p.add_insert(bus, &patch);
+    if let Some(d) = p.device_mut(id) {
+        d.params.insert("mix".into(), 1.0);
+    }
+    bus
 }
 
 /// A quiet line with a plus.

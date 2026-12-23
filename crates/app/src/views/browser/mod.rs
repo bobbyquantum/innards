@@ -195,6 +195,7 @@ impl Browser {
         let field = TextField::with_id(id).icon(Icon::Search).clearable().placeholder("Search everything");
         let f = field.show(ui, r, &mut self.filter.query);
         ui.name("browser search", r);
+        crate::parts::space_plays(desk, &mut self.filter.query);
         if f.changed() {
             self.filter.all_of.clear();
             self.looked = None;

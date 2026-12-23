@@ -339,6 +339,7 @@ pub fn exchange(p: &mut Project, id: u64, patch: &Arc<Patch>, preset: Option<&in
         d.sidechain = side.filter(|_| d.has_sidechain());
         super::dress(d, preset, key);
     }
+    super::listen(p, id);
     // Knobs of the old one are gone, and so is their automation.
     let names: Vec<String> = p.device(id).map_or(Vec::new(), |d| d.1.param_specs().into_iter().map(|s| s.name).collect());
     if let Some(t) = p.device(id).map(|d| d.0.id).and_then(|t| p.track_mut(t)) {

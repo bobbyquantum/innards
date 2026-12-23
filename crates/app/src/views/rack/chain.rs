@@ -65,6 +65,7 @@ pub fn add(desk: &mut Desk, track: u64, at: usize, patch: &Arc<Patch>, preset: O
                 take(p, old);
             }
             put(p, track, spot, d);
+            crate::parts::listen(p, id);
         });
         id
     });
