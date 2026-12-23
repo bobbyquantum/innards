@@ -34,6 +34,7 @@ impl CircuitSim {
         }
         c.wake_all();
         c.save(&mut self.last_good);
+        self.rest.calm = 0;
     }
 
     /// Refresh [`net_voltages`](Self::net_voltages) and the currents now
@@ -79,5 +80,20 @@ mod tests {
                 assert!((x - y).abs() < 0.03 * top, "{}: {va:?} {vb:?}", s.key);
             }
         }
+    }
+
+    /// A sleeping circuit wakes up when it is given a state.
+    #[test]
+    fn a_state_wakes_a_resting_circuit() {
+        let s = stock::all().into_iter().next().expect("a circuit");
+        let mut a = CircuitSim::new(&s.circuit, 48e3, 1).expect("solvable");
+        let mut y = vec![0.0; 48_000];
+        for _ in 0..40 {
+            a.process(&[], &mut [&mut y]);
+        }
+        assert!(a.at_rest(), "{} never rests", s.key);
+        let state: Vec<f32> = a.state().map(|x| x * 0.5).collect();
+        a.set_state(&state);
+        assert!(!a.at_rest());
     }
 }

@@ -389,10 +389,10 @@ impl CircuitSim {
             }
             self.probe_wait += 1;
             if self.probe_wait == SECOND_LOOK {
-                self.look();
+                self.watch_rest();
             } else if self.probe_wait >= PROBE_FRAMES {
                 self.probe_wait = 0;
-                self.look();
+                self.watch_rest();
                 self.checkpoint();
                 self.probe();
             }
@@ -423,7 +423,7 @@ impl CircuitSim {
     }
 
     /// Notice whether the circuit has come to rest.
-    fn look(&mut self) {
+    fn watch_rest(&mut self) {
         let core = &self.core;
         let volts = &core.y[core.np..][..core.ns];
         let rest = &mut self.rest;
