@@ -9,6 +9,7 @@ mod dub;
 mod funk;
 mod jungle;
 mod lofi;
+mod mouths;
 mod pop;
 mod rock;
 mod synthwave;
@@ -39,6 +40,7 @@ pub const SONGS: &[Song] = &[
     jungle::SONG,
     rock::SONG,
     chip::SONG,
+    mouths::SONG,
 ];
 
 pub fn find(id: &str) -> Option<&'static Song> {

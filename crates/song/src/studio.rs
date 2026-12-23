@@ -348,22 +348,26 @@ impl Studio {
             late[i] = arrive + own;
             let sources = heard.iter().map(|&(j, k)| Source::new(job_of[j], k, arrive - late[j])).collect();
             let mut dep: Vec<usize> = heard.iter().map(|h| job_of[h.0]).collect();
+            let mut far = arrive;
             let slots = t
                 .devices()
                 .map(|d| {
+                    if !d.bypass {
+                        far += self.devices.get(&d.id).map_or(0, |r| r.host.latency());
+                    }
                     let side = sides[i]
                         .iter()
                         .find(|s| s.0 == d.id && !dropped.contains(&(i, s.1)) && s.1 != i)
                         .map(|s| job_of[s.1]);
                     dep.extend(side);
-                    Slot::new(d.id, fresh.remove(&d.id), d.bypass, side)
+                    Slot::new(d.id, fresh.remove(&d.id), d.bypass, far, side)
                 })
                 .collect();
             dep.sort_unstable();
             dep.dedup();
             let shared = self.strips.entry(t.id).or_insert_with(|| Arc::new(StripShared::new())).clone();
             let sends = t.sends.iter().take(MAX_SENDS).map(|s| s.pre).collect();
-            rts.push(TrackRt::new(t.id, shared, t.instrument.is_some(), slots, sources, sends));
+            rts.push(TrackRt::new(t.id, shared, t.instrument.is_some(), slots, sources, sends, late[i]));
             deps.push(dep);
         }
         self.link.mix_delay.store((late[master] as f32).to_bits(), Ordering::Relaxed);

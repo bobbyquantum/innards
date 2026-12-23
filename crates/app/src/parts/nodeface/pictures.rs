@@ -12,6 +12,7 @@ use innards_ui::widgets::{draw_curve, scope, trigger};
 use innards_ui::{Painter, Rect, Vec2, lerp, rect, vec2};
 
 use super::Live;
+use crate::parts::head::{self, Pose};
 
 struct Pic<'a> {
     p: &'a mut Painter,
@@ -89,7 +90,9 @@ pub(super) fn chip(p: &mut Painter, r: Rect, k: &KernelSpec, def: &KernelDef, li
         "spectral.freeze" | "spectral.blur" | "spectral.shift" | "morph" | "robot" => q.spectrum(),
         "sampler" if k.config.zones.len() > 1 => q.zones(&k.config.zones),
         "sampler" | "slicer" | "sample.read" => q.sample(&k.kind),
-        "singer" => q.singer(),
+        "singer" | "words" => q.singer(),
+        "cords" => q.cords(),
+        "throat" => q.throat(),
         _ => q.scope(0),
     }
 }
@@ -1156,6 +1159,43 @@ impl Pic<'_> {
         }
     }
 
+    /// The curve of the resonances, and the head they belong to.
+    fn throat(&mut self) {
+        let loud = self.live.outs.first().copied().flatten().map_or(0.0, |x| x.iter().fold(0.0f32, |m, v| m.max(v.abs())));
+        let level = if loud.is_finite() { (loud * 4.0).min(1.0) } else { 0.0 };
+        let pose = Pose::read(self.live.telemetry, level).unwrap_or_default();
+        let r = self.r;
+        let w = (r.h * 1.0).min(r.w * 0.5);
+        head::draw(self.p, rect(r.x, r.y, w, r.h), &pose, self.h, self.live.time);
+        self.resonances(rect(r.x + w + 8.0, r.y, r.w - w - 8.0, r.h), 0);
+    }
+    /// One round of the vocal cords.
+    fn cords(&mut self) {
+        let press = self.t(2).unwrap_or(0.5).clamp(0.0, 1.0);
+        let now = self.t(4).unwrap_or(0.0);
+        // Longer closed and shut harder the more they are pressed.
+        let (open, sharp) = (0.85 - 0.45 * press, 1.0 + 3.0 * press);
+        let flow = move |t: f32| {
+            let u = t.fract() / open;
+            if u >= 1.0 { 0.06 } else { 0.06 + 0.86 * (PI * u.powf(sharp.sqrt())).sin().max(0.0) }
+        };
+        self.curve(120, 0.06, |t| flow(t * 2.0));
+        if self.t(1).unwrap_or(0.0) > 0.01 {
+            let t = now.rem_euclid(1.0) * 0.5;
+            let r = self.r;
+            self.dot(vec2(r.x + r.w * t, r.bottom() - r.h * flow(t * 2.0)));
+        }
+    }
+    /// What the telemetry from `first` on says about the formants.
+    fn resonances(&mut self, area: Rect, first: usize) {
+        let whole = std::mem::replace(&mut self.r, area);
+        let peaks: Vec<f32> = (first..first + 5).filter_map(|i| self.t(i)).filter(|f| *f > 50.0).collect();
+        self.curve(90, 0.0, |t| {
+            let f = 150.0 * (6000.0f32 / 150.0).powf(t);
+            peaks.iter().enumerate().map(|(i, p)| 0.8 / (1.0 + ((f / p).log2() * 7.0).powi(2)) / (1.0 + i as f32 * 0.25)).fold(0.03, f32::max)
+        });
+        self.r = whole;
+    }
     fn singer(&mut self) {
         // Two formants make the vowel; the mouth opens with them.
         let (f1, f2) = (self.t(2).unwrap_or(500.0), self.t(3).unwrap_or(1500.0));
@@ -1166,13 +1206,6 @@ impl Pic<'_> {
         let col = self.h.base;
         let lips: Vec<Vec2> = (0..=40).map(|i| i as f32 / 40.0 * TAU).map(|a| c + vec2(a.cos() * w, a.sin() * h)).collect();
         self.p.with_glow(0.3 + voiced, |p| p.closed_polyline(&lips, (2.0, col)));
-        let area = rect(r.x + r.w * 0.5, r.y, r.w * 0.5, r.h);
-        let whole = std::mem::replace(&mut self.r, area);
-        let peaks: Vec<f32> = (2..=6).filter_map(|i| self.t(i)).filter(|f| *f > 50.0).collect();
-        self.curve(90, 0.0, |t| {
-            let f = 150.0 * (6000.0f32 / 150.0).powf(t);
-            peaks.iter().enumerate().map(|(i, p)| 0.8 / (1.0 + ((f / p).log2() * 7.0).powi(2)) / (1.0 + i as f32 * 0.25)).fold(0.03, f32::max)
-        });
-        self.r = whole;
+        self.resonances(rect(r.x + r.w * 0.5, r.y, r.w * 0.5, r.h), 2);
     }
 }
