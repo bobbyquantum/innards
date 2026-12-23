@@ -33,7 +33,7 @@ pub fn deliver(file: &Path) {
 /// Where to write a file that the user gets.
 pub fn way_out(name: &str) -> PathBuf {
     #[cfg(target_family = "wasm")]
-    let dir = Path::new(OUT);
+    let dir = PathBuf::from(OUT);
     #[cfg(not(target_family = "wasm"))]
     let dir = std::env::temp_dir();
     let _ = innards_host::fs::create_dir_all(&dir);
