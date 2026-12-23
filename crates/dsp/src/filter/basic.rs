@@ -1,8 +1,9 @@
 //! The per-voice filters: state variable, comb, vowel, tilt, DC, allpass.
 
 use super::parts::{Brighten, Os2, audio, flush, kick, lim, prewarp, tan_pi};
-use crate::kernel::{BLOCK, Kernel};
+use crate::kernel::{BLOCK, Batch, Job, Kernel};
 use crate::math::{exp2, sin2pi};
+use crate::simd::{F4, turn};
 
 // ---------------------------------------------------------------------------
 
@@ -71,21 +72,45 @@ impl Drive {
     }
 }
 
-impl Kernel for Svf {
-    fn process(&mut self, i: &[&[f32]], o: &mut [&mut [f32]]) {
-        let n = o[0].len();
-        let g = prewarp(i[1], self.inv_sr, 5.0);
-        let mut x = [0.0; BLOCK];
-        for (x, s) in x.iter_mut().zip(i[0]) {
+/// What the recursion of a voice needs for one block.
+struct SvfBlock {
+    x: [f32; BLOCK],
+    g: [f32; BLOCK],
+    r: [f32; BLOCK],
+}
+
+impl Svf {
+    /// Everything in front of the recursion.
+    #[inline(always)]
+    fn prepare(&mut self, steady: u32, i: &[&[f32]], n: usize) -> SvfBlock {
+        let mut b = SvfBlock { x: [0.0; BLOCK], g: [0.0; BLOCK], r: [0.0; BLOCK] };
+        for (x, s) in b.x.iter_mut().zip(i[0]) {
             *x = audio(*s);
         }
-        self.drive.run(&mut x[..n], i[3]);
+        self.drive.run(&mut b.x[..n], i[3]);
+        if steady >> 1 & 1 == 1 {
+            b.g = [prewarp(&i[1][..1], self.inv_sr, 5.0)[0]; BLOCK];
+        } else {
+            b.g = prewarp(i[1], self.inv_sr, 5.0);
+        }
+        for ((r, x), i) in b.r.iter_mut().zip(&mut b.x).zip(i[2]) {
+            *r = lim(*i, 0.0, 1.2);
+            *x += kick(*r > 1.0);
+        }
+        b
+    }
+
+    /// Nothing comes in, nothing is left, and nothing would start by itself.
+    fn still(&self, b: &SvfBlock, n: usize) -> bool {
+        self.s1 == 0.0 && self.s2 == 0.0 && b.x[..n].iter().all(|x| *x == 0.0)
+    }
+
+    fn run(&mut self, b: &SvfBlock, o: &mut [&mut [f32]]) {
         let [low, band, high, notch] = o else { return };
         let (mut s1, mut s2) = (self.s1, self.s2);
-        for s in 0..n {
-            let r = lim(i[2][s], 0.0, 1.2);
+        for s in 0..low.len() {
+            let (x, g, r) = (b.x[s], b.g[s], b.r[s]);
             let k = 2.0 - 2.0 * r + SELF_LIMIT * r * r * s1 * s1;
-            let (x, g) = (x[s] + kick(r > 1.0), g[s]);
             let gk = g + k;
             let hp = (x - gk * s1 - s2) / (1.0 + g * gk);
             let v1 = g * hp;
@@ -102,6 +127,107 @@ impl Kernel for Svf {
         (self.s1, self.s2) = (s1, s2);
         flush(&mut self.s1);
         flush(&mut self.s2);
+    }
+
+    /// [`Self::run`] for four filters at once.
+    fn run4(jobs: &mut [Job], blocks: &[SvfBlock; 4]) {
+        let n = jobs[0].outputs[0].len();
+        let mut state = [[0.0; 4]; 2];
+        for (l, j) in jobs.iter_mut().enumerate() {
+            if let Some(f) = j.get::<Self>() {
+                (state[0][l], state[1][l]) = (f.s1, f.s2);
+            }
+        }
+        let [mut s1, mut s2] = state.map(F4::new);
+        let (one, two) = (F4::splat(1.0), F4::splat(2.0));
+        let mut at = 0;
+        while at < n {
+            // Four samples of four voices; a short rest is computed in full
+            // and dropped.
+            let m = (n - at).min(4);
+            let load = |p: fn(&SvfBlock) -> &[f32; BLOCK]| {
+                turn([
+                    F4::load(&p(&blocks[0])[at..]),
+                    F4::load(&p(&blocks[1])[at..]),
+                    F4::load(&p(&blocks[2])[at..]),
+                    F4::load(&p(&blocks[3])[at..]),
+                ])
+            };
+            let (x, g, r) = (load(|b| &b.x), load(|b| &b.g), load(|b| &b.r));
+            let mut out = [[F4::ZERO; 4]; 4];
+            for t in 0..m {
+                let (x, g, r) = (x[t], g[t], r[t]);
+                let k = two - two * r + F4::splat(SELF_LIMIT) * r * r * s1 * s1;
+                let gk = g + k;
+                let hp = (x - gk * s1 - s2).div(one + g * gk);
+                let v1 = g * hp;
+                let bp = v1 + s1;
+                s1 = bp + v1;
+                let v2 = g * bp;
+                let lp = v2 + s2;
+                s2 = lp + v2;
+                (out[0][t], out[1][t], out[2][t], out[3][t]) = (lp, bp, hp, hp + lp);
+            }
+            for (p, out) in out.into_iter().enumerate() {
+                let out = turn(out);
+                for (j, out) in jobs.iter_mut().zip(out) {
+                    let o = &mut j.outputs[p][at..at + m];
+                    if m == 4 { out.store(o) } else { o.copy_from_slice(&out.array()[..m]) }
+                }
+            }
+            at += m;
+        }
+        let (s1, s2) = (s1.array(), s2.array());
+        for (l, j) in jobs.iter_mut().enumerate() {
+            if let Some(f) = j.get::<Self>() {
+                (f.s1, f.s2) = (s1[l], s2[l]);
+                flush(&mut f.s1);
+                flush(&mut f.s2);
+            }
+        }
+    }
+
+    fn batch(jobs: &mut [Job]) {
+        for jobs in jobs.chunks_mut(4) {
+            if jobs.len() < 2 {
+                jobs.iter_mut().for_each(|j| j.alone(4, 4));
+                continue;
+            }
+            let mut blocks = [const { SvfBlock { x: [0.0; BLOCK], g: [0.0; BLOCK], r: [0.0; BLOCK] } }; 4];
+            let mut still = true;
+            for (j, b) in jobs.iter_mut().zip(&mut blocks) {
+                let (steady, i) = (j.steady, j.inputs);
+                if let Some(f) = j.get::<Self>() {
+                    *b = f.prepare(steady, &i[..4], i[0].len());
+                    still &= f.still(b, i[0].len());
+                }
+            }
+            if still {
+                jobs.iter_mut().flat_map(|j| &mut j.outputs).for_each(|o| o.fill(0.0));
+            } else {
+                Self::run4(jobs, &blocks);
+            }
+        }
+    }
+}
+
+impl Kernel for Svf {
+    fn process(&mut self, i: &[&[f32]], o: &mut [&mut [f32]]) {
+        self.process_steady(0, i, o);
+    }
+    fn process_steady(&mut self, steady: u32, i: &[&[f32]], o: &mut [&mut [f32]]) {
+        let b = self.prepare(steady, i, o[0].len());
+        if self.still(&b, o[0].len()) {
+            o.iter_mut().for_each(|o| o.fill(0.0));
+        } else {
+            self.run(&b, o);
+        }
+    }
+    fn batch(&self) -> Option<Batch> {
+        Some(Self::batch)
+    }
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
     }
     fn reset(&mut self) {
         (self.s1, self.s2) = (0.0, 0.0);
@@ -361,6 +487,9 @@ impl<const L: usize> TiltCore<L> {
     pub fn flush(&mut self) {
         self.s.iter_mut().for_each(flush);
     }
+    pub fn still(&self) -> bool {
+        self.s.iter().all(|s| *s == 0.0)
+    }
 }
 
 pub struct Tilt {
@@ -441,11 +570,82 @@ impl Allpass {
     }
 }
 
+impl Allpass {
+    /// Four chains at once; `h` is g/(1+g) for each.
+    fn run4(jobs: &mut [Job], x: &[[f32; BLOCK]; 4], h: &[[f32; BLOCK]; 4]) {
+        let n = jobs[0].outputs[0].len();
+        let mut state = [[0.0; 4]; MAX_STAGES];
+        let mut stages = 0;
+        for (l, j) in jobs.iter_mut().enumerate() {
+            if let Some(f) = j.get::<Self>() {
+                stages = f.stages;
+                (0..stages).for_each(|k| state[k][l] = f.s[k]);
+            }
+        }
+        let mut z = state.map(F4::new);
+        for s in 0..n {
+            let h = F4::new([h[0][s], h[1][s], h[2][s], h[3][s]]);
+            let mut x = F4::new([x[0][s], x[1][s], x[2][s], x[3][s]]);
+            for z in &mut z[..stages] {
+                let v = (x - *z) * h;
+                let lp = v + *z;
+                *z = lp + v;
+                x = F4::splat(2.0) * lp - x;
+            }
+            let y = x.array();
+            for (j, y) in jobs.iter_mut().zip(y) {
+                j.outputs[0][s] = y;
+            }
+        }
+        for (l, j) in jobs.iter_mut().enumerate() {
+            if let Some(f) = j.get::<Self>() {
+                for (s, z) in f.s.iter_mut().zip(&z[..stages]) {
+                    *s = z.array()[l];
+                    flush(s);
+                }
+            }
+        }
+    }
+
+    fn factor(&self, steady: u32, hz: &[f32]) -> [f32; BLOCK] {
+        let part = |g: f32| g / (1.0 + g);
+        if steady >> 1 & 1 == 1 {
+            return [part(prewarp(&hz[..1], self.inv_sr, 5.0)[0]); BLOCK];
+        }
+        prewarp(hz, self.inv_sr, 5.0).map(part)
+    }
+
+    fn batch(jobs: &mut [Job]) {
+        for jobs in jobs.chunks_mut(4) {
+            let mut stages = [0; 4];
+            for (s, j) in stages.iter_mut().zip(jobs.iter_mut()) {
+                *s = j.get::<Self>().map_or(0, |f| f.stages);
+            }
+            if jobs.len() < 2 || stages[..jobs.len()].iter().any(|s| *s != stages[0]) {
+                jobs.iter_mut().for_each(|j| j.alone(2, 1));
+                continue;
+            }
+            let (mut x, mut h) = ([[0.0; BLOCK]; 4], [[0.0; BLOCK]; 4]);
+            for (l, j) in jobs.iter_mut().enumerate() {
+                let (steady, i) = (j.steady, j.inputs);
+                x[l].iter_mut().zip(i[0]).for_each(|(x, i)| *x = audio(*i));
+                if let Some(f) = j.get::<Self>() {
+                    h[l] = f.factor(steady, i[1]);
+                }
+            }
+            Self::run4(jobs, &x, &h);
+        }
+    }
+}
+
 impl Kernel for Allpass {
     fn process(&mut self, i: &[&[f32]], o: &mut [&mut [f32]]) {
-        let g = prewarp(i[1], self.inv_sr, 5.0);
+        self.process_steady(0, i, o);
+    }
+    fn process_steady(&mut self, steady: u32, i: &[&[f32]], o: &mut [&mut [f32]]) {
+        let h = self.factor(steady, i[1]);
         for (s, y) in o[0].iter_mut().enumerate() {
-            let h = g[s] / (1.0 + g[s]);
+            let h = h[s];
             let mut x = audio(i[0][s]);
             for z in &mut self.s[..self.stages] {
                 let v = (x - *z) * h;
@@ -456,6 +656,12 @@ impl Kernel for Allpass {
             *y = x;
         }
         self.s.iter_mut().for_each(flush);
+    }
+    fn batch(&self) -> Option<Batch> {
+        Some(Self::batch)
+    }
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
     }
     fn reset(&mut self) {
         self.s = [0.0; MAX_STAGES];

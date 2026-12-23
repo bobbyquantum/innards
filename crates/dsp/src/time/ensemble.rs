@@ -33,6 +33,7 @@ struct Ensemble {
 }
 
 impl Fx<N> for Ensemble {
+    const MIX: Option<usize> = Some(MIX);
     fn new(c: &MakeCtx, _: &Config) -> Self {
         let ring = || Ring::seconds(0.02, c.sample_rate);
         Self {

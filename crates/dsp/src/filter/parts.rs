@@ -7,6 +7,7 @@
 #![allow(clippy::manual_clamp)]
 
 use crate::kernel::BLOCK;
+use crate::simd::F4;
 
 /// Clamp a control value; NaN becomes `lo`.
 #[inline(always)]
@@ -128,6 +129,9 @@ struct HalfBand<const L: usize> {
 impl<const L: usize> HalfBand<L> {
     #[inline(always)]
     fn run(&mut self, mut even: [f32; L], mut odd: [f32; L]) -> ([f32; L], [f32; L]) {
+        if L == 2 {
+            return self.run_stereo(even, odd);
+        }
         for s in (0..HB).step_by(2) {
             for l in 0..L {
                 let e = (even[l] - self.y[s][l]) * self.a[s] + self.x[s][l];
@@ -141,6 +145,31 @@ impl<const L: usize> HalfBand<L> {
             }
         }
         (even, odd)
+    }
+
+    /// [`Self::run`] for two signals: both chains of both side by side.
+    #[inline(always)]
+    fn run_stereo(&mut self, mut even: [f32; L], mut odd: [f32; L]) -> ([f32; L], [f32; L]) {
+        let pack = |a: &[f32; L], b: &[f32; L]| F4::new([a[0], a[1], b[0], b[1]]);
+        let mut v = pack(&even, &odd);
+        for s in (0..HB).step_by(2) {
+            // Read and written in one piece: anything else would wait for
+            // the pieces to reach memory, every sample.
+            let x = self.x[s..s + 2].as_flattened_mut();
+            let y = self.y[s..s + 2].as_flattened_mut();
+            let k = F4::new([self.a[s], self.a[s], self.a[s + 1], self.a[s + 1]]);
+            let out = (v - F4::load(y)) * k + F4::load(x);
+            v.store(x);
+            out.store(y);
+            v = out;
+        }
+        let v = v.array();
+        even.copy_from_slice(&v[..2]);
+        odd.copy_from_slice(&v[2..]);
+        (even, odd)
+    }
+    fn still(&self) -> bool {
+        self.x.iter().chain(&self.y).flatten().all(|v| *v == 0.0)
     }
     fn reset(&mut self) {
         self.x = [[0.0; L]; HB];
@@ -191,6 +220,10 @@ impl<const I: usize, const O: usize> Os2<I, O> {
         self.up.flush();
         self.down.flush();
     }
+    /// Nothing left ringing.
+    pub fn still(&self) -> bool {
+        self.up.still() && self.down.still()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -229,6 +262,9 @@ impl<const L: usize> Tpt2<L> {
     }
     pub fn flush(&mut self) {
         self.s1.iter_mut().chain(&mut self.s2).for_each(flush);
+    }
+    pub fn still(&self) -> bool {
+        self.s1.iter().chain(&self.s2).all(|s| *s == 0.0)
     }
 }
 
@@ -303,6 +339,9 @@ impl Brighten {
     }
     pub fn flush(&mut self) {
         flush(&mut self.0);
+    }
+    pub fn still(&self) -> bool {
+        self.0 == 0.0
     }
 }
 

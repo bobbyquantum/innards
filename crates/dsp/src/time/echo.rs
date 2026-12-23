@@ -97,6 +97,7 @@ impl Echo {
 }
 
 impl Fx<N> for Echo {
+    const MIX: Option<usize> = Some(MIX);
     fn new(c: &MakeCtx, _: &Config) -> Self {
         let sr = c.sample_rate;
         let seed = c.seed ^ ((c.lane as u64) << 32);

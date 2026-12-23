@@ -45,6 +45,14 @@ impl Fx<N> for Tremolo {
     }
 
     fn run(&mut self, c: &mut Ctl<N>, x: &[Frame], y: &mut [Frame]) {
+        if c.rests_at(DEPTH, 0.0) && c.rests_at(HARMONIC, 0.0) {
+            c.skip(x.len());
+            self.phase = (self.phase + c.v[RATE] * x.len() as f32 / self.sr).fract();
+            self.split.clear();
+            self.gain = [1.0; 2];
+            y.copy_from_slice(x);
+            return;
+        }
         for (x, y) in x.iter().zip(y) {
             c.tick();
             self.phase = (self.phase + c.v[RATE] / self.sr).fract();

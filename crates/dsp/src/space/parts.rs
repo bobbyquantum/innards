@@ -27,6 +27,20 @@ impl Diffuser {
         }
         y
     }
+    /// [`Self::tick`] for up to a period of frames, in place.
+    pub fn run(&mut self, x: &mut [Frame], g: impl Fn(usize) -> f32) {
+        let m = x.len();
+        let g: [f32; PERIOD] = std::array::from_fn(g);
+        let g2 = g.map(|g| 0.85 * g);
+        for (c, side) in self.stages.iter_mut().enumerate() {
+            let mut y = [0.0f32; PERIOD];
+            y.iter_mut().zip(&*x).for_each(|(y, x)| *y = x[c]);
+            for (i, a) in side.iter_mut().enumerate() {
+                a.run(&mut y[..m], if i < 2 { &g } else { &g2 });
+            }
+            x.iter_mut().zip(&y).for_each(|(x, y)| x[c] = *y);
+        }
+    }
     pub fn clear(&mut self) {
         self.stages.iter_mut().flatten().for_each(Allpass::clear);
     }

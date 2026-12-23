@@ -41,6 +41,7 @@ struct Nonlin {
 }
 
 impl Fx<N> for Nonlin {
+    const MIX: Option<usize> = Some(MIX);
     fn new(c: &MakeCtx, _: &Config) -> Self {
         let sr = c.sample_rate;
         let mut rng = Rng::new(0x805);

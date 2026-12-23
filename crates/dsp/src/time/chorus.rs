@@ -46,6 +46,7 @@ fn start_phase(i: usize) -> f32 {
 }
 
 impl Fx<N> for Chorus {
+    const MIX: Option<usize> = Some(MIX);
     fn new(c: &MakeCtx, _: &Config) -> Self {
         let sr = c.sample_rate;
         let ring = || Ring::seconds(0.09, sr);

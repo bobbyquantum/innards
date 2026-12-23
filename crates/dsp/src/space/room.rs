@@ -88,6 +88,7 @@ struct Room {
 }
 
 impl Fx<N> for Room {
+    const MIX: Option<usize> = Some(MIX);
     fn new(c: &MakeCtx, _: &Config) -> Self {
         let sr = c.sample_rate;
         let images = trace();
@@ -151,16 +152,18 @@ impl Fx<N> for Room {
         let mut late = [[0.0; 2]; PERIOD];
         self.walls.run(&self.before, &mut early[..m]);
         self.door.run(&self.before, &mut late[..m]);
+        let [far, width, mix] = c.rows(m, [DISTANCE, WIDTH, MIX]);
+        self.diffuser.run(&mut late[..m], |_| 0.65);
+        let mut wet = [[0.0; 2]; PERIOD];
+        self.tank.run(&late[..m], &mut wet[..m]);
+        self.soft.run(&mut early[..m], false);
         for k in 0..m {
-            c.tick();
-            let tail = self.tank.tick(self.diffuser.tick(late[k], 0.65));
-            let first = self.soft.low(early[k]);
-            let far = c.v[DISTANCE];
-            let (e, l) = (1.3 * (1.0 - 0.75 * far), 0.24 + 0.75 * far);
-            let wet = [e * first[0] + l * tail[0], e * first[1] + l * tail[1]];
-            let wet = widen(self.cuts.tick(wet), c.v[WIDTH]);
-            y[k] = blend(x[k], wet, c.v[MIX]);
+            let first = early[k];
+            let (e, l) = (1.3 * (1.0 - 0.75 * far[k]), 0.24 + 0.75 * far[k]);
+            wet[k] = [e * first[0] + l * wet[k][0], e * first[1] + l * wet[k][1]];
         }
+        self.cuts.run(&mut wet[..m]);
+        finish(x, &wet[..m], &width, &mix, y);
     }
 
     fn reset(&mut self) {

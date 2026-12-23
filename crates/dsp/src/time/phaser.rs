@@ -37,6 +37,7 @@ struct Phaser {
 }
 
 impl Fx<N> for Phaser {
+    const MIX: Option<usize> = Some(MIX);
     const RAW: &'static [usize] = &[MOD];
 
     fn new(c: &MakeCtx, _: &Config) -> Self {
