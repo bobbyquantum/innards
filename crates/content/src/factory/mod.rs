@@ -5,6 +5,7 @@
 //!
 //! * [`offline`] — the workbench: modes, noise, filters, our own kernels.
 //! * [`drum`], [`kits`], [`perc`] — drums and the kits they stand in.
+//! * [`section`], [`tones`] — players, singers and other pitched things.
 //! * [`measure`] — what a sample is like, in numbers.
 
 use std::collections::HashMap;
@@ -16,10 +17,14 @@ use innards_song::file::FACTORY;
 use innards_song::{Content, Project};
 
 pub mod drum;
+pub mod fx;
 pub mod kits;
+pub mod loops;
 pub mod measure;
 pub mod offline;
 pub mod perc;
+pub mod section;
+pub mod tones;
 
 /// How to make one sample. Must be deterministic.
 #[derive(Clone, Copy)]
@@ -41,6 +46,21 @@ const FAMILIES: &[&[Recipe]] = &[
     kits::METAL_KIT,
     kits::GLITCH_KIT,
     perc::PERC_KIT,
+    tones::CHOIRS,
+    tones::STRING_SECTION,
+    tones::BRASSES,
+    tones::FLUTES,
+    tones::UPRIGHTS,
+    tones::GUITARS,
+    tones::KEYS,
+    tones::CHOPS,
+    tones::HITS,
+    loops::BREAKS,
+    loops::PERCUSSION,
+    loops::MELODIES,
+    fx::MOVES,
+    fx::IMPACTS,
+    fx::ENDLESS,
 ];
 
 pub fn recipes() -> impl Iterator<Item = &'static Recipe> {
@@ -117,3 +137,6 @@ pub fn mentioned(p: &Patch, out: &mut Vec<String>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -305,7 +305,9 @@ pub fn hiss(n: usize, spectrum: &[(f32, f32)], seed: u64) -> Vec<f32> {
     let bin = SR / size as f32;
     for k in 1..size / 2 {
         let hz = k as f32 * bin;
-        let a = if hz < 15.0 { 0.0 } else { gain(curve(spectrum, hz)) };
+        // Below the first point it falls by 18 dB per octave: no rumble.
+        let under = (hz / spectrum[0].0).min(1.0).powi(3);
+        let a = under * gain(curve(spectrum, hz));
         let p = rng.unit();
         // Uneven magnitudes are what separates noise from a chord.
         let a = a * (-rng.unit().max(1e-6).ln()).sqrt();
@@ -409,7 +411,7 @@ pub fn one_shot(name: &str, mut x: Stereo) -> Sample {
     x.filter(Filter::High, 18.0, 0.7);
     let peak = x.peak().max(1e-9);
     let loud = |i: usize, db: f32| x.l[i].abs().max(x.r[i].abs()) > peak * gain(db);
-    let first = (0..x.len()).find(|&i| loud(i, -46.0)).unwrap_or(0).saturating_sub(4);
+    let first = (0..x.len()).find(|&i| loud(i, -41.0)).unwrap_or(0).saturating_sub(4);
     let last = (0..x.len()).rev().find(|&i| loud(i, -66.0)).map_or(x.len(), |i| i + 1);
     let n = last - first;
     let out = frames(0.004).max(n / 8).min(n);
@@ -433,6 +435,14 @@ pub fn balanced(name: &str, x: Stereo, most: f32) -> Sample {
     let mut s = one_shot(name, x);
     let over = super::measure::loudness(&super::measure::mono(&s)) - most;
     let g = gain(-over.clamp(0.0, 6.0));
+    s.channels.iter_mut().flatten().for_each(|v| *v *= g);
+    s
+}
+
+/// Bring a pitched sample to `level` ([`super::measure::loudness`]), so that
+/// the roots of an instrument match, without passing the usual peak.
+pub fn matched(mut s: Sample, level: f32) -> Sample {
+    let g = gain(level - super::measure::loudness(&super::measure::mono(&s))).min(PEAK / s.peak().max(1e-9));
     s.channels.iter_mut().flatten().for_each(|v| *v *= g);
     s
 }
