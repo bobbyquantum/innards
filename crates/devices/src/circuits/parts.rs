@@ -11,8 +11,8 @@ pub use crate::effects::parts::*;
 /// Circuit steps per sample. Twice keeps the fizz of a clipping stage from
 /// folding back into the notes.
 pub const FINE: u32 = 2;
-/// Enough in front of a loudspeaker: what folds back lands above 5 kHz,
-/// where the speaker is silent.
+/// Enough in front of a loudspeaker, where most of what folds back lands
+/// above 5 kHz and is never heard, and for circuits that hardly distort.
 pub const COARSE: u32 = 1;
 
 /// An amplifier knob: 0 to 10.
@@ -237,6 +237,8 @@ pub fn noise_gate(threshold: f32) -> Arc<Patch> {
     let off = b.konst(-79.0);
     let on = b.gt(at, off);
     let range = b.scale(on, 80.0);
+    // The guitar arrives doubled, in volts; the knob speaks of the recording.
+    let at = b.offset(at, 6.0);
     let y = b.effect("gate", "gate", Stereo::both(x), wires! {
         "side l": guitar, "side r": guitar, "use side": 1.0, "threshold": at, "range": range, "hysteresis": 6.0,
         "attack": 0.0003, "hold": 0.025, "release": 0.045, "side hp": 70.0,

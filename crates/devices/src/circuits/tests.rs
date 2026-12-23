@@ -3,7 +3,7 @@ use innards_dsp::testkit::{peak, rms, sine};
 
 use super::DEVICES;
 use super::bench::*;
-use crate::check;
+use crate::{Preset, check};
 
 fn list(v: &[f32]) -> String {
     v.iter().map(|x| format!("{x:6.1}")).collect::<Vec<_>>().join(" ")
@@ -70,11 +70,44 @@ fn every_device_passes() {
 #[test]
 #[ignore = "prints, doesn't judge"]
 fn bench_cpu() {
-    let x = riff();
-    for d in DEVICES {
-        let mut r = Rig::new(d.id, &[]);
-        let two: Vec<f32> = (0..3).map(|_| cpu(&mut r, &x)).collect();
-        println!("{:<12} {two:5.2?} %", d.id);
+    use innards_engine::Event;
+    // `DEVICE=highgain,crunchamp` for some of them.
+    let only = std::env::var("DEVICE").unwrap_or_default();
+    let x = &riff()[..frames(2.0)];
+    // Something for the instruments: a busy beat, or a line.
+    let beat = [36u8, 42, 38, 46, 41, 39, 48, 56];
+    for d in DEVICES.iter().filter(|d| only.is_empty() || only.split(',').any(|id| id == d.id)) {
+        let mut costs = Vec::new();
+        for p in std::iter::once(Preset::new("(default)", &[], &[])).chain((d.presets)()) {
+            let rig = || {
+                let mut r = Rig::with(d, &p, &[]);
+                // Whatever has nothing to do comes to rest first.
+                r.notes(3.0, &[]);
+                r.warm_up(x);
+                r.notes = (0..16).map(|i| (r.now() + i as f32 * 0.125, Event::on(if d.id == "breadboard" { beat[i % 8] } else { 36 + (i % 5) as u8 }, 0.9))).collect();
+                r
+            };
+            costs.push((cpu(rig, x), p.name));
+        }
+        let dearest = costs.iter().max_by(|a, b| a.0.total_cmp(&b.0)).expect("a preset");
+        println!("{:<14} default {:5.2} %  dearest {:5.2} % ({})", d.id, costs[0].0, dearest.0, dearest.1);
+    }
+}
+
+#[test]
+#[ignore = "prints, doesn't judge"]
+fn bench_kit_cpu() {
+    use innards_engine::Event;
+    let x = vec![0.0; frames(2.0)];
+    for keys in [&[][..], &[36], &[38], &[39], &[45], &[42], &[56]] {
+        let rig = || {
+            let mut r = Rig::new("breadboard", &[]);
+            // Long enough for everything else to come to rest.
+            r.notes(3.0, &[]);
+            r.notes = (0..8).flat_map(|i| keys.iter().map(move |k| (3.0 + i as f32 * 0.25, Event::on(*k, 0.9)))).collect();
+            r
+        };
+        println!("{keys:?} {:.2} %", cpu(rig, &x));
     }
 }
 
@@ -99,9 +132,12 @@ fn bench_kernels() {
         }
         b.output("left", out);
         b.output("right", out);
-        let (host, engine) = innards_engine::Host::new(&b.build(), innards_engine::CompileOptions::new(SR, 1), Default::default()).unwrap();
-        let mut r = Rig::from(host, engine);
-        println!("{k:<10} {:.3} %", cpu(&mut r, &x) / 10.0);
+        let patch = b.build();
+        let rig = || {
+            let (host, engine) = innards_engine::Host::new(&patch, innards_engine::CompileOptions::new(SR, 1), Default::default()).unwrap();
+            Rig::from(host, engine)
+        };
+        println!("{k:<10} {:.3} %", cpu(rig, &x) / 10.0);
     }
 }
 
@@ -340,10 +376,14 @@ fn distortion_doesnt_fold_back() {
     let x = sine(hz, 0.4, SR, frames(1.0));
     let mut bad = Vec::new();
     for (id, knob) in AMPS.map(|a| (a, "gain")).into_iter().chain(PEDALS.map(|p| (p, if ["overdrive", "distortion"].contains(&p) { "drive" } else { "fuzz" }))) {
-        let worst = impurity(&play(id, &[(knob, 10.0)], &x)[frames(0.5)..], hz);
-        let normal = impurity(&play(id, &[], &x)[frames(0.5)..], hz);
+        // Springs answer with tones of their own; that is not aliasing.
+        let dry: &[(&str, f32)] = if id == "cleanamp" { &[("reverb", 0.0)] } else { &[] };
+        let full: Vec<_> = dry.iter().copied().chain([(knob, 10.0)]).collect();
+        let worst = impurity(&play(id, &full, &x)[frames(0.5)..], hz);
+        let normal = impurity(&play(id, dry, &x)[frames(0.5)..], hz);
         println!("{id:<12} default {normal:6.1} dB  full {worst:6.1} dB");
-        if normal > -35.0 {
+        // A folded wave has the most overtones of all.
+        if normal > if id == "octavefuzz" { -30.0 } else { -40.0 } {
             bad.push(id);
         }
     }

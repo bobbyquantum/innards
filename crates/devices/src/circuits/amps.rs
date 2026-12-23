@@ -38,7 +38,7 @@ fn power_amp(master: f32) -> Arc<Patch> {
     let drive = b.turn(master_knob(master), 0.4, 1.0);
     let x = b.scale(x, 2.5);
     let x = b.label(x, "into the splitter");
-    let y = b.solder("output valves", &schematic("power-stage"), COARSE, wires! { "In": x, "Drive": drive }).first();
+    let y = b.solder("output valves", &schematic("power-pair"), COARSE, wires! { "In": x, "Drive": drive }).first();
     let presence = b.knob(dial("presence", 5.0, "The very top: cutting edge or smooth."));
     let top = b.curve(presence, &[(0.0, -6.0), (5.0, 0.0), (10.0, 6.0)]);
     let y = b.band("presence shelf", 2, y, wires! { "freq": 2700.0, "gain": top, "q": 0.7 });
@@ -54,17 +54,36 @@ struct Loudness {
 
 /// Takes back what `gain` and `master` add in level, so that turning them
 /// changes the tone and not the mix.
-fn volume(gain: ParamSpec, master: ParamSpec, evens: &Loudness) -> Arc<Patch> {
-    let mut b = PatchBuilder::new("volume");
-    let x = b.stereo_in();
+fn made_up(b: &mut PatchBuilder, gain: ParamSpec, master: ParamSpec, evens: &Loudness) -> Sig {
     let (gain, master) = (b.knob(gain), b.knob(master));
     let more = b.curve(gain, evens.gain);
     let more = b.label(more, "made up for gain");
     let less = b.curve(master, evens.master);
     let less = b.label(less, "made up for master");
-    let out = b.knob(db("output", 0.0, -24.0, 12.0, "Level into the mix; doesn't change the tone."));
-    let level = b.sum(&[more, less, out]);
+    b.add(more, less)
+}
+
+fn output_knob() -> ParamSpec {
+    db("output", 0.0, -24.0, 12.0, "Level into the mix; doesn't change the tone.")
+}
+
+fn volume(gain: ParamSpec, master: ParamSpec, evens: &Loudness) -> Arc<Patch> {
+    let mut b = PatchBuilder::new("volume");
+    let x = b.stereo_in();
+    let made_up = made_up(&mut b, gain, master, evens);
+    let out = b.knob(output_knob());
+    let level = b.add(made_up, out);
     let y = b.level("level", x, level);
+    b.stereo_out(y);
+    finish(b)
+}
+
+/// The bass amplifier alone: `output` comes later, for both paths.
+fn even_level(gain: ParamSpec, master: ParamSpec, evens: &Loudness) -> Arc<Patch> {
+    let mut b = PatchBuilder::new("even level");
+    let x = b.stereo_in();
+    let made_up = made_up(&mut b, gain, master, evens);
+    let y = b.level("level", x, made_up);
     b.stereo_out(y);
     finish(b)
 }
@@ -89,7 +108,7 @@ fn one_stage() -> Arc<Patch> {
     let x = b.band("bright cap", 2, x, wires! { "freq": 2200.0, "gain": chime, "q": 0.5 });
     let x = b.scale(x, 0.5);
     let x = b.label(x, "at the first grid");
-    let y = b.solder("valve", &schematic("triode-preamp"), FINE, wires! { "In": x, "Drive": gain, "Level": 0.8 });
+    let y = b.solder("valve", &schematic("triode-preamp"), COARSE, wires! { "In": x, "Drive": gain, "Level": 0.8 });
     let [bass, middle, treble] = tone_pots(&mut b, [5.5, 6.5, 3.5]);
     let y = b.solder("tone stack", &schematic("tone-stack"), COARSE, wires! { "In": y.first(), "Bass": bass, "Mid": middle, "Treble": treble });
     let y = b.scale(y.first(), 1.6);
@@ -99,7 +118,7 @@ fn one_stage() -> Arc<Patch> {
 
 const CLEAN_LEVEL: Loudness = Loudness {
     gain: &[(0.0, 11.5), (3.5, 0.0), (5.0, -4.2), (7.5, -9.4), (10.0, -12.6)],
-    master: &[(0.0, 5.0), (2.5, -1.7), (5.0, -7.9), (7.5, -12.7), (10.0, -16.4)],
+    master: &[(0.0, 5.7), (2.5, -1.0), (5.0, -7.0), (7.5, -12.5), (10.0, -18.0)],
 };
 
 pub fn clean() -> Arc<Patch> {
@@ -152,7 +171,7 @@ fn two_stage(gain: f32, tone: [f32; 3]) -> Arc<Patch> {
     let x = b.input("in");
     let gain = b.turn(gain_knob(gain), 0.3, 1.0);
     let pots = tone_pots(&mut b, tone);
-    let y = b.solder("valves", &schematic("valve-preamp"), FINE, wires! {
+    let y = b.solder("valves", &schematic("valve-preamp"), COARSE, wires! {
         "In": x, "Gain": gain, "Bass": pots[0], "Middle": pots[1], "Treble": pots[2], "Master": 0.8,
     });
     b.output("out", y.first());
@@ -169,7 +188,7 @@ fn tone_pots(b: &mut PatchBuilder, [bass, middle, treble]: [f32; 3]) -> [Sig; 3]
 
 const CRUNCH_LEVEL: Loudness = Loudness {
     gain: &[(0.0, 6.5), (2.5, 2.6), (5.0, 0.3), (7.5, -0.6), (10.0, 0.0)],
-    master: &[(0.0, -10.0), (2.5, -16.2), (5.0, -20.7), (7.5, -22.0), (10.0, -21.5)],
+    master: &[(0.0, -9.3), (2.5, -15.6), (5.0, -20.4), (7.5, -22.9), (10.0, -23.1)],
 };
 
 pub fn crunch() -> Arc<Patch> {
@@ -195,7 +214,7 @@ pub fn crunch_presets() -> Vec<Preset> {
         Preset::new("worn leather", &["crunch", "seventies", "fat"], &[("gain", 7.5), ("bass", 5.0), ("middle", 7.0), ("treble", 4.5), ("master", 7.0), ("speaker", 2.0), ("mic", 4.5)]),
         Preset::new("wiry", &["crunch", "bright", "punk"], &[("gain", 6.0), ("bass", 3.0), ("middle", 6.0), ("treble", 6.0), ("presence", 6.5), ("speaker", 3.0), ("mic", 6.0), ("room", 0.08)]),
         Preset::new("violin tone", &["lead", "smooth", "sustain"], &[("input", 6.0), ("gain", 8.5), ("bass", 5.0), ("middle", 8.0), ("treble", 3.0), ("presence", 3.5), ("speaker", 2.0), ("mic", 3.5), ("room", 0.18)]),
-        Preset::new("almost clean", &["clean", "edge", "rhythm"], &[("input", -6.0), ("gain", 3.5), ("bass", 5.0), ("middle", 6.0), ("treble", 5.0), ("master", 4.0)]),
+        Preset::new("almost clean", &["clean", "edge", "rhythm"], &[("input", -6.0), ("gain", 3.5), ("bass", 5.0), ("middle", 6.0), ("treble", 5.0), ("master", 4.0), ("output", 5.0)]),
         Preset::new("wall of downstrokes", &["crunch", "punk", "thick"], &[("input", 3.0), ("gain", 8.0), ("bass", 4.5), ("middle", 6.5), ("treble", 5.0), ("master", 5.0), ("speaker", 2.0), ("room", 0.12)]),
         Preset::new("broken radio", &["lofi", "special", "narrow"], &[("gain", 8.0), ("bass", 0.0), ("middle", 10.0), ("treble", 6.0), ("presence", 2.0), ("speaker", 0.0), ("mic", 8.0), ("room", 0.0)]),
     ]
@@ -205,7 +224,7 @@ pub fn crunch_presets() -> Vec<Preset> {
 
 const HIGH_GAIN_LEVEL: Loudness = Loudness {
     gain: &[(0.0, 7.5), (2.5, 2.3), (5.0, 0.3), (7.5, -0.2), (10.0, -0.2)],
-    master: &[(0.0, -10.1), (2.5, -16.6), (5.0, -21.1), (7.5, -22.2), (10.0, -20.5)],
+    master: &[(0.0, -9.7), (2.5, -16.1), (5.0, -21.2), (7.5, -23.7), (10.0, -24.0)],
 };
 
 /// What goes in front of a big amplifier for tight riffs: the lows that
@@ -216,7 +235,7 @@ fn tight_boost() -> Arc<Patch> {
     let tight = b.knob(hz("tight", 110.0, 40.0, 400.0, "Cuts the bass before the distortion: palm mutes stay a punch and don't turn into a flap."));
     let y = b.band("low cut", 3, x, wires! { "freq": tight, "q": 0.6 });
     let boost = b.turn(dial("boost", 4.0, "A soft-clipping stage in front: more sustain, tighter attack."), 0.35, 1.0);
-    let y = b.solder("diodes", &schematic("overdrive"), FINE, wires! { "In": y, "Drive": boost, "Tone": 0.6, "Level": 0.8 });
+    let y = b.solder("diodes", &schematic("overdrive"), COARSE, wires! { "In": y, "Drive": boost, "Tone": 0.6, "Level": 0.8 });
     let y = b.scale(y.first(), 2.0);
     let y = b.label(y, "hot into the preamp");
     b.output("out", y);
@@ -264,22 +283,22 @@ fn clean_path() -> Arc<Patch> {
     let hold = b.knob(percent("hold", 0.45, "Evens out the clean path: every note equally heavy."));
     let threshold = b.span(hold, -8.0, -32.0);
     let ratio = b.sweep(hold, 1.2, 6.0);
-    let up = b.span(hold, 1.5, 11.0);
+    let up = b.span(hold, 0.0, 9.0);
     let y = b.effect("compressor", "comp", Stereo::both(x), wires! {
-        "threshold": threshold, "ratio": ratio, "makeup": up, "attack": 0.004, "release": 0.12, "knee": 8.0,
+        "threshold": threshold, "ratio": ratio, "makeup": up, "attack": 0.0015, "release": 0.12, "knee": 8.0,
     });
     // Strings and frets come from the amplifier; here only weight is wanted.
     let y = b.band("weight", 4, y.l, wires! {
         "freq": hz("clean top", 900.0, 120.0, 12_000.0, "How far up the clean path reaches: only the fundamental, or fingers and frets too."), "q": 0.6,
     });
-    let y = b.instep("in step", Stereo::both(y), "circuit:2, circuit:1");
+    let y = b.instep("in step", Stereo::both(y), "circuit:1, circuit:1");
     b.output("out", y.l);
     finish(b)
 }
 
 const BASS_LEVEL: Loudness = Loudness {
     gain: &[(0.0, 10.2), (2.5, 3.0), (4.0, 0.0), (7.5, -3.5), (10.0, -3.7)],
-    master: &[(0.0, -3.2), (2.5, -9.9), (5.0, -15.7), (7.5, -18.6), (10.0, -18.4)],
+    master: &[(0.0, -3.2), (2.5, -9.9), (5.0, -15.7), (7.5, -19.5), (10.0, -20.2)],
 };
 
 pub fn bass() -> Arc<Patch> {
@@ -291,14 +310,14 @@ pub fn bass() -> Arc<Patch> {
     let y = b.instance1("preamp", &two_stage(4.0, [6.0, 6.0, 3.5]), &[y]);
     let y = b.instance1("power amp", &power_amp(4.0), &[y]);
     let y = Stereo::of(&b.instance("cabinet", &bass_cabinet(), &[y]));
-    let y = b.stage("even level", &volume(gain_knob(4.0), master_knob(4.0), &BASS_LEVEL), y, &[]);
+    let y = b.stage("even level", &even_level(gain_knob(4.0), master_knob(4.0), &BASS_LEVEL), y, &[]);
     let clean = b.instance1("clean path", &clean_path(), &[bass]);
-    // Coupling capacitors, split and loudspeaker together turn the lowest
-    // notes half way round: upside down, both paths add up where the weight is.
-    let flip = b.konst(-1.0);
-    let y = b.times(y, flip);
     let blend = b.knob(percent("blend", 0.5, "Clean path against amplifier."));
     let y = b.blend("blend both", Stereo::both(clean), y, blend);
+    let out = b.knob(output_knob());
+    let out = b.offset(out, 2.5);
+    let y = b.level("volume", y, out);
+    let y = b.guard(y);
     b.stereo_out(y);
     b.section("front", View::Knobs, &["input", "split"], None);
     b.section("preamp", View::Circuit, &["gain", "bass", "middle", "treble"], Some("preamp/valves"));
@@ -314,10 +333,10 @@ pub fn bass_presets() -> Vec<Preset> {
         Preset::new("round and sure", &["bass", "clean", "allround"], &[("gain", 3.0), ("blend", 0.4), ("hold", 0.5)]),
         Preset::new("finger growl", &["bass", "rock", "growl"], &[("gain", 5.5), ("middle", 7.0), ("blend", 0.55), ("split", 100.0)]),
         Preset::new("pick attack", &["bass", "rock", "bright"], &[("gain", 5.0), ("bass", 5.0), ("middle", 6.0), ("treble", 5.0), ("presence", 6.0), ("blend", 0.55), ("split", 140.0), ("mic", 6.0)]),
-        Preset::new("under the wall", &["bass", "metal", "tight"], &[("input", 3.0), ("gain", 8.0), ("middle", 6.5), ("treble", 5.0), ("presence", 6.0), ("split", 220.0), ("blend", 0.5), ("hold", 0.75), ("speaker", 0.0)]),
+        Preset::new("under the wall", &["bass", "metal", "tight"], &[("input", 3.0), ("gain", 8.0), ("middle", 6.5), ("treble", 5.0), ("presence", 6.0), ("split", 220.0), ("blend", 0.5), ("hold", 0.75), ("speaker", 0.0), ("output", -2.0)]),
         Preset::new("fuzzed cable", &["bass", "dirty", "stoner"], &[("input", 6.0), ("gain", 9.5), ("bass", 6.0), ("middle", 7.0), ("treble", 4.0), ("master", 6.0), ("blend", 0.7), ("split", 80.0), ("hold", 0.6)]),
         Preset::new("old flatwounds", &["bass", "vintage", "soul"], &[("gain", 3.0), ("bass", 6.0), ("middle", 6.0), ("treble", 1.5), ("presence", 2.0), ("speaker", 1.0), ("mic", 3.0), ("blend", 0.7), ("split", 40.0), ("clean top", 500.0)]),
-        Preset::new("slap and pop", &["bass", "funk", "bright"], &[("gain", 2.0), ("middle", 4.0), ("treble", 5.0), ("presence", 6.0), ("speaker", 2.0), ("blend", 0.4), ("clean top", 8000.0), ("hold", 0.6)]),
+        Preset::new("slap and pop", &["bass", "funk", "bright"], &[("gain", 2.0), ("middle", 4.0), ("treble", 5.0), ("presence", 6.0), ("speaker", 2.0), ("blend", 0.4), ("clean top", 8000.0), ("hold", 0.6), ("output", -2.0)]),
         Preset::new("arena", &["bass", "rock", "big"], &[("gain", 6.0), ("bass", 6.0), ("middle", 6.0), ("treble", 4.5), ("master", 6.0), ("room", 0.25), ("blend", 0.6), ("split", 120.0)]),
         Preset::new("dub pillow", &["bass", "dub", "deep"], &[("gain", 2.0), ("bass", 8.0), ("middle", 4.0), ("treble", 0.0), ("presence", 0.0), ("speaker", 1.0), ("mic", 1.0), ("blend", 0.35), ("split", 40.0), ("clean top", 250.0), ("hold", 0.6)]),
         Preset::new("synth through valves", &["bass", "synth", "warm"], &[("input", -4.0), ("gain", 5.0), ("bass", 5.0), ("middle", 6.0), ("treble", 4.0), ("speaker", 1.0), ("blend", 0.5), ("split", 90.0), ("clean top", 2500.0), ("hold", 0.2)]),

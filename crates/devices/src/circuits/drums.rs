@@ -58,12 +58,26 @@ fn pads() -> Arc<Patch> {
     finish(b)
 }
 
+/// A full trigger from one as tall as the note was hard: chips only look
+/// up when it passes one half.
+fn struck(b: &mut PatchBuilder, trig: Sig) -> Sig {
+    let zero = b.konst(0.0);
+    b.gt(trig, zero)
+}
+
+/// How hard the latest hit was, until the next one.
+fn how_hard(b: &mut PatchBuilder, trig: Sig) -> Sig {
+    let now = struck(b, trig);
+    b.place("how hard", "s&h", Config::default(), wires! { "in": trig, "trig": now }).first()
+}
+
 /// The trigger is one sample long; a circuit wants to see a real pulse.
 /// Below some height its transistors don't notice at all, so a soft note is
 /// a lower pulse but never a missing one; [`softness`] does the rest.
 fn pulse(b: &mut PatchBuilder, trig: Sig) -> Sig {
     let height = b.scale(trig, 0.65);
     let height = b.offset(height, 0.35);
+    let trig = struck(b, trig);
     b.place("trigger pulse", "ahd", Config::default(), wires! {
         "trig": trig, "level": height, "attack": 0.0, "hold": 0.001, "decay": 0.001, "curve": 0.0,
     })
@@ -73,7 +87,7 @@ fn pulse(b: &mut PatchBuilder, trig: Sig) -> Sig {
 /// Circuits even out how hard they are struck. This is the player's hand
 /// behind them: the height of the latest hit, as a gain.
 fn softness(b: &mut PatchBuilder, trig: Sig, y: Sig) -> Sig {
-    let height = b.place("how hard", "s&h", Config::default(), wires! { "in": trig, "trig": trig }).first();
+    let height = how_hard(b, trig);
     let height = b.soften("no click", height, 0.001);
     b.mul(y, height)
 }
@@ -82,6 +96,7 @@ fn softness(b: &mut PatchBuilder, trig: Sig, y: Sig) -> Sig {
 /// little; so that nothing whines or hisses through the pauses, what they
 /// switch is silent between the notes. The circuit can rest, too.
 fn awake(b: &mut PatchBuilder, trig: Sig, seconds: Sig) -> Sig {
+    let trig = struck(b, trig);
     let fall = b.place("awake", "ahd", Config::default(), wires! { "trig": trig, "level": 1.0, "attack": 0.0, "decay": seconds, "curve": 0.0 }).first();
     let steep = b.scale(fall, 20.0);
     let one = b.konst(1.0);
@@ -108,7 +123,7 @@ fn kick() -> Arc<Patch> {
     let decay = b.turn(length("kick", 5.0), 0.15, 0.95);
     let punch = b.turn(dial("kick punch", 6.0, "How far above its note the kick starts."), 0.0, 1.0);
     let tone = b.turn(dial("kick click", 5.0, "The knock of the beater, dull to sharp."), 0.0, 1.0);
-    let y = b.solder("circuit", &schematic("kick"), FINE, wires! {
+    let y = b.solder("circuit", &schematic("kick"), COARSE, wires! {
         "Trigger": p, "Pitch": pitch, "Decay": decay, "Punch": punch, "Tone": tone, "Level": 0.8,
     });
     let y = softness(&mut b, t, y.first());
@@ -128,7 +143,7 @@ fn snare() -> Arc<Patch> {
     let pitch = b.turn(tune("snare", 5.0), 0.0, 1.0);
     let snap = b.turn(length("snare", 4.0), 0.0, 1.0);
     let wires_ = b.turn(dial("snare wires", 7.0, "The rattle under the drum against its shell."), 0.0, 1.0);
-    let y = b.solder("circuit", &schematic("snare"), FINE, wires! {
+    let y = b.solder("circuit", &schematic("snare"), COARSE, wires! {
         "Trigger": p, "Noise": hiss, "Tune": pitch, "Snap": snap, "Wires": wires_, "Level": 0.8,
     });
     let y = softness(&mut b, t, y.first());
@@ -160,7 +175,7 @@ fn tom(name: &str, offset: f32, feedback: f64) -> Arc<Patch> {
     let at = b.label(at, "pitch pot");
     let decay = b.turn(length("tom", 6.0), 0.1, 0.95);
     let bend = b.turn(dial("tom bend", 6.0, "How far the pitch sinks after a hard hit."), 0.0, 1.0);
-    let y = b.solder("circuit", &tom_circuit(feedback), FINE, wires! { "Trigger": p, "Pitch": at, "Decay": decay, "Bend": bend, "Level": 0.8 });
+    let y = b.solder("circuit", &tom_circuit(feedback), COARSE, wires! { "Trigger": p, "Pitch": at, "Decay": decay, "Bend": bend, "Level": 0.8 });
     let y = softness(&mut b, t, y.first());
     b.output("out", y);
     finish(b)
@@ -210,7 +225,10 @@ fn hats() -> Arc<Patch> {
     let mut b = PatchBuilder::new("hats");
     let (closed, open) = (b.input("closed"), b.input("open"));
     let x = b.instance1("metal", &metal(), &[]);
-    let trig = b.add(closed, open);
+    let level = b.add(closed, open);
+    let level = how_hard(&mut b, level);
+    let (closed, open) = (struck(&mut b, closed), struck(&mut b, open));
+    let trig = b.max(closed, open);
     let short = b.knob(seconds("closed decay", 0.07, 0.015, 0.3, "Tick to chick."));
     let long = b.knob(seconds("open decay", 0.55, 0.1, 2.5, "How long the open hat rings, unless the closed one shuts it."));
     // The latest stroke decides how long it rings.
@@ -218,7 +236,7 @@ fn hats() -> Arc<Patch> {
     let zero = b.konst(0.0);
     let is_open = b.gt(was_open, zero);
     let time = b.select(is_open, long, short);
-    let env = b.place("envelope", "ahd", Config::default(), wires! { "trig": trig, "level": trig, "attack": 0.0004, "decay": time, "curve": 0.8 }).first();
+    let env = b.place("envelope", "ahd", Config::default(), wires! { "trig": trig, "level": level, "attack": 0.0004, "decay": time, "curve": 0.8 }).first();
     let y = b.mul(x, env);
     let y = b.band("thin", 3, y, wires! { "freq": 6500.0, "q": 0.9 });
     let y = b.band("thinner", 3, y, wires! { "freq": 5000.0, "q": 0.7 });
@@ -235,7 +253,8 @@ fn clap() -> Arc<Patch> {
     let hiss = b.place("noise", "noise", Config::default(), vec![]).out("white");
     let spread = b.knob(dial("clap spread", 5.0, "How far apart the hands come together."));
     let ms = b.scale(spread, 0.0022);
-    let height = b.place("how hard", "s&h", Config::default(), wires! { "in": trig, "trig": trig }).first();
+    let height = how_hard(&mut b, trig);
+    let trig = struck(&mut b, trig);
     let mut hands = Vec::new();
     for (k, share) in [0.0f32, 0.45, 1.0].into_iter().enumerate() {
         let late = b.scale(ms, share);
@@ -282,7 +301,7 @@ fn cowbell() -> Arc<Patch> {
     };
     let (low, high) = (square("low square", 545.0), square("high square", 815.0));
     let decay = b.turn(length("cowbell", 4.0), 0.0, 0.9);
-    let y = b.solder("circuit", &schematic("cowbell-gate"), FINE, wires! { "Trigger": p, "Low": low, "High": high, "Decay": decay, "Level": 0.8 });
+    let y = b.solder("circuit", &schematic("cowbell-gate"), COARSE, wires! { "Trigger": p, "Low": low, "High": high, "Decay": decay, "Level": 0.8 });
     let y = softness(&mut b, t, y.first());
     let y = b.gain_knob(y, vol("cowbell", 0.0));
     b.output("out", y);

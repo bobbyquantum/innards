@@ -184,8 +184,8 @@ pub fn laddermono_presets() -> Vec<Preset> {
         Preset::new("square hero", &["lead", "hollow", "chiptune"], &[("wave 1", 3.0), ("wave 2", 3.0), ("width", 0.5), ("interval", 12.0), ("level 2", 0.4), ("sub", 0.0), ("cutoff", 2500.0), ("env", 1.5), ("resonance", 2.0)]),
         Preset::new("nasal reed", &["lead", "pulse", "thin"], &[("wave 1", 3.0), ("level 2", 0.0), ("width", 0.14), ("sub", 0.0), ("cutoff", 1500.0), ("env", 1.5), ("resonance", 5.0), ("key follow", 0.8), ("level", 4.0)]),
         Preset::new("wobble floor", &["bass", "lfo", "dubstep"], &[("wave 1", 2.5), ("wave 2", 3.0), ("interval", -12.0), ("cutoff", 260.0), ("env", 0.0), ("LFO", 2.2), ("cycle", 5.0), ("resonance", 5.5), ("push", 8.0), ("f sustain", 1.0), ("sustain", 1.0), ("level", 1.0)]),
-        Preset::new("short pluck", &["pluck", "short", "sequence"], &[("cutoff", 350.0), ("env", 4.0), ("f decay", 0.12), ("f sustain", 0.0), ("decay", 0.25), ("sustain", 0.0), ("release", 0.1), ("resonance", 4.5), ("sub", 0.1), ("level", 2.0)]),
-        Preset::new("wind machine", &["noise", "effect", "sweep"], &[("wave 1", 0.0), ("level 2", 0.0), ("sub", 0.0), ("noise", 1.0), ("cutoff", 600.0), ("LFO", 1.5), ("cycle", 1.0), ("resonance", 7.5), ("env", 0.0), ("attack", 0.5), ("release", 1.2), ("sustain", 1.0), ("level", 3.0)]),
+        Preset::new("short pluck", &["pluck", "short", "sequence"], &[("cutoff", 350.0), ("env", 4.0), ("f decay", 0.12), ("f sustain", 0.0), ("decay", 0.25), ("sustain", 0.0), ("release", 0.1), ("resonance", 4.5), ("sub", 0.1), ("level", 7.0)]),
+        Preset::new("wind machine", &["noise", "effect", "sweep"], &[("wave 1", 0.0), ("level 2", 0.0), ("sub", 0.0), ("noise", 0.8), ("cutoff", 600.0), ("LFO", 1.5), ("cycle", 1.0), ("resonance", 7.0), ("push", -15.0), ("env", 0.0), ("attack", 0.5), ("release", 1.2), ("sustain", 1.0), ("level", 3.0)]),
         Preset::new("detuned giant", &["lead", "wide", "trance"], &[("detune", 24.0), ("level 2", 1.0), ("sub", 0.5), ("cutoff", 1800.0), ("env", 2.0), ("resonance", 2.0), ("push", 4.0), ("f sustain", 0.5)]),
     ]
 }

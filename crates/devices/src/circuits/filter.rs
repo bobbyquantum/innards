@@ -56,7 +56,7 @@ fn resonance_knob() -> ParamSpec {
 fn pair(k: &Kind) -> Arc<Patch> {
     let mut b = PatchBuilder::new(k.name);
     let x = b.stereo_in();
-    let (octaves, resonance, chosen) = (b.input("octaves"), b.input("resonance"), b.input("chosen"));
+    let (octaves, resonance, chosen, stereo) = (b.input("octaves"), b.input("resonance"), b.input("chosen"), b.input("stereo"));
     let zero = b.konst(0.0);
     let on = b.gt(chosen, zero);
     let still = b.konst(10.0);
@@ -73,8 +73,13 @@ fn pair(k: &Kind) -> Arc<Patch> {
     // Ladders are smooth enough for one step per sample, and dear.
     let steps = if k.circuit.ends_with("ladder") { COARSE } else { FINE };
     let morph = (k.circuit == "state-variable").then(|| b.knob(plain("morph", 0.0, 0.0, 2.0, "State-variable circuit only: from low-pass (0) over band-pass (1) to high-pass (2).")));
-    let mut side = |name: &str, x: Sig| {
+    let mut side = |name: &str, x: Sig, used: Option<Sig>| {
         let hot = b.mul(x, into);
+        let (mut cutoff, mut resonance) = (cutoff, resonance);
+        if let Some(used) = used {
+            cutoff = b.select(used, cutoff, zero);
+            resonance = b.select(used, resonance, zero);
+        }
         let mut w = wires! { "In": hot, "Cutoff": cutoff, "Resonance": resonance };
         if k.circuit.ends_with("ladder") {
             w.extend(wires! { "Drive": 0.4 });
@@ -90,7 +95,9 @@ fn pair(k: &Kind) -> Arc<Patch> {
         };
         b.mul(y, back)
     };
-    let y = Stereo { l: side("left", x.l), r: side("right", x.r) };
+    let l = side("left", x.l, None);
+    let r = side("right", x.r, Some(stereo));
+    let y = Stereo { l, r: b.mix(l, r, stereo) };
     b.stereo_out(y);
     finish(b)
 }
@@ -129,14 +136,18 @@ pub fn circuitfilter() -> Arc<Patch> {
     let which = b.knob(choice("circuit", 0, &names, "Transistor ladder: creamy and deep. Diode ladder: rubbery. Screaming: diodes in the feedback tear it apart. State-variable: clear, with band- and high-pass."));
     let resonance = b.turn(resonance_knob(), 0.0, 1.0);
     let push = b.knob(db("push", 0.0, -18.0, 24.0, "Level into the circuit, taken back behind it: more push, more growl."));
-    let hot = b.level("push", x, push);
     let listens = b.mono(x);
+    let stereo = b.knob(switch("stereo", false, "Off, both sides are added up into one circuit, as in the original machines. On, each side has its own, at twice the work."));
+    let stereo = b.soften("no click", stereo, 0.01);
+    let one = b.mix(listens, x.l, stereo);
+    let two = b.mul(x.r, stereo);
+    let hot = b.level("push", Stereo { l: one, r: two }, push);
     let octaves = b.instance1("movement", &movement(), &[listens]);
     let mut wet = Vec::new();
     for (k, kind) in KINDS.iter().enumerate() {
         let here = b.near(which, k);
         let chosen = b.soften(&format!("fade {}", k + 1), here, 0.01);
-        wet.push(Stereo::of(&b.instance(kind.name, &pair(kind), &[hot.l, hot.r, octaves, resonance, chosen])));
+        wet.push(Stereo::of(&b.instance(kind.name, &pair(kind), &[hot.l, hot.r, octaves, resonance, chosen, stereo])));
     }
     let y = wet.into_iter().reduce(|a, c| b.plus(a, c)).unwrap_or(x);
     let mix = b.knob(mix(1.0));
@@ -147,7 +158,7 @@ pub fn circuitfilter() -> Arc<Patch> {
     let back = b.add(back, level);
     let y = b.level("volume", y, back);
     b.stereo_out(y);
-    b.section("circuit", View::Selector, &["circuit", "morph"], None);
+    b.section("circuit", View::Selector, &["circuit", "morph", "stereo"], None);
     b.section("filter", View::Circuit, &["cutoff", "resonance", "push"], Some("transistor ladder/left"));
     b.section("your playing", View::Knobs, &["follow", "fall"], None);
     b.section("LFO", View::Scope, &["LFO", "LFO shape", "sync", "cycle", "rate"], Some("movement/LFO"));
@@ -159,12 +170,12 @@ pub fn circuitfilter_presets() -> Vec<Preset> {
     vec![
         Preset::new("cream", &["ladder", "warm", "smooth"], &[("circuit", 0.0), ("cutoff", 1200.0), ("resonance", 3.0), ("follow", 1.5)]),
         Preset::new("it opens when you play", &["ladder", "envelope", "funk"], &[("circuit", 0.0), ("cutoff", 350.0), ("resonance", 6.0), ("follow", 4.0), ("fall", 0.18)]),
-        Preset::new("rubber band", &["diode", "acid", "squelch"], &[("circuit", 1.0), ("cutoff", 450.0), ("resonance", 8.0), ("follow", 3.5), ("fall", 0.12)]),
+        Preset::new("rubber band", &["diode", "acid", "squelch"], &[("circuit", 1.0), ("cutoff", 450.0), ("resonance", 8.0), ("follow", 3.5), ("fall", 0.12), ("level", 3.0)]),
         Preset::new("steam whistle", &["screaming", "wild", "distorted"], &[("circuit", 2.0), ("cutoff", 700.0), ("resonance", 8.0), ("push", 9.0), ("follow", 2.5)]),
         Preset::new("four bar rise", &["ladder", "sweep", "build"], &[("circuit", 0.0), ("cutoff", 1200.0), ("resonance", 5.0), ("LFO", 3.0), ("cycle", 0.0), ("follow", 0.0)]),
-        Preset::new("step by step", &["state-variable", "random", "rhythm"], &[("circuit", 3.0), ("morph", 1.0), ("cutoff", 1100.0), ("resonance", 6.0), ("LFO", 2.0), ("LFO shape", 5.0), ("cycle", 6.0), ("follow", 0.0)]),
-        Preset::new("telephone booth", &["state-variable", "band", "lofi"], &[("circuit", 3.0), ("morph", 1.0), ("cutoff", 1300.0), ("resonance", 2.0), ("follow", 0.0), ("level", 3.0)]),
-        Preset::new("thin air", &["state-variable", "high", "clean"], &[("circuit", 3.0), ("morph", 2.0), ("cutoff", 600.0), ("resonance", 3.0), ("follow", 0.0)]),
+        Preset::new("step by step", &["state-variable", "random", "rhythm"], &[("circuit", 3.0), ("morph", 1.0), ("cutoff", 1100.0), ("resonance", 6.0), ("LFO", 2.0), ("LFO shape", 5.0), ("cycle", 6.0), ("follow", 0.0), ("level", 3.0)]),
+        Preset::new("telephone booth", &["state-variable", "band", "lofi"], &[("circuit", 3.0), ("morph", 1.0), ("cutoff", 1300.0), ("resonance", 2.0), ("follow", 0.0), ("level", 3.0), ("level", 3.0)]),
+        Preset::new("thin air", &["state-variable", "high", "clean"], &[("circuit", 3.0), ("morph", 2.0), ("cutoff", 600.0), ("resonance", 3.0), ("follow", 0.0), ("level", 3.0)]),
         Preset::new("eighth note gates", &["diode", "rhythm", "sync"], &[("circuit", 1.0), ("cutoff", 700.0), ("resonance", 5.0), ("LFO", 2.5), ("LFO shape", 4.0), ("cycle", 5.0), ("follow", 0.0)]),
         Preset::new("growling bass", &["ladder", "bass", "drive"], &[("circuit", 0.0), ("cutoff", 500.0), ("resonance", 4.0), ("push", 14.0), ("follow", 2.0), ("fall", 0.2)]),
     ]

@@ -4,7 +4,6 @@
 use std::f32::consts::TAU;
 use std::time::{Duration, Instant};
 
-use innards_circuit::CircuitSim;
 use innards_dsp::measure::loudness;
 use innards_dsp::testkit::tone;
 use innards_engine::{Clock, CompileOptions, Engine, Event, Host, Timed};
@@ -24,6 +23,8 @@ pub fn db(x: f32) -> f32 {
 pub struct Rig {
     pub host: Host,
     pub engine: Engine,
+    /// Notes that [`Rig::play`] plays along, seconds from the beginning.
+    pub notes: Vec<(f32, Event)>,
     at: usize,
 }
 
@@ -43,7 +44,7 @@ impl Rig {
         rig
     }
     pub fn from(host: Host, engine: Engine) -> Self {
-        Self { host, engine, at: 0 }
+        Self { host, engine, notes: Vec::new(), at: 0 }
     }
     pub fn set(&mut self, knob: &str, v: f32) {
         assert!(self.host.set_param(knob, v), "no knob `{knob}`");
@@ -69,7 +70,17 @@ impl Rig {
     }
     /// Mono in, left out.
     pub fn play(&mut self, x: &[f32]) -> Vec<f32> {
-        self.stereo(x, x, &[]).0
+        let (from, to) = (self.now(), self.now() + x.len() as f32 / SR);
+        let now: Vec<_> = self.notes.iter().filter(|(t, _)| (from..to).contains(t)).map(|(t, e)| (t - from, *e)).collect();
+        self.stereo(x, x, &now).0
+    }
+    /// Seconds played so far.
+    pub fn now(&self) -> f32 {
+        self.at as f32 / SR
+    }
+    /// Caches filled, filters settled.
+    pub fn warm_up(&mut self, x: &[f32]) {
+        self.play(&x[..frames(0.2)]);
     }
     pub fn notes(&mut self, seconds: f32, notes: &[(f32, Event)]) -> Vec<f32> {
         let quiet = vec![0.0; frames(seconds)];
@@ -81,25 +92,21 @@ pub fn play(id: &str, knobs: &[(&str, f32)], x: &[f32]) -> Vec<f32> {
     Rig::new(id, knobs).play(x)
 }
 
-/// Percent of one core while `x` plays. Other programs slow everything down,
-/// so a circuit of known cost runs in turns with the device and serves as
-/// the yardstick.
-pub fn cpu(rig: &mut Rig, x: &[f32]) -> f32 {
-    /// `power-stage` at 2x on an idle M1 performance core.
-    const KNOWN: f32 = 5.3;
-    let c = super::parts::schematic("power-stage");
-    let mut yard = CircuitSim::new(&c, SR, 2).expect("yardstick");
-    let (mut device, mut stick) = (Duration::ZERO, Duration::ZERO);
-    let mut out = [0.0; 480];
-    for part in x.chunks_exact(480) {
-        let t = Instant::now();
-        rig.play(part);
-        let middle = Instant::now();
-        yard.process(&[part], &mut [&mut out]);
-        device += middle - t;
-        stick += middle.elapsed();
-    }
-    KNOWN * device.as_secs_f32() / stick.as_secs_f32()
+/// Percent of one core while `x` plays. Other programs steal time and never
+/// give any, so several copies play the same and the quickest counts, a
+/// twentieth of a second at a time.
+pub fn cpu(rig: impl Fn() -> Rig, x: &[f32]) -> f32 {
+    let mut rigs: Vec<Rig> = (0..5).map(|_| rig()).collect();
+    let quickest = |part: &[f32]| {
+        let times = rigs.iter_mut().map(|r| {
+            let start = Instant::now();
+            r.play(part);
+            start.elapsed()
+        });
+        times.min().unwrap_or_default()
+    };
+    let busy: Duration = x.chunks_exact(2400).map(quickest).sum();
+    100.0 * busy.as_secs_f32() * SR / x.len() as f32
 }
 
 // ---- players -------------------------------------------------------------

@@ -77,8 +77,8 @@ pub fn overdrive_presets() -> Vec<Preset> {
     vec![
         Preset::new("warm push", &["overdrive", "warm", "rhythm"], &[("drive", 3.0), ("tone", 4.5)]),
         Preset::new("singing middle", &["overdrive", "lead", "sustain"], &[("drive", 7.5), ("tone", 5.5)]),
-        Preset::new("in front of an amp", &["boost", "tight", "amp"], &[("drive", 1.0), ("tone", 6.0), ("tight", 120.0), ("level", 9.0)]),
-        Preset::new("tight for riffs", &["boost", "metal", "amp"], &[("drive", 2.0), ("tone", 6.5), ("tight", 220.0), ("level", 10.0)]),
+        Preset::new("in front of an amp", &["boost", "tight", "amp"], &[("drive", 1.0), ("tone", 6.0), ("tight", 120.0), ("level", 3.5)]),
+        Preset::new("tight for riffs", &["boost", "metal", "amp"], &[("drive", 2.0), ("tone", 6.5), ("tight", 220.0), ("level", 5.0)]),
         Preset::new("bass with bones", &["bass", "overdrive", "blend"], &[("drive", 6.0), ("tone", 6.0), ("tight", 120.0), ("blend", 0.5)]),
         Preset::new("dull roar", &["overdrive", "dark", "fuzzy"], &[("drive", 10.0), ("tone", 2.0)]),
         Preset::new("keys on fire", &["keys", "overdrive", "organ"], &[("drive", 5.0), ("tone", 5.5), ("blend", 0.7)]),
@@ -307,10 +307,10 @@ pub fn fetphaser() -> Arc<Patch> {
     let at = b.add(centre, moved);
     let at = b.label(at, "gate voltage");
     let feedback = b.turn(dial("chew", 4.0, "Feedback round the four stages: from a gentle sway to a hollow, vocal ring."), 0.0, 0.9);
-    let y = b.solder("circuit", &schematic("jfet-phaser"), FINE, wires! { "In": mono, "Sweep": at, "Feedback": feedback, "Depth": 1.0 }).first();
+    let y = b.solder("circuit", &schematic("jfet-phaser"), COARSE, wires! { "In": mono, "Sweep": at, "Feedback": feedback, "Depth": 1.0 }).first();
     // The circuit adds the shifted signal to the dry one. Subtracting it
     // instead puts peaks where the notches are: that goes to the right.
-    let dry = b.instep("clean", Stereo::both(mono), "circuit:2").l;
+    let dry = b.instep("clean", Stereo::both(mono), "circuit:1").l;
     let twice = b.scale(dry, 2.0);
     let mirror = b.sub(twice, y);
     let wide = b.knob(percent("width", 0.5, "The notches of one side become peaks on the other. Mono at 0."));
@@ -381,7 +381,7 @@ pub fn ringmod_presets() -> Vec<Preset> {
         Preset::new("square tremor", &["ring", "tremolo", "slow"], &[("frequency", 6.0), ("depth", 10.0)]),
         Preset::new("underwater station", &["ring", "wobble", "scifi"], &[("frequency", 300.0), ("wobble", 5.0), ("wobble rate", 0.3), ("spread", 20.0)]),
         Preset::new("two clocks", &["ring", "beating", "wide"], &[("frequency", 110.0), ("spread", 60.0), ("mix", 0.6)]),
-        Preset::new("glass dust", &["ring", "high", "shimmer"], &[("frequency", 2600.0), ("mix", 0.35), ("depth", 9.0)]),
+        Preset::new("glass dust", &["ring", "high", "shimmer"], &[("frequency", 1500.0), ("mix", 0.35), ("depth", 7.0)]),
         Preset::new("falling satellites", &["ring", "wild", "sweep"], &[("frequency", 700.0), ("wobble", 20.0), ("wobble rate", 0.12), ("shape", 1.0), ("spread", 35.0)]),
     ]
 }
