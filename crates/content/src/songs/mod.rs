@@ -2,6 +2,7 @@
 
 use innards_song::Project;
 
+mod chip;
 mod lofi;
 mod synthwave;
 
@@ -21,6 +22,7 @@ pub struct Song {
 pub const SONGS: &[Song] = &[
     synthwave::SONG,
     lofi::SONG,
+    chip::SONG,
 ];
 
 pub fn find(id: &str) -> Option<&'static Song> {
