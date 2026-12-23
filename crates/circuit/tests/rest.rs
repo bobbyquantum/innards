@@ -61,3 +61,49 @@ fn a_knob_wakes_it_up_and_oscillators_still_start_by_themselves() {
     assert!(!b.sim.at_rest());
     assert!(peak(&y[seconds(3.5)..]) > 0.1, "sings at {}", peak(&y[seconds(3.5)..]));
 }
+
+/// Next to one that never rests, because a whisper far below its own noise
+/// keeps it awake: with the pots anywhere, also where an oscillation takes
+/// its time to grow.
+#[test]
+fn no_oscillator_is_frozen_while_it_grows() {
+    let all: Vec<&str> = stock::all().iter().map(|s| s.key).collect();
+    let next = std::sync::Mutex::new(all.into_iter().enumerate());
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                loop {
+                    let Some((i, key)) = next.lock().unwrap().next() else { return };
+                    grows_all_the_same(key, i as u64 + 7);
+                }
+            });
+        }
+    });
+}
+
+fn grows_all_the_same(key: &str, mut seed: u64) {
+    let mut unit = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 40) as f32 / 16_777_216.0
+    };
+    let whisper = vec![1e-20f32; seconds(1.0)];
+    let pots: Vec<String> = Bench::stock(key, 1).pots();
+    for _ in 0..if pots.is_empty() { 0 } else { 3 } {
+        let (mut a, mut b) = (Bench::stock(key, 1), Bench::stock(key, 1));
+        let mut at = Vec::new();
+        for p in &pots {
+            let v = [0.0, 1.0, unit(), unit(), 0.5 + unit() * 0.5][(unit() * 5.0) as usize];
+            a.set(p, v);
+            b.set(p, v);
+            at.push(format!("{p} {v:.3}"));
+        }
+        let (mut x, mut y) = (0.0, 0.0);
+        for _ in 0..8 {
+            x = peak(&a.run(&[], whisper.len())[0]);
+            y = peak(&b.run(&[&whisper], whisper.len())[0]);
+        }
+        assert!((x - y).abs() <= 1e-3 + 0.05 * y, "{key}: {x} instead of {y} with {}", at.join(", "));
+    }
+}

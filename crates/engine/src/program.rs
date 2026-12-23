@@ -17,6 +17,7 @@
 
 use std::mem::MaybeUninit;
 use std::ops::Range;
+use std::sync::Arc;
 
 use innards_dsp::math;
 use innards_dsp::kernel::{BATCH, BATCH_INPUTS, Batch, Job};
@@ -264,13 +265,15 @@ pub struct Program {
     pub(crate) regs: Vec<f32>,
     /// Per register: do all [`BLOCK`] samples hold the same value?
     pub(crate) flat: Vec<bool>,
-    #[cfg(test)]
+    /// Take no shortcuts; see [`crate::Engine::take_no_shortcuts`].
     pub(crate) plain: bool,
     pub(crate) state: Vec<f32>,
     pub(crate) scratch: Vec<f32>,
     pub(crate) steps: Vec<Step>,
     pub(crate) kernels: Vec<KernelNode>,
     pub(crate) params: Vec<ParamBind>,
+    /// The knobs `params` belong to.
+    pub(crate) bank: Arc<ParamBank>,
     pub(crate) voice_regs: VoiceRegs,
     pub(crate) globals: GlobalRegs,
     pub(crate) outputs: Vec<u32>,
@@ -405,19 +408,24 @@ impl Program {
         &self.regs[r..r + BLOCK]
     }
 
+    /// Is any parameter not where it was in the last block?
+    pub(crate) fn has_moved(&self, auto: &[f32]) -> bool {
+        self.params.iter().any(|p| target(p, &self.bank, auto) != p.last)
+    }
+
     /// Bring parameter registers up to date, gliding continuous ones.
-    pub(crate) fn load_params(&mut self, bank: &ParamBank, auto: &[f32], n: usize, glide: f32) {
+    pub(crate) fn load_params(&mut self, auto: &[f32], n: usize, glide: f32) {
         for p in &mut self.params {
-            let slot = p.slot as usize;
-            let a = auto.get(slot).copied().unwrap_or(f32::NAN);
-            let target = if a.is_nan() { bank.get(slot) } else { a };
+            let target = target(p, &self.bank, auto);
             if target == p.last {
                 continue;
             }
             let r = p.reg as usize * BLOCK;
             let reg = &mut self.regs[r..r + BLOCK];
             self.flat[p.reg as usize] = false;
-            let near = (target - p.last).abs() <= 1e-4 * target.abs().max(p.last.abs());
+            // Nothing is near zero in proportion.
+            let close = (1e-4 * target.abs().max(p.last.abs())).max(1e-8);
+            let near = (target - p.last).abs() <= close;
             if p.stepped || p.last.is_nan() || near {
                 reg.fill(target);
                 self.flat[p.reg as usize] = true;
@@ -524,7 +532,6 @@ impl Program {
         debug_assert!((1..=BLOCK).contains(&n));
         self.lanes.peak = [0.0; MAX_VOICES];
         let count = self.steps.len();
-        #[cfg(test)]
         if self.plain {
             return self.run_plain(n);
         }
@@ -543,7 +550,7 @@ impl Program {
     }
 
     /// Without any shortcut: nothing counts as flat, every kernel runs alone.
-    #[cfg(test)]
+    /// Allocates.
     fn run_plain(&mut self, n: usize) {
         for i in 0..self.steps.len() {
             let group = match &self.steps[i] {
@@ -636,6 +643,15 @@ impl Program {
                 }
             }
         }
+    }
+}
+
+/// Where a parameter should be: automation goes before the knob.
+fn target(p: &ParamBind, bank: &ParamBank, auto: &[f32]) -> f32 {
+    let slot = p.slot as usize;
+    match auto.get(slot) {
+        Some(a) if !a.is_nan() => *a,
+        _ => bank.get(slot),
     }
 }
 

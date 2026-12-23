@@ -260,6 +260,9 @@ impl Wav {
     }
 
     fn write(&mut self, left: &[f32], right: &[f32]) -> Result<(), String> {
+        if (self.0.duration() as u64 + left.len() as u64) * 6 > innards_dsp::MOST_WAV {
+            return Err("the song is too long for a WAV file, which can have 4 GB".into());
+        }
         for x in left.iter().zip(right).flat_map(|(l, r)| [l, r]) {
             self.0.write_sample((x.clamp(-1.0, 1.0) * 8_388_607.0) as i32).map_err(|e| e.to_string())?;
         }

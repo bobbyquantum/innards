@@ -22,7 +22,8 @@ can rewire component by component**. Nothing is sealed.
 
 * **Real-time safety.** Code reached from the audio callback never allocates,
   frees, locks, does I/O or panics. Allocate in constructors. Memory goes back
-  to the host thread through a graveyard queue.
+  to the host thread through a graveyard queue. A device that panics all the
+  same is left out, and the person is told, until its patch changes.
 * **Numbers.** Audio is `f32`, nominal ±1. Internals may use `f64`. Every
   kernel must survive silence, NaN/inf input, extreme parameters and any sample
   rate from 22.05k to 192k: output stays finite. Flush denormals.
@@ -33,8 +34,10 @@ can rewire component by component**. Nothing is sealed.
   can offer a short way for resting inputs (`process_steady`). Kernels of one
   kind that don't depend on each other run together and may share SIMD
   registers (`batch`). Every short way gives the same sound as the long one;
-  `crates/dsp/tests/fast_paths.rs` checks it for all kernels. Effects that
-  nobody has turned up sleep. To see what costs what:
+  `crates/dsp/tests/fast_paths.rs` checks it for all kernels and
+  `crates/content/tests/shortcuts.rs` for all devices. Effects that nobody has
+  turned up sleep, and so does every device after five silent seconds, until a
+  sound, a note, a knob or the start of the song wakes it. To see what costs what:
   `cargo run --release -p innards-content --example profile -- SONG [from_bar
   to_bar] [--devices | --steps [NAME] | --kernels]`.
 * **Determinism.** Same project, same render, bit for bit. Seed all noise.

@@ -31,7 +31,7 @@ pub use kernel::{
     BLOCK, Config, Kernel, KernelDef, KernelSpec, MAX_INPUTS, MAX_OUTPUTS, MakeCtx, PortDef, Rng,
     SamplePool, Zone, find, port, registry,
 };
-pub use sample::Sample;
+pub use sample::{MOST_WAV, Sample};
 
 /// All kernel tables, in palette order.
 pub(crate) static TABLES: &[&[KernelDef]] = &[

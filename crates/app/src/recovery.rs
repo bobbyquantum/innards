@@ -54,6 +54,8 @@ impl Recovery {
     /// Where a take can be written to while it is recorded. The project it
     /// belongs to has to be there first: see [`Self::keep`].
     pub fn safe(&mut self) -> Safe {
+        // Whoever records has to hear of it again.
+        self.complained = false;
         let (tx, folder) = channel();
         self.order(Order::Folder(tx));
         Safe { folder, trouble: self.trouble.0.clone() }
@@ -85,7 +87,7 @@ impl Recovery {
         }
     }
 
-    /// Why no copy can be made; told once.
+    /// Why no copy can be made; told once, and once more for every take.
     pub fn trouble(&mut self) -> Option<String> {
         let e = self.trouble.1.try_iter().last()?;
         (!std::mem::replace(&mut self.complained, true)).then_some(e)
@@ -104,13 +106,21 @@ fn work(root: &Path, orders: &Receiver<Order>, trouble: &Sender<String>) {
     let mut mine: Option<(PathBuf, File)> = None;
     while let Ok(order) = orders.recv() {
         match order {
-            Order::Keep(p, origin, recording) => match keep(root, &mut mine, &p, origin.as_deref()) {
-                Ok(dir) if !recording => tape::forget(&dir),
-                Ok(_) => {}
-                Err(e) => {
+            Order::Keep(p, origin, recording) => {
+                let mut done = keep(root, &mut mine, &p, origin.as_deref());
+                if let (false, Some((dir, _))) = (recording, &mine) {
+                    // It is in the project now. If there was no room for
+                    // that, there may be without it: for this copy, or for
+                    // whatever the person removes next.
+                    tape::forget(dir);
+                    if done.is_err() {
+                        done = keep(root, &mut mine, &p, origin.as_deref());
+                    }
+                }
+                if let Err(e) = done {
                     let _ = trouble.send(e);
                 }
-            },
+            }
             Order::Folder(tell) => {
                 if let Some((dir, _)) = &mine {
                     let _ = tell.send(dir.clone());
@@ -128,9 +138,11 @@ fn work(root: &Path, orders: &Receiver<Order>, trouble: &Sender<String>) {
     }
 }
 
-fn keep(root: &Path, mine: &mut Option<(PathBuf, File)>, p: &Project, origin: Option<&Path>) -> Result<PathBuf, String> {
+fn keep(root: &Path, mine: &mut Option<(PathBuf, File)>, p: &Project, origin: Option<&Path>) -> Result<(), String> {
     let text = |e: std::io::Error| e.to_string();
-    if mine.is_none() {
+    // Somebody may have tidied up; another program that starts right now also
+    // removes a folder that isn't locked yet.
+    if mine.as_ref().is_none_or(|(dir, _)| !dir.join(LOCK).exists()) {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let dir = root.join(format!("{now:020}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).map_err(text)?;
@@ -141,8 +153,7 @@ fn keep(root: &Path, mine: &mut Option<(PathBuf, File)>, p: &Project, origin: Op
     let Some((dir, _)) = mine else { return Err("no folder".into()) };
     let name = origin.map_or(String::new(), |o| o.display().to_string());
     file::write_text(&dir.join(ORIGIN), &name)?;
-    file::save_beside(p, dir, origin)?;
-    Ok(dir.clone())
+    file::save_beside(p, dir, origin)
 }
 
 /// Unsaved work of a program that is gone.
@@ -181,7 +192,7 @@ impl Leftover {
         if let Some((heard, spot)) = tape::read(&self.dir) {
             let taken = |p: &Project, n: &str| p.samples.get(n).is_some() || p.missing.iter().any(|d| d.name == n);
             let name = (1..).map(|i| format!("rescued take {i}")).find(|n| !taken(&p, n)).unwrap_or_default();
-            take::lay(&mut p, &heard, spot, &name, 0.0);
+            take::lay(&mut p, heard, spot, &name, 0.0);
         }
         Ok(p)
     }

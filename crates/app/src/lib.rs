@@ -13,6 +13,8 @@ pub mod parts;
 pub mod recovery;
 pub mod shell;
 pub mod shot;
+#[cfg(test)]
+mod stress;
 mod take;
 pub mod tape;
 pub mod versions;

@@ -45,6 +45,8 @@ pub(crate) struct StripShared {
     /// Fader position in dB as heard now, automation included.
     pub gain_now: AtomicU32,
     pub pan_now: AtomicU32,
+    /// A device of this track that has just panicked; 0 = none.
+    pub crashed: AtomicU64,
 }
 
 impl StripShared {
@@ -60,6 +62,7 @@ impl StripShared {
             rms: [zero(), zero()],
             gain_now: zero(),
             pan_now: zero(),
+            crashed: AtomicU64::new(0),
         }
     }
 }
@@ -184,11 +187,25 @@ pub(crate) struct Slot {
     wet: f32,
     /// Bypassed, and not running.
     slept: bool,
+    /// It panicked and is left out until it is edited.
+    broken: bool,
+    #[cfg(test)]
+    sabotaged: bool,
 }
 
 impl Slot {
     pub fn new(id: u64, engine: Option<Box<Engine>>, bypass: bool, side: Option<usize>) -> Self {
-        Self { id, engine, bypass, side, wet: if bypass { 0.0 } else { 1.0 }, slept: false }
+        Self {
+            id,
+            engine,
+            bypass,
+            side,
+            wet: if bypass { 0.0 } else { 1.0 },
+            slept: false,
+            broken: false,
+            #[cfg(test)]
+            sabotaged: false,
+        }
     }
 }
 
@@ -332,6 +349,7 @@ impl Rig {
                     std::mem::swap(&mut s.engine, &mut o.engine);
                     s.wet = o.wet;
                     s.slept = o.slept;
+                    s.broken = o.broken;
                 }
             }
         }
@@ -613,7 +631,13 @@ fn run_slot<'t>(
     let slot = &mut t.slots[i];
     let Some(engine) = slot.engine.as_mut() else { return };
     let goal = if slot.bypass { 0.0 } else { 1.0 };
-    if slot.wet == goal && goal == 0.0 {
+    if slot.broken && engine.idle() {
+        engine.reset();
+        slot.broken = false;
+    }
+    if slot.broken || (slot.wet == goal && goal == 0.0) {
+        // Edits keep coming.
+        engine.idle();
         slot.slept = true;
         return;
     }
@@ -625,13 +649,27 @@ fn run_slot<'t>(
     let [tl, tr] = &mut t.tmp;
     let mut outs = [&mut tl[w.clone()], &mut tr[w.clone()]];
     let evs = if instrument { &t.events[events] } else { &[] };
-    match slot.side.map(other) {
-        Some(o) if !instrument => {
-            let ins = [&t.cur[0][w.clone()], &t.cur[1][w.clone()], &o.pre[0][w.clone()], &o.pre[1][w.clone()]];
-            engine.process(clock, &ins, evs, &mut outs);
+    #[cfg(test)]
+    let sabotaged = std::mem::take(&mut slot.sabotaged);
+    let side = slot.side.map(other);
+    // Everybody waits for this job. If it never ended because of a mistake
+    // in one part, the whole program would stand still.
+    let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        #[cfg(test)]
+        assert!(!sabotaged, "a test wants this");
+        match side {
+            Some(o) if !instrument => {
+                let ins = [&t.cur[0][w.clone()], &t.cur[1][w.clone()], &o.pre[0][w.clone()], &o.pre[1][w.clone()]];
+                engine.process(clock, &ins, evs, &mut outs);
+            }
+            _ if instrument => engine.process(clock, &[], evs, &mut outs),
+            _ => engine.process(clock, &[&t.cur[0][w.clone()], &t.cur[1][w.clone()]], evs, &mut outs),
         }
-        _ if instrument => engine.process(clock, &[], evs, &mut outs),
-        _ => engine.process(clock, &[&t.cur[0][w.clone()], &t.cur[1][w.clone()]], evs, &mut outs),
+    }));
+    if run.is_err() {
+        slot.broken = true;
+        t.shared.crashed.store(slot.id, Ordering::Release);
+        return;
     }
     // Bypass crossfades over about 5 ms.
     let step = (goal - slot.wet).clamp(-1.0, 1.0) / (0.005 * sr);
@@ -1122,6 +1160,13 @@ impl AudioSide {
 
     pub fn playing(&self) -> bool {
         self.playing
+    }
+
+    /// Let a device panic in the next buffer.
+    #[cfg(test)]
+    pub(crate) fn sabotage(&mut self, device: u64) {
+        let slot = self.rig.iter_mut().flat_map(|t| &mut t.slots).find(|s| s.id == device);
+        slot.expect("a device").sabotaged = true;
     }
 
     /// The sound goes to a sound card, so helpers have deadlines to meet.

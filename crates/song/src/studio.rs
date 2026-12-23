@@ -84,6 +84,8 @@ pub struct Studio {
     late: HashMap<u64, usize>,
     /// A device was too busy to take its latest patch.
     behind: bool,
+    /// Devices that panicked and nobody has asked about yet.
+    crashed: Vec<u64>,
 }
 
 /// The parts of a track that decide how the rig is wired.
@@ -118,6 +120,7 @@ impl Studio {
             live_target: Arc::new(AtomicU64::new(0)),
             late: HashMap::new(),
             behind: false,
+            crashed: Vec::new(),
         };
         let p = Project::default();
         let score = Score::build(&p, &|_, _| None);
@@ -138,6 +141,18 @@ impl Studio {
     /// [`Studio::sync`] again soon.
     pub fn behind(&self) -> bool {
         self.behind
+    }
+
+    /// Let the next [`Studio::sync`] make every device anew: another song may
+    /// use the same ids for something else, and nothing of the last one
+    /// should ring on in it.
+    pub fn forget(&mut self) {
+        self.devices.clear();
+        self.strips.clear();
+        self.shape.clear();
+        // The audio thread still has the old score and the old loop.
+        self.behind = true;
+        self.last = self.last.take().map(|p| Project { loop_on: p.loop_on, loop_range: p.loop_range, ..Default::default() });
     }
 
     /// Make the engine match `p`. Cheap when little changed; call it after
@@ -169,7 +184,8 @@ impl Studio {
             self.shape = shape;
         }
         self.devices.retain(|id, _| alive.contains(id));
-        if score_changed(&last, p) || !stale.is_empty() {
+        // A device that lagged behind has its knobs only now.
+        if score_changed(&last, p) || !stale.is_empty() || behind {
             let score = Score::build(p, &|dev, name| {
                 let h = &self.devices.get(&dev)?.host;
                 let slot = h.slot(name)?;
@@ -213,9 +229,11 @@ impl Studio {
             r.resample = false;
             r.error = r.host.load(&d.patch).err().map(|e| e.0);
             r.patch = d.patch.clone();
-            // Knobs new to this version of the patch start at their settings.
-            for (k, v) in &d.params {
-                r.host.set_param(k, *v);
+            // It may be another device altogether, whose knobs have the same
+            // names.
+            let knobs = r.host.info().params.iter().map(|i| (&i.spec.name, i.spec.default));
+            for (k, default) in knobs {
+                r.host.set_param(k, d.params.get(k).copied().unwrap_or(default));
             }
         }
         if r.voice != d.voice {
@@ -364,6 +382,19 @@ impl Studio {
         for r in self.devices.values() {
             r.host.collect_garbage();
         }
+        for s in self.strips.values() {
+            let id = s.crashed.swap(0, Ordering::Acquire);
+            if let Some(r) = self.devices.get_mut(&id) {
+                r.error = Some("it ran into a bug of the program and is switched off until it is changed".into());
+                self.crashed.push(id);
+            }
+        }
+    }
+
+    /// Devices that ran into a bug since the last call. They are left out,
+    /// [`Studio::error`] says so, and an edit gives them another chance.
+    pub fn crashed(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.crashed)
     }
 
     // ---- transport -----------------------------------------------------------

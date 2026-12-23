@@ -24,7 +24,7 @@ innards — a music studio you can open all the way down
   innards rehearse SONG            play through the sound card without a sound and
                                    tell how close it comes to dropouts
       --bars FROM TO               only part of it
-  innards shot PLACE OUT.png       picture of the interface (see --help shot)
+  innards shot PLACE OUT.png       picture of the interface (see innards shot --help)
 ";
 
 pub fn load_song(what: &str) -> Result<Project> {

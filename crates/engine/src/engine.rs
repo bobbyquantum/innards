@@ -7,7 +7,7 @@
 //!   go back through another queue to be dropped by the host.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use crossbeam_queue::ArrayQueue;
 use innards_dsp::{BLOCK, SamplePool};
@@ -77,10 +77,13 @@ pub struct ParamBank {
     values: Box<[AtomicU32]>,
 }
 
-impl ParamBank {
-    fn new() -> Self {
+impl Default for ParamBank {
+    fn default() -> Self {
         Self { values: (0..PARAM_CAPACITY).map(|_| AtomicU32::new(0)).collect() }
     }
+}
+
+impl ParamBank {
     pub fn set(&self, slot: usize, v: f32) {
         self.values[slot].store(v.to_bits(), Ordering::Relaxed);
     }
@@ -120,12 +123,14 @@ pub struct Shared {
     swaps: ArrayQueue<Box<Program>>,
     graveyard: ArrayQueue<Box<Program>>,
     modes: ArrayQueue<VoiceMode>,
-    pub params: ParamBank,
     probes: Vec<Probe>,
     /// Frames written to every probe ring.
     probe_head: AtomicU32,
     probe_count: AtomicU32,
     watches: Vec<Watch>,
+    /// Somebody looks at other signals than before: a sleeping engine would
+    /// show them what was there earlier.
+    looked: AtomicBool,
     voices: AtomicU32,
 }
 
@@ -143,6 +148,8 @@ impl EventSender {
 pub struct Host {
     shared: Arc<Shared>,
     registry: ParamRegistry,
+    /// Where the audio thread reads the knobs of the latest program.
+    bank: Arc<ParamBank>,
     opts: CompileOptions,
     mode: VoiceMode,
     layout: Vec<StateEntry>,
@@ -167,7 +174,6 @@ impl Host {
             swaps: ArrayQueue::new(8),
             graveyard: ArrayQueue::new(16),
             modes: ArrayQueue::new(8),
-            params: ParamBank::new(),
             probes: (0..PROBES)
                 .map(|_| Probe { target: AtomicU64::new(u64::MAX), ring: atomics(PROBE_LEN) })
                 .collect(),
@@ -180,12 +186,14 @@ impl Host {
                     values: atomics(WATCH_LEN),
                 })
                 .collect(),
+            looked: AtomicBool::new(false),
             voices: AtomicU32::new(0),
         });
         let sr = opts.sample_rate;
         let mut host = Host {
             shared: shared.clone(),
             registry: ParamRegistry::default(),
+            bank: Arc::default(),
             opts,
             mode,
             layout: Vec::new(),
@@ -204,18 +212,36 @@ impl Host {
             auto: vec![f32::NAN; PARAM_CAPACITY],
             sr,
             quiet: 0,
+            playing: false,
+            plain: false,
         };
         Ok((host, engine))
     }
 
     fn build(&mut self, patch: &Patch) -> Result<Box<Program>, CompileError> {
         self.collect_garbage();
-        let Compiled { mut program, info, running } =
-            compile_with(patch, &self.opts, &mut self.registry, &self.running)?;
+        let made = compile_with(patch, &self.opts, &mut self.registry, &self.running);
+        let Compiled { mut program, info, running } = match made {
+            // Every name keeps its slot, also after its knob is gone. Once
+            // all are taken, those of this patch start anew.
+            Err(_) if self.registry.is_full() => {
+                let mut registry = ParamRegistry::default();
+                let made = compile_with(patch, &self.opts, &mut registry, &self.running)?;
+                let bank = ParamBank::default();
+                registry.fresh.clear();
+                for p in &made.info.params {
+                    bank.set(p.slot as usize, self.param(&p.spec.name).unwrap_or(p.spec.default));
+                }
+                (self.registry, self.bank) = (registry, Arc::new(bank));
+                made
+            }
+            made => made?,
+        };
         self.info = info;
         for (slot, default) in self.registry.fresh.drain(..) {
-            self.shared.params.set(slot as usize, default);
+            self.bank.set(slot as usize, default);
         }
+        program.bank = self.bank.clone();
         program.migrate_from = self.generation;
         program.migrate_map = migration_map(&self.layout, &program.state_layout);
         // Chips keep running across edits: move matching instances over.
@@ -310,14 +336,14 @@ impl Host {
     pub fn set_param(&self, name: &str, v: f32) -> bool {
         match self.registry.lookup(name) {
             Some(slot) => {
-                self.shared.params.set(slot as usize, v);
+                self.bank.set(slot as usize, v);
                 true
             }
             None => false,
         }
     }
     pub fn param(&self, name: &str) -> Option<f32> {
-        self.registry.lookup(name).map(|s| self.shared.params.get(s as usize))
+        self.registry.lookup(name).map(|s| self.bank.get(s as usize))
     }
     pub fn param_names(&self) -> Vec<String> {
         let mut v: Vec<String> = self.registry.names().map(String::from).collect();
@@ -360,6 +386,7 @@ impl Host {
             let t = self.watched.get(i).and_then(|k| self.info.chips.get(k));
             w.target.store(t.map_or(u64::MAX, |c| generation | *c as u64), Ordering::Relaxed);
         }
+        self.shared.looked.store(true, Ordering::Release);
     }
 
     /// The most recent `out.len()` (≤ [`PROBE_LEN`]) samples of probe `i`,
@@ -419,6 +446,9 @@ pub struct Engine {
     sr: f32,
     /// Frames since anything was audible.
     quiet: u64,
+    /// Was the song playing in the last buffer?
+    playing: bool,
+    plain: bool,
 }
 
 /// Knob smoothing time.
@@ -429,10 +459,6 @@ const SLEEP_SECONDS: f32 = 5.0;
 const QUIET: f32 = 1e-6;
 
 impl Engine {
-    #[cfg(test)]
-    pub(crate) fn program_mut(&mut self) -> &mut Program {
-        &mut self.program
-    }
     pub fn program(&self) -> &Program {
         &self.program
     }
@@ -444,7 +470,13 @@ impl Engine {
     }
     /// Is the device currently skipping work because nothing is audible?
     pub fn asleep(&self) -> bool {
-        self.quiet as f32 > SLEEP_SECONDS * self.sr
+        !self.plain && self.quiet as f32 > SLEEP_SECONDS * self.sr
+    }
+
+    /// Compute everything the long way and never sleep, to check that
+    /// shortcuts change nothing. Allocates: for tests only.
+    pub fn take_no_shortcuts(&mut self) {
+        self.plain = true;
     }
 
     /// Measure from now on what every step costs. Allocates: for tools only.
@@ -481,6 +513,14 @@ impl Engine {
         self.quiet = 0;
     }
 
+    /// Take in edits without making a sound, for a device that is switched
+    /// off. Call it instead of [`Self::process`]. Is it another patch now?
+    pub fn idle(&mut self) -> bool {
+        let before = self.program.generation;
+        self.poll();
+        self.program.generation != before
+    }
+
     fn poll(&mut self) {
         while let Some(mode) = self.shared.modes.pop() {
             self.voices.set_mode(mode);
@@ -508,6 +548,10 @@ impl Engine {
                     }
                 }
             }
+            if !Arc::ptr_eq(&next.bank, &old.bank) {
+                // Other slots: whoever automates them says so again.
+                self.auto.fill(f32::NAN);
+            }
             let old = std::mem::replace(&mut self.program, next);
             if let Err(old) = self.shared.graveyard.push(old) {
                 // Host isn't collecting; leak rather than free on this thread.
@@ -523,6 +567,7 @@ impl Engine {
     /// slices repeats its last one.
     pub fn process(&mut self, clock: &Clock, inputs: &[&[f32]], events: &[Timed], out: &mut [&mut [f32]]) {
         self.poll();
+        self.program.plain = self.plain;
         self.program.probing = self.shared.probe_count.load(Ordering::Relaxed) > 0;
         let frames = out.first().map_or(0, |o| o.len());
         while let Some(ev) = self.shared.events.pop() {
@@ -530,7 +575,10 @@ impl Engine {
             self.quiet = 0;
         }
         let heard = inputs.iter().any(|x| x.iter().any(|v| v.abs() > QUIET));
-        if heard || !events.is_empty() {
+        // A device can sound by itself: hiss, crackle, a clock.
+        let started = std::mem::replace(&mut self.playing, clock.playing) != clock.playing;
+        let stirred = started || self.program.has_moved(&self.auto);
+        if heard || stirred || !events.is_empty() || self.shared.looked.swap(false, Ordering::Acquire) {
             self.quiet = 0;
         }
         if self.asleep() {
@@ -601,7 +649,7 @@ impl Engine {
     fn globals(&mut self, clock: &Clock, beat: f64, step: f64, inputs: &[&[f32]], at: usize, n: usize) {
         let glide = 1.0 - (-(n as f32) / (GLIDE_SECONDS * self.sr)).exp();
         let p = &mut *self.program;
-        p.load_params(&self.shared.params, &self.auto, n, glide);
+        p.load_params(&self.auto, n, glide);
         let (tempo, beats, playing, wheel) =
             (p.globals.tempo, p.globals.beat, p.globals.playing, p.globals.mod_wheel);
         if let Some(r) = tempo {
