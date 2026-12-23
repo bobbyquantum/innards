@@ -2,15 +2,16 @@
 
 use std::collections::HashSet;
 
-use innards_engine::{Edge, NodeId, NodeKind, Port, Prim, Signal};
+use innards_engine::{Edge, NodeId, NodeKind, Port, Prim, Signal, level_key, node_key};
 use innards_ui::theme::{self, Hue};
-use innards_ui::widgets::{Unit, note_name, scope, scope_grid, to_db};
+use innards_ui::widgets::{Canvas, Unit, note_name, scope, scope_grid, to_db};
 use innards_ui::{Align, Cable, CableKind, Cursor, Key, Rect, Response, Sense, Tip, Ui, Vec2, layer, rect, vec2};
 
 use super::actions::Do;
-use super::{Gesture, Here, Level, Loose, PatchView, edits, enter};
+use super::hints::Hint;
+use super::{Gesture, Here, Level, Loose, PatchView, edits, overview};
 use crate::desk::{Desk, id_of};
-use crate::parts::nodeface::{self, Live, Shape, Style, Turned, brief, socket};
+use crate::parts::nodeface::{self, Live, Role, Shape, Style, Turned, brief, socket};
 
 /// How near a cable end has to come to a socket to snap in, on screen.
 const MAGNET: f32 = 26.0;
@@ -18,11 +19,9 @@ const MAGNET: f32 = 26.0;
 impl PatchView {
     pub(super) fn canvas(&mut self, ui: &mut Ui, desk: &mut Desk, r: Rect, here: &Here, l: &mut Level, todo: &mut Vec<Do>) {
         l.seen = r.size();
-        let bounds = l.scene.bounds();
-        // Room for the tools at the top.
-        l.canvas.min_zoom = 0.08;
-        l.canvas.max_zoom = 4.0;
-        l.canvas.fit_once(r, rect(bounds.x, bounds.y - 24.0, bounds.w, bounds.h + 24.0), 30.0);
+        if l.canvas == Canvas::default() {
+            l.canvas = overview(r, l.scene.bounds);
+        }
         let mut canvas = l.canvas;
         let zoom = canvas.zoom;
         let mut tip: Option<(Port, Option<Port>)> = None;
@@ -146,10 +145,9 @@ impl PatchView {
         let reach = 5.0 / zoom.min(1.0) + 1.5;
         let mut best = (reach, None);
         for w in &l.scene.wires {
-            let (Some(a), Some(b)) = (l.output(w.edge.from), l.input(w.edge.to)) else { continue };
-            let around = Rect::from_points(a, b).inset(-60.0 - (a.x - b.x).max(0.0) * 0.6);
-            if around.contains(at) {
-                let d = Cable::new(a, b, theme::NEUTRAL).distance(at);
+            let c = l.cable(w);
+            if c.reaches().inset(-reach).contains(at) {
+                let d = c.distance(at);
                 if d < best.0 {
                     best = (d, Some(w.edge));
                 }
@@ -217,6 +215,14 @@ impl PatchView {
         };
         let view = ui.p.clip_bounds();
         let crowd = l.scene.wires.len();
+        let now = ui.time();
+        self.struck.clear();
+        let voices = desk.studio.device(here.device).map_or(0, |d| d.sounding_voices());
+        let strands = if voices == 0 { 3 } else { voices.clamp(2, 6) as usize };
+        let heard = l.scene.wires.iter().filter_map(|w| self.probes.get(here.tap(w.edge.from)));
+        let heard = heard.filter(|t| t.sound > 0.5).map(|t| t.loud).fold(0.0, f32::max);
+        l.awake = ui.animate(ui.id("awake"), if heard > 0.05 { 1.0 } else { 0.0 });
+        let awake = l.awake;
         for strong in [false, true] {
             for w in &l.scene.wires {
                 let e = w.edge;
@@ -229,27 +235,31 @@ impl PatchView {
                 if (chosen || on_path || around) != strong {
                     continue;
                 }
-                let (Some(a), Some(b)) = (l.output(e.from), l.input(e.to)) else { continue };
-                let reach = ((a.x - b.x).max(0.0) * 0.6 + 40.0).min(260.0);
-                if !Rect::from_points(a, b).inset(-reach).intersects(view) {
+                let cable = l.cable(w);
+                if !cable.reaches().inset(-24.0).intersects(view) {
                     continue;
                 }
                 let key = here.tap(e.from);
-                let from_knob = matches!(l.scene.items[w.from].face.shape, Shape::Knob);
+                let (from, to) = (&l.scene.items[w.from].face, &l.scene.items[w.to].face);
+                let from_knob = matches!(from.shape, Shape::Knob | Shape::Number);
+                // Gates and triggers are events, whatever they are wired to.
+                let event = from.outputs[e.from.port].role == Role::Trigger || to.inputs[e.to.port].role == Role::Trigger;
                 let tap = here.signal(desk, e.from).map(|t| t.signal);
                 let trace = self.probes.get(key);
-                let sound = trace.map_or(0.0, |t| t.sound);
-                let priority = if chosen { 10.0 } else if strong { 6.0 } else if from_knob { 1.0 } else { 2.0 + sound };
+                let sound = if event { 0.0 } else { trace.map_or(0.0, |t| t.sound) };
+                let priority = if chosen { 10.0 } else if strong { 6.0 } else if from_knob { 1.0 } else if event { 3.5 } else { 2.0 + sound };
                 let kind = match tap {
                     Some(Signal::Const) => CableKind::Constant,
-                    Some(Signal::Poly) => CableKind::Poly,
                     Some(Signal::Unused) => CableKind::Unused,
+                    _ if event => CableKind::Event(trace.is_some_and(|t| t.value > 0.5 && t.light > 0.1)),
+                    Some(Signal::Poly) => CableKind::Poly,
                     _ => CableKind::Mono,
                 };
                 let slow = sound < 0.5;
                 let light = trace.map_or(0.0, |t| t.light);
+                let loud = trace.map_or(0.0, |t| t.loud * t.light);
                 let empty: &[f32] = &[];
-                let signal = trace.filter(|t| t.light > 0.03).map_or(empty, |t| &t.shape);
+                let signal = trace.filter(|t| t.light > 0.03 && !event).map_or(empty, |t| &t.shape);
                 let faded: Vec<f32>;
                 let signal = if light < 0.97 && !signal.is_empty() {
                     faded = signal.iter().map(|v| v * light).collect();
@@ -259,16 +269,35 @@ impl PatchView {
                 };
                 // Values are thin and calm, sound is thick and alive.
                 let (width, swing) = match (slow, from_knob) {
-                    (_, true) => (1.0, 1.5),
-                    (true, _) => (1.2, 2.5),
-                    (false, _) => (1.8, if crowd > 80 { 5.0 } else { 7.0 }),
+                    (_, true) => (0.9, 1.5),
+                    (true, _) => (1.15, 2.5),
+                    (false, _) => (1.7 + 0.9 * loud, if crowd > 80 { 5.0 } else { 7.5 }),
                 };
                 // A far away cable must not thin out to nothing.
                 let width = width * (0.8 / zoom).clamp(1.0, 2.6);
-                let dim = if lit.is_some() && !on_path && !chosen { 0.3 } else if slow && !strong { 0.62 } else { 1.0 };
-                let cable = Cable::new(a, b, here.hue).kind(kind).signal(signal).swing(swing).width(width).lit(chosen || on_path || around);
-                let cable = cable.reach(if slow { 640.0 } else { 420.0 });
-                ui.p.with_opacity(dim, |p| cable.draw(p));
+                let rest = if kind == CableKind::Unused { 1.0 } else if from_knob { 0.42 } else if slow { 0.55 + 0.3 * loud } else { 0.5 + 0.7 * loud };
+                let dim = if lit.is_some() && !on_path && !chosen { 0.3 } else if strong { 1.0 } else { 1.0 + (rest.min(1.0) - 1.0) * awake.max(if from_knob { 0.6 } else { 0.0 }) };
+                // A struck note runs along the cable as a bead of light.
+                let tells = event || matches!(from.shape, Shape::Tag);
+                let travel = (cable.from.distance(cable.to) / 1900.0).clamp(0.14, 0.5) as f64;
+                let mut beads = [(9.0f32, 0.0f32); 4];
+                if let Some(t) = trace.filter(|_| tells) {
+                    for (b, (at, k)) in beads.iter_mut().zip(t.strikes.iter().rev()) {
+                        let since = now - at;
+                        *b = ((since / travel) as f32, *k * if event { 1.0 } else { 0.6 });
+                        if event && since > travel {
+                            let flash = (-(since - travel) / 0.16).exp() as f32 * k;
+                            let old = self.struck.entry(e.to.node).or_default();
+                            *old = old.max(flash);
+                        }
+                    }
+                }
+                let dawn = l.dawn(cable.from.x, now);
+                let cable = Cable { hue: here.hue, ..cable }.kind(kind).signal(signal).swing(swing).width(width).lit(chosen || on_path || around);
+                let cable = cable.reach(if slow { 640.0 } else { 420.0 }).strands(strands).beads(&beads).grown(dawn);
+                if dawn > 0.0 {
+                    ui.p.with_opacity(dim, |p| cable.draw(p));
+                }
                 if on == Some(e) {
                     let c = cable.point(0.5);
                     ui.p.with_glow(1.0, |p| p.ring(c, 9.0, 1.5, theme::DYE));
@@ -339,7 +368,7 @@ impl PatchView {
             ui.scope(id, |ui| {
                 let grab = ui.interact(ui.id("node"), r, Sense::CLICK | Sense::DRAG);
                 ui.name(&n.label, r);
-                self.grab(ui, desk, here, l, &grab, id, r, todo);
+                self.grab(ui, here, l, &grab, id, r, todo);
                 self.node_menu(ui, desk, here, l, n, &grab, todo);
                 if matches!(face.shape, Shape::Math | Shape::Function | Shape::Rows | Shape::Tag | Shape::Input | Shape::Output) {
                     let of = if face.outputs.is_empty() { None } else { Some(Port { node: id, port: 0 }) };
@@ -380,8 +409,29 @@ impl PatchView {
                     self.sample_outline(desk, s);
                 }
                 let empty: &[f32] = &[];
+                // What its miniature wiring glows with: taken in turns.
+                let inner = level_key(&[here.path, &[id]].concat());
+                if let NodeKind::Sub(s) = &n.kind
+                    && zoom > 0.2
+                {
+                    for q in nodeface::outline(s).signals() {
+                        self.probes.want((node_key(inner, q.node), q.port), 0.5);
+                    }
+                }
+                let inside = |q: Port| self.probes.get((node_key(inner, q.node), q.port)).map_or(0.0, |t| t.loud);
+                // Idle parts step back while others sound.
+                let outs = (0..face.outputs.len()).filter_map(|o| self.probes.get((key, o)));
+                let busy = match face.shape {
+                    Shape::Output | Shape::Input => 1.0,
+                    Shape::Knob | Shape::Number => 0.45,
+                    _ => outs.map(|t| t.loud).reduce(f32::max).map_or(0.6, |v| (v * 5.0).min(1.0)),
+                };
+                let dawn = l.dawn(r.x, ui.time());
+                let present = (1.0 - 0.32 * l.awake * (1.0 - busy)).max(if grab.hovered || l.sel.contains(&id) { 1.0 } else { 0.0 }) * (0.25 + 0.75 * dawn);
+                let struck = self.struck.get(&id).copied().unwrap_or(0.0);
                 let turned = {
                     let live = Live {
+                        inside: Some(&inside),
                         values,
                         knob,
                         telemetry: self.probes.telemetry(key),
@@ -396,8 +446,13 @@ impl PatchView {
                         selected: l.sel.contains(&id),
                         hovered: grab.hovered || grab.held,
                         fault: faults.contains(&id),
+                        struck,
                     };
-                    nodeface::draw(ui, n, &face, at, &live, &style)
+                    if present < 0.99 {
+                        // Nothing shines through a part that steps back.
+                        ui.p.fill(r, if face.shape.is_plate() { theme::R_PLATE } else { r.h * 0.5 }, theme::FILM);
+                    }
+                    ui.opacity(present, |ui| nodeface::draw(ui, n, &face, at, &live, &style))
                 };
                 if let Some(t) = turned {
                     self.turn(desk, here, l, n, t);
@@ -418,7 +473,7 @@ impl PatchView {
 
     /// Select, move, open.
     #[allow(clippy::too_many_arguments)]
-    fn grab(&mut self, ui: &mut Ui, desk: &mut Desk, here: &Here, l: &mut Level, g: &Response, id: NodeId, r: Rect, todo: &mut Vec<Do>) {
+    fn grab(&mut self, ui: &mut Ui, here: &Here, l: &mut Level, g: &Response, id: NodeId, r: Rect, todo: &mut Vec<Do>) {
         let mods = ui.mods();
         if g.pressed {
             l.cable = None;
@@ -436,7 +491,7 @@ impl PatchView {
         if g.double_clicked {
             let kind = here.patch().node(id).map(|n| &n.kind);
             match kind {
-                Some(NodeKind::Sub(_) | NodeKind::Prim(Prim::Circuit { .. })) => enter(ui, desk, here, id, r),
+                Some(NodeKind::Sub(_) | NodeKind::Prim(Prim::Circuit { .. })) => todo.push(Do::DiveSelected),
                 _ => todo.push(Do::ShowInspector),
             }
         }
@@ -807,6 +862,9 @@ impl PatchView {
         self.probes.want(here.tap(from), 12.0);
         if shown <= 0.0 || ui.is_key_down(Key::Escape) {
             return;
+        }
+        if shown >= 1.0 {
+            self.hints.learned(&desk.library, Hint::Look);
         }
         let p = here.patch();
         let label = p.node(from.node).map_or(String::new(), nodeface::name_of);

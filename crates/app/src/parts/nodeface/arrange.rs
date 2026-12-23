@@ -52,6 +52,9 @@ struct Air {
     y: f32,
     /// Plates above each other in one layer before it is split.
     stack: f32,
+    /// Plates that nothing feeds stand in one column, like the strings of a
+    /// harp, however deep the sums are that they go to.
+    abreast: bool,
 }
 
 /// The top left corner of every part.
@@ -61,7 +64,7 @@ pub fn arrange(parts: &[Part], links: &[Link]) -> Vec<Vec2> {
     }
     let g = Graph::new(parts, links);
     let k = if parts.len() > 50 { 0.8 } else { 1.0 };
-    let air = Air { x: k, y: k, stack: f32::MAX };
+    let air = Air { x: k, y: k, stack: f32::MAX, abreast: false };
     let mut best: Option<(f32, Vec<usize>, Air, Vec<Vec2>)> = None;
     let attempt = |rows: Vec<usize>, air: Air, best: &mut Option<(f32, Vec<usize>, Air, Vec<Vec2>)>| {
         let at = g.compose(&rows, air);
@@ -71,13 +74,16 @@ pub fn arrange(parts: &[Part], links: &[Link]) -> Vec<Vec2> {
         }
     };
     for rows in g.foldings(if parts.len() > 110 { 1 } else { 2 }) {
+        if g.voices() > 2 {
+            attempt(rows.clone(), Air { abreast: true, ..air }, &mut best);
+        }
         attempt(rows, air, &mut best);
     }
     let shape = |at: &[Vec2]| {
         let size = g.bounds(at).size();
         (size.x / size.y.max(1.0)) / (VIEW.x / VIEW.y)
     };
-    if let Some((_, rows, _, at)) = best.clone()
+    if let Some((_, rows, air, at)) = best.clone()
         && shape(&at) < 0.85
     {
         for stack in [VIEW.y * 1.3, VIEW.y * 0.9] {
@@ -128,6 +134,15 @@ impl<'a> Graph<'a> {
         g.depth = g.longest(&|_| true);
         g.pull = g.pulls();
         g
+    }
+
+    /// How many plates start something of their own.
+    fn voices(&self) -> usize {
+        (0..self.parts.len()).filter(|i| self.starts(*i)).count()
+    }
+    fn starts(&self, i: usize) -> bool {
+        let fed = |l: &Link| l.to == i && self.parts[l.from].kind != Kind::Source;
+        self.parts[i].kind == Kind::Plate && !self.links.iter().any(fed)
     }
 
     /// Longest way in pixels to the end, among the parts that are `in_`.
@@ -323,7 +338,9 @@ impl<'a> Graph<'a> {
         let price = 0.07 / (1.0 + self.links.len() as f32 / 60.0);
         // Below this names can't be read.
         let small = (0.6 - zoom).max(0.0) * 1.2;
-        zoom.ln() - small - folds * price - (count - 1) as f32 * 0.07 - thin - (hidden / 2500.0).min(0.6)
+        // A thread or a tower leaves most of the screen empty.
+        let empty = (((size.x / size.y) / (VIEW.x / VIEW.y)).ln().abs() - 0.25).max(0.0) * 0.16;
+        zoom.ln() - small - empty - folds * price - (count - 1) as f32 * 0.07 - thin - (hidden / 2500.0).min(0.6)
     }
 
     /// Place everything, row by row.
@@ -423,6 +440,12 @@ impl<'a> Graph<'a> {
             }
         }
         self.push(&inside, &slot_of, &mut layer);
+        if air.abreast {
+            let starts = |k: &usize| self.starts(members[*k]);
+            let first = (0..members.len()).filter(starts).map(|k| layer[k]).max().unwrap_or(0);
+            (0..members.len()).filter(starts).for_each(|k| layer[k] = first);
+            self.push(&inside, &slot_of, &mut layer);
+        }
         self.unstack(members, &inside, &slot_of, &mut layer, air.stack);
         let count = layer.iter().max().map_or(1, |m| m + 1);
         // Inputs belong to the left edge unless that is far away.

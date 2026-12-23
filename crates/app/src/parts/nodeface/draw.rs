@@ -1,6 +1,6 @@
 //! One node of a patch, with the controls on it.
 
-use innards_engine::{Node, NodeKind, ParamSpec, Prim};
+use innards_engine::{Node, NodeKind, ParamSpec, Port, Prim};
 use innards_ui::theme::{self, Hue};
 use innards_ui::widgets::{Dial, Unit, note_name, scope, trigger};
 use innards_ui::{Align, Color, Edit, Painter, Rect, Tip, Ui, Vec2, rect, vec2};
@@ -22,6 +22,9 @@ pub struct Live<'a> {
     /// Outline (0..1) of the sample it plays.
     pub sample: &'a [f32],
     pub time: f32,
+    /// How much runs through the cables inside a sub-patch, by the output
+    /// they come from.
+    pub inside: Option<&'a dyn Fn(Port) -> f32>,
 }
 
 #[derive(Clone, Copy)]
@@ -32,6 +35,8 @@ pub struct Style {
     pub hovered: bool,
     /// Something is wrong here.
     pub fault: bool,
+    /// Light of a note that has just arrived, fading.
+    pub struck: f32,
 }
 
 /// A control on the node was used.
@@ -44,8 +49,9 @@ pub struct Turned {
     pub held: bool,
 }
 
-/// Text is legible from this zoom on.
-pub const DETAIL: f32 = 0.44;
+/// From this zoom on a face shows everything: rows with names and values.
+/// Below, it is a big name, a big picture and what matters most.
+pub const DETAIL: f32 = 0.66;
 
 pub fn draw(ui: &mut Ui, n: &Node, face: &Face, at: Vec2, live: &Live, st: &Style) -> Option<Turned> {
     let r = rect(at.x, at.y, face.size.x, face.size.y);
@@ -60,6 +66,12 @@ pub fn draw(ui: &mut Ui, n: &Node, face: &Face, at: Vec2, live: &Live, st: &Styl
         Shape::Input | Shape::Output => edge(ui, face, r, st),
         Shape::Chip(_) | Shape::Sub | Shape::Circuit => plate(ui, n, face, r, live, st, out),
     };
+    if st.struck > 0.02 {
+        // The note lands: light spills over the edge.
+        let round = if face.shape.is_plate() { theme::R_PLATE } else { r.h * 0.5 };
+        let c = st.hue.base.alpha(0.55 * st.struck);
+        ui.p.with_glow(2.2 * st.struck, |p| p.stroke(r, round, 1.5, c));
+    }
     if n.off {
         ui.opacity(0.4, |ui| body(ui, &mut out));
         let c = theme::BONE_DIM;
@@ -78,7 +90,7 @@ fn rim(st: &Style) -> (f32, Color) {
     } else if st.hovered {
         (1.0, theme::BONE_DIM)
     } else {
-        (1.0, theme::BONE_FAINT)
+        (1.0 + 0.8 * st.struck, theme::BONE_FAINT.mix(st.hue.bright, st.struck))
     }
 }
 
@@ -198,7 +210,8 @@ fn number_value(ui: &mut Ui, face: &Face, i: usize, area: Rect, st: &Style, out:
     }
     if !typing && st.zoom > 0.35 {
         let c = if hot { theme::BONE } else if set { theme::BONE.alpha(0.9) } else { theme::BONE_DIM };
-        let size = if text.chars().count() > 5 { 10.5 } else { 12.5 };
+        let n = text.chars().count() as f32;
+        let size = (10.5 / st.zoom).min(area.w / (n * 0.54)).clamp(if n > 5.0 { 10.5 } else { 12.5 }, 19.0);
         ui.p.text_in(area, Align::Center, &text, &theme::number().size(size).color(c));
     }
 }
@@ -221,9 +234,10 @@ fn function(ui: &mut Ui, n: &Node, r: Rect, live: &Live, st: &Style) {
         Prim::Abs => "abs",
         _ => &own,
     };
-    if st.zoom >= DETAIL {
-        let q = rect(pic.right() + 4.0, r.y, r.right() - pic.right() - 9.0, r.h);
-        ui.p.text_in(q, Align::Center, name, &theme::small().size(10.5).color(theme::BONE_DIM));
+    let q = rect(pic.right() + 4.0, r.y, r.right() - pic.right() - 9.0, r.h);
+    let size = (10.0 / st.zoom).min(q.w / (name.chars().count() as f32 * 0.55)).clamp(10.5, 17.0);
+    if size * st.zoom > 5.5 {
+        ui.p.text_in(q, Align::Center, name, &theme::small().size(size).color(theme::BONE_DIM));
     }
 }
 
@@ -295,7 +309,7 @@ fn rows(ui: &mut Ui, n: &Node, face: &Face, r: Rect, _live: &Live, st: &Style, o
     let (w, edge) = rim(st);
     ui.p.plate(r, 10.0, theme::PLATE.alpha(0.96), w, edge);
     symbol(&mut ui.p, prim, rect(r.right() - 34.0, r.center().y - 9.0, 20.0, 18.0), st.hue, None);
-    if st.zoom < DETAIL {
+    if st.zoom < 0.4 {
         return;
     }
     for (i, s) in face.inputs.iter().enumerate() {
@@ -366,7 +380,7 @@ fn knob(ui: &mut Ui, n: &Node, r: Rect, live: &Live, st: &Style, out: &mut Optio
     }
     let q = rect(dial.right() + 7.0, r.y, r.right() - dial.right() - 20.0, r.h);
     if st.zoom < DETAIL {
-        return far_name(ui, q, &s.name, st.zoom);
+        return far_name(ui, q, &s.name, &s.format(v), st);
     }
     let k = grow(st.zoom);
     let (top, bottom) = (rect(q.x, r.y + 4.5, q.w, 13.0), rect(q.x, r.y + 17.5, q.w, 12.0));
@@ -378,13 +392,24 @@ fn knob(ui: &mut Ui, n: &Node, r: Rect, live: &Live, st: &Style, out: &mut Optio
     ui.p.text_in(bottom, Align::Left, &text, &style.color(theme::BONE_DIM));
 }
 
-/// A name in one big line, for seeing it from afar.
-fn far_name(ui: &mut Ui, r: Rect, name: &str, zoom: f32) {
-    let size = (10.0 / zoom).min(r.h * 0.62);
-    if size * zoom > 5.0 {
-        let style = theme::small().size(size).color(theme::BONE);
-        let name = ui.p.ellipsize(name, &style, r.w + 6.0);
-        ui.p.text_in(r, Align::Left, &name, &style);
+/// A name and its value in one big line, for seeing them from afar; the
+/// name alone where there is no room for both.
+fn far_name(ui: &mut Ui, r: Rect, name: &str, value: &str, st: &Style) {
+    let r = rect(r.x, r.y, r.w + 6.0, r.h);
+    let best = (10.0 / st.zoom).min(r.h * 0.62);
+    if best * st.zoom < 5.0 {
+        return;
+    }
+    let (a, b) = (theme::small().color(theme::BONE), theme::number().color(st.hue.base));
+    let need = (ui.p.text_width(name, &a.size(best)) + ui.p.text_width(value, &b.size(best))) / best + 0.5;
+    let both = (r.w / need).min(best);
+    if !value.is_empty() && both * st.zoom >= 6.0 {
+        ui.p.text_in(r, Align::Left, name, &a.size(both));
+        ui.p.text_in(r, Align::Right, value, &b.size(both));
+    } else {
+        let a = a.size(best);
+        let name = ui.p.ellipsize(name, &a, r.w);
+        ui.p.text_in(r, Align::Left, &name, &a);
     }
 }
 
@@ -395,27 +420,28 @@ fn tag(ui: &mut Ui, n: &Node, r: Rect, live: &Live, st: &Style) {
     ui.p.plate(r, [3.0, r.h * 0.5, r.h * 0.5, 3.0], theme::PLATE_HI.alpha(0.96), w, edge);
     ui.p.icon(icon(&n.kind), vec2(r.x + 14.0, r.center().y), 12.0, theme::BONE_DIM);
     let q = rect(r.x + 25.0, r.y, r.w - 36.0, r.h);
-    if st.zoom < DETAIL {
-        return far_name(ui, q, &title(&n.kind).to_lowercase(), st.zoom);
-    }
-    let style = theme::small().size(theme::small().size * grow(st.zoom).min(1.15));
-    ui.p.text_in(q, Align::Left, &title(&n.kind).to_lowercase(), &style.color(theme::BONE));
     let v = live.outs.first().copied().flatten().and_then(|s| s.last().copied());
-    let Some(v) = v else { return };
-    let text = match prim {
+    let text = v.map_or(String::new(), |v| match prim {
         Prim::VoiceNote if v > 0.5 => note_name(v.round().clamp(0.0, 127.0) as u8),
-        Prim::VoiceNote | Prim::VoiceTrigger | Prim::VoiceSyllable => return,
-        Prim::VoiceGate | Prim::Playing => {
-            let on = v > 0.5;
-            let c = vec2(q.right() - 3.0, r.center().y);
-            let h = st.hue;
-            return if on { ui.p.with_glow(1.2, |p| p.circle(c, 3.0, h.bright)) } else { ui.p.ring(c, 3.0, 1.0, theme::BONE_FAINT) };
-        }
+        Prim::VoiceNote | Prim::VoiceTrigger | Prim::VoiceSyllable | Prim::VoiceGate | Prim::Playing => String::new(),
         Prim::Tempo => format!("{v:.0}"),
         Prim::SampleRate => format!("{:.0}k", v / 1000.0),
         Prim::Beat => format!("{:.1}", v.rem_euclid(1000.0)),
         _ => format!("{v:.2}").replace('-', "−"),
-    };
+    });
+    if let (Prim::VoiceGate | Prim::Playing, Some(v)) = (prim, v) {
+        let c = vec2(q.right() - 3.0, r.center().y);
+        if v > 0.5 {
+            ui.p.with_glow(1.2, |p| p.circle(c, 3.0, st.hue.bright));
+        } else {
+            ui.p.ring(c, 3.0, 1.0, theme::BONE_FAINT);
+        }
+    }
+    if st.zoom < DETAIL {
+        return far_name(ui, q, &title(&n.kind).to_lowercase(), &text, st);
+    }
+    let style = theme::small().size(theme::small().size * grow(st.zoom).min(1.15));
+    ui.p.text_in(q, Align::Left, &title(&n.kind).to_lowercase(), &style.color(theme::BONE));
     ui.p.text_in(q, Align::Right, &text, &theme::number().size(10.5).color(st.hue.base));
 }
 
@@ -446,17 +472,10 @@ fn plate(ui: &mut Ui, n: &Node, face: &Face, r: Rect, live: &Live, st: &Style, o
         ui.p.stroke(r.inset(3.0), theme::R_PLATE - 2.5, ui.p.hair(), theme::EDGE);
     }
     let pic = face.picture.translate(r.min());
-    // Far away: a big name, and the picture takes what is left.
-    let far = (11.5 / st.zoom).min((r.w - 20.0) / (n.label.chars().count().max(4) as f32 * 0.56)).min(r.h * 0.4);
-    let view = if detail {
-        pic
-    } else {
-        let mut q = r.inset(9.0);
-        q.skip_top(far * 1.3);
-        q
-    };
-    let glass = if face.shape == Shape::Sub { st.hue.ink.alpha(0.35) } else { theme::FILM.alpha(0.85) };
-    ui.p.plate(view, theme::R_CONTROL, glass, ui.p.hair(), theme::EDGE);
+    let name = far_title(&n.label, face, st.zoom);
+    let view = glass(&n.label, face, st.zoom).translate(r.min());
+    let back = if face.shape == Shape::Sub { st.hue.ink.alpha(0.35) } else { theme::FILM.alpha(0.85) };
+    ui.p.plate(view, theme::R_CONTROL, back, ui.p.hair(), theme::EDGE);
     if st.zoom > 0.14 {
         let inner = view.inset_xy(8.0, 7.0);
         ui.clip(view, theme::R_CONTROL, |ui| match &n.kind {
@@ -468,13 +487,30 @@ fn plate(ui: &mut Ui, n: &Node, face: &Face, r: Rect, live: &Live, st: &Style, o
             NodeKind::Prim(Prim::Circuit { circuit, .. }) => {
                 super::schematic(&mut ui.p, circuit, inner, st.hue, live.telemetry);
             }
-            NodeKind::Sub(s) => xray(&mut ui.p, s, inner, st.hue, if st.hovered { 1.0 } else { 0.7 }, &|_| 0.0),
+            NodeKind::Sub(s) => {
+                let nothing = |_: Port| 0.0;
+                let light = live.inside.unwrap_or(&nothing);
+                let strength = if st.hovered { 1.0 } else if detail { 0.7 } else { 0.5 };
+                xray(&mut ui.p, s, inner, st.hue, strength, light);
+                // Too small for strips of their own: what comes out goes
+                // right across.
+                if !detail && let Some(x) = live.outs.first().copied().flatten() {
+                    across(&mut ui.p, view, x, st);
+                }
+            }
             _ => {}
         });
     }
     if !detail {
-        let q = rect(r.x + 10.0, r.y + 5.0, r.w - 14.0, far * 1.35);
-        ui.p.text_in(q, Align::Left, &n.label, &theme::strong().size(far));
+        let q = rect(r.x + 10.0, r.y + 4.0, r.w - 20.0, name * 1.35);
+        let strong = theme::strong().size(name);
+        let used = ui.p.text_in(q, Align::Left, &n.label, &strong);
+        if let Some(v) = headline(n, face, live) {
+            let style = theme::number().size((name * 0.86).min(11.5 / st.zoom)).color(st.hue.base);
+            if ui.p.text_width(&v, &style) + used + name < q.w {
+                ui.p.text_in(q, Align::Right, &v, &style);
+            }
+        }
         return;
     }
     // Head: name, and what it is unless that's the same.
@@ -506,7 +542,8 @@ fn plate(ui: &mut Ui, n: &Node, face: &Face, r: Rect, live: &Live, st: &Style, o
             continue;
         }
         // A strip of what comes out.
-        let strip = rect(pic.x, c.y - 8.0, c.x - 22.0 - wide - pic.x, 16.0);
+        let left = r.x + face.column + 6.0;
+        let strip = rect(left, c.y - 8.0, c.x - 22.0 - wide - left, 16.0);
         match live.outs.get(i).copied().flatten() {
             Some(x) => strip_scope(&mut ui.p, strip, x, st.hue),
             None => ui.p.hline(strip.x, strip.right(), c.y, ui.p.hair(), theme::EDGE),
@@ -525,6 +562,61 @@ fn plate(ui: &mut Ui, n: &Node, face: &Face, r: Rect, live: &Live, st: &Style, o
     }
 }
 
+/// Size of the one big name on a plate seen from afar.
+fn far_title(label: &str, face: &Face, zoom: f32) -> f32 {
+    let wide = label.chars().count().max(4) as f32 * 0.56;
+    (13.0 / zoom).min((face.size.x - 20.0) / wide).min(face.size.y * 0.3)
+}
+
+/// The pane with the picture, from the node's top left corner: from afar it
+/// takes everything below the name.
+pub fn glass(label: &str, face: &Face, zoom: f32) -> Rect {
+    if zoom >= DETAIL {
+        return face.picture;
+    }
+    let mut q = rect(0.0, 0.0, face.size.x, face.size.y).inset(9.0);
+    q.skip_top(far_title(label, face, zoom) * 1.3);
+    q
+}
+
+/// The one value to know about a chip: its pitch, its cutoff, its time.
+fn headline(n: &Node, face: &Face, live: &Live) -> Option<String> {
+    if !matches!(n.kind, NodeKind::Prim(Prim::Kernel(_))) {
+        return None;
+    }
+    let tells = |i: &usize| {
+        let s = &face.inputs[*i];
+        let set = s.rest.as_ref().is_none_or(|r| r.node.is_some());
+        s.role == Role::Control && set && s.scale.is_some_and(|s| matches!(s.1, Unit::Hz | Unit::Seconds | Unit::Db | Unit::Semitones))
+    };
+    // Envelopes have four times and a picture that says it better.
+    let times = face.inputs.iter().filter(|s| s.scale.is_some_and(|s| s.1 == Unit::Seconds)).count();
+    let i = (0..face.inputs.len()).find(tells).filter(|_| times < 3)?;
+    Some(brief(face.inputs[i].scale?.1, *live.values.get(i)?))
+}
+
+/// A signal over the whole width of `r`, brightly.
+fn across(p: &mut Painter, r: Rect, s: &[f32], st: &Style) {
+    if s.len() < SLOW {
+        return strip_scope(p, r.inset_xy(8.0, 12.0), s, st.hue);
+    }
+    let peak = s.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    if peak < 1e-4 {
+        return;
+    }
+    let from = trigger(s);
+    let s = &s[from..(from + 1000).min(s.len())];
+    // Quiet looks quieter, but never like nothing.
+    let k = peak.powf(0.35).min(1.0) / peak;
+    let s: Vec<f32> = s.iter().step_by(2).map(|v| v * k).collect();
+    let thick = (0.75 / st.zoom).clamp(1.0, 2.2);
+    let mid = r.center().y;
+    let n = s.len().max(2) as f32 - 1.0;
+    let line: Vec<Vec2> = s.iter().enumerate().map(|(i, v)| vec2(r.x + r.w * i as f32 / n, mid - v * r.h * 0.4)).collect();
+    let hue = st.hue;
+    p.with_glow(0.9 + peak.min(1.0), |p| p.polyline(&line, (1.5 * thick, hue.base.mix(hue.bright, 0.35 + 0.65 * peak.min(1.0)))));
+}
+
 /// Text grows while a patch is seen from afar, as far as there is room.
 fn grow(zoom: f32) -> f32 {
     (0.76 / zoom).clamp(1.0, 1.3)
@@ -539,10 +631,11 @@ fn strip_scope(p: &mut Painter, r: Rect, s: &[f32], hue: Hue) {
         let low = s.iter().any(|v| *v < 0.0);
         let y = |v: f32| if low { r.center().y - v / top * r.h * 0.5 } else { r.bottom() - v / top * r.h };
         let n = s.len().max(2) as f32 - 1.0;
+        if s.iter().all(|v| (v - s[0]).abs() < 1e-3 * top) {
+            return p.hline(r.x, r.right(), r.center().y, 1.0, hue.dim.alpha(0.7));
+        }
         let line: Vec<Vec2> = s.iter().enumerate().map(|(i, v)| vec2(r.x + r.w * i as f32 / n, y(*v))).collect();
-        let still = s.iter().all(|v| (v - s[0]).abs() < 1e-3 * top);
-        let c = if still { hue.dim.alpha(0.7) } else { hue.base };
-        return p.with_glow(if still { 0.0 } else { 0.5 }, |p| p.polyline(&line, (if still { 1.0 } else { 1.3 }, c)));
+        return p.with_glow(0.5, |p| p.polyline(&line, (1.3, hue.base)));
     }
     let peak = s.iter().fold(0.0f32, |m, v| m.max(v.abs()));
     p.hline(r.x, r.right(), r.center().y, p.hair(), theme::EDGE);

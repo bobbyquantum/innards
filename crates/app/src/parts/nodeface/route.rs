@@ -42,7 +42,9 @@ pub fn lanes(boxes: &[Rect], wires: &[Wire]) -> (Vec<Option<Lane>>, f32) {
             let c = Cable { lane: Some(lane), ..straight };
             let long = (lane.x1 - w.a.x).abs() + (lane.x2 - lane.x1).abs() + (w.b.x - lane.x2).abs();
             let climb = (lane.y - w.a.y).abs() + (lane.y - w.b.y).abs();
-            let least = long + climb * 1.3;
+            // A street of a few steps is only a kink.
+            let kink = if ahead { (60.0 - (lane.x2 - lane.x1)).max(0.0) } else { 0.0 };
+            let least = long + climb * 1.3 + kink;
             if least >= best.0 {
                 continue;
             }
@@ -66,7 +68,10 @@ fn choices(w: &Wire, boxes: &[Rect], ahead: bool) -> Vec<Lane> {
     let (left, right) = (w.a.x.min(w.b.x) - 10.0, w.a.x.max(w.b.x) + 10.0);
     let near = |r: &Rect| r.x < right && r.right() > left;
     let mut ys: Vec<f32> = boxes.iter().filter(|r| near(r)).flat_map(|r| [r.y - CLEAR - 8.0, r.bottom() + CLEAR + 8.0]).collect();
-    if !ahead {
+    if ahead {
+        // Straight out and then over, or over and straight in.
+        ys.extend([w.a.y, w.b.y]);
+    } else {
         ys.push((w.a.y + w.b.y) * 0.5);
     }
     // The nearest ones are enough.

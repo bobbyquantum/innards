@@ -1,16 +1,12 @@
 //! Tiny pictures of things: a song, a clip, a patch.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
-
 use innards_circuit::Circuit;
 use innards_engine::{NodeKind, Patch, Prim, patch_at};
 use innards_song::{Clip, Content, Project, Track};
 use innards_ui::theme::{self, Hue};
 use innards_ui::{Rect, Ui, Vec2, rect, vec2};
 
-use super::xray::{self, Plan, Thing};
+use super::{nodeface, xray};
 use crate::desk::{Desk, Place};
 
 /// Picture for the depth rail; false if there is none.
@@ -173,51 +169,9 @@ pub fn notes(ui: &mut Ui, c: &Clip, r: Rect, color: innards_ui::Color) {
     }
 }
 
-thread_local! {
-    /// Layouts of patches nobody has arranged by hand, by address and size.
-    static PLANS: RefCell<HashMap<(usize, usize, usize), Rc<Plan>>> = RefCell::default();
-}
-
-/// The wiring on the outermost level.
-fn plan(p: &Patch) -> Rc<Plan> {
-    let key = (std::ptr::from_ref(p) as usize, p.nodes.len(), p.edges.len());
-    PLANS.with_borrow_mut(|plans| {
-        if plans.len() > 200 {
-            plans.clear();
-        }
-        plans.entry(key).or_insert_with(|| Rc::new(xray::plan(p, 0))).clone()
-    })
-}
-
-/// A patch as dots and lines. Large enough, one can tell the parts.
+/// A patch as it lies on its canvas. Large enough, one can tell the parts.
 pub fn patch(ui: &mut Ui, p: &Patch, r: Rect, hue: Hue) {
-    let plan = plan(p);
+    let outline = nodeface::outline(p);
     let inner = r.inset(3.0);
-    let k = (inner.w / plan.size.x.max(1.0)).min(inner.h / plan.size.y.max(1.0));
-    let mut place = |f: &dyn Fn(Vec2) -> Vec2, w: f32| {
-        for l in &plan.wires {
-            let (a, b) = (f(l.from), f(l.to));
-            let bend = vec2((b.x - a.x).abs() * 0.5, 0.0);
-            ui.p.bezier(a, a + bend, b - bend, b, (w, hue.dim));
-        }
-        for q in &plan.parts {
-            let at = Rect::from_points(f(q.at.min()), f(q.at.max()));
-            match &q.thing {
-                Thing::Frame(_) | Thing::Board(_) | Thing::Chip(_) if at.w > 5.0 => {
-                    ui.p.plate(at, 1.5, theme::FILM.mix(hue.ink, 0.6), ui.p.hair(), hue.base);
-                    if let (Thing::Chip(icon), true) = (&q.thing, at.w.min(at.h) > 13.0) {
-                        ui.p.icon(*icon, at.center(), 11.0, hue.base);
-                    }
-                }
-                Thing::Frame(_) => ui.p.circle(at.center(), 1.8, hue.base),
-                Thing::Port => {}
-                _ => ui.p.circle(at.center(), if w > 0.8 { 1.6 } else { 1.0 }, hue.base),
-            }
-        }
-    };
-    // Wide patches may be squeezed a little rather than become a thread.
-    let stretch = (inner.h / (plan.size.y * k).max(1.0)).min(2.2);
-    let mid = plan.size * 0.5;
-    let to = |q: Vec2| inner.center() + vec2((q.x - mid.x) * k, (q.y - mid.y) * k * stretch);
-    place(&to, if r.w > 100.0 { 1.0 } else { 0.7 });
+    if r.w > 100.0 { outline.draw(&mut ui.p, inner, hue, 1.0, &|_| 0.0) } else { outline.dots(&mut ui.p, inner, hue) }
 }

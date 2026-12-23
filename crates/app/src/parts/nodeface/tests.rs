@@ -52,7 +52,7 @@ fn sheets_of_layouts() {
         let t = std::time::Instant::now();
         let s = Scene::new(&p, &mut HashMap::new());
         let ms = t.elapsed().as_secs_f32() * 1000.0;
-        let b = s.bounds();
+        let b = s.bounds;
         let zoom = (VIEW.x / b.w).min(VIEW.y / b.h).min(1.0);
         let lanes = s.wires.iter().filter(|w| w.lane.is_some()).count();
         rows.push((zoom, ms, s.items.len(), b.w / b.h, lanes, name, Arc::new(p)));

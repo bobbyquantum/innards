@@ -14,12 +14,15 @@ pub enum CableKind {
     /// One strand.
     #[default]
     Mono,
-    /// Three braided strands.
+    /// Braided strands.
     Poly,
     /// Thin dots: a value that doesn't change.
     Constant,
     /// Barely there: connected but unused.
     Unused,
+    /// Dashes: gates and triggers, which are events rather than signals.
+    /// `true` while the gate is open: the dashes join.
+    Event(bool),
 }
 
 /// A street a cable takes: level at height `y` from `x1` to `x2`, so that it
@@ -63,6 +66,8 @@ pub struct Cable<'a> {
     /// Beads of light on their way: place along the cable (0..1) and
     /// strength. For events, such as a key being struck.
     pub beads: &'a [(f32, f32)],
+    /// Strands of a [`CableKind::Poly`] cable: as many as voices sound.
+    pub strands: usize,
     /// How much of it is there yet, from its source: 1 is all.
     pub grown: f32,
 }
@@ -124,6 +129,7 @@ impl<'a> Cable<'a> {
             lit: false,
             lane: None,
             beads: &[],
+            strands: 3,
             grown: 1.0,
         }
     }
@@ -151,6 +157,9 @@ impl<'a> Cable<'a> {
     }
     pub fn beads(self, beads: &'a [(f32, f32)]) -> Self {
         Self { beads, ..self }
+    }
+    pub fn strands(self, strands: usize) -> Self {
+        Self { strands, ..self }
     }
     pub fn grown(self, grown: f32) -> Self {
         Self { grown, ..self }
@@ -255,17 +264,28 @@ impl<'a> Cable<'a> {
         }
         match self.kind {
             CableKind::Unused => {
-                let c = self.hue.dim.alpha(if self.lit { 0.8 } else { 0.35 });
-                self.line(p, Stroke::new(self.width * 0.6, c));
+                let c = self.hue.dim.alpha(if self.lit { 0.9 } else { 0.6 });
+                self.line(p, Stroke::new(self.width * 0.7, c));
             }
             CableKind::Constant => {
                 let c = self.hue.base.alpha(if self.lit { 1.0 } else { 0.6 });
                 self.line(p, Stroke::new(self.width * 0.9, c).dotted(self.width * 3.4));
             }
+            CableKind::Event(false) => {
+                let c = self.hue.base.alpha(if self.lit { 1.0 } else { 0.6 });
+                self.line(p, Stroke::new(self.width * 0.9, c).dashed(self.width * 3.6, self.width * 3.4));
+            }
+            CableKind::Event(true) => {
+                let c = self.hue.bright.alpha(0.9);
+                p.with_glow(0.9, |p| self.line(p, Stroke::new(self.width, c)));
+            }
             CableKind::Mono => self.strand(p, 0.0, 0.0, 1.0),
             CableKind::Poly => {
-                for i in 0..3 {
-                    self.strand(p, 1.0, i as f32 / 3.0 * TAU, 0.72);
+                let n = self.strands.clamp(2, 6);
+                // Many strands make a thicker rope of finer threads.
+                let wide = (n as f32 / 3.0).sqrt();
+                for i in 0..n {
+                    self.strand(p, wide, i as f32 / n as f32 * TAU, 0.72 / wide.sqrt());
                 }
             }
         }

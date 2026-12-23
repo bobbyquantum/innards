@@ -51,6 +51,8 @@ pub struct Scene {
     pub wires: Vec<Wire>,
     /// The cable in each input.
     pub into: HashMap<Port, usize>,
+    /// All parts, and cables that swing out further.
+    pub bounds: Rect,
 }
 
 impl Scene {
@@ -84,9 +86,10 @@ impl Scene {
         };
         let wires: Vec<Wire> = p.edges.iter().filter_map(wire).collect();
         let into = wires.iter().enumerate().map(|(i, w)| (w.edge.to, i)).collect();
-        let mut s = Scene { items, index, docked, wires, into };
+        let mut s = Scene { items, index, docked, wires, into, bounds: Rect::ZERO };
         s.settle(p, places);
         s.route();
+        s.bounds = s.extent();
         s
     }
 
@@ -217,8 +220,7 @@ impl Scene {
         }
     }
 
-    /// All parts, and cables that swing out further.
-    pub fn bounds(&self) -> Rect {
+    fn extent(&self) -> Rect {
         let loops = self.wires.iter().filter(|w| w.lane.is_some()).map(|w| self.cable(w).swept());
         self.items.iter().map(Item::rect).chain(loops).reduce(|a, b| a.union(b)).unwrap_or(rect(-200.0, -120.0, 400.0, 240.0))
     }
@@ -273,7 +275,7 @@ pub fn outline(p: &Patch) -> Rc<Outline> {
                     let n = if c.lane.is_some() { 90 } else { 16 };
                     Line { points: (0..=n).map(|i| c.point(i as f32 / n as f32)).collect(), from: w.edge.from }
                 };
-                Rc::new(Outline { bounds: s.bounds(), boxes, lines: s.wires.iter().map(line).collect() })
+                Rc::new(Outline { bounds: s.bounds, boxes, lines: s.wires.iter().map(line).collect() })
             })
             .clone()
     })
@@ -285,15 +287,36 @@ pub fn xray(p: &mut Painter, patch: &Arc<Patch>, r: Rect, hue: Hue, strength: f3
     outline(patch).draw(p, r, hue, strength, light);
 }
 
+/// How much smaller an outline of `world` is drawn in `r`.
+pub fn outline_scale(world: Rect, r: Rect) -> f32 {
+    (r.w / world.w.max(1.0)).min(r.h / world.h.max(1.0)).min(0.6)
+}
+
 impl Outline {
     /// The outputs its cables come from.
     pub fn signals(&self) -> impl Iterator<Item = Port> + '_ {
         self.lines.iter().map(|l| l.from)
     }
 
+    /// So small that only the shape of the whole is left.
+    pub fn dots(&self, p: &mut Painter, r: Rect, hue: Hue) {
+        let b = self.bounds;
+        let k = outline_scale(b, r);
+        let to = |q: Vec2| r.center() + (q - b.center()) * k;
+        for l in &self.lines {
+            let line: Vec<Vec2> = l.points.iter().step_by(3).chain(l.points.last()).map(|q| to(*q)).collect();
+            p.polyline(&line, (0.5, hue.dim));
+        }
+        for (q, plate) in &self.boxes {
+            let q = Rect::from_points(to(q.min()), to(q.max()));
+            let q = Rect::from_center(q.center(), q.w.max(1.4), q.h.max(1.4));
+            p.fill(q, 0.8, if *plate { hue.base } else { hue.base.alpha(0.6) });
+        }
+    }
+
     pub fn draw(&self, p: &mut Painter, r: Rect, hue: Hue, strength: f32, light: &dyn Fn(Port) -> f32) {
         let b = self.bounds;
-        let k = (r.w / b.w.max(1.0)).min(r.h / b.h.max(1.0)).min(0.6);
+        let k = outline_scale(b, r);
         let to = |q: Vec2| r.center() + (q - b.center()) * k;
         let w = 1.0f32.min(0.4 + k * 2.0);
         let mut points = Vec::with_capacity(91);
