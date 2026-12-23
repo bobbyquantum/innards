@@ -76,6 +76,11 @@ const ANSWER: &str = "\
     .:.25 . d4! .  . f4! . .  . d4? . g4!  d#4~ . d4! . \
     .:.25 . d4! .  . f4! . .  . g4! f4~ .  d#4! . . c4? ";
 
+/// Every eighth bar it has more to say, and comes down in slides.
+const ANSWER_TURN: &str = "\
+    .:.25 . d4! .  . f4! . .  . g#4! g4~ .  f4! . d#4! . \
+    .:.25 . d4! .  . c4! . .  . d4! d#4~ .  d4! c4~ a#3! . ";
+
 /// What the breakdown turns the tune into: the accents, eight times slower.
 const LAMP: &str = "d5:3 f#5:5 | f#5:3 e5:5 | f5:3 d5:5 | d5:3 c5:5 | b4:3 f#5:5 | d5:3 d#5:5 | c5:4 d#5:4 ";
 
@@ -135,7 +140,10 @@ fn build() -> Project {
     chords(&mut s, &b, kick);
     weather(&mut s, &b);
     b.finish(&mut s, kick);
-    s.finish()
+    let mut p = s.finish();
+    // Buses had to exist first, but a reader wants to see the kick on top.
+    p.tracks.rotate_left(5);
+    p
 }
 
 // ---- helpers --------------------------------------------------------------------
@@ -233,14 +241,17 @@ impl Buses {
             (0.0, 170.0), (4.0, 210.0), (7.0, 320.0), (7.75, 420.0), (8.0, 22_000.0),
             (120.0, 22_000.0), (120.75, 5000.0), (121.0, 260.0), (124.0, 120.0),
         ]);
-        ride(s, self.house, &[(0.0, -7.0), (7.9, -5.0), (8.0, -1.5), (24.0, 0.0), (113.0, 0.0), (120.9, -2.0), (121.0, -7.0), (124.5, -22.0), (125.0, -60.0)]);
+        ride(s, self.house, &[(0.0, -7.0), (7.9, -5.0), (8.0, -1.5), (24.0, -0.7), (47.9, -1.0), (48.0, 0.3), (71.9, 0.3), (72.0, -0.5), (88.9, -1.0), (89.0, 0.4), (113.0, 0.0), (120.9, -2.0), (121.0, -7.0), (124.5, -22.0), (125.0, -60.0)]);
 
-        // Peaks are shaved here, so that the limiter behind has little to do.
-        let clip = s.fx(self.house, "clip", "Loud and proud");
-        s.set(clip, &[("drive", 4.0), ("ceiling", -1.0), ("softness", 0.5), ("level match", 0.0)]);
-
-        let m = s.fx(innards_song::MASTER, "master", "Club system");
-        s.set(m, &[("loudness", 1.5), ("density", 0.05), ("ceiling", -1.3), ("glue", 0.12), ("weight", 0.0), ("mono below", 110.0), ("width", 1.15)]);
+        let m = innards_song::MASTER;
+        let tone = s.fx(m, "master", "Club system");
+        s.set(tone, &[("loudness", 0.0), ("density", 0.05), ("ceiling", 0.0), ("glue", 0.12), ("weight", -1.0), ("air", -1.5), ("mono below", 110.0), ("width", 1.15)]);
+        // The loudness is made last: filters behind a clipper would turn its
+        // flat tops into new peaks, and a limiter would duck the mix for them.
+        let clip = s.fx(m, "clip", "Loud and proud");
+        s.set(clip, &[("drive", 6.3), ("ceiling", -1.2), ("softness", 0.4), ("level match", 0.0)]);
+        let safety = s.fx(m, "limiter", "Safety net");
+        s.set(safety, &[("ceiling", -1.2)]);
     }
 }
 
@@ -283,16 +294,23 @@ fn drums(s: &mut Composer, b: &Buses) {
     let eq = s.fx(hats, "eq", "");
     s.set(eq, &[("low cut", 400.0), ("freq 4", 7500.0), ("gain 4", -2.0), ("q 4", 1.2)]);
     s.route(hats, b.drums);
-    let open = || grid("..x...x...x...x. ..x...x...x...x.", 46, 0.25);
-    let ticks = || {
-        grid("x-.ox-.ox-.ox-.o x-.ox-.ox-.oo-xo", 42, 0.25).vel(0.75).human(0.004, 0.12, 4).swing(0.25, 0.07)
+    // Two bars that repeat, and an eighth bar that doesn't.
+    let phrase = |two: Notes, last: Notes| two.clone().times(4, 8.0).cut(0.0, 28.0).then(28.0, last);
+    let open = || {
+        phrase(grid("..x...x...x...x. ..x...x...x...x.", 46, 0.25), grid("..x...x...x..xx.", 46, 0.25))
     };
-    s.clip(hats, 12.0, 4.0, "Offbeats", 2.0, open());
-    s.clip(hats, 16.0, 24.0, "Offbeats and ticks", 2.0, open().with(ticks()));
-    s.clip(hats, 44.0, 3.5, "Ticks", 2.0, ticks().vel(0.6));
-    s.clip(hats, DROP, 24.0, "Offbeats and ticks", 2.0, open().with(ticks()));
-    s.clip(hats, FOUR, 24.0, "Offbeats and ticks", 2.0, open().with(ticks()));
-    s.clip(hats, LEAVING, 4.0, "Offbeats", 2.0, open());
+    let ticks = || {
+        let two = grid("x-.ox-.ox-.ox-.o x-.ox-.ox-.oo-xo", 42, 0.25);
+        phrase(two, grid("x-.ox-.oxo.oX...", 42, 0.25)).vel(0.75).human(0.004, 0.12, 4).swing(0.25, 0.07)
+    };
+    let shaker = || grid("-ox--ox--ox--oxo", 70, 0.25).times(8, 4.0).vel(0.8).human(0.005, 0.15, 6).swing(0.25, 0.07);
+    s.clip(hats, 12.0, 4.0, "Offbeats", 4.0, open().cut(0.0, 16.0));
+    for at in [16.0, LINE, 32.0, DROP, TWO, 64.0, FOUR, 97.0] {
+        s.clip(hats, at, 8.0, "Offbeats and ticks", 8.0, open().with(ticks()));
+    }
+    s.clip(hats, 44.0, 3.5, "Ticks", 4.0, ticks().cut(0.0, 16.0).vel(0.6));
+    s.clip(hats, 105.0, 8.0, "Offbeats, ticks, shaker", 8.0, open().with(ticks()).with(shaker()));
+    s.clip(hats, LEAVING, 4.0, "Offbeats", 4.0, open().cut(0.0, 16.0));
 
     let claps = s.synth("Claps", "kit.nine", "", 0.07);
     s.tweak(claps, &[("room", 0.16), ("room size", 0.6), ("glue", 0.1), ("snare tune", -1.0)]);
@@ -304,12 +322,16 @@ fn drums(s: &mut Composer, b: &Buses) {
         let main = grid("....x.......x... ....x.......x...", 39, 0.25);
         let ghosts = grid("......-..-...... .......-.-....-o", 39, 0.25).vel(0.55);
         let under = grid("....o.......o... ....o.......o..-", 40, 0.25).vel(0.7);
-        main.with(ghosts).with(under).human(0.005, 0.08, 9).at(0.006)
+        let two = main.with(ghosts).with(under);
+        let last = grid("....x.......x..x", 39, 0.25).with(grid("....o..-.-..o.-.", 40, 0.25).vel(0.7));
+        phrase(two, last).human(0.005, 0.08, 9).at(0.006)
     };
-    s.clip(claps, 20.0, 20.0, "Clap and ghosts", 2.0, clap());
-    s.clip(claps, 52.0, 20.0, "Clap and ghosts", 2.0, clap());
-    s.clip(claps, FOUR, 24.0, "Clap and ghosts", 2.0, clap());
-    s.clip(claps, LEAVING, 2.0, "Clap and ghosts", 2.0, clap());
+    s.clip(claps, 20.0, 4.0, "Clap and ghosts", 4.0, clap().cut(16.0, 32.0));
+    s.clip(claps, 52.0, 4.0, "Clap and ghosts", 4.0, clap().cut(16.0, 32.0));
+    for at in [LINE, 32.0, TWO, 64.0, FOUR, 97.0, 105.0] {
+        s.clip(claps, at, 8.0, "Clap and ghosts", 8.0, clap());
+    }
+    s.clip(claps, LEAVING, 2.0, "Clap and ghosts", 2.0, clap().cut(0.0, 8.0));
 
     let ride_t = s.synth("Ride", "kit.nine", "", 0.14);
     s.tweak(ride_t, &[("cymbals decay", 0.7), ("room", 0.06), ("glue", 0.0)]);
@@ -342,7 +364,7 @@ fn drums(s: &mut Composer, b: &Buses) {
     s.clip(rolls, 23.5, 0.5, "Pick-up", 1.0, grid("..-o.oxx", 38, 0.25));
     s.clip(rolls, 71.0, 0.75, "Pick-up", 1.0, grid("..-...o...-o", 38, 0.25));
 
-    for (t, gain) in [(hats, -3.5), (claps, -3.5), (ride_t, -6.0), (rolls, -8.0)] {
+    for (t, gain) in [(hats, -4.2), (claps, -3.5), (ride_t, -7.0), (rolls, -8.0)] {
         s.mix(t, gain, 0.0);
     }
 }
@@ -418,7 +440,7 @@ fn first_machine(s: &mut Composer, b: &Buses, kick: u64) {
     s.automate(t, id, "growl", &[(0.0, 0.0), (60.0, 0.0), (71.9, 0.55), (72.0, 0.0), (88.0, 0.0), (96.0, 0.25), (105.0, 0.4), (112.9, 0.8), (113.0, 0.4), (117.0, 0.0)]);
 
     let eq = s.fx(t, "eq", "");
-    s.set(eq, &[("low cut", 75.0), ("freq 1", 280.0), ("gain 1", -1.5), ("freq 4", 3600.0), ("gain 4", -2.0), ("q 4", 0.9), ("high cut", 9000.0)]);
+    s.set(eq, &[("low cut", 75.0), ("freq 1", 230.0), ("gain 1", -3.5), ("freq 2", 1000.0), ("gain 2", 3.5), ("freq 4", 3600.0), ("gain 4", -3.0), ("q 4", 0.9), ("high cut", 9000.0)]);
     // Liquid in the breakdown, dry in front of the kick.
     let phaser = s.fx(t, "phaser", "One bar round");
     s.automate(t, phaser, "mix", &[(0.0, 0.0), (36.0, 0.0), (44.0, 0.5), (47.9, 0.5), (48.0, 0.0), (72.0, 0.25), (88.0, 0.35), (88.01, 0.0), (113.0, 0.0), (119.0, 0.5)]);
@@ -482,8 +504,11 @@ fn second_machine(s: &mut Composer, b: &Buses, kick: u64) {
     s.route(t, b.house);
     s.send(t, b.echo, -9.0);
     s.send(t, b.hall, -16.0);
-    s.clip(t, TWO, 16.0, "The answer", 2.0, acid(ANSWER));
-    s.clip(t, 97.0, 18.0, "The answer", 2.0, acid(ANSWER));
+    let answers = || line(&[ANSWER, ANSWER, ANSWER, ANSWER_TURN]);
+    s.clip(t, TWO, 8.0, "The answer", 2.0, acid(ANSWER));
+    s.clip(t, 64.0, 8.0, "The answer, longer", 8.0, answers());
+    s.clip(t, 97.0, 16.0, "The answer, longer", 8.0, answers());
+    s.clip(t, LEAVING, 2.0, "The answer", 2.0, acid(ANSWER));
     s.mix(t, -5.0, 0.4);
 }
 
@@ -618,10 +643,10 @@ fn weather(s: &mut Composer, b: &Buses) {
     };
     until(s, DOOR, 1.9, "factory/fx/reverse crash", -4.0);
     until(s, LINE, 4.0, "factory/fx/riser air 4s", -8.0);
-    until(s, DROP, 8.0, "factory/fx/riser air 8s", -4.0);
+    until(s, DROP, 8.0, "factory/fx/riser air 8s", -9.0);
     until(s, 64.0, 1.9, "factory/fx/reverse crash", -8.0);
     until(s, 74.0, 2.5, "factory/fx/reverse pad", -6.0);
-    until(s, ALONE, 8.0, "factory/fx/riser air 8s", -3.0);
+    until(s, ALONE, 8.0, "factory/fx/riser air 8s", -8.5);
     until(s, 97.0, 1.9, "factory/fx/reverse crash", -7.0);
     until(s, 105.0, 4.0, "factory/fx/riser air 4s", -8.0);
     let hits = s.audio("Impacts", 0.98);
@@ -659,7 +684,7 @@ mod tests {
 
     #[test]
     fn slides_have_something_to_slide_from() {
-        for text in [CALL, REPLY, CLIMB, LEAP, RAIN, POUR, TWO_NOTES, THE_F, ANSWER] {
+        for text in [CALL, REPLY, CLIMB, LEAP, RAIN, POUR, TWO_NOTES, THE_F, ANSWER, ANSWER_TURN] {
             let n = acid(text);
             for w in n.windows(2).filter(|w| w[1].slide) {
                 assert_eq!(w[0].end(), w[1].start, "{text}");

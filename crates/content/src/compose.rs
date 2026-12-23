@@ -610,6 +610,15 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "no sample `fx/rain`")]
+    fn unknown_samples_are_reported() {
+        let mut s = Composer::new("x", 120.0, "C", "major");
+        let t = s.audio("Rain", 0.5);
+        s.sample(t, 0.0, 1.0, "fx/rain", 0.0);
+        s.finish();
+    }
+
+    #[test]
     fn chords_move_smoothly() {
         let v = voice_lead(&["Am7", "Dm9", "G13", "Cmaj7", "F#m7b5"], 60);
         for w in v.windows(2) {
