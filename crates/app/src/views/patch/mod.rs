@@ -237,7 +237,7 @@ impl PatchView {
             }
         }
         self.map(ui, r, here, l);
-        self.problem_bar(ui, desk, r, here, l, todo);
+        self.problem_bar(ui, desk, r, here, todo);
     }
 
     /// A small map of the whole patch while only part of it is visible.

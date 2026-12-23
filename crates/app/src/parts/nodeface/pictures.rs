@@ -80,8 +80,8 @@ pub(super) fn chip(p: &mut Painter, r: Rect, k: &KernelSpec, def: &KernelDef, li
         "room" => q.room(),
         "spring" => q.springs(),
         "convolve" => q.envelope(live.telemetry),
-        "cloud" => q.grains(3, 1),
-        "granular" => q.grains(4, 0),
+        "cloud" => q.grains(3),
+        "granular" => q.grains(4),
         "autotune" | "pitch.track" | "harmony" | "pitch.shift" | "octaver" | "freqshift" => q.pitch(&k.kind),
         "vocoder" => q.bars(live.telemetry, 2.0, "bands"),
         "spectral.gate" => q.bars(live.telemetry, 1.0, "bands"),
@@ -430,11 +430,11 @@ impl Pic<'_> {
     /// Keys with the chosen one lit.
     fn keys(&mut self, r: Rect, lit: &[(f32, f32)]) {
         const BLACK: [bool; 12] = [false, true, false, true, false, false, true, false, true, false, true, false];
-        for i in 0..12 {
+        for (i, black) in BLACK.into_iter().enumerate() {
             let c = r.col(i, 12, 1.5);
             let k = lit.iter().filter(|l| l.0.round().rem_euclid(12.0) as usize == i).fold(0.0f32, |m, l| m.max(l.1));
-            let c = if BLACK[i] { rect(c.x, c.y, c.w, c.h * 0.6) } else { c };
-            let base = if BLACK[i] { theme::PLATE_HI } else { theme::EDGE };
+            let c = if black { rect(c.x, c.y, c.w, c.h * 0.6) } else { c };
+            let base = if black { theme::PLATE_HI } else { theme::EDGE };
             let col = base.mix(self.h.base, k);
             self.p.with_glow(k, |p| p.fill(c, 1.5, col));
         }
@@ -621,6 +621,9 @@ impl Pic<'_> {
             self.dot(q);
         }
         // Meters: in, out, and the reduction hanging from the top.
+        if r.h < 50.0 {
+            return;
+        }
         let m = rect(sq.right() + 12.0, r.y, r.right() - sq.right() - 12.0, r.h - 11.0);
         let st = theme::small().size(9.0).color(theme::BONE_DIM);
         for (i, (name, v)) in [("in", to(input)), ("gr", (gr.abs() / 24.0).min(1.0)), ("out", to(output))].into_iter().enumerate() {
@@ -1004,7 +1007,7 @@ impl Pic<'_> {
         }
     }
 
-    fn grains(&mut self, stride: usize, first: usize) {
+    fn grains(&mut self, stride: usize) {
         let t = self.live.telemetry;
         let r = self.r;
         self.mid();
@@ -1013,7 +1016,6 @@ impl Pic<'_> {
             let x = r.x + r.w * head.clamp(0.0, 1.0);
             self.p.vline(x, r.y, r.bottom(), 1.0, theme::BONE_DIM);
         }
-        let _ = first;
         for g in body.chunks_exact(stride) {
             let (x, pan, level) = if stride == 4 { (g[0], g[1], g[3]) } else { (1.0 - g[0] / 4.0, g[1], g[2]) };
             if level <= 0.001 {

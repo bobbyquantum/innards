@@ -64,22 +64,22 @@ impl PatchView {
         match d {
             Do::Add => {
                 let at = if ui.pointer().is_some_and(|q| stage.contains(q)) { l.pointer } else { l.canvas.center };
-                self.finder.open(ui, desk, p, here, Purpose::Place, l, at);
+                self.finder.open(ui, p, here, Purpose::Place, at);
             }
             Do::AddFor(port, out) => {
                 let at = l.pointer;
-                self.finder.open(ui, desk, p, here, Purpose::Wire { fixed: port, out }, l, at);
+                self.finder.open(ui, p, here, Purpose::Wire { fixed: port, out }, at);
             }
             Do::InsertOn(e) => {
                 let at = l.pointer;
-                self.finder.open(ui, desk, p, here, Purpose::Insert(e), l, at);
+                self.finder.open(ui, p, here, Purpose::Insert(e), at);
             }
             Do::Swap => {
                 if let Some(id) = l.one()
                     && let Some(i) = l.scene.get(id)
                 {
                     let at = i.at;
-                    self.finder.open(ui, desk, p, here, Purpose::Swap(id), l, at);
+                    self.finder.open(ui, p, here, Purpose::Swap(id), at);
                 }
             }
             Do::InsertKind(e, kind) => {

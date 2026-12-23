@@ -89,9 +89,9 @@ impl Scene {
             places.extend(self.arranged(p));
             at = known(self, places);
         }
-        for i in 0..self.items.len() {
-            if let Some(q) = at[i] {
-                self.items[i].at = vec2(q[0], q[1]);
+        for (item, q) in self.items.iter_mut().zip(&at) {
+            if let Some(q) = q {
+                item.at = vec2(q[0], q[1]);
             }
         }
         // Newcomers: beside what they are wired to.
@@ -207,6 +207,7 @@ impl Scene {
     }
 
     /// Boxes in the way of cables that only pass by move up or down.
+    #[allow(clippy::type_complexity)]
     fn clear_cables(&self, at: &mut Vec<Vec2>) {
         let (n, w) = (self.items.len(), self.wires.len());
         if w == 0 || n < 3 {
@@ -250,11 +251,9 @@ impl Scene {
             with[i] = true;
             for _ in 0..12 {
                 let before = with.clone();
-                for j in 0..n {
+                for (j, with) in with.iter_mut().enumerate() {
                     let mut out = self.wires.iter().filter(|w| w.from == j).peekable();
-                    if !with[j] && out.peek().is_some() && out.all(|w| before[w.to]) {
-                        with[j] = true;
-                    }
+                    *with |= out.peek().is_some() && out.all(|w| before[w.to]);
                 }
                 if with == before {
                     break;
@@ -337,8 +336,11 @@ pub struct Outline {
     lines: Vec<(Vec2, Vec2)>,
 }
 
+/// Where the patch is in memory, how big it is, and its name.
+type Key = (usize, usize, usize, String);
+
 thread_local! {
-    static OUTLINES: RefCell<HashMap<(usize, usize, usize, String), Rc<Outline>>> = RefCell::default();
+    static OUTLINES: RefCell<HashMap<Key, Rc<Outline>>> = RefCell::default();
 }
 
 /// Cached; works for patches that have never been laid out.

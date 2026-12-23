@@ -10,7 +10,7 @@ use innards_ui::{Align, Icon, Key, Placement, Rect, Sense, Ui, Vec2, rect, vec2}
 
 use super::{Here, Level, PatchView, edits};
 use crate::desk::Desk;
-use crate::parts::nodeface::{capital, explain, family, mini, title};
+use crate::parts::nodeface::{explain, family, mini, title};
 
 #[derive(Clone)]
 pub(super) enum Pick {
@@ -134,7 +134,7 @@ fn entries(root: &Patch, here: &Patch) -> Vec<Entry> {
 }
 
 impl Finder {
-    pub fn open(&mut self, ui: &mut Ui, _desk: &Desk, p: &Patch, here: &Here, purpose: Purpose, l: &Level, at: Vec2) {
+    pub fn open(&mut self, ui: &mut Ui, p: &Patch, here: &Here, purpose: Purpose, at: Vec2) {
         self.all = entries(&here.root, p);
         self.query.clear();
         self.asked = None;
@@ -152,8 +152,6 @@ impl Finder {
                 self.all.retain(|e| !matches!(&e.pick, Pick::Kind(NodeKind::Prim(Prim::Kernel(x))) if x.kind == k.kind));
             }
         }
-        let anchor = l.canvas.transform(Rect::from_points(Vec2::ZERO, l.seen)).apply(at);
-        let _ = anchor;
         let q = ui.pointer().unwrap_or(ui.window().center());
         let id = Self::id();
         ui.close_popup(id);
@@ -356,7 +354,6 @@ impl PatchView {
             ui.clear_focus();
             self.place(desk, here, l, pick, purpose, at);
         }
-        let _ = capital;
     }
 }
 

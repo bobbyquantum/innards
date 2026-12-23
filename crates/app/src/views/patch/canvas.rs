@@ -31,12 +31,12 @@ impl PatchView {
         canvas.show(ui, "patch", r, |ui, bg| {
             grid(ui, zoom);
             l.pointer = ui.pointer().unwrap_or(l.pointer);
-            self.background(ui, desk, here, l, bg, zoom, todo);
+            self.background(ui, l, bg, zoom, todo);
             let hot = self.cables(ui, desk, here, l, bg, zoom, todo);
             tip = hot.map(|e: Edge| (e.from, Some(e.to)));
             self.nodes(ui, desk, here, l, zoom, &mut tip, todo);
             self.hand(ui, here, l, zoom);
-            background = Some(bg.clone());
+            background = Some(*bg);
         });
         l.canvas = canvas;
         if let Some(bg) = &background {
@@ -51,7 +51,7 @@ impl PatchView {
 
     // ---- empty space -------------------------------------------------------------
 
-    fn background(&mut self, ui: &mut Ui, desk: &mut Desk, here: &Here, l: &mut Level, bg: &Response, zoom: f32, todo: &mut Vec<Do>) {
+    fn background(&mut self, ui: &mut Ui, l: &mut Level, bg: &Response, zoom: f32, todo: &mut Vec<Do>) {
         let at = l.pointer;
         if bg.drag_started && matches!(l.gesture, Gesture::None) {
             if ui.mods().alt {
@@ -108,7 +108,6 @@ impl PatchView {
         {
             todo.push(Do::Stock(id, d.pointer));
         }
-        let _ = (desk, here);
     }
 
     fn background_menu(&mut self, ui: &mut Ui, desk: &Desk, root: bool, bg: &Response, todo: &mut Vec<Do>) {
@@ -161,6 +160,7 @@ impl PatchView {
     }
 
     /// Draws all cables; returns the one under the pointer.
+    #[allow(clippy::too_many_arguments)]
     fn cables(&mut self, ui: &mut Ui, desk: &mut Desk, here: &Here, l: &mut Level, bg: &Response, zoom: f32, todo: &mut Vec<Do>) -> Option<Edge> {
         let free = matches!(l.gesture, Gesture::None) && !ui.any_popup_open();
         let hot = if bg.hovered && free && !ui.pointer_down() { self.near_cable(l, l.pointer, zoom) } else { None };
@@ -313,7 +313,6 @@ impl PatchView {
     fn nodes(
         &mut self,
         ui: &mut Ui,
-        desk: &mut Desk,
         here: &Here,
         l: &mut Level,
         zoom: f32,
@@ -403,7 +402,7 @@ impl PatchView {
                 if let Some(t) = turned {
                     self.turn(desk, here, l, n, t);
                 }
-                self.sockets(ui, desk, here, l, n, &face, at, zoom, tip, todo);
+                self.sockets(ui, here, l, n, &face, at, zoom, tip, todo);
                 if l.rename.as_ref().is_some_and(|r| r.0 == id) {
                     rename_field(ui, l, r, plate, todo);
                 }
@@ -495,6 +494,7 @@ impl PatchView {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn node_menu(&mut self, ui: &mut Ui, desk: &Desk, here: &Here, l: &mut Level, n: &innards_engine::Node, g: &Response, todo: &mut Vec<Do>) {
         use innards_ui::Icon;
         if g.secondary_clicked && !l.sel.contains(&n.id) {
@@ -504,18 +504,13 @@ impl PatchView {
         let many = l.sel.len() > 1;
         let paste = matches!(desk.clipboard, crate::desk::Clipboard::Nodes(_));
         ui.context_menu(g, |m| {
-            match &n.kind {
-                NodeKind::Sub(_) | NodeKind::Prim(Prim::Circuit { .. }) if !many => {
-                    if m.item_with(Icon::DiveIn, "Look inside", "cmd+down") {
-                        todo.push(Do::DiveSelected);
-                    }
-                }
-                NodeKind::Prim(Prim::Param(_)) if !many => {
-                    if m.item_with(Icon::Tag, "Turn into a number", "") {
-                        todo.push(Do::KnobToNumber(n.id));
-                    }
-                }
-                _ => {}
+            let deep = matches!(n.kind, NodeKind::Sub(_) | NodeKind::Prim(Prim::Circuit { .. }));
+            if deep && !many && m.item_with(Icon::DiveIn, "Look inside", "cmd+down") {
+                todo.push(Do::DiveSelected);
+            }
+            let knob = matches!(n.kind, NodeKind::Prim(Prim::Param(_)));
+            if knob && !many && m.item_with(Icon::Tag, "Turn into a number", "") {
+                todo.push(Do::KnobToNumber(n.id));
             }
             if !many && n.kind.num_outputs() > 0 && m.item_with(Icon::Headphones, "Listen here", "h") {
                 todo.push(Do::Listen(Port { node: n.id, port: 0 }));
@@ -596,7 +591,6 @@ impl PatchView {
     fn sockets(
         &mut self,
         ui: &mut Ui,
-        desk: &mut Desk,
         here: &Here,
         l: &mut Level,
         n: &innards_engine::Node,
@@ -657,7 +651,7 @@ impl PatchView {
                             None => Loose { fixed: port, out: output, was: None, at: l.pointer, target: None },
                         });
                     }
-                    self.socket_menu(ui, desk, here, n, port, output, s, &resp, todo);
+                    self.socket_menu(ui, here, n, port, output, s, &resp, todo);
                 }
                 let hue = here.hue;
                 ui.p.with_opacity(fade, |p| socket(p, c, s.role, hue, plugged, level, reach));
@@ -669,7 +663,6 @@ impl PatchView {
     fn socket_menu(
         &mut self,
         ui: &mut Ui,
-        desk: &Desk,
         here: &Here,
         n: &innards_engine::Node,
         port: Port,
@@ -718,7 +711,6 @@ impl PatchView {
                 }
             }
         });
-        let _ = desk;
     }
 
     /// The cable in hand and the marquee.
@@ -817,11 +809,11 @@ impl PatchView {
             return;
         }
         let p = here.patch();
-        let label = p.node(from.node).map_or("", |n| n.label.as_str());
+        let label = p.node(from.node).map_or(String::new(), nodeface::name_of);
         let many = p.node(from.node).is_some_and(|n| n.kind.num_outputs() > 1);
         let mut name = if many { format!("{label} › {}", p.output_name(from)) } else { label.trim_start_matches("in:").to_string() };
         if let Some(to) = to {
-            let n = p.node(to.node).map_or("", |n| n.label.as_str());
+            let n = p.node(to.node).map_or(String::new(), nodeface::name_of);
             name = format!("{name} → {}", if matches!(p.node(to.node).map(|n| &n.kind), Some(NodeKind::Output(_))) { p.input_name(to) } else { format!("{n} › {}", p.input_name(to)) });
         }
         let pointer = l.canvas.transform(r).apply(l.pointer);

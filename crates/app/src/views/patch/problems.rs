@@ -8,7 +8,7 @@ use innards_ui::widgets::Button;
 use innards_ui::{Align, Icon, Rect, Ui, rect, vec2};
 
 use super::actions::Do;
-use super::{Here, Level, PatchView};
+use super::{Here, PatchView};
 use crate::desk::Desk;
 
 pub(super) struct Problem {
@@ -105,7 +105,7 @@ impl PatchView {
         desk.studio.error(here.device).map_or(HashSet::new(), |e| explain(e, &here.root, here.path).nodes)
     }
 
-    pub(super) fn problem_bar(&mut self, ui: &mut Ui, desk: &mut Desk, r: Rect, here: &Here, l: &mut Level, todo: &mut Vec<Do>) {
+    pub(super) fn problem_bar(&mut self, ui: &mut Ui, desk: &mut Desk, r: Rect, here: &Here, todo: &mut Vec<Do>) {
         let id = ui.id("problem");
         let problem = desk.studio.error(here.device).map(|e| explain(e, &here.root, here.path));
         let show = ui.animate_bool(id, problem.is_some());
@@ -135,6 +135,5 @@ impl PatchView {
                 }
             }
         });
-        let _ = l;
     }
 }

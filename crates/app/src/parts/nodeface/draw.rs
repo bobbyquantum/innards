@@ -110,6 +110,7 @@ pub fn brief(unit: Unit, v: f32) -> String {
     if s.contains('.') && unit == Unit::None { s.trim_end_matches('0').trim_end_matches('.').into() } else { s }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn value(ui: &mut Ui, face: &Face, i: usize, r: Rest, area: Rect, dial: Rect, entry: Rect, hue: Hue, name: &str) -> (Option<Turned>, bool, bool) {
     let mut v = r.value;
     let (resp, typing) =
@@ -366,11 +367,11 @@ fn knob(ui: &mut Ui, n: &Node, r: Rect, live: &Live, st: &Style, out: &mut Optio
         return far_name(ui, q, &s.name, st.zoom);
     }
     let k = grow(st.zoom);
-    let (top, bottom) = (rect(q.x, r.y + 6.0 - k, q.w, 13.0), rect(q.x, r.y + 16.0 + k, q.w, 12.0));
-    let style = theme::small().size(theme::small().size * k.min(1.2));
+    let (top, bottom) = (rect(q.x, r.y + 4.5, q.w, 13.0), rect(q.x, r.y + 17.5, q.w, 12.0));
+    let style = theme::small().size(theme::small().size * k.min(1.12));
     let name = ui.p.ellipsize(&s.name, &style, q.w);
     ui.p.text_in(top, Align::Left, &name, &style.color(theme::BONE));
-    let style = theme::number().size(10.5 * k.min(1.2));
+    let style = theme::number().size(10.0 * k.min(1.12));
     let text = ui.p.ellipsize(&s.format(v), &style, q.w);
     ui.p.text_in(bottom, Align::Left, &text, &style.color(theme::BONE_DIM));
 }
@@ -553,6 +554,7 @@ fn strip_scope(p: &mut Painter, r: Rect, s: &[f32], hue: Hue) {
     scope(p, r, &s, hue);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn input_row(ui: &mut Ui, face: &Face, i: usize, s: &Socket, r: Rect, live: &Live, st: &Style, out: &mut Option<Turned>) {
     let c = r.min() + s.at;
     let row = rect(r.x + 12.0, c.y - ROW * 0.5, face.column - 16.0, ROW);
@@ -595,7 +597,7 @@ fn input_row(ui: &mut Ui, face: &Face, i: usize, s: &Socket, r: Rect, live: &Liv
     }
     let ink = if hot { theme::BONE } else { theme::BONE_DIM.mix(theme::BONE, 0.35) };
     let style = theme::small().size(theme::small().size * k).color(ink);
-    let room = if has_value { row.w - 52.0 } else { row.w };
+    let room = if has_value { row.w - 60.0 } else { row.w };
     let name = ui.p.ellipsize(&s.name, &style, room.max(40.0));
     ui.p.text_in(row, Align::Left, &name, &style);
 }

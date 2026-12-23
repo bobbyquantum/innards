@@ -250,7 +250,7 @@ impl PatchView {
         self.picture(ui, desk, c, here, n);
         match &n.kind {
             NodeKind::Prim(Prim::Kernel(k)) => self.config(ui, desk, c, here, n, k),
-            NodeKind::Prim(Prim::Param(s)) => self.knob(ui, desk, c, here, n, s),
+            NodeKind::Prim(Prim::Param(s)) => self.knob(ui, desk, c, here, s),
             NodeKind::Prim(Prim::Const(v)) => {
                 c.section(ui, "Value");
                 let mut v = *v;
@@ -560,7 +560,7 @@ impl PatchView {
 
     // ---- a knob of the front ------------------------------------------------------------------
 
-    fn knob(&mut self, ui: &mut Ui, desk: &mut Desk, c: &mut Column, here: &Here, n: &Node, s: &ParamSpec) {
+    fn knob(&mut self, ui: &mut Ui, desk: &mut Desk, c: &mut Column, here: &Here, s: &ParamSpec) {
         c.section(ui, "Knob");
         let label = |ui: &mut Ui, r: Rect, s: &str| {
             ui.p.text_in(r, Align::Left, s, &theme::small().color(theme::BONE_DIM));
@@ -649,7 +649,6 @@ impl PatchView {
         if edit.ended {
             desk.seal();
         }
-        let _ = n;
     }
 
     // ---- sockets ----------------------------------------------------------------------------------
@@ -701,14 +700,14 @@ impl PatchView {
                 }
                 None => {
                     if let Some(e) = edge {
-                        let from = p.node(e.from.node).map_or("", |n| n.label.as_str());
+                        let from = p.node(e.from.node).map_or(String::new(), nodeface::name_of);
                         let v = live.map_or(String::new(), |v| nodeface::brief(Unit::None, v));
                         let w = ui.p.text_in(right, Align::Right, &v, &theme::number());
                         let q = rect(right.x, r.y, right.w - w - 8.0, r.h);
-                        let text = ui.p.ellipsize(from, &small, q.w);
+                        let text = ui.p.ellipsize(&from, &small, q.w);
                         let resp = ui.interact(ui.id(("source", i)), q, Sense::CLICK);
                         ui.p.text_in(q, Align::Left, &text, &if resp.hovered { small.color(here.hue.bright) } else { small.color(here.hue.base) });
-                        ui.tooltip(&resp, || Tip::new("Fed by this part").value(from).text("Click to go there."));
+                        ui.tooltip(&resp, || Tip::new("Fed by this part").value(from.clone()).text("Click to go there."));
                         if resp.clicked {
                             todo.push(Do::Select(e.from.node));
                         }

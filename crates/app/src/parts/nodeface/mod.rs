@@ -200,6 +200,15 @@ pub fn explain(kind: &NodeKind) -> String {
 }
 
 /// Name of a kind for people, e.g. `Ladder filter`.
+/// What to call a node in a sentence.
+pub fn name_of(n: &innards_engine::Node) -> String {
+    match &n.kind {
+        // Labels nobody chose: "mul#3", "voice.gate".
+        NodeKind::Prim(p) if !matches!(p, Prim::Kernel(_) | Prim::Param(_)) && n.label.contains(['#', '.']) => title(&n.kind).to_lowercase(),
+        _ => n.label.clone(),
+    }
+}
+
 pub fn title(kind: &NodeKind) -> String {
     use Prim::*;
     let s = match kind {
@@ -262,6 +271,9 @@ pub fn family(p: &Prim) -> &'static str {
 }
 
 fn unit_of(name: &str, doc: &str, max: f32) -> Unit {
+    if name == "ratio" {
+        return Unit::None;
+    }
     let first = doc.split([',', ';', ':', ' ']).next().unwrap_or("");
     if name == "hz" || name.contains("freq") || name == "cutoff" || name == "centre" || first == "Hz" || doc.contains(" in Hz") {
         Unit::Hz
@@ -460,7 +472,7 @@ impl Face {
                 let plain = inputs.iter().all(|s| s.role == Role::Audio);
                 let wide = |l: &[Socket]| l.iter().map(|s| s.name.chars().count()).max().unwrap_or(0) as f32 * 6.5;
                 let names = wide(&inputs) + 22.0;
-                column = if inputs.is_empty() { 8.0 } else if plain { names.max(50.0) } else { (names + 64.0).clamp(118.0, 196.0) };
+                column = if inputs.is_empty() { 8.0 } else if plain { names.max(50.0) } else { (names + 72.0).clamp(124.0, 204.0) };
                 let (ni, no) = (inputs.len(), outputs.len());
                 let beside = !chip || ni >= 7;
                 let row = |i: usize, top: f32| top + ROW * (i as f32 + 0.5);

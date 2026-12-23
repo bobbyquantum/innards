@@ -266,7 +266,7 @@ fn parts_are_found_and_placed() {
     h.view.key("escape");
     h.wait(300);
     assert!(!h.finder_open() && Arc::ptr_eq(&before, &h.raw()));
-    for (words, kind) in [("ladder", "ladder"), ("wavetable", "wavetable"), ("one-sample", "z")] {
+    for (words, kind) in [("ladder", "ladder"), ("wavetable", "wavetable"), ("one sample delay", "z")] {
         h.view.move_to(vec2(700.0, 860.0)).key("a");
         h.wait(300);
         assert!(h.finder_open(), "{words}");
@@ -493,6 +493,50 @@ fn tidy_only_moves_and_dives_go_inside() {
     assert!(h.shell.desk.p.device(d).is_none());
 }
 
+#[test]
+fn parts_slip_into_cables() {
+    let mut h = Hands::new(false);
+    let osc = h.id("oscillators");
+    let before = h.raw();
+    let (a, b) = (h.at("oscillators.out"), h.at("ladder.in"));
+    let q = innards_ui::Cable::new(a, b, theme::NEUTRAL).point(0.5);
+    // Double-click on a cable: what is chosen goes in between.
+    h.view.double_click(q);
+    h.wait(300);
+    assert!(h.finder_open());
+    h.view.type_text("tanh").key("enter");
+    h.wait(200);
+    let id = h.state().one().unwrap();
+    let ladder = h.id("ladder");
+    let between = |h: &Hands, id| {
+        let p = h.patch();
+        p.edges.iter().any(|e| e.from.node == osc && e.to.node == id) && p.edges.iter().any(|e| e.from.node == id && e.to.node == ladder)
+    };
+    assert!(between(&h, id));
+    h.undo_is_one_step(&before);
+    // A loose part is dropped on it.
+    h.view.move_to(vec2(700.0, 860.0)).key("a").wait(200).type_text("tanh").key("enter");
+    h.wait(600);
+    let id = h.state().one().unwrap();
+    let before = h.raw();
+    let label = h.patch().node(id).unwrap().label.clone();
+    let from = h.at(&label);
+    let q = innards_ui::Cable::new(h.at("oscillators.out"), h.at("ladder.in"), theme::NEUTRAL).point(0.5);
+    h.view.drag_hold(from, q);
+    h.wait(100);
+    h.shot("mid-drop");
+    h.view.release(innards_ui::MouseButton::Primary);
+    h.wait(200);
+    assert!(between(&h, id));
+    h.undo_is_one_step(&before);
+    // Arrow keys move it.
+    let x = h.patch().node(id).unwrap().pos.unwrap()[0];
+    h.view.click(h.at(&label)).key("right");
+    h.go();
+    assert!(h.patch().node(id).unwrap().pos.unwrap()[0] > x);
+    h.undo_is_one_step(&before);
+}
+
 /// `SHOTS=dir`: what hands see in the middle of things.
 #[test]
 fn in_the_middle_of_things() {
@@ -552,30 +596,51 @@ fn in_the_middle_of_things() {
 #[ignore = "takes a while"]
 fn speed_of_patches() {
     let mut all = Vec::new();
-    for d in innards_devices::devices() {
+    // Also inside: all the pads of a drum machine, and a patch of 160 parts.
+    let inside: [(&str, &[&str]); 3] = [("thump", &["pads"]), ("vocoder", &["carrier", "chord"]), ("big", &[])];
+    let stock = innards_devices::devices().map(|d| (d.id, &[][..]));
+    for (name, way) in stock.chain(inside) {
         let mut desk = Desk::offline();
         desk.open(fixture::song(), None);
         let t = desk.p.tracks[0].id;
         desk.select_track(t);
-        desk.add_stock(d.id, None);
+        desk.add_stock(if name == "big" { "thump" } else { name }, None);
         let device = desk.sel.device.unwrap();
-        desk.go([Place::Patch { device, path: vec![] }]);
+        let mut path = Vec::new();
+        for w in way {
+            let p = desk.p.device(device).unwrap().1.patch.clone();
+            path.extend(patch_at(&p, &path).unwrap().nodes.iter().find(|n| n.label == *w).map(|n| n.id));
+        }
+        if name == "big" {
+            desk.rewire("Open all", device, &[], |p| {
+                while p.nodes.len() < 160 {
+                    let Some(id) = p.nodes.iter().find(|n| matches!(n.kind, NodeKind::Sub(_))).map(|n| n.id) else { break };
+                    p.dissolve(id);
+                }
+            });
+        }
+        let nodes = patch_at(&desk.p.device(device).unwrap().1.patch, &path).unwrap().nodes.len();
+        desk.go([Place::Patch { device, path }]);
         desk.toggle_play();
         let mut shell = Shell::new(desk);
         shell.arrive();
         let mut view = Headless::new(1440, 900, 2.0).unwrap();
         let mut times = Vec::new();
+        let mut first = 0.0f32;
         for i in 0..150 {
             shell.desk.run(1.0 / 60.0);
             let t = std::time::Instant::now();
             view.frame(&mut shell);
+            first = first.max(t.elapsed().as_secs_f32() * 1000.0);
             if i > 60 {
                 times.push(t.elapsed().as_secs_f32() * 1000.0);
             }
         }
         times.sort_by(f32::total_cmp);
-        let nodes = shell.desk.p.device(device).unwrap().1.patch.nodes.len();
-        all.push((times[times.len() / 2], times[times.len() * 95 / 100], nodes, d.id));
+        if name == "big" && let Ok(dir) = std::env::var("SHOTS") {
+            view.screenshot(&std::path::Path::new(&dir).join("big.png")).unwrap();
+        }
+        all.push((times[times.len() / 2], times[times.len() * 95 / 100], nodes, format!("{name} {way:?} longest {first:.0} ms")));
     }
     all.sort_by(|a, b| b.0.total_cmp(&a.0));
     for a in all.iter().take(25) {
