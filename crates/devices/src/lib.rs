@@ -19,7 +19,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use innards_engine::{Patch, VoiceMode};
 
+pub mod acoustic;
 pub mod check;
+pub mod keys;
 
 #[derive(Clone, Copy)]
 pub struct DeviceDef {
@@ -50,7 +52,7 @@ impl Preset {
 }
 
 /// Every family's table.
-const FAMILIES: &[&[DeviceDef]] = &[];
+const FAMILIES: &[&[DeviceDef]] = &[keys::DEVICES, acoustic::DEVICES];
 
 pub fn devices() -> impl Iterator<Item = &'static DeviceDef> {
     FAMILIES.iter().flat_map(|f| f.iter())
