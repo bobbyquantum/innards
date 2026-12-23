@@ -168,6 +168,9 @@ fn notes(t: &Track, s: &mut TrackScore) {
     });
 }
 
+/// Fade where a loop starts over, against clicks.
+const SEAM: f64 = 0.002;
+
 fn regions(t: &Track, p: &Project, tempo: &TempoMap, s: &mut TrackScore) {
     for c in t.clips.iter().filter(|c| !c.muted) {
         let Content::Audio(a) = &c.content else { continue };
@@ -196,8 +199,9 @@ fn regions(t: &Track, p: &Project, tempo: &TempoMap, s: &mut TrackScore) {
                 offset: a.start + into * rate,
                 rate,
                 gain: math::db_to_gain(a.gain_db),
-                fade_in: a.fade_in.max(0.001) as f64,
-                fade_out: a.fade_out.max(0.001) as f64,
+                // The clip's own fades belong to its ends, not to every repeat.
+                fade_in: if lo == from { a.fade_in.max(0.001) as f64 } else { SEAM },
+                fade_out: if hi == to { a.fade_out.max(0.001) as f64 } else { SEAM },
                 reverse: a.reverse,
             });
         }
