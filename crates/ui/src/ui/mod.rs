@@ -800,8 +800,9 @@ impl Ui {
                 !used && k.pressed && k.key == key && !k.mods.cmd && !k.mods.alt && !k.mods.ctrl
             })
     }
-    /// Take a plain key even from a text field that would use it.
-    pub(crate) fn take_raw_key(&mut self, key: Key) -> bool {
+    /// Take a plain key even from a text field that would use it, such as
+    /// Up and Down to move through the results of a search.
+    pub fn take_raw_key(&mut self, key: Key) -> bool {
         let before = self.text.len();
         self.text
             .retain(|t| !matches!(t, TextInput::Key(k) if k.key == key && k.pressed));

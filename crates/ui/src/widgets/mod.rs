@@ -3,6 +3,7 @@
 mod button;
 mod curve;
 mod depth;
+mod dial;
 mod knob;
 mod menu;
 mod meter;
@@ -22,6 +23,7 @@ pub use curve::{
     step_numbers,
 };
 pub use depth::{Depth, Dive, Diver, RAIL_W, beneath, breadcrumbs, depth_rail};
+pub use dial::Dial;
 pub use knob::Knob;
 pub use menu::{Dropdown, Menu, MenuRow};
 pub use meter::{Level, Meter, to_db};

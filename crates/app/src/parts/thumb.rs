@@ -1,9 +1,9 @@
 //! Tiny pictures of things: a song, a clip, a patch.
 
-use innards_engine::{NodeKind, Patch, patch_at};
+use innards_engine::{Patch, patch_at};
 use innards_song::{Clip, Content, Project};
 use innards_ui::theme::{self, Hue};
-use innards_ui::{Rect, Ui, rect, vec2};
+use innards_ui::{Rect, Ui, rect};
 
 use crate::desk::{Desk, Place};
 
@@ -69,25 +69,7 @@ pub fn notes(ui: &mut Ui, c: &Clip, r: Rect, color: innards_ui::Color) {
     }
 }
 
-/// A patch as dots and lines.
+/// A patch as boxes and lines.
 pub fn patch(ui: &mut Ui, p: &Patch, r: Rect, hue: Hue) {
-    let at: Vec<_> = p.nodes.iter().filter_map(|n| Some((n.id, n.pos?, matches!(n.kind, NodeKind::Sub(_))))).collect();
-    let Some(first) = at.first() else { return };
-    let mut b = [first.1[0], first.1[1], first.1[0], first.1[1]];
-    for (_, q, _) in &at {
-        b = [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])];
-    }
-    let inner = r.inset(3.0);
-    let k = (inner.w / (b[2] - b[0]).max(1.0)).min(inner.h / (b[3] - b[1]).max(1.0));
-    let mid = vec2((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
-    let point = |q: [f32; 2]| inner.center() + (vec2(q[0], q[1]) - mid) * k;
-    let find = |id| at.iter().find(|a| a.0 == id).map(|a| point(a.1));
-    for e in &p.edges {
-        if let (Some(a), Some(b)) = (find(e.from.node), find(e.to.node)) {
-            ui.p.line(a, b, (0.6, hue.dim));
-        }
-    }
-    for (_, q, sub) in &at {
-        ui.p.circle(point(*q), if *sub { 1.8 } else { 1.0 }, hue.base);
-    }
+    super::nodeface::outline(p).draw(&mut ui.p, r.inset(3.0), hue, 1.0);
 }

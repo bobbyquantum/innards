@@ -1,0 +1,707 @@
+//! Everything the editor can do, each as one undo step.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use innards_engine::{Curve, Edge, NodeId, NodeKind, ParamSpec, Patch, Port, Prim};
+use innards_song::Target;
+use innards_ui::{Rect, Ui, Vec2, rect, vec2};
+
+use super::finder::{Pick, Purpose};
+use super::{Here, Level, PatchView, edits, enter};
+use crate::desk::{Clipboard, Desk, Listen};
+use crate::parts::nodeface::{Role, input_facts};
+
+/// Something to be done after the frame was drawn.
+#[derive(Clone, Debug)]
+pub(super) enum Do {
+    Add,
+    /// A new part wired to this port; `true` if that is an output.
+    AddFor(Port, bool),
+    InsertOn(Edge),
+    InsertKind(Edge, NodeKind),
+    /// A stock device dropped at a point.
+    Stock(&'static str, Vec2),
+    /// A new input (`true`) or output of this patch.
+    AddPort(bool),
+    Connect { from: Port, to: Port, was: Option<Port> },
+    Cut(Port),
+    MoveBy(Vec2, Option<(NodeId, Edge)>),
+    CopyBy(Vec2),
+    Nudge(Vec2),
+    Delete,
+    Copy,
+    Cut_,
+    Paste,
+    Duplicate,
+    Group,
+    Dissolve,
+    Bypass,
+    Swap,
+    Rename,
+    NameIt(NodeId, String),
+    DiveSelected,
+    Dive(Vec<NodeId>),
+    Tidy,
+    Fit,
+    SelectAll,
+    Select(NodeId),
+    Inspector,
+    ShowInspector,
+    Listen(Port),
+    ListenSelected,
+    StopListening,
+    Expose(Port),
+    ResetInput(Port),
+    FreeNumber(Port),
+    KnobToNumber(NodeId),
+}
+
+impl PatchView {
+    pub(super) fn run(&mut self, ui: &mut Ui, desk: &mut Desk, stage: Rect, here: &Here, l: &mut Level, d: Do) {
+        let p = here.patch();
+        let chosen = edits::with_docked(p, &l.sel);
+        match d {
+            Do::Add => {
+                let at = if ui.pointer().is_some_and(|q| stage.contains(q)) { l.pointer } else { l.canvas.center };
+                self.finder.open(ui, desk, p, here, Purpose::Place, l, at);
+            }
+            Do::AddFor(port, out) => {
+                let at = l.pointer;
+                self.finder.open(ui, desk, p, here, Purpose::Wire { fixed: port, out }, l, at);
+            }
+            Do::InsertOn(e) => {
+                let at = l.pointer;
+                self.finder.open(ui, desk, p, here, Purpose::Insert(e), l, at);
+            }
+            Do::Swap => {
+                if let Some(id) = l.one()
+                    && let Some(i) = l.scene.get(id)
+                {
+                    let at = i.at;
+                    self.finder.open(ui, desk, p, here, Purpose::Swap(id), l, at);
+                }
+            }
+            Do::InsertKind(e, kind) => {
+                let at = middle_of(l, e);
+                let label = crate::parts::nodeface::title(&kind).to_lowercase();
+                let id = here.edit(desk, l, "Insert part", |p| {
+                    let id = edits::insert(p, e, &label, kind, at);
+                    make_room(p, l, id, e);
+                    id
+                });
+                l.expect = id.map(|i| [i].into());
+            }
+            Do::Stock(id, at) => {
+                if let Some(s) = innards_devices::patch(id) {
+                    self.place(desk, here, l, Pick::Kind(NodeKind::Sub(s)), Purpose::Place, at);
+                }
+            }
+            Do::AddPort(input) => {
+                let at = [l.pointer.x.round(), l.pointer.y.round()];
+                let id = here.edit(desk, l, if input { "Add input" } else { "Add output" }, |p| {
+                    let names = if input { &p.inputs } else { &p.outputs };
+                    let base = if input { "in" } else { "out" };
+                    let name = (1..).map(|i| if i == 1 { base.into() } else { format!("{base} {i}") }).find(|n| !names.contains(n)).unwrap_or_default();
+                    if input { p.add_input(&name, at) } else { p.add_output(&name, at) }
+                });
+                l.expect = id.map(|i| [i].into());
+                l.rename = None;
+            }
+            Do::Connect { from, to, was } => {
+                here.edit(desk, l, if was.is_some() { "Move cable" } else { "Connect" }, |p| {
+                    if let Some(w) = was {
+                        p.disconnect(w);
+                    }
+                    p.connect(from, to)
+                });
+                l.cable = Some(to);
+                l.sel.clear();
+            }
+            Do::Cut(to) => {
+                here.edit(desk, l, "Cut cable", |p| p.disconnect(to));
+                l.cable = None;
+            }
+            Do::MoveBy(delta, on) => {
+                let sel = l.sel.clone();
+                here.edit(desk, l, if on.is_some() { "Insert part" } else { "Move" }, |p| {
+                    shift(p, &sel, delta);
+                    if let Some((id, e)) = on {
+                        let _ = p.splice(id, e);
+                    }
+                });
+            }
+            Do::Nudge(delta) => {
+                let sel = l.sel.clone();
+                let places = l.scene.places();
+                let key = crate::desk::id_of(&(here.device, here.level, "nudge"));
+                desk.rewire_drag("Move", key, here.device, here.path, |p| {
+                    edits::settle(p, &places);
+                    shift(p, &sel, delta);
+                });
+            }
+            Do::CopyBy(delta) => {
+                let ids = here.edit(desk, l, "Duplicate", |p| {
+                    let f = p.copy(&chosen);
+                    p.paste(&f, [delta.x, delta.y])
+                });
+                l.expect = ids.map(|v| v.into_iter().collect());
+            }
+            Do::Delete => {
+                if let Some(to) = l.cable.take() {
+                    return self.run(ui, desk, stage, here, l, Do::Cut(to));
+                }
+                let edges: Vec<NodeId> = l.sel.iter().copied().filter(|n| p.is_boundary(*n)).collect();
+                if !edges.is_empty() && here.path.is_empty() {
+                    desk.notice("The device's own inputs and outputs stay");
+                }
+                let edges = if here.path.is_empty() { vec![] } else { edges };
+                if chosen.is_empty() && edges.is_empty() {
+                    return;
+                }
+                let gone = here.edit(desk, l, "Delete", |p| {
+                    p.remove_healing(&chosen);
+                    edges.into_iter().filter_map(|n| remove_port(p, n)).collect::<Vec<_>>()
+                });
+                // The cables outside follow the sockets that are left.
+                if let (Some(gone), Some((id, up))) = (gone, here.path.split_last()) {
+                    let device = here.device;
+                    desk.extend(|project| {
+                        let d = project.device_mut(device)?;
+                        let p = innards_engine::patch_at_mut(&mut d.patch, up)?;
+                        for (input, i) in gone {
+                            close_gap(p, *id, input, i);
+                        }
+                        edits::sweep(p);
+                        Some(())
+                    });
+                }
+                l.sel.clear();
+            }
+            Do::Copy | Do::Cut_ => {
+                desk.clipboard = Clipboard::Nodes(fragment(p, l, &chosen));
+                if matches!(d, Do::Cut_) {
+                    here.edit(desk, l, "Cut", |p| p.remove_healing(&chosen));
+                    l.sel.clear();
+                }
+            }
+            Do::Paste => {
+                let Clipboard::Nodes(f) = desk.clipboard.clone() else { return };
+                let c = edits::corner(&f);
+                let at = if ui.pointer().is_some_and(|q| stage.contains(q)) { l.pointer } else { l.canvas.center };
+                let by = [(at.x - c[0]).round(), (at.y - c[1]).round()];
+                let ids = here.edit(desk, l, "Paste", |p| p.paste(&f, by));
+                l.expect = ids.map(|v| v.into_iter().collect());
+            }
+            Do::Duplicate => {
+                let ids = here.edit(desk, l, "Duplicate", |p| {
+                    let f = p.copy(&chosen);
+                    p.paste(&f, [28.0, 28.0])
+                });
+                l.expect = ids.map(|v| v.into_iter().collect());
+            }
+            Do::Group => {
+                if chosen.is_empty() {
+                    return;
+                }
+                let names: Vec<&str> = p.nodes.iter().filter(|n| l.sel.contains(&n.id)).map(|n| n.label.as_str()).collect();
+                let name = if names.len() == 1 { format!("{} group", names[0]) } else { "group".to_string() };
+                let id = here.edit(desk, l, "Group", |p| p.group(&chosen, &name)).flatten();
+                if let Some(id) = id {
+                    l.expect = Some([id].into());
+                    l.rename = None;
+                }
+            }
+            Do::Dissolve => {
+                let Some(id) = l.one() else { return };
+                let Some(NodeKind::Sub(inner)) = p.node(id).map(|n| n.kind.clone()) else { return };
+                // Its parts come out where they are seen inside.
+                let mut auto = std::collections::HashMap::new();
+                let scene = crate::parts::nodeface::Scene::new(&inner, &mut auto);
+                let places = scene.places();
+                let ids = here.edit(desk, l, "Dissolve", |p| {
+                    if let Some(NodeKind::Sub(s)) = p.node_mut(id).map(|n| &mut n.kind) {
+                        edits::settle(Arc::make_mut(s), &places);
+                    }
+                    p.dissolve(id)
+                });
+                l.expect = ids.map(|v| v.into_iter().collect());
+            }
+            Do::Bypass => {
+                let off = !p.nodes.iter().filter(|n| l.sel.contains(&n.id)).all(|n| n.off);
+                let sel = l.sel.clone();
+                here.edit(desk, l, if off { "Switch off" } else { "Switch on" }, |p| {
+                    for id in sel {
+                        if !p.is_boundary(id)
+                            && let Some(n) = p.node_mut(id)
+                        {
+                            n.off = off;
+                        }
+                    }
+                });
+            }
+            Do::Rename => {
+                if let Some(n) = l.one().and_then(|i| p.node(i)) {
+                    l.rename = Some((n.id, shown_name(p, n)));
+                }
+            }
+            Do::NameIt(id, name) => self.name_it(desk, here, l, id, name.trim()),
+            Do::DiveSelected => {
+                if let Some(i) = l.one().and_then(|i| l.scene.get(i)) {
+                    let r = l.canvas.transform(stage).apply_rect(i.rect());
+                    enter(ui, desk, here, i.id, r);
+                }
+            }
+            Do::Dive(path) => desk.dive(crate::desk::Place::Patch { device: here.device, path }),
+            Do::Tidy => {
+                let fresh = l.scene.arranged(p);
+                // Hold the picture still: the middle stays the middle.
+                let old = l.scene.bounds().center();
+                let boxes = l.scene.items.iter().filter_map(|i| {
+                    let q = fresh.get(&i.id)?;
+                    Some(rect(q[0], q[1], i.face.size.x, i.face.size.y))
+                });
+                let new = boxes.reduce(|a, b| a.union(b)).map_or(old, |b| b.center());
+                let by = vec2((old.x - new.x).round(), (old.y - new.y).round());
+                for i in &l.scene.items {
+                    if let Some(q) = fresh.get(&i.id) {
+                        l.glide.insert(i.id, i.at - (vec2(q[0], q[1]) + by));
+                    }
+                }
+                let places = fresh.into_iter().map(|(k, q)| (k, [q[0] + by.x, q[1] + by.y])).collect();
+                desk.rewire("Tidy", here.device, here.path, |p| {
+                    for n in &mut p.nodes {
+                        if !l.scene.docked.contains_key(&n.id) {
+                            n.pos = None;
+                        }
+                    }
+                    edits::settle(p, &places);
+                });
+            }
+            Do::Fit => {
+                let chosen = l.scene.items.iter().filter(|i| l.sel.contains(&i.id)).map(|i| i.rect()).reduce(|a, b| a.union(b));
+                let world = chosen.unwrap_or(l.scene.bounds());
+                l.canvas.fit(stage, rect(world.x, world.y - 24.0, world.w, world.h + 24.0), 44.0, 1.6);
+            }
+            Do::SelectAll => l.sel = l.scene.index.keys().copied().collect(),
+            Do::Select(id) => {
+                l.sel = [id].into();
+                l.cable = None;
+                if let Some(i) = l.scene.get(id) {
+                    l.canvas.center = i.rect().center();
+                }
+            }
+            Do::Inspector => self.inspector.open = !self.inspector.open,
+            Do::ShowInspector => self.inspector.open = true,
+            Do::Listen(port) => {
+                let to = Listen { device: here.device, path: here.path.to_vec(), port };
+                let same = desk.listening() == Some(&to);
+                desk.listen_to((!same).then_some(to));
+            }
+            Do::ListenSelected => {
+                let Some(id) = l.one() else { return };
+                let i = self.inspector.output(id).min(p.node(id).map_or(0, |n| n.kind.num_outputs().saturating_sub(1)));
+                let port = match p.node(id).map(|n| &n.kind) {
+                    Some(NodeKind::Output(_)) => p.edge_into(Port { node: id, port: 0 }).map(|e| e.from),
+                    _ => Some(Port { node: id, port: i }),
+                };
+                if let Some(port) = port {
+                    self.run(ui, desk, stage, here, l, Do::Listen(port));
+                }
+            }
+            Do::StopListening => desk.listen_to(None),
+            Do::Expose(to) => self.expose(desk, here, l, to),
+            Do::ResetInput(to) => {
+                here.edit(desk, l, "Reset value", |p| p.disconnect(to));
+            }
+            Do::FreeNumber(to) => {
+                let at = l.input(to).unwrap_or(l.pointer);
+                here.edit(desk, l, "Show number", |p| {
+                    if let Some(e) = p.edge_into(to)
+                        && let Some(n) = p.node_mut(e.from.node)
+                    {
+                        n.pos = Some([(at.x - 110.0).round(), (at.y - 13.0).round()]);
+                    }
+                });
+            }
+            Do::KnobToNumber(id) => {
+                let Some(NodeKind::Prim(Prim::Param(s))) = p.node(id).map(|n| &n.kind) else { return };
+                let v = here.knob(desk, &s.name, s.default);
+                let name = s.name.clone();
+                let places = l.scene.places();
+                let (device, path) = (here.device, here.path);
+                desk.edit("Turn into a number", |project| {
+                    let Some(d) = project.device_mut(device) else { return };
+                    if let Some(p) = innards_engine::patch_at_mut(&mut d.patch, path) {
+                        edits::settle(p, &places);
+                        edits::knob_to_number(p, id, v);
+                    }
+                    let mut left = HashSet::new();
+                    edits::knob_names(&d.patch, &mut left);
+                    if !left.contains(&name) {
+                        edits::hide_from_front(Arc::make_mut(&mut d.patch), &name);
+                    }
+                });
+            }
+        }
+    }
+
+    fn name_it(&mut self, desk: &mut Desk, here: &Here, l: &mut Level, id: NodeId, name: &str) {
+        let p = here.patch();
+        let Some(n) = p.node(id) else { return };
+        if name.is_empty() || shown_name(p, n) == name {
+            return;
+        }
+        match &n.kind {
+            NodeKind::Prim(Prim::Param(s)) => {
+                let mut taken = HashSet::new();
+                edits::knob_names(&here.root, &mut taken);
+                if taken.contains(name) {
+                    return desk.complain(format!("There is already a knob called {name}"));
+                }
+                let new = ParamSpec { name: name.into(), ..s.clone() };
+                respec(desk, here, &s.name, new);
+            }
+            NodeKind::Input(i) | NodeKind::Output(i) => {
+                let (i, input) = (*i, matches!(n.kind, NodeKind::Input(_)));
+                let clash = if input { &p.inputs } else { &p.outputs }.iter().any(|x| x == name);
+                if clash {
+                    return desk.complain(format!("{name} is already taken"));
+                }
+                here.edit(desk, l, "Rename", |p| {
+                    let list = if input { &mut p.inputs } else { &mut p.outputs };
+                    if let Some(x) = list.get_mut(i) {
+                        *x = name.into();
+                    }
+                    if let Some(n) = p.node_mut(id) {
+                        n.label = format!("{}:{name}", if input { "in" } else { "out" });
+                    }
+                });
+            }
+            _ => {
+                here.edit(desk, l, "Rename", |p| {
+                    let name = p.fresh_label(&name.replace('/', "·"));
+                    if let Some(n) = p.node_mut(id) {
+                        n.label = name;
+                    }
+                });
+            }
+        }
+    }
+
+    /// Give an input a knob on the front of the device.
+    fn expose(&mut self, desk: &mut Desk, here: &Here, l: &mut Level, to: Port) {
+        let p = here.patch();
+        let Some((range, unit, default, doc)) = input_facts(p, to) else { return };
+        let socket = l.scene.get(to.node).and_then(|i| i.face.inputs.get(to.port));
+        let value = match socket.and_then(|s| s.rest.as_ref()) {
+            Some(r) => r.value,
+            None => p.edge_into(to).map_or(default, |e| self.value_at(desk, here, e.from)),
+        };
+        let named = matches!(p.node(to.node).map(|n| &n.kind), Some(NodeKind::Prim(Prim::Kernel(_) | Prim::Circuit { .. }) | NodeKind::Sub(_)));
+        let mut taken = HashSet::new();
+        edits::knob_names(&here.root, &mut taken);
+        let node = p.node(to.node).map_or(String::new(), |n| n.label.clone());
+        let base = if named { p.input_name(to).to_lowercase() } else { "amount".into() };
+        let name = [base.clone(), format!("{node} {base}")].into_iter().chain((2..).map(|i| format!("{base} {i}"))).find(|n| !taken.contains(n)).unwrap_or(base);
+        let range = if named { range } else { crate::parts::nodeface::free_range(value) };
+        let curve = if range.min > 0.0 && range.max / range.min >= 50.0 { Curve::Log } else { Curve::Linear };
+        use innards_engine::Unit as E;
+        use innards_ui::widgets::Unit as U;
+        let unit = match unit {
+            U::Hz => E::Hz,
+            U::Seconds => E::Seconds,
+            U::Db => E::Db,
+            U::Semitones => E::Semitones,
+            _ => E::None,
+        };
+        let spec = ParamSpec { curve, unit, doc, ..ParamSpec::new(&name, value.clamp(range.min, range.max), range.min, range.max) };
+        let at = l.input(to).unwrap_or(l.pointer);
+        let places = l.scene.places();
+        let (device, path) = (here.device, here.path);
+        let section = here.root.meta.sections.last().map_or("Knobs".to_string(), |s| s.title.clone());
+        let id = desk.edit("Make a knob", |project| {
+            let d = project.device_mut(device)?;
+            let p = innards_engine::patch_at_mut(&mut d.patch, path)?;
+            edits::settle(p, &places);
+            let id = edits::add_knob(p, to, spec, [(at.x - 240.0).round(), (at.y - 17.0).round()]);
+            edits::show_on_front(Arc::make_mut(&mut d.patch), &name, &section);
+            Some(id)
+        });
+        if let Some(id) = id {
+            l.expect = Some([id].into());
+            self.inspector.open = true;
+            desk.notice(format!("New knob “{name}” in the section {section}"));
+        }
+    }
+
+    /// Put something from the finder where it was asked for.
+    pub(super) fn place(&mut self, desk: &mut Desk, here: &Here, l: &mut Level, pick: Pick, purpose: Purpose, at: Vec2) {
+        let kind = match pick {
+            Pick::Kind(k) => k,
+            Pick::Stock(id) => match innards_devices::patch(id) {
+                Some(p) => NodeKind::Sub(p),
+                None => return,
+            },
+        };
+        let label = match &kind {
+            NodeKind::Prim(p) => match p {
+                Prim::Kernel(k) => k.def().map_or(k.kind.clone(), |d| d.title.to_lowercase()),
+                Prim::Param(_) => "knob".into(),
+                Prim::Const(_) => "number".into(),
+                _ => crate::parts::nodeface::title(&kind).to_lowercase(),
+            },
+            _ => crate::parts::nodeface::title(&kind).to_lowercase(),
+        };
+        let at = [(at.x / 4.0).round() * 4.0, (at.y / 4.0).round() * 4.0];
+        // Knobs are global by name: a new one needs its own.
+        let mut taken = HashSet::new();
+        edits::knob_names(&here.root, &mut taken);
+        let fresh = |kind: NodeKind, label: &str| match kind {
+            NodeKind::Prim(Prim::Param(mut s)) => {
+                s.name = (1..).map(|i| if i == 1 { label.to_string() } else { format!("{label} {i}") }).find(|n| !taken.contains(n)).unwrap_or_default();
+                (s.name.clone(), NodeKind::Prim(Prim::Param(s)))
+            }
+            NodeKind::Sub(s) => {
+                let mut inside = HashSet::new();
+                edits::knob_names(&s, &mut inside);
+                (label.to_string(), NodeKind::Sub(own_knobs(s, label, &inside, &taken)))
+            }
+            k => (label.to_string(), k),
+        };
+        let (label, kind) = fresh(kind, &label);
+        let knob = matches!(kind, NodeKind::Prim(Prim::Param(_))).then(|| label.clone());
+        let id = match purpose {
+            Purpose::Place => here.edit(desk, l, &format!("Add {label}"), |p| {
+                let label = p.fresh_label(&label);
+                p.add_node(label, kind, at)
+            }),
+            Purpose::Wire { fixed, out } => here.edit(desk, l, &format!("Add {label}"), |p| {
+                let label = p.fresh_label(&label);
+                let id = p.add_node(label, kind, at);
+                let port = best_port(p, id, fixed, out);
+                let size = face_size(p, id, port, out);
+                if let Some(n) = p.node_mut(id) {
+                    // The new socket ends up under the pointer.
+                    n.pos = Some([at[0] - if out { 0.0 } else { size.0 }, at[1] - size.1]);
+                }
+                let new = Port { node: id, port };
+                let _ = if out { p.connect(fixed, new) } else { p.connect(new, fixed) };
+                id
+            }),
+            Purpose::Insert(e) => {
+                let at = middle_of(l, e);
+                here.edit(desk, l, &format!("Insert {label}"), |p| {
+                    let id = edits::insert(p, e, &label, kind, at);
+                    make_room(p, l, id, e);
+                    id
+                })
+            }
+            Purpose::Swap(id) => here.edit(desk, l, &format!("Swap for {label}"), |p| {
+                edits::swap(p, id, kind, &label);
+                id
+            }),
+        };
+        let Some(id) = id else { return };
+        l.expect = Some([id].into());
+        l.cable = None;
+        if let Some(k) = knob {
+            let section = here.root.meta.sections.last().map_or("Knobs".to_string(), |s| s.title.clone());
+            // Part of the same step.
+            let device = here.device;
+            desk.extend(|p| {
+                if let Some(d) = p.device_mut(device) {
+                    edits::show_on_front(Arc::make_mut(&mut d.patch), &k, &section);
+                }
+            });
+            self.inspector.open = true;
+        }
+    }
+}
+
+/// A stock device inside another one keeps its knobs apart by prefixing
+/// those whose names are in use.
+fn own_knobs(s: Arc<Patch>, label: &str, inside: &HashSet<String>, taken: &HashSet<String>) -> Arc<Patch> {
+    let clash: Vec<&String> = inside.iter().filter(|n| taken.contains(*n)).collect();
+    if clash.is_empty() {
+        return s;
+    }
+    let mut p = (*s).clone();
+    for name in clash {
+        if let Some(spec) = find_knob(&p, name) {
+            let new = (1..)
+                .map(|i| if i == 1 { format!("{label} {name}") } else { format!("{label} {i} {name}") })
+                .find(|n| !taken.contains(n) && !inside.contains(n))
+                .unwrap_or_default();
+            edits::respec(&mut p, name, &ParamSpec { name: new, ..spec });
+        }
+    }
+    Arc::new(p)
+}
+
+fn find_knob(p: &Patch, name: &str) -> Option<ParamSpec> {
+    p.nodes.iter().find_map(|n| match &n.kind {
+        NodeKind::Prim(Prim::Param(s)) if s.name == name => Some(s.clone()),
+        NodeKind::Sub(s) => find_knob(s, name),
+        _ => None,
+    })
+}
+
+/// Change a knob everywhere: in the wiring, on the front, its setting and
+/// its automation.
+pub(super) fn respec(desk: &mut Desk, here: &Here, name: &str, new: ParamSpec) {
+    let device = here.device;
+    desk.edit(if new.name == name { "Change knob" } else { "Rename knob" }, |p| change_knob(p, device, name, &new));
+}
+
+pub(super) fn change_knob(p: &mut innards_song::Project, device: u64, name: &str, new: &ParamSpec) {
+    if let Some(d) = p.device_mut(device) {
+        edits::respec(Arc::make_mut(&mut d.patch), name, new);
+        if let Some(v) = d.params.remove(name) {
+            d.params.insert(new.name.clone(), v.clamp(new.min, new.max));
+        }
+    }
+    if name == new.name {
+        return;
+    }
+    let ids: Vec<u64> = p.all_tracks().map(|t| t.id).collect();
+    for id in ids {
+        let mine = |t: &Target| matches!(t, Target::Param { device: d, name: n } if *d == device && n == name);
+        if p.track(id).is_some_and(|t| t.automation.iter().any(|a| mine(&a.target)))
+            && let Some(t) = p.track_mut(id)
+        {
+            for a in t.automation.iter_mut().filter(|a| mine(&a.target)) {
+                a.target = Target::Param { device, name: new.name.clone() };
+            }
+        }
+    }
+}
+
+fn shown_name(p: &Patch, n: &innards_engine::Node) -> String {
+    match &n.kind {
+        NodeKind::Input(i) => p.inputs.get(*i).cloned().unwrap_or_default(),
+        NodeKind::Output(i) => p.outputs.get(*i).cloned().unwrap_or_default(),
+        NodeKind::Prim(Prim::Param(s)) => s.name.clone(),
+        _ => n.label.clone(),
+    }
+}
+
+fn shift(p: &mut Patch, ids: &HashSet<NodeId>, by: Vec2) {
+    for n in p.nodes.iter_mut().filter(|n| ids.contains(&n.id)) {
+        if let Some(q) = &mut n.pos {
+            *q = [q[0] + by.x, q[1] + by.y];
+        }
+    }
+}
+
+/// A copy with the places nodes are drawn at.
+fn fragment(p: &Patch, l: &Level, ids: &[NodeId]) -> innards_engine::Fragment {
+    let mut f = p.copy(ids);
+    for n in &mut f.nodes {
+        n.pos = n.pos.or(l.scene.get(n.id).map(|i| [i.at.x, i.at.y]));
+    }
+    f
+}
+
+fn middle_of(l: &Level, e: Edge) -> [f32; 2] {
+    let (a, b) = (l.output(e.from).unwrap_or(l.pointer), l.input(e.to).unwrap_or(l.pointer));
+    let c = (a + b) * 0.5;
+    [(c.x - 42.0).round(), (c.y - 18.0).round()]
+}
+
+/// Push apart what is right of a part that was put into a short cable.
+fn make_room(p: &mut Patch, l: &Level, id: NodeId, e: Edge) {
+    let size = face_size(p, id, 0, true);
+    let width = face_width(p, id);
+    let (Some(a), Some(b)) = (l.output(e.from), l.input(e.to)) else { return };
+    let gap = 36.0;
+    let y = [a.y - size.1, b.y - size.1];
+    let at = [a.x + gap, (y[0] + y[1]) * 0.5];
+    let missing = width + 2.0 * gap - (b.x - a.x);
+    if b.x < a.x {
+        return;
+    }
+    if missing > 0.0 {
+        for n in p.nodes.iter_mut().filter(|n| n.id != id) {
+            if let Some(q) = &mut n.pos
+                && q[0] >= b.x - 2.0
+            {
+                q[0] += missing;
+            }
+        }
+    }
+    let x = if missing > 0.0 { at[0] } else { (a.x + b.x - width) * 0.5 };
+    if let Some(n) = p.node_mut(id) {
+        n.pos = Some([x.round(), at[1].round()]);
+    }
+}
+
+fn face_of(p: &Patch, id: NodeId) -> Option<crate::parts::nodeface::Face> {
+    let n = p.node(id)?;
+    Some(crate::parts::nodeface::Face::new(p, n, &|i| p.edge_into(Port { node: id, port: i }).is_none().then_some(None)))
+}
+
+/// Width of a node and height of one of its sockets.
+fn face_size(p: &Patch, id: NodeId, port: usize, input: bool) -> (f32, f32) {
+    face_of(p, id).map_or((0.0, 0.0), |f| {
+        let s = if input { f.inputs.get(port) } else { f.outputs.get(port) };
+        (f.size.x, s.map_or(0.0, |s| s.at.y))
+    })
+}
+fn face_width(p: &Patch, id: NodeId) -> f32 {
+    face_of(p, id).map_or(0.0, |f| f.size.x)
+}
+
+/// The socket of a new node that suits a cable from (or to) `fixed`.
+fn best_port(p: &Patch, id: NodeId, fixed: Port, out: bool) -> usize {
+    let role = |n: NodeId, port: usize, input: bool| {
+        let f = face_of(p, n)?;
+        let s = if input { f.inputs.get(port) } else { f.outputs.get(port) };
+        s.map(|s| s.role)
+    };
+    let want = role(fixed.node, fixed.port, !out).unwrap_or(Role::Audio);
+    let n = p.node(id).map_or(0, |n| if out { n.kind.num_inputs() } else { n.kind.num_outputs() });
+    // The same name is the best sign that two things belong together.
+    let name = if out { p.output_name(fixed) } else { p.input_name(fixed) };
+    let named = (0..n).find(|i| {
+        let q = Port { node: id, port: *i };
+        (if out { p.input_name(q) } else { p.output_name(q) }) == name
+    });
+    named.or((0..n).find(|i| role(id, *i, out) == Some(want))).unwrap_or(0)
+}
+
+/// Remove an input or output of the patch itself: tells which it was
+/// (`true` for an input). The ones after it move up.
+fn remove_port(p: &mut Patch, id: NodeId) -> Option<(bool, usize)> {
+    let kind = p.node(id)?.kind.clone();
+    p.remove_node(id);
+    for n in &mut p.nodes {
+        match (&mut n.kind, &kind) {
+            (NodeKind::Input(i), NodeKind::Input(gone)) | (NodeKind::Output(i), NodeKind::Output(gone)) if *i > *gone => *i -= 1,
+            _ => {}
+        }
+    }
+    match kind {
+        NodeKind::Input(i) if i < p.inputs.len() => {
+            p.inputs.remove(i);
+            Some((true, i))
+        }
+        NodeKind::Output(i) if i < p.outputs.len() => {
+            p.outputs.remove(i);
+            Some((false, i))
+        }
+        _ => None,
+    }
+}
+
+/// Socket `i` of a sub-patch is gone: drop its cables, move up the others.
+fn close_gap(p: &mut Patch, id: NodeId, input: bool, i: usize) {
+    let end = |e: &Edge| if input { e.to } else { e.from };
+    p.edges.retain(|e| end(e) != Port { node: id, port: i });
+    for e in &mut p.edges {
+        let q = if input { &mut e.to } else { &mut e.from };
+        if q.node == id && q.port > i {
+            q.port -= 1;
+        }
+    }
+}

@@ -1,0 +1,227 @@
+//! Where everything in a patch is.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use innards_engine::{Edge, NodeId, NodeKind, Patch, Port, Prim, layout_spaced};
+use innards_ui::theme::Hue;
+use innards_ui::{Painter, Rect, Vec2, rect, vec2};
+
+use super::{Face, Shape, docks};
+
+pub struct Item {
+    pub id: NodeId,
+    pub face: Face,
+    pub at: Vec2,
+}
+
+impl Item {
+    pub fn rect(&self) -> Rect {
+        rect(self.at.x, self.at.y, self.face.size.x, self.face.size.y)
+    }
+    pub fn input(&self, i: usize) -> Vec2 {
+        self.face.inputs.get(i).map_or(self.at, |s| self.at + s.at)
+    }
+    pub fn output(&self, i: usize) -> Vec2 {
+        self.face.outputs.get(i).map_or(self.at, |s| self.at + s.at)
+    }
+}
+
+/// A drawn cable, by index into [`Scene::items`].
+#[derive(Clone, Copy, Debug)]
+pub struct Wire {
+    pub edge: Edge,
+    pub from: usize,
+    pub to: usize,
+}
+
+#[derive(Default)]
+pub struct Scene {
+    pub items: Vec<Item>,
+    pub index: HashMap<NodeId, usize>,
+    /// Constants shown as the value of an input.
+    pub docked: HashMap<NodeId, Port>,
+    pub wires: Vec<Wire>,
+    /// The cable in each input.
+    pub into: HashMap<Port, usize>,
+}
+
+impl Scene {
+    /// Nodes without a position take the one in `places`, which grows by
+    /// those that aren't in there yet. The patch itself is never touched.
+    pub fn new(p: &Patch, places: &mut HashMap<NodeId, [f32; 2]>) -> Scene {
+        let docked = docks(p);
+        let source: HashMap<Port, Edge> = p.edges.iter().map(|e| (e.to, *e)).collect();
+        let kinds: HashMap<NodeId, &NodeKind> = p.nodes.iter().map(|n| (n.id, &n.kind)).collect();
+        let mut items = Vec::with_capacity(p.nodes.len());
+        for n in p.nodes.iter().filter(|n| !docked.contains_key(&n.id)) {
+            let rest = |i: usize| match source.get(&Port { node: n.id, port: i }) {
+                None => Some(None),
+                Some(e) if docked.contains_key(&e.from.node) => match kinds.get(&e.from.node) {
+                    Some(NodeKind::Prim(Prim::Const(v))) => Some(Some((e.from.node, *v))),
+                    _ => None,
+                },
+                Some(_) => None,
+            };
+            items.push(Item { id: n.id, face: Face::new(p, n, &rest), at: Vec2::ZERO });
+        }
+        let index: HashMap<NodeId, usize> = items.iter().enumerate().map(|(i, x)| (x.id, i)).collect();
+        let wires: Vec<Wire> = p
+            .edges
+            .iter()
+            .filter_map(|e| Some(Wire { edge: *e, from: *index.get(&e.from.node)?, to: *index.get(&e.to.node)? }))
+            .collect();
+        let into = wires.iter().enumerate().map(|(i, w)| (w.edge.to, i)).collect();
+        let mut s = Scene { items, index, docked, wires, into };
+        s.settle(p, places);
+        s
+    }
+
+    fn settle(&mut self, p: &Patch, places: &mut HashMap<NodeId, [f32; 2]>) {
+        let known = |s: &Scene, places: &HashMap<NodeId, [f32; 2]>| -> Vec<Option<[f32; 2]>> {
+            let own: HashMap<NodeId, Option<[f32; 2]>> = p.nodes.iter().map(|n| (n.id, n.pos)).collect();
+            s.items.iter().map(|i| own.get(&i.id).copied().flatten().or(places.get(&i.id).copied())).collect()
+        };
+        let mut at = known(self, places);
+        if at.iter().all(Option::is_none) {
+            places.extend(self.arranged(p));
+            at = known(self, places);
+        }
+        for i in 0..self.items.len() {
+            if let Some(q) = at[i] {
+                self.items[i].at = vec2(q[0], q[1]);
+            }
+        }
+        // Newcomers: beside what they are wired to.
+        for i in 0..self.items.len() {
+            if at[i].is_some() {
+                continue;
+            }
+            let size = self.items[i].face.size;
+            let after = self.wires.iter().find(|w| w.from == i && at[w.to].is_some());
+            let before = self.wires.iter().find(|w| w.to == i && at[w.from].is_some());
+            let want = match (after, before) {
+                (Some(w), _) => {
+                    let to = &self.items[w.to];
+                    vec2(to.at.x - size.x - 60.0, to.input(w.edge.to.port).y - size.y * 0.5)
+                }
+                (_, Some(w)) => {
+                    let from = &self.items[w.from];
+                    vec2(from.rect().right() + 60.0, from.output(w.edge.from.port).y - size.y * 0.5)
+                }
+                _ => vec2(0.0, self.bounds_of(&at).bottom() + 40.0),
+            };
+            let free = self.free_spot(want, size, &at);
+            self.items[i].at = free;
+            at[i] = Some([free.x, free.y]);
+            places.insert(self.items[i].id, [free.x, free.y]);
+        }
+    }
+
+    fn bounds_of(&self, at: &[Option<[f32; 2]>]) -> Rect {
+        let placed = self.items.iter().zip(at).filter(|(_, a)| a.is_some()).map(|(i, _)| i.rect());
+        placed.reduce(|a, b| a.union(b)).unwrap_or(Rect::ZERO)
+    }
+
+    fn free_spot(&self, want: Vec2, size: Vec2, at: &[Option<[f32; 2]>]) -> Vec2 {
+        let hit = |p: Vec2| {
+            let r = rect(p.x, p.y, size.x, size.y).inset(-5.0);
+            self.items.iter().zip(at).any(|(i, a)| a.is_some() && i.rect().intersects(r))
+        };
+        let p = (0..60)
+            .map(|k| vec2(want.x, want.y + (k as f32 / 2.0).ceil() * 22.0 * if k % 2 == 0 { 1.0 } else { -1.0 }))
+            .find(|p| !hit(*p))
+            .unwrap_or(want);
+        vec2(p.x.round(), p.y.round())
+    }
+
+    /// Fresh positions for everything: signal runs from left to right.
+    pub fn arranged(&self, p: &Patch) -> HashMap<NodeId, [f32; 2]> {
+        let face = |id: NodeId| self.index.get(&id).map(|i| &self.items[*i].face);
+        let crowd = self.items.len() > 60;
+        layout_spaced(
+            p,
+            &|n| face(n.id).map(|f| [f.size.x, f.size.y]),
+            &|n, port, input| {
+                let f = face(n.id);
+                let s = f.and_then(|f| if input { f.inputs.get(port) } else { f.outputs.get(port) });
+                s.map_or(0.0, |s| s.at.y)
+            },
+            if crowd { 72.0 } else { 104.0 },
+            &|n| match face(n.id).map(|f| f.shape) {
+                Some(Shape::Knob | Shape::Tag | Shape::Number) => 6.0,
+                Some(s) if s.is_plate() => 32.0,
+                _ => 16.0,
+            },
+        )
+    }
+
+    pub fn bounds(&self) -> Rect {
+        self.items.iter().map(Item::rect).reduce(|a, b| a.union(b)).unwrap_or(rect(-200.0, -120.0, 400.0, 240.0))
+    }
+    /// Where everything is drawn, to be written into the patch.
+    pub fn places(&self) -> HashMap<NodeId, [f32; 2]> {
+        self.items.iter().map(|i| (i.id, [i.at.x, i.at.y])).collect()
+    }
+    pub fn get(&self, id: NodeId) -> Option<&Item> {
+        self.index.get(&id).map(|i| &self.items[*i])
+    }
+}
+
+/// A patch reduced to boxes and lines, for small pictures.
+pub struct Outline {
+    bounds: Rect,
+    boxes: Vec<(Rect, bool)>,
+    lines: Vec<(Vec2, Vec2)>,
+}
+
+thread_local! {
+    static OUTLINES: RefCell<HashMap<(usize, usize, usize, String), Rc<Outline>>> = RefCell::default();
+}
+
+/// Cached; works for patches that have never been laid out.
+pub fn outline(p: &Patch) -> Rc<Outline> {
+    let place: usize = p.nodes.iter().filter_map(|n| n.pos).map(|p| p[0].to_bits() as usize ^ p[1].to_bits() as usize).sum();
+    let key = (p as *const Patch as usize, p.nodes.len() * 1000 + p.edges.len(), place, p.name.clone());
+    OUTLINES.with_borrow_mut(|all| {
+        if all.len() > 300 {
+            all.clear();
+        }
+        all.entry(key)
+            .or_insert_with(|| {
+                let s = Scene::new(p, &mut HashMap::new());
+                let boxes = s.items.iter().map(|i| (i.rect(), i.face.shape.is_plate())).collect();
+                let line = |w: &Wire| (s.items[w.from].output(w.edge.from.port), s.items[w.to].input(w.edge.to.port));
+                Rc::new(Outline { bounds: s.bounds(), boxes, lines: s.wires.iter().map(line).collect() })
+            })
+            .clone()
+    })
+}
+
+/// The inside of a patch, faintly: as if seen through its case.
+pub fn xray(p: &mut Painter, patch: &Arc<Patch>, r: Rect, hue: Hue, strength: f32) {
+    outline(patch).draw(p, r, hue, strength);
+}
+
+impl Outline {
+    pub fn draw(&self, p: &mut Painter, r: Rect, hue: Hue, strength: f32) {
+        let b = self.bounds;
+        let k = (r.w / b.w.max(1.0)).min(r.h / b.h.max(1.0)).min(0.6);
+        let to = |q: Vec2| r.center() + (q - b.center()) * k;
+        let w = 1.0f32.min(0.4 + k * 2.0);
+        for &(a, b) in &self.lines {
+            let (a, b) = (to(a), to(b));
+            let reach = vec2(((b.x - a.x) * 0.5).abs().max(3.0), 0.0);
+            p.bezier(a, a + reach, b - reach, b, (w, hue.base.alpha(0.5 * strength)));
+        }
+        for (q, plate) in &self.boxes {
+            let (a, z) = (to(q.min()), to(q.max()));
+            let q = Rect::from_points(a, z);
+            let round = (8.0 * k).max(1.0).min(q.h * 0.5);
+            let edge = hue.base.alpha(if *plate { 0.75 } else { 0.45 } * strength);
+            p.plate(q, round, innards_ui::theme::PLATE.alpha(0.7), p.hair().max(0.6), edge);
+        }
+    }
+}

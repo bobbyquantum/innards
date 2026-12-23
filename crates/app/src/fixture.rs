@@ -5,18 +5,8 @@ use std::sync::Arc;
 
 use innards_circuit::stock;
 use innards_dsp::{Config, Sample};
-use innards_engine::{Node, Patch, PatchBuilder, View, VoiceMode, layout};
+use innards_engine::{Patch, PatchBuilder, View, VoiceMode};
 use innards_song::*;
-
-fn tidy(p: Arc<Patch>) -> Arc<Patch> {
-    let mut p = (*p).clone();
-    let size = |n: &Node| Some([150.0, 44.0 + 18.0 * n.kind.num_inputs().max(1) as f32]);
-    let places = layout(&p, &size, &|_, port, _| 40.0 + 18.0 * port as f32);
-    for n in &mut p.nodes {
-        n.pos = places.get(&n.id).copied();
-    }
-    Arc::new(p)
-}
 
 /// Two oscillators into a ladder filter, with an envelope for each.
 pub fn synth() -> Arc<Patch> {
@@ -29,7 +19,7 @@ pub fn synth() -> Arc<Patch> {
     let b = o.kernel("two", "osc", Config::default(), &[("hz", other), ("shape", shape)]);
     let both = o.add(a.first(), b.first());
     o.output("out", both);
-    let oscillators = tidy(o.build());
+    let oscillators = o.build();
 
     let mut b = PatchBuilder::new("Fixture");
     b.meta("synth", "A plain subtractive synthesizer.", 0.555);
@@ -79,7 +69,7 @@ pub fn synth() -> Arc<Patch> {
         b.section(title, View::Envelope, &names.each_ref().map(String::as_str), None);
     }
     b.section("Out", View::Knobs, &["level"], None);
-    tidy(b.build())
+    b.build()
 }
 
 /// Both channels through a diode clipper.
@@ -101,7 +91,7 @@ pub fn clipper() -> Arc<Patch> {
     let names: Vec<_> = inputs.iter().skip(1).map(|i| i.name.to_lowercase()).collect();
     let names: Vec<_> = names.iter().map(String::as_str).collect();
     b.section("Circuit", View::Circuit, &names, Some("board left"));
-    tidy(b.build())
+    b.build()
 }
 
 /// Noise bursts, one bar long.

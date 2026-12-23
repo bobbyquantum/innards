@@ -1,0 +1,503 @@
+//! How the nodes of a patch look: their size, sockets and pictures.
+//!
+//! [`Scene`] is the geometry of a whole patch, computed once per edit;
+//! [`draw`] paints one node of it.
+
+mod draw;
+mod pictures;
+mod scene;
+mod schematic;
+
+pub use draw::{DETAIL, Live, Style, Turned, brief, capital, draw, mini, socket, symbol};
+pub use pictures::unit_curve;
+pub use scene::{Item, Scene, Wire, outline, xray};
+pub use schematic::schematic;
+
+use std::collections::HashMap;
+
+use innards_dsp::PortDef;
+use innards_engine::{Curve, Node, NodeId, NodeKind, ParamSpec, Patch, Port, Prim};
+use innards_ui::widgets::{Unit, ValueRange};
+use innards_ui::{Icon, Rect, Vec2, rect, vec2};
+
+/// What runs through a socket; told apart by its shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// Sound: a big ring.
+    Audio,
+    /// A value that moves something: a small ring.
+    Control,
+    /// Gates and triggers: a diamond.
+    Trigger,
+}
+
+/// The value an input has while nothing is plugged in.
+#[derive(Clone, Debug)]
+pub struct Rest {
+    pub range: ValueRange,
+    pub unit: Unit,
+    pub default: f32,
+    pub value: f32,
+    /// The constant node that sets it, drawn as part of this socket.
+    pub node: Option<NodeId>,
+}
+
+impl Rest {
+    pub fn text(&self) -> String {
+        self.unit.format(self.value)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Socket {
+    pub name: String,
+    /// From the node's top left corner.
+    pub at: Vec2,
+    pub role: Role,
+    pub doc: String,
+    /// Its sensible range, for inputs.
+    pub scale: Option<(ValueRange, Unit)>,
+    /// Inputs without a cable only.
+    pub rest: Option<Rest>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// Round, with the sign of the operation.
+    Math,
+    /// Its curve and name.
+    Function,
+    /// Three inputs with names.
+    Rows,
+    Number,
+    Knob,
+    /// What a voice or the song provides.
+    Tag,
+    Input,
+    Output,
+    /// A plate; `true` with the picture beside the sockets.
+    Chip(bool),
+    Sub,
+    Circuit,
+}
+
+impl Shape {
+    pub fn is_plate(self) -> bool {
+        matches!(self, Shape::Chip(_) | Shape::Sub | Shape::Circuit)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Face {
+    pub shape: Shape,
+    pub size: Vec2,
+    pub inputs: Vec<Socket>,
+    pub outputs: Vec<Socket>,
+    /// Where the picture goes, from the top left corner.
+    pub picture: Rect,
+    /// Width of the column with the inputs' names and values.
+    pub column: f32,
+}
+
+/// Height of a row with a socket on a plate.
+pub const ROW: f32 = 20.0;
+pub const HEAD: f32 = 34.0;
+
+/// The icon of a kernel group.
+pub fn group_icon(group: &str) -> Icon {
+    match group {
+        "oscillator" => Icon::Sine,
+        "physical" => Icon::Drum,
+        "sampler" => Icon::Sampler,
+        "filter" => Icon::Envelope,
+        "time" => Icon::Clock,
+        "dynamics" => Icon::Fader,
+        "space" => Icon::Layers,
+        "pitch" => Icon::Note,
+        "spectral" => Icon::Pads,
+        "voice" => Icon::Voice,
+        "modulation" => Icon::Automation,
+        _ => Icon::Chip,
+    }
+}
+
+pub fn icon(kind: &NodeKind) -> Icon {
+    match kind {
+        NodeKind::Sub(_) => Icon::XRay,
+        NodeKind::Input(_) => Icon::Plug,
+        NodeKind::Output(_) => Icon::Speaker,
+        NodeKind::Prim(p) => match p {
+            Prim::Kernel(k) => k.def().map_or(Icon::Chip, |d| group_icon(d.group)),
+            Prim::Circuit { .. } => Icon::Circuit,
+            Prim::Param(_) => Icon::Knob,
+            Prim::Const(_) => Icon::Tag,
+            Prim::VoiceSum => Icon::Mixer,
+            Prim::Delay1 => Icon::Clock,
+            p if p.is_poly_source() => Icon::Piano,
+            Prim::Tempo | Prim::Beat | Prim::Playing | Prim::SampleRate => Icon::Tempo,
+            Prim::ModWheel => Icon::Automation,
+            _ => Icon::Plus,
+        },
+    }
+}
+
+/// What a node does, in one or two sentences.
+pub fn explain(kind: &NodeKind) -> String {
+    use Prim::*;
+    let s = match kind {
+        NodeKind::Sub(p) if p.meta.blurb.is_empty() => {
+            return format!("A patch of its own with {} parts. Double-click to look inside.", p.nodes.len());
+        }
+        NodeKind::Sub(p) => return p.meta.blurb.clone(),
+        NodeKind::Input(_) => "What comes in from outside.",
+        NodeKind::Output(_) => "What goes out.",
+        NodeKind::Prim(p) => match p {
+            Kernel(k) => return k.def().map_or("A chip this version doesn't know.".into(), |d| d.doc.to_string()),
+            Circuit { circuit, .. } if circuit.blurb.is_empty() => {
+                "An electrical circuit, solved in real time. Double-click to open it."
+            }
+            Circuit { circuit, .. } => return circuit.blurb.clone(),
+            Param(p) if p.doc.is_empty() => "A knob on the front of the device.",
+            Param(p) => return p.doc.clone(),
+            Const(_) => "A number that doesn't change.",
+            SampleRate => "Samples per second of the sound card.",
+            Tempo => "The song's tempo in beats per minute.",
+            Beat => "Position in the song, in beats. Keeps counting while stopped.",
+            Playing => "1 while the song plays, 0 while it's stopped.",
+            ModWheel => "The modulation wheel, 0 to 1.",
+            AudioIn(_) => "Sound from outside.",
+            VoiceNote => "Which note each voice plays: 60 is middle C, 12 is an octave.",
+            VoiceGate => "1 while the key is held, 0 after it's released.",
+            VoiceVelocity => "How hard the key was hit, 0 to 1.",
+            VoiceTrigger => "A single tick at the start of every note.",
+            VoiceRandom => "A random number from −1 to 1, new for every note.",
+            VoiceUnison => "Where a voice sits in the unison stack, −1 to 1.",
+            VoicePressure => "How hard the key is pressed after the hit, 0 to 1.",
+            VoiceSyllable => "The syllable to sing, for the singer.",
+            Add => "Adds two signals: mixes sounds, shifts values.",
+            Sub => "The first minus the second.",
+            Mul => "Multiplies: sets the level of a sound, or lets one signal control another's.",
+            Div => "The first divided by the second.",
+            Min => "The smaller of the two.",
+            Max => "The larger of the two.",
+            Gt => "1 while a is greater than b, else 0.",
+            Select => "Passes a while the condition is above 0.5, else b.",
+            Mix => "Blends from a to b as t goes from 0 to 1.",
+            Clamp => "Keeps a signal between a low and a high limit.",
+            Floor => "Rounds down to a whole number.",
+            Wrap => "The part after the decimal point: turns a ramp into a saw.",
+            Abs => "Drops the sign: folds the lower half up.",
+            Sqrt => "The square root.",
+            Sin2Pi => "A sine wave from a phase counted in cycles.",
+            Tanh => "Soft saturation: bends loud peaks towards ±1.",
+            Exp2 => "Two to the power of the input: turns octaves into ratios.",
+            Log2 => "The opposite of a power of two: turns ratios into octaves.",
+            Delay1 => "Waits one sample. The only way to close a feedback loop.",
+            VoiceSum => "Adds all voices together, from many strands to one.",
+        },
+    };
+    s.into()
+}
+
+/// Name of a kind for people, e.g. `Ladder filter`.
+pub fn title(kind: &NodeKind) -> String {
+    use Prim::*;
+    let s = match kind {
+        NodeKind::Sub(p) => return p.name.clone(),
+        NodeKind::Input(_) => "Input",
+        NodeKind::Output(_) => "Output",
+        NodeKind::Prim(p) => match p {
+            Kernel(k) => return k.def().map_or(k.kind.clone(), |d| d.title.to_string()),
+            Circuit { circuit, .. } => return circuit.name.clone(),
+            Param(_) => "Knob",
+            Const(_) => "Number",
+            SampleRate => "Sample rate",
+            Tempo => "Tempo",
+            Beat => "Beat",
+            Playing => "Playing",
+            ModWheel => "Mod wheel",
+            AudioIn(_) => "Audio in",
+            VoiceNote => "Note",
+            VoiceGate => "Gate",
+            VoiceVelocity => "Velocity",
+            VoiceTrigger => "Trigger",
+            VoiceRandom => "Random",
+            VoiceUnison => "Unison",
+            VoicePressure => "Pressure",
+            VoiceSyllable => "Syllable",
+            Add => "Add",
+            Sub => "Subtract",
+            Mul => "Multiply",
+            Div => "Divide",
+            Min => "Minimum",
+            Max => "Maximum",
+            Gt => "Greater than",
+            Select => "Select",
+            Mix => "Mix",
+            Clamp => "Clamp",
+            Floor => "Floor",
+            Wrap => "Wrap",
+            Abs => "Absolute",
+            Sqrt => "Square root",
+            Sin2Pi => "Sine",
+            Tanh => "Tanh",
+            Exp2 => "Power of two",
+            Log2 => "Log of two",
+            Delay1 => "One sample delay",
+            VoiceSum => "Sum voices",
+        },
+    };
+    s.into()
+}
+
+/// The palette section a primitive belongs to.
+pub fn family(p: &Prim) -> &'static str {
+    match p {
+        Prim::Const(_) | Prim::Param(_) => "Values",
+        Prim::Tempo | Prim::Beat | Prim::Playing | Prim::ModWheel | Prim::SampleRate => "Song",
+        Prim::VoiceSum => "Voice",
+        p if p.is_poly_source() => "Voice",
+        _ => "Maths",
+    }
+}
+
+fn unit_of(name: &str, doc: &str, max: f32) -> Unit {
+    let first = doc.split([',', ';', ':', ' ']).next().unwrap_or("");
+    if name == "hz" || name.contains("freq") || name == "cutoff" || name == "centre" || first == "Hz" || doc.contains(" in Hz") {
+        Unit::Hz
+    } else if first == "seconds" || (doc.contains("seconds") && max <= 60.0) {
+        Unit::Seconds
+    } else if first == "dB" || doc.contains(" dB") && max > 1.0 {
+        Unit::Db
+    } else if first == "semitones" {
+        Unit::Semitones
+    } else {
+        Unit::None
+    }
+}
+
+fn spread(min: f32, max: f32) -> ValueRange {
+    if min > 0.0 && max / min >= 50.0 {
+        ValueRange::log(min, max)
+    } else if min == 0.0 && max >= 2.0 && max.fract() == 0.0 && max < 60.0 {
+        ValueRange::power(min, max, 2.0)
+    } else {
+        ValueRange::linear(min, max)
+    }
+}
+
+/// The range of a knob for people.
+pub fn param_range(s: &ParamSpec) -> ValueRange {
+    match s.curve {
+        Curve::Log if s.min > 0.0 => ValueRange::log(s.min, s.max),
+        Curve::Log => ValueRange::power(s.min, s.max, 4.0),
+        Curve::Steps | Curve::Switch => ValueRange::stepped(s.min, s.max, 1.0),
+        Curve::Linear => ValueRange::linear(s.min, s.max),
+    }
+}
+
+pub fn param_unit(s: &ParamSpec) -> Unit {
+    use innards_engine::Unit as U;
+    match s.unit {
+        U::None | U::Beats => Unit::None,
+        U::Percent => Unit::Percent,
+        U::Hz => Unit::Hz,
+        U::Seconds => Unit::Seconds,
+        U::Db => Unit::Db,
+        U::Semitones => Unit::Semitones,
+        U::Cents => Unit::Cents,
+        U::Ratio => Unit::Ratio,
+        U::Volts => Unit::Suffix(" V"),
+    }
+}
+
+/// A range to turn a number in that has none of its own.
+pub fn free_range(v: f32) -> ValueRange {
+    let mut m = 1.0;
+    while m < v.abs() * 1.5 {
+        m *= 10.0;
+    }
+    ValueRange::linear(-m, m)
+}
+
+/// Range, unit, resting value and explanation of an input.
+pub fn input_facts(p: &Patch, to: Port) -> Option<(ValueRange, Unit, f32, String)> {
+    let from_def = |d: &PortDef| (spread(d.min, d.max), unit_of(d.name, d.doc, d.max), d.default, d.doc.to_string());
+    match &p.node(to.node)?.kind {
+        NodeKind::Prim(Prim::Kernel(k)) => k.def()?.inputs.get(to.port).map(from_def),
+        NodeKind::Prim(Prim::Circuit { circuit, .. }) => {
+            let i = circuit.inputs().into_iter().nth(to.port)?;
+            Some((ValueRange::linear(i.min, i.max), Unit::None, i.default, String::new()))
+        }
+        NodeKind::Prim(x) => {
+            let v = x.input_default(to.port);
+            Some((free_range(v), Unit::None, v, String::new()))
+        }
+        NodeKind::Sub(inner) => {
+            let input = inner.nodes.iter().find(|n| matches!(n.kind, NodeKind::Input(i) if i == to.port))?;
+            let user = inner.edges.iter().find(|e| e.from.node == input.id);
+            let facts = user.and_then(|e| input_facts(inner, e.to));
+            // An open input of a sub-patch reads 0, whatever is inside.
+            Some(facts.map_or((ValueRange::UNIT, Unit::None, 0.0, String::new()), |f| (f.0, f.1, 0.0, f.3)))
+        }
+        _ => None,
+    }
+}
+
+pub fn role(name: &str, range: Option<&ValueRange>, output: bool) -> Role {
+    let name = name.to_lowercase();
+    let is = |l: &[&str]| l.contains(&name.as_str());
+    if is(&["gate", "trig", "sync", "reset", "trigger", "freeze", "clear", "record", "hold", "playing", "step", "voiced", "click"]) {
+        return Role::Trigger;
+    }
+    if is(&["gain", "value", "phase", "unipolar", "position", "env", "db", "note", "hz", "pitch", "track", "held"]) {
+        return Role::Control;
+    }
+    match range {
+        Some(r) if !output => {
+            let sound = ["in", "left", "right", "l", "r", "voice", "a", "b"];
+            let listens = is(&sound) || ["side", "carrier", "in ", "a ", "b "].iter().any(|s| name.starts_with(s));
+            if r.min == -1.0 && r.max == 1.0 && listens { Role::Audio } else { Role::Control }
+        }
+        _ => Role::Audio,
+    }
+}
+
+/// Constants that are drawn as the value of the one input they feed: those
+/// nobody has given a place of their own.
+pub fn docks(p: &Patch) -> HashMap<NodeId, Port> {
+    let mut users: HashMap<NodeId, (usize, Port)> = HashMap::new();
+    for e in &p.edges {
+        let u = users.entry(e.from.node).or_insert((0, e.to));
+        u.0 += 1;
+    }
+    let loose = |n: &&Node| n.pos.is_none() && !n.off && matches!(n.kind, NodeKind::Prim(Prim::Const(_)));
+    let fits = |to: Port| p.node(to.node).is_some_and(|n| !matches!(n.kind, NodeKind::Output(_)));
+    p.nodes
+        .iter()
+        .filter(loose)
+        .filter_map(|n| users.get(&n.id).filter(|u| u.0 == 1 && fits(u.1)).map(|u| (n.id, u.1)))
+        .collect()
+}
+
+impl Face {
+    /// The face of `n`. `rest(port)` tells whether an input is open, and
+    /// with which constant docked to it.
+    pub fn new(p: &Patch, n: &Node, rest: &dyn Fn(usize) -> Option<Option<(NodeId, f32)>>) -> Face {
+        let kind = &n.kind;
+        let ins = kind.num_inputs();
+        let names: Vec<String> = (0..ins).map(|i| p.input_name(Port { node: n.id, port: i })).collect();
+        let mut inputs: Vec<Socket> = names
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let facts = input_facts(p, Port { node: n.id, port: i });
+                let named = matches!(kind, NodeKind::Prim(Prim::Kernel(_) | Prim::Circuit { .. }) | NodeKind::Sub(_));
+                let role = if named { role(&name, facts.as_ref().map(|f| &f.0), false) } else { Role::Audio };
+                let doc = facts.as_ref().map_or(String::new(), |f| f.3.clone());
+                let scale = facts.as_ref().map(|f| (f.0, f.1));
+                let rest = facts.zip(rest(i)).map(|((range, unit, default, _), docked)| {
+                    let value = docked.map_or(default, |d| d.1);
+                    let range = if named { range } else { free_range(value) };
+                    Rest { range, unit, default, value, node: docked.map(|d| d.0) }
+                });
+                Socket { name, at: Vec2::ZERO, role, doc, scale, rest }
+            })
+            .collect();
+        let outs = match kind {
+            NodeKind::Sub(s) => s.outputs.clone(),
+            NodeKind::Prim(x) => x.output_names(),
+            NodeKind::Input(i) => vec![p.inputs.get(*i).cloned().unwrap_or_default()],
+            NodeKind::Output(_) => vec![],
+        };
+        let mut outputs: Vec<Socket> = outs
+            .into_iter()
+            .map(|name| {
+                let role = role(&name, None, true);
+                Socket { name, at: Vec2::ZERO, role, doc: String::new(), scale: None, rest: None }
+            })
+            .collect();
+
+        let mut place = |w: f32, h: f32, ys: &[f32]| {
+            for (s, y) in inputs.iter_mut().zip(ys) {
+                s.at = vec2(0.0, *y);
+            }
+            if let Some(o) = outputs.first_mut() {
+                o.at = vec2(w, h * 0.5);
+            }
+            vec2(w, h)
+        };
+        let mut picture = Rect::ZERO;
+        let mut column = 0.0;
+        use Prim::*;
+        let (shape, size) = match kind {
+            NodeKind::Input(_) => (Shape::Input, place(92.0, 30.0, &[])),
+            NodeKind::Output(_) => (Shape::Output, place(92.0, 30.0, &[15.0])),
+            NodeKind::Prim(x) if x.arity() == 0 && !matches!(x, Kernel(_) | Circuit { .. }) => match x {
+                Const(_) => (Shape::Number, place(68.0, 26.0, &[])),
+                Param(_) => (Shape::Knob, place(156.0, 34.0, &[])),
+                _ => (Shape::Tag, place(104.0, 28.0, &[])),
+            },
+            NodeKind::Prim(x) if x.arity() == 1 && !matches!(x, Kernel(_) | Circuit { .. }) => {
+                (Shape::Function, place(84.0, 36.0, &[18.0]))
+            }
+            NodeKind::Prim(Select | Mix | Clamp) => (Shape::Rows, place(112.0, 62.0, &[13.0, 31.0, 49.0])),
+            NodeKind::Prim(x) if x.arity() == 2 && !matches!(x, Kernel(_) | Circuit { .. }) => {
+                let open = rest(0).is_some() || rest(1).is_some();
+                (Shape::Math, place(if open { 84.0 } else { 40.0 }, 40.0, &[11.0, 29.0]))
+            }
+            _ => {
+                let chip = matches!(kind, NodeKind::Prim(Kernel(_)));
+                let plain = inputs.iter().all(|s| s.role == Role::Audio);
+                column = if plain { 76.0 } else { 172.0 };
+                let (ni, no) = (inputs.len(), outputs.len());
+                let beside = !chip || ni >= 7;
+                let size = if beside {
+                    let room = if chip { 236.0 } else { 220.0 };
+                    let w = column + room;
+                    let below = no as f32 * 26.0;
+                    let least = if chip { 104.0 } else { 116.0 };
+                    let h = (ni as f32 * ROW).max(least + 8.0 + below) + HEAD + 12.0;
+                    let free = h - HEAD - 14.0 - below;
+                    let ph = if chip { free.min(196.0) } else { free };
+                    picture = rect(column + 6.0, HEAD + 2.0, room - 18.0, ph);
+                    for (i, o) in outputs.iter_mut().enumerate() {
+                        o.at = vec2(w, picture.bottom() + 8.0 + 26.0 * i as f32 + 13.0);
+                    }
+                    for (i, s) in inputs.iter_mut().enumerate() {
+                        s.at = vec2(0.0, HEAD + 2.0 + ROW * (i as f32 + 0.5));
+                    }
+                    vec2(w, h)
+                } else {
+                    let w = (column + 72.0).max(212.0);
+                    picture = rect(12.0, HEAD + 2.0, w - 24.0, 84.0);
+                    let top = picture.bottom() + 8.0;
+                    for (i, s) in inputs.iter_mut().enumerate() {
+                        s.at = vec2(0.0, top + ROW * (i as f32 + 0.5));
+                    }
+                    for (i, s) in outputs.iter_mut().enumerate() {
+                        s.at = vec2(w, top + ROW * (i as f32 + 0.5));
+                    }
+                    vec2(w, top + ROW * ni.max(no).max(1) as f32 + 10.0)
+                };
+                let shape = match kind {
+                    NodeKind::Sub(_) => Shape::Sub,
+                    NodeKind::Prim(Circuit { .. }) => Shape::Circuit,
+                    _ => Shape::Chip(beside),
+                };
+                (shape, size)
+            }
+        };
+        Face { shape, size, inputs, outputs, picture, column }
+    }
+
+    /// The part of a row that turns the value of input `i`.
+    pub fn value_rect(&self, i: usize) -> Rect {
+        let s = &self.inputs[i];
+        match self.shape {
+            Shape::Math => rect(10.0, 0.0, self.size.x - 22.0, self.size.y),
+            Shape::Rows => rect(10.0, s.at.y - 9.0, 62.0, 18.0),
+            _ => rect(12.0, s.at.y - ROW * 0.5, self.column - 14.0, ROW),
+        }
+    }
+}

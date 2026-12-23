@@ -334,7 +334,9 @@ impl Desk {
     fn with_listening(&self) -> Option<Project> {
         let l = self.listen.as_ref()?;
         let key = (node_key(innards_engine::level_key(&l.path), l.port.node), l.port.port);
-        let poly = self.studio.device(l.device).and_then(|h| h.info().signals.get(&key)).is_some_and(|t| t.signal == Signal::Poly);
+        // Unknown while it reaches no output: summing one voice is harmless.
+        let signal = self.studio.device(l.device).and_then(|h| h.info().signals.get(&key)).map(|t| t.signal);
+        let poly = !matches!(signal, Some(Signal::Mono | Signal::Const));
         let mut p = self.p.clone();
         let d = p.device_mut(l.device)?;
         d.patch = listen_at(&d.patch, &l.path, l.port, poly)?;
@@ -346,6 +348,13 @@ impl Desk {
     /// Change the project as one undo step.
     pub fn edit<R>(&mut self, name: &str, f: impl FnOnce(&mut Project) -> R) -> R {
         self.history.record(name, None, &self.p);
+        let r = f(&mut self.p);
+        self.sync();
+        r
+    }
+
+    /// Change something more as part of the undo step just made.
+    pub fn extend<R>(&mut self, f: impl FnOnce(&mut Project) -> R) -> R {
         let r = f(&mut self.p);
         self.sync();
         r
