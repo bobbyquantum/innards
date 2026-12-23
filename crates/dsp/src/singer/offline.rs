@@ -83,8 +83,7 @@ pub(super) fn perform(
                 let s = &syllables[next];
                 value[note] = n.2;
                 value[syl] = table::intern(s) as f32;
-                // Speech rhythm: unstressed syllables step back a little.
-                value[vel] = scale * if s.stress > 0 || s.tie { 1.0 } else { 0.88 };
+                value[vel] = scale;
                 ins[trig][i] = 1.0;
                 off = at(n.0 + n.1);
                 // Notes that nearly touch are tied together.

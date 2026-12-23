@@ -2,7 +2,7 @@
 //! a phonetics lab would: linear prediction for formants, band energies for
 //! consonants, autocorrelation for pitch.
 
-use super::phone::{Phone, Phone::*, tract};
+use super::phone::{Phone, Phone::*, inherent, tract};
 use super::presets::{PRESETS, Preset, preset};
 use super::{assign, intern, sing_with, syllabify};
 use crate::kernel::{Config, SamplePool};
@@ -27,6 +27,14 @@ pub(super) const PLAIN: Preset = Preset {
 
 fn plain(notes: &[(f64, f64, f32, &str)], ports: &[(&str, f32)]) -> Vec<f32> {
     sing_with(notes, &PLAIN, SR, ports, 1)
+}
+
+/// By how many dB `x[i]` stands out of what lies up to `far` places away on
+/// both sides. Noise, such as the breath in every voice, has no such peaks.
+fn stands_out(x: &[f32], i: usize, far: usize) -> f32 {
+    let mut near = x[i.saturating_sub(far)..(i + far + 1).min(x.len())].to_vec();
+    near.sort_by(f32::total_cmp);
+    db(x[i] / near[near.len() / 2].max(1e-9))
 }
 
 pub(super) fn part(x: &[f32], from: f64, to: f64) -> &[f32] {
@@ -164,7 +172,10 @@ fn held(p: Phone, note: f32, ports: &[(&str, f32)]) -> Vec<f32> {
 fn vowels_have_the_published_formants() {
     for (sex, gender) in [("man", -0.5), ("woman", 0.5)] {
         for v in MONOPHTHONGS {
-            let want = if gender < 0.0 { tract(v).male } else { tract(v).female };
+            let [f1, f2, f3] = if gender < 0.0 { tract(v).male } else { tract(v).female };
+            // By now it has gone where it goes when it is held.
+            let drift = inherent(v).map(f32::exp2);
+            let want = [f1 * drift[0], f2 * drift[1], f3];
             let got = formants(&held(v, 31.0, &[("gender", gender)]));
             println!("{sex:5} {} want {want:?} got {:?}", v.name(), got.iter().map(|f| (f.0.round(), f.1.round())).collect::<Vec<_>>());
             for (i, w) in want.iter().enumerate().filter(|(_, w)| **w < 3600.0) {
@@ -353,10 +364,10 @@ fn no_clicks_between_voiced_sounds() {
         let a = (14_000.0 / bin) as usize;
         s[a..(20_000.0 / bin) as usize].iter().map(|v| v * v).sum::<f32>().sqrt()
     }).collect();
-    let worst = frames.iter().cloned().fold(0.0, f32::max);
-    let at = frames.iter().position(|f| *f == worst).unwrap() as f32 * 256.0 / SR;
-    println!("worst high-band frame {:.1} dB at {at:.3} s", db(worst));
-    assert!(db(worst) < -58.0, "{}", db(worst));
+    for (i, f) in frames.iter().enumerate() {
+        let (level, out) = (db(*f), stands_out(&frames, i, 8));
+        assert!(level < -58.0 || (level < -44.0 && out < 10.0), "{level:.1} dB at {:.3} s, {out:.1} above the breath", i as f32 * 256.0 / SR);
+    }
     assert!(x[..4000].iter().all(|v| v.abs() < 1e-3));
 }
 
@@ -365,17 +376,17 @@ fn high_notes_do_not_alias() {
     let x = plain(&[(0.2, 1.4, 84.0, "[AA]")], &[("tension", 0.9)]);
     let x = part(&x, 0.7, 1.4);
     let hz = crate::math::note_to_hz(84.0);
-    let (bin, s) = spectrum(x, SR);
-    let top = s.iter().cloned().fold(0.0, f32::max);
-    let mut worst = 0.0f32;
-    for (i, a) in s.iter().enumerate().skip(8) {
+    let (bin, p) = power(x);
+    let level: Vec<f32> = p.iter().map(|p| p.sqrt()).collect();
+    let top = level.iter().cloned().fold(0.0, f32::max);
+    for i in 8..(20_000.0 / bin) as usize {
         let h = i as f32 * bin / hz;
-        if (h - h.round()).abs() * hz > 25.0 * bin && (i as f32 * bin) < 20_000.0 {
-            worst = worst.max(*a);
+        if (h - h.round()).abs() * hz < 6.0 * bin {
+            continue;
         }
+        let (down, out) = (db(level[i] / top), stands_out(&level, i, 5));
+        assert!(down < -62.0 || out < 6.0, "{down:.1} dB at {:.0} Hz, {out:.1} above the breath", i as f32 * bin);
     }
-    println!("between harmonics {:.1} dB", db(worst / top));
-    assert!(db(worst / top) < -62.0);
 }
 
 #[test]
@@ -415,7 +426,7 @@ fn melisma_flows_and_live_mode_answers_at_once() {
     let x = &out[0];
     assert!(rms(&x[1200..3600]) > 0.002, "the s is late");
     assert!(rms(&x[9600..14_400]) > 0.03, "the vowel is late");
-    assert!(rms(&x[44_000..]) < 1e-3, "does not stop");
+    assert!(rms(&x[46_500..]) < 1e-3, "does not stop");
     assert!((out[1][20_000] - 50.0).abs() < 0.8);
 }
 
@@ -529,5 +540,77 @@ fn a_body_that_changes_does_not_burst() {
             println!("{port} {a} {b}: {:.1} dB", db(all) - db(usual));
             assert!(all < 2.0 * usual, "{port} from {a} to {b}: {all} against {usual}");
         }
+    }
+}
+
+/// How far the voice drops where a word that begins with a vowel follows
+/// another one, in dB.
+fn seam(attack: f32) -> f32 {
+    let notes = [(0.3, 0.4, 50.0, "[L OW]"), (0.7, 0.6, 50.0, "ah")];
+    let x = plain(&notes, &[("attack", attack)]);
+    let level: Vec<f32> = part(&x, 0.55, 0.85).chunks(480).map(rms).collect();
+    db(level.iter().copied().fold(9.0, f32::min) / rms(part(&x, 0.9, 1.2)))
+}
+
+#[test]
+fn a_vowel_can_be_set_off_from_the_word_before() {
+    let (melted, set_off) = (seam(0.0), seam(1.0));
+    println!("between two vowels: {melted:.1} dB without, {set_off:.1} dB with attack");
+    assert!(melted > -5.0 && set_off < melted - 4.0);
+}
+
+#[test]
+fn breath_is_drawn_where_there_is_room() {
+    let sung = |at: f64, breaths: f32| plain(&[(0.3, 0.4, 50.0, "may"), (at, 0.4, 50.0, "may")], &[("breaths", breaths)]);
+    let gap = |x: &[f32], at: f64| db(rms(part(x, at - 0.25, at - 0.08)));
+    let (none, some) = (sung(1.6, 0.0), sung(1.6, 1.0));
+    println!("before a line: {:.0} dB without, {:.0} dB with breath, voice {:.0} dB", gap(&none, 1.6), gap(&some, 1.6), db(rms(part(&some, 1.7, 1.9))));
+    assert!(gap(&none, 1.6) < -80.0 && (-65.0..-35.0).contains(&gap(&some, 1.6)));
+    // Air, not voice.
+    assert!(share(part(&some, 1.35, 1.52), 50.0, 400.0) < -8.0);
+    // Notes that touch leave no time for it.
+    assert!((gap(&sung(0.7, 0.0), 0.7) - gap(&sung(0.7, 1.0), 0.7)).abs() < 1.0);
+}
+
+#[test]
+fn high_notes_can_leave_the_chest() {
+    let first = |note: f32, register: f32| {
+        let x = held(AA, note, &[("register", register)]);
+        let hz = crate::math::note_to_hz(note);
+        db(tone(&x, hz, SR) / tone(&x, 2.0 * hz, SR))
+    };
+    let (chest, head) = (first(69.0, 0.0), first(69.0, 1.0));
+    println!("first against second harmonic at A4: {chest:.1} dB in chest, {head:.1} dB in head voice");
+    assert!(head > chest + 3.0);
+    assert!((first(48.0, 0.0) - first(48.0, 1.0)).abs() < 0.5, "low notes have no head voice");
+}
+
+#[test]
+fn other_people_sound_like_others() {
+    let sung = |other: f32, seed: u64| sing_with(&[(0.2, 1.0, 50.0, "[AA]")], &PLAIN, SR, &[("other", other)], seed);
+    let away = |other: f32| {
+        let f: Vec<_> = (1..5).map(|s| formants(part(&sung(other, s), 0.5, 1.0))[0].0).collect();
+        f.iter().fold(0.0, |m, x| f64::max(m, (x / f[0]).log2().abs()))
+    };
+    let (same, others) = (away(0.0), away(1.0));
+    println!("F1 of four people differs by {same:.3} octaves as siblings, {others:.3} as strangers");
+    assert!(others > same + 0.02);
+}
+
+/// The end of a tired line creaks, and every singer survives all of it at
+/// once.
+#[test]
+fn everything_at_once_stays_sane() {
+    let all = [("phrasing", 1.4), ("attack", 1.0), ("register", 1.0), ("breaths", 2.0), ("other", 1.0), ("drift", 1.0)];
+    for who in PRESETS {
+        let low = who.range.0 as f32;
+        let notes: Vec<_> = ["o-", "ver", "the", "arms", "a-", "gain"]
+            .iter()
+            .enumerate()
+            .map(|(i, w)| (0.6 + 0.35 * i as f64 + if i > 3 { 0.6 } else { 0.0 }, 0.35, low + [0.0, 19.0, 7.0][i % 3], *w))
+            .collect();
+        let x = sing_with(&notes, who, SR, &all, 3);
+        assert!(all_finite(&x) && peak(&x) < 1.0, "{}: {}", who.name, peak(&x));
+        assert!(rms(part(&x, 0.7, 1.9)) > 0.01, "{} is silent", who.name);
     }
 }

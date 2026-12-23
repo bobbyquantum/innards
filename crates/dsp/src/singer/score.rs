@@ -5,7 +5,7 @@
 
 use crate::math::log2;
 
-use super::phone::{Manner, Phone, Phone::*, fric, locus, offglide, tract};
+use super::phone::{Manner, Phone, Phone::*, fric, inherent, locus, offglide, tract};
 use super::text::Syllable;
 
 /// Controlled parameters. Formants are log2 Hz of the average man plus a
@@ -31,10 +31,13 @@ pub mod par {
     pub const SHUT: usize = 15;
     /// Added to the voice quality (breathier near voiceless sounds).
     pub const RD: usize = 16;
-    pub const N1: usize = 17;
-    pub const N2: usize = 20;
-    pub const FLAT: usize = 23;
-    pub const COUNT: usize = 24;
+    /// 1 = the cords creak: slow, uneven swings, as at the start of an "ah!"
+    /// and at the end of a tired line.
+    pub const CREAK: usize = 17;
+    pub const N1: usize = 18;
+    pub const N2: usize = 21;
+    pub const FLAT: usize = 24;
+    pub const COUNT: usize = 25;
 }
 use par::*;
 
@@ -43,8 +46,9 @@ pub type Target = [f32; COUNT];
 /// Which time constant moves a parameter.
 fn group(i: usize) -> usize {
     match i {
+        F2 | F3 | R2 | R3 | B2 | B3 => 3,
         0..=DEPTH => 0,
-        VOICE..=RD => 1,
+        VOICE..=CREAK => 1,
         _ => 2,
     }
 }
@@ -53,9 +57,9 @@ fn group(i: usize) -> usize {
 pub struct Seg {
     pub phone: Phone,
     pub dur: f32,
-    /// Seconds to reach the target: formants, amplitudes, noise colour.
+    /// Seconds to reach the target: jaw, amplitudes, noise colour, tongue.
     /// Negative leaves that group on its current course.
-    pub move_: [f32; 3],
+    pub move_: [f32; 4],
     pub to: Target,
     /// Bursts keep their length whatever the tempo.
     pub fixed: bool,
@@ -64,7 +68,7 @@ pub struct Seg {
 const NOTHING: Seg = Seg {
     phone: AA,
     dur: 0.0,
-    move_: [-1.0; 3],
+    move_: [-1.0; 4],
     to: [0.0; COUNT],
     fixed: true,
 };
@@ -96,7 +100,7 @@ struct Around {
 fn hiss_level(p: Phone) -> f32 {
     match p {
         S => 0.243,
-        Z => 0.11,
+        Z => 0.16,
         SH | CH => 0.446,
         ZH => 0.2,
         JH => 0.55,
@@ -109,7 +113,7 @@ fn hiss_level(p: Phone) -> f32 {
         P => 0.35,
         D => 0.22,
         G => 0.4,
-        B => 0.2,
+        B => 0.08,
         _ => 0.0,
     }
 }
@@ -147,7 +151,7 @@ fn posture(p: Phone, coda: bool) -> Target {
     }
     let mut t = with_formants(f);
     match p {
-        L => (t[B1], t[B2], t[B3]) = (90.0, 130.0, 220.0),
+        L => (t[B1], t[B2], t[B3]) = (90.0, 160.0, 220.0),
         R => (t[B1], t[B2], t[B3]) = (75.0, 100.0, 120.0),
         W => (t[B1], t[B2], t[B3]) = (60.0, 90.0, 200.0),
         Y => (t[B1], t[B2], t[B3]) = (55.0, 130.0, 260.0),
@@ -253,7 +257,7 @@ impl Plan {
         let end = self.hold.unwrap_or(self.tail.min(self.len));
         // After r, w and y the mouth opens so slowly that listeners place the
         // beat halfway through.
-        let slow = self.hold.map_or(0.0, |h| 0.5 * (self.seg[h].move_[0] - 65.0 * MS).max(0.0));
+        let slow = self.hold.map_or(0.0, |h| 0.5 * (self.seg[h].move_[3] - 65.0 * MS).max(0.0));
         self.seg[..end].iter().map(|s| s.dur).sum::<f32>() + slow
     }
     /// Make everything before the vowel `k` times as long.
@@ -268,7 +272,11 @@ impl Plan {
     }
 
     /// Times in milliseconds.
-    fn push(&mut self, phone: Phone, dur: f32, move_: [f32; 3], to: Target) {
+    fn push(&mut self, phone: Phone, dur: f32, [jaw, amp, hiss]: [f32; 3], to: Target) {
+        self.push_apart(phone, dur, [jaw, amp, hiss, jaw], to);
+    }
+    /// The tongue may take another time than the jaw.
+    fn push_apart(&mut self, phone: Phone, dur: f32, move_: [f32; 4], to: Target) {
         if self.len < MAX_SEGS {
             self.seg[self.len] = Seg {
                 phone,
@@ -295,7 +303,7 @@ impl Plan {
         {
             let mut t = with_formants(logs(end));
             t[VOICE] = 0.92;
-            self.push(s.vowel, 105.0, [115.0, 60.0, -1.0], t);
+            self.push(s.vowel, 150.0, [115.0, 60.0, -1.0], t);
         }
         // The same consonant across a word boundary is sung once.
         let n = s.coda.len();
@@ -320,6 +328,20 @@ impl Plan {
         }
     }
 
+    /// Air drawn in through a mouth that already opens for the first sound.
+    pub fn inhale(&mut self, s: &Syllable, secs: f32, much: f32) {
+        let open = posture(BR, false);
+        let mut t = posture(if s.vowel.is_vowel() { s.vowel } else { AX }, false);
+        (0..6).for_each(|i| t[i] += 0.5 * (open[i] - t[i]));
+        (t[B1], t[B2], t[B3]) = (260.0, 170.0, 200.0);
+        let ms = secs / MS;
+        t[BREATH] = 0.12 * much;
+        t[RD] = 1.0;
+        self.push(BR, 0.7 * ms, [0.0, 0.62 * ms, -1.0], t);
+        t[BREATH] = 0.0;
+        self.push(BR, 0.3 * ms, [-1.0, 0.28 * ms, -1.0], t);
+    }
+
     fn silence(&mut self, last: Phone) {
         let i = self.len.checked_sub(1);
         let mut t = i.map_or([0.0; COUNT], |i| self.seg[i].to);
@@ -338,8 +360,9 @@ impl Plan {
     }
 
     /// Consonants before the vowel, then the vowel, held until further
-    /// notice. `prev` is what sounded right before, if anything.
-    pub fn onset(&mut self, s: &Syllable, prev: Option<Phone>) {
+    /// notice. `prev` is what sounded right before, if anything; `attack` is
+    /// how firmly words that begin with a vowel are set off from it.
+    pub fn onset(&mut self, s: &Syllable, prev: Option<Phone>, attack: f32) {
         let mut left = prev;
         for i in 0..s.onset.len() {
             let vowel = s.onset[i..].iter().copied().find(|p| p.is_vowel()).unwrap_or(s.vowel);
@@ -352,34 +375,52 @@ impl Plan {
             self.sound(s.onset[i], around);
             left = Some(s.onset[i]);
         }
-        self.hold = Some(self.len);
         let to = vowel(s);
-        let glide = Self::into_vowel(left);
-        self.push(s.vowel, 130.0, glide, to);
+        // Between sounding neighbours the cords close for a moment before a
+        // word that begins with a vowel, or "the open" becomes "they open".
+        let mut glide = Self::into_vowel(left);
+        if s.first && s.onset.is_empty() && s.vowel.is_vowel() && sonorant(prev) && attack > 0.0 {
+            let much = attack * if s.stress > 1 { 1.0 } else { 0.6 };
+            let mut t = to;
+            t[VOICE] = 1.0 - 0.75 * much;
+            t[CREAK] = 0.8 * much;
+            t[RD] = -0.5 * much;
+            self.push(s.vowel, 65.0, [60.0, 22.0, -1.0], t);
+            glide = [30.0, 22.0, -1.0, 30.0];
+        }
+        self.hold = Some(self.len);
+        self.push_apart(s.vowel, 130.0, glide, to);
         // A held diphthong leans towards its end from early on.
         let mut lean = to;
+        if !s.open {
+            let drift = inherent(s.vowel);
+            (0..2).for_each(|i| lean[F1 + i] += drift[i]);
+        }
         if let (Some(end), false) = (offglide(s.vowel), s.open) {
             let e = logs(end);
-            (0..6).for_each(|i| lean[i] += 0.28 * (e[i] - lean[i]));
+            (0..6).for_each(|i| lean[i] += 0.6 * (e[i] - lean[i]));
         }
         self.push(s.vowel, f32::INFINITY, [380.0, 60.0, -1.0], lean);
     }
 
     /// Time to open into a vowel after `left`.
-    fn into_vowel(left: Option<Phone>) -> [f32; 3] {
+    fn into_vowel(left: Option<Phone>) -> [f32; 4] {
         let Some(p) = left else {
-            return [0.0, 48.0, -1.0];
+            return [0.0, 48.0, -1.0, 0.0];
         };
-        let (f, a) = match p {
-            _ if p.is_vowel() => (90.0, 30.0),
-            R | W | Y => (140.0, 30.0),
-            L => (55.0, 18.0),
-            K | G | NG => (65.0, 14.0),
-            P | B | M | F | V => (48.0, 14.0),
-            HH | BR => (50.0, 28.0),
-            _ => (62.0, 16.0),
+        let (jaw, tongue, a) = match p {
+            _ if p.is_vowel() => (90.0, 90.0, 30.0),
+            R | W | Y => (140.0, 140.0, 30.0),
+            L => (55.0, 55.0, 24.0),
+            K | G | NG => (65.0, 65.0, 14.0),
+            P | B => (26.0, 48.0, 14.0),
+            M | F | V => (48.0, 48.0, 14.0),
+            HH | BR => (50.0, 50.0, 28.0),
+            // Jaw and lips are quick, the tip of the tongue takes its time.
+            T | D | DX => (32.0, 80.0, 16.0),
+            _ => (62.0, 62.0, 16.0),
         };
-        [f, a, -1.0]
+        [jaw, a, -1.0, tongue]
     }
 
     fn sound(&mut self, p: Phone, a: Around) {
@@ -398,7 +439,7 @@ impl Plan {
         let mut t = posture(p, false);
         t[VOICE] = 0.82;
         let dur = if p == AX { 70.0 } else { 95.0 };
-        self.push(p, dur, Self::into_vowel(a.left), t);
+        self.push_apart(p, dur, Self::into_vowel(a.left), t);
         if let Some(end) = offglide(p) {
             let mut t = with_formants(logs(end));
             t[VOICE] = 0.8;
@@ -421,7 +462,7 @@ impl Plan {
         let dur = match (p, clipped) {
             (L, true) => 52.0,
             (_, true) => 42.0,
-            (L, _) => 68.0,
+            (L, _) => 85.0,
             _ => 60.0,
         };
         let from = match a.left {
@@ -429,7 +470,7 @@ impl Plan {
             Some(l) if l.is_vowel() => 80.0,
             _ => 45.0,
         };
-        self.push(p, dur + if a.coda { 25.0 } else { 0.0 }, [from, 24.0, -1.0], t);
+        self.push(p, dur + if a.coda { 50.0 } else { 0.0 }, [from, 24.0, -1.0], t);
     }
 
     fn nasal(&mut self, p: Phone, a: Around) {
@@ -441,7 +482,7 @@ impl Plan {
         let mut m = murmur(p);
         // The murmur leans towards the vowel's place.
         m[F2] += 0.3 * (shut[F2] - m[F2]);
-        let dur = if a.coda { 72.0 } else { 58.0 };
+        let dur = if a.coda { 95.0 } else { 58.0 };
         let quick = if a.left.is_some() { 11.0 } else { 0.0 };
         self.push(p, dur, [quick, 14.0, -1.0], m);
         if a.right.is_some_and(Phone::is_vowel) {
@@ -481,12 +522,15 @@ impl Plan {
             t[SHUT] = 0.35;
             t[RD] = 0.4;
         }
+        if p == DH {
+            t[SHUT] = 0.5;
+        }
         let near = |q: Option<Phone>| q.is_some_and(|q| !sonorant(Some(q)));
         let cluster = near(a.left) || near(a.right);
         let dur = match p {
             S => 135.0,
             SH => 105.0,
-            F => 85.0,
+            F => 100.0,
             TH => 82.0,
             Z | ZH => 78.0,
             V => 58.0,
@@ -519,8 +563,8 @@ impl Plan {
         t[SHUT] = 1.0;
         // Between vowels b, d, g keep a murmur going; from silence, English
         // starts them without.
-        t[VOICE] = if voiced && a.left.is_some() { 0.1 } else { 0.0 };
-        t[RD] = 0.6;
+        t[VOICE] = if voiced && a.left.is_some() { 0.03 } else { 0.0 };
+        t[RD] = if voiced { 0.1 } else { 0.6 };
         let shut = match (a.left, voiced) {
             (None, _) => 5.0,
             (Some(l), _) if !sonorant(Some(l)) => 36.0,
@@ -568,7 +612,7 @@ impl Plan {
             } else if a.right.is_none() {
                 // "good": singers let a final voiced stop go with a tiny vowel.
                 t[F1] = log2(420.0);
-                (t[VOICE], t[RD]) = (0.35, 0.9);
+                (t[VOICE], t[RD]) = (0.6, 0.9);
                 self.push(p, 34.0, [40.0, 12.0, -1.0], t);
             }
             return;
@@ -612,7 +656,7 @@ impl Plan {
         t[..6].copy_from_slice(&after[..6]);
         t[HISS] = hiss_level(p);
         t[VOICE] = if p.voiced() { 0.1 } else { 0.0 };
-        self.push(p, if p.voiced() { 50.0 } else { 84.0 }, [20.0, 5.0, 1.0], t);
+        self.push(p, if p.voiced() { 50.0 } else { 95.0 }, [20.0, 5.0, 1.0], t);
         t[HISS] *= 0.12;
         self.push(p, 14.0, [-1.0, 15.0, -1.0], t);
     }
@@ -766,11 +810,11 @@ mod tests {
         let mut p = Plan::new();
         for s in line("strengths twelfth splash thrust hello beautiful extraordinarily sprint scripts glimpsed") {
             p.clear();
-            p.onset(&s, None);
+            p.onset(&s, None, 1.0);
             assert!(p.lead() < 0.45, "{s}: {}", p.lead());
             p.clear();
             p.coda(&s, None);
-            p.onset(&s, s.coda.last().copied());
+            p.onset(&s, s.coda.last().copied(), 1.0);
             assert!(p.len() < MAX_SEGS);
             let lead = p.lead();
             p.stretch(0.5);
