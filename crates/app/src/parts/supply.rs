@@ -24,6 +24,8 @@ pub struct Supply {
     wait: u32,
     /// Being made, or not to be had.
     asked: HashSet<String>,
+    /// Not to be had.
+    gone: HashSet<String>,
     tx: Sender<Made>,
     rx: Receiver<Made>,
 }
@@ -31,7 +33,7 @@ pub struct Supply {
 impl Default for Supply {
     fn default() -> Self {
         let (tx, rx) = channel();
-        Self { wait: 0, asked: HashSet::new(), tx, rx }
+        Self { wait: 0, asked: HashSet::new(), gone: HashSet::new(), tx, rx }
     }
 }
 
@@ -45,6 +47,8 @@ impl Supply {
                 self.asked.remove(&name);
                 p.samples.insert(name, s);
                 new = true;
+            } else {
+                self.gone.insert(name);
             }
         }
         if self.wait > 0 {
@@ -76,9 +80,9 @@ impl Supply {
         new
     }
 
-    /// Sounds are on their way.
+    /// The sound is on its way, or will be at the next look.
     pub fn making(&self, name: &str) -> bool {
-        self.asked.contains(name)
+        name.starts_with(FACTORY) && !self.gone.contains(name)
     }
 }
 

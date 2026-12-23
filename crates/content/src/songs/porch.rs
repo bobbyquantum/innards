@@ -279,7 +279,7 @@ fn build() -> Project {
     ] {
         let tick = beats(bar * 4.0);
         s.p.tempo.retain(|t| t.tick != tick);
-        s.p.tempo.push(TempoPoint { tick, bpm });
+        s.p.tempo.push(TempoPoint::new(tick, bpm));
     }
 
     let flat_top = s.synth("Flat-top", "strum", "porch dreadnought", 0.1);

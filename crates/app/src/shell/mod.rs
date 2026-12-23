@@ -236,6 +236,12 @@ impl Shell {
 
     /// Arrangement and dock.
     fn song(&mut self, ui: &mut Ui, mut r: Rect) {
+        if !self.dock_open {
+            // Its tabs stay: whoever closed it can see how to get it back.
+            let bar = r.take_bottom(30.0);
+            ui.toast_floor(bar.y);
+            self.closed_dock(ui, bar);
+        }
         if self.dock_open {
             let most = (r.h - 160.0).max(120.0);
             // Low windows keep room for tracks.
@@ -269,6 +275,28 @@ impl Shell {
             self.dock_open = false;
         }
         ui.clip(r.union(head), 0.0, |ui| self.views.dock(ui, &mut self.desk, r, head));
+    }
+
+    /// What is left of the dock when it is closed: a click opens it.
+    fn closed_dock(&mut self, ui: &mut Ui, r: Rect) {
+        let hair = ui.p.hair();
+        ui.p.hline(r.x, r.right(), r.y, hair, theme::EDGE);
+        let mut head = r;
+        head.take_left(8.0);
+        let tabs = head.take_left(260.0);
+        // Nothing is chosen, so that a click on any of them says something.
+        let mut i = usize::MAX;
+        if Tabs::new("closed dock").show(ui, tabs, &mut i, &["Devices", "Clip", "Mixer"]).changed() {
+            if let Some(dock) = [Dock::Devices, Dock::Clip, Dock::Mixer].get(i) {
+                self.desk.dock = *dock;
+            }
+            self.dock_open = true;
+        }
+        let open = head.take_right(30.0);
+        let b = innards_ui::widgets::Button::icon(Icon::ChevronUp).tip_key("Open dock", "", "cmd+j");
+        if b.show(ui, open).clicked {
+            self.dock_open = true;
+        }
     }
 
     fn rail(&mut self, ui: &mut Ui, r: Rect) {

@@ -48,7 +48,7 @@ impl Kernel for Fingers {
     fn process(&mut self, inp: &[&[f32]], out: &mut [&mut [f32]]) {
         let [note, pluck, tap, speed] = out else { return };
         for i in 0..note.len() {
-            let (x, slide, trig) = (inp[0][i], inp[1][i], inp[2][i]);
+            let (x, slide, trig) = (fin(inp[0][i], -1000.0, 1000.0), fin(inp[1][i], -1000.0, 1000.0), fin(inp[2][i], -1000.0, 1000.0));
             let how = fin(inp[4][i], 0.0, 2.0).round();
             tap[i] = 0.0;
             speed[i] = 0.0;

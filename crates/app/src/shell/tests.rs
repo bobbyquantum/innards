@@ -423,6 +423,21 @@ fn the_browser_has_a_way_out() {
 }
 
 #[test]
+fn a_closed_dock_can_be_opened_again_with_the_mouse() {
+    let (mut shell, mut h) = song("dock");
+    let high = at(&h, "Mixer").y;
+    h.click(at(&h, "Close dock").center()).wait(300).frame(&mut shell);
+    assert!(!shell.dock_open);
+    // Its tabs lie at the bottom of the window now.
+    assert!(at(&h, "Mixer").y > high + 100.0);
+    h.click(at(&h, "Mixer").center()).wait(300).frame(&mut shell);
+    assert!(shell.dock_open && shell.desk.dock == Dock::Mixer);
+    h.click(at(&h, "Close dock").center()).wait(300).frame(&mut shell);
+    h.click(at(&h, "Open dock").center()).wait(300).frame(&mut shell);
+    assert!(shell.dock_open);
+}
+
+#[test]
 fn every_room_has_a_way_back() {
     let (mut shell, mut h) = song("way-back");
     assert!(h.find("Back").is_none(), "there is nothing above but home");
