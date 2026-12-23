@@ -105,7 +105,7 @@ fn build() -> Project {
 
     let short = custom(&mut s, "Short Hand", &tide_clock, 0.50);
     let d = s.instrument(short);
-    s.set(d, &[("almanac", 0.0), ("glass", 0.4), ("material", 4.0), ("line", 11.0), ("memory", 3.0)]);
+    s.set(d, &[("almanac", 29.0), ("glass", 0.4), ("material", 4.0), ("line", 11.0), ("memory", 3.0)]);
     for (bar, bars, key, name) in [
         (2.0, DROWNED - 2.0, "d5", "one held D"),
         (DROWNED, UNDERTOW - DROWNED, "a#4", "one held B♭"),
@@ -118,7 +118,7 @@ fn build() -> Project {
     jumps(&mut s, short, d, "water", &waters);
     jumps(&mut s, short, d, "pace", &[(0.0, 1.0), (UNDERTOW, 2.0), (UNDERTOW + 4.0, 3.0), (LAMPS, 1.0)]);
     s.automate(short, d, "busy", &[
-        (0.0, 0.16), (CLOCK, 0.32), (14.0, 0.55), (DROWNED, 0.38), (24.0, 0.5), (UNDERTOW, 0.4), (33.5, 0.95), (LAMPS, 0.12), (45.0, 0.2), (EBB, 0.42), (51.0, 0.3), (END - 2.0, 0.05),
+        (0.0, 0.16), (CLOCK, 0.32), (14.0, 0.55), (DROWNED, 0.38), (24.0, 0.5), (UNDERTOW, 0.4), (33.5, 0.95), (LAMPS, 0.12), (45.0, 0.2), (EBB, 0.6), (51.0, 0.5), (END - 2.0, 0.15),
     ]);
     s.automate(short, d, "brightness", &[(0.0, 3500.0), (14.0, 10_000.0), (DROWNED, 6000.0), (UNDERTOW, 4000.0), (33.5, 14_000.0), (LAMPS, 5000.0), (EBB, 12_000.0), (END - 2.0, 3000.0)]);
     s.automate(short, d, "rust", &[(0.0, 0.0), (UNDERTOW, 0.05), (33.5, 0.7), (LAMPS, 0.0)]);
@@ -128,7 +128,7 @@ fn build() -> Project {
 
     let long = custom(&mut s, "Long Hand", &tide_clock, 0.46);
     let d = s.instrument(long);
-    s.set(d, &[("almanac", 4.0), ("glass", 0.65), ("material", 5.0), ("line", 7.0), ("memory", 2.0), ("reach", 7.0), ("ring", 12.0), ("low cut", 70.0), ("edge", 0.2), ("tide", 0.5)]);
+    s.set(d, &[("almanac", 29.0), ("glass", 0.65), ("material", 5.0), ("line", 7.0), ("memory", 2.0), ("reach", 7.0), ("ring", 12.0), ("low cut", 70.0), ("edge", 0.35), ("tide", 0.5)]);
     for (bar, bars, key, name) in [
         (CLOCK + 2.0, DROWNED - CLOCK - 2.0, "d3", "one held D"),
         (DROWNED, UNDERTOW - DROWNED, "a#2", "one held B♭"),
@@ -139,7 +139,7 @@ fn build() -> Project {
     }
     jumps(&mut s, long, d, "water", &waters);
     jumps(&mut s, long, d, "pace", &[(0.0, 0.0), (UNDERTOW + 3.0, 1.0), (LAMPS, 0.0)]);
-    s.automate(long, d, "busy", &[(CLOCK, 0.3), (DROWNED, 0.45), (UNDERTOW, 0.45), (33.5, 0.8), (EBB, 0.35), (53.0, 0.15)]);
+    s.automate(long, d, "busy", &[(CLOCK, 0.3), (DROWNED, 0.45), (UNDERTOW, 0.45), (33.5, 0.8), (EBB, 0.6), (53.0, 0.4)]);
     s.automate(long, d, "register", &[(0.0, 0.0), (SLACK, 0.0), (EBB, 7.0)]);
     s.automate(long, d, "rust", &[(CLOCK, 0.0), (UNDERTOW, 0.2), (33.5, 0.8), (LAMPS, 0.0)]);
 
@@ -201,13 +201,13 @@ fn build() -> Project {
     // Everything leans into the last bars.
     s.p.artist = "innards".into();
     let m = s.fx(MASTER, "master", "Quiet and open");
-    s.set(m, &[("ceiling", -1.5)]);
+    s.set(m, &[("ceiling", -1.5), ("air", 2.0)]);
 
     // ---- balance ---------------------------------------------------------------
     s.mix(short, -5.0, 0.0);
     s.mix(long, -6.0, 0.0);
     s.mix(harp, -17.0, 0.0);
-    s.mix(deep, -9.0, 0.0);
+    s.mix(deep, -11.0, 0.0);
     s.mix(hull, -12.0, 0.0);
     s.mix(choir, -9.0, 0.0);
     s.mix(shore, -12.0, 0.0);
@@ -231,10 +231,30 @@ fn build() -> Project {
         }
     }
     for t in [short, long, harp, choir] {
-        s.send(t, ice, -6.0);
+        s.send(t, ice, 0.0);
     }
     jumps(&mut s, ice, fr, "freeze", &[(0.0, 0.0), (SLACK - 0.2, 1.0), (LAMPS + 2.0, 0.0)]);
-    s.lane(ice, Target::Gain, &[(SLACK - 0.2, -60.0), (SLACK, -14.0), (SLACK + 1.0, -20.0), (LAMPS + 1.5, -60.0)]);
+    s.lane(ice, Target::Gain, &[(SLACK - 0.2, -60.0), (SLACK, -10.0), (SLACK + 1.0, -14.0), (LAMPS + 1.5, -60.0)]);
+
+    // The undertow swells, tears off, and the lamps glow and go out again.
+    let swell = |s: &mut Composer, t: u64, from: f32, to: f32, after: f32| {
+        s.lane(t, Target::Gain, &[(UNDERTOW, from), (UNDERTOW + 4.0, from + (to - from) * 0.35), (SLACK - 0.05, to), (SLACK + 0.1, after)]);
+    };
+    swell(&mut s, short, -5.0, 0.0, -5.0);
+    swell(&mut s, long, -6.0, 0.0, -6.0);
+    swell(&mut s, harp, -17.0, -8.0, -17.0);
+    swell(&mut s, hull, -12.0, -4.0, -12.0);
+    swell(&mut s, choir, -20.0, -3.0, -30.0);
+    swell(&mut s, wreck, -18.0, -2.0, -30.0);
+    for (t, d) in [short, long, harp].map(|t| (t, s.instrument(t))) {
+        let leave = if t == harp { 6.0 } else { 9.0 };
+        jumps(&mut s, t, d, "leave", &[(0.0, leave), (SLACK - 0.5, 0.35), (LAMPS, leave)]);
+    }
+    s.automate(hall, h, "decay", &[(0.0, 9.0), (END - 3.0, 9.0), (END - 0.5, 4.0)]);
+    for t in [hall, halo, weather] {
+        s.lane(t, Target::Gain, &[(SLACK - 0.02, 0.0), (SLACK + 0.2, -15.0), (LAMPS - 0.5, -12.0), (LAMPS + 0.5, 0.0)]);
+    }
+    s.lane(lamps, Target::Gain, &[(LAMPS, -12.0), (40.0, -8.0), (44.0, -4.5), (46.0, -7.0), (50.0, -12.0)]);
     s.finish()
 }
 
@@ -245,7 +265,7 @@ fn harbour(s: &mut Composer, hall: u64) {
     let waves = [
         (0.0, 3.2, 0.0, 0.42), (2.4, 3.0, -4.0, 0.5), (4.6, 3.6, -1.0, 0.38), (7.4, 3.0, -7.0, 0.45), (10.5, 3.4, -9.0, 0.4),
         (14.0, 3.0, -8.0, 0.5), (17.0, 3.6, -3.0, 0.36), (20.5, 3.2, -9.0, 0.44), (24.5, 3.4, -7.0, 0.4), (28.0, 3.0, -5.0, 0.5),
-        (30.6, 3.4, 1.0, 0.36), (34.6, 3.2, -9.0, 0.4), (39.0, 3.0, -13.0, 0.45), (43.5, 3.2, -11.0, 0.4), (46.5, 3.6, -4.0, 0.38),
+        (30.4, 3.55, 4.0, 0.36), (34.6, 3.2, -9.0, 0.4), (39.0, 3.0, -13.0, 0.45), (43.5, 3.2, -11.0, 0.4), (46.5, 3.6, -4.0, 0.38),
         (49.5, 3.2, -5.0, 0.44), (52.0, 3.4, -2.0, 0.38), (54.3, 2.7, -1.0, 0.42),
     ];
     for (k, (bar, bars, db, rate)) in waves.into_iter().enumerate() {
@@ -261,7 +281,7 @@ fn harbour(s: &mut Composer, hall: u64) {
         }
     }
     let q = s.fx(surf, "eq", "");
-    s.set(q, &[("low cut", 160.0), ("high freq", 3000.0), ("high gain", -4.0), ("high cut", 11_000.0)]);
+    s.set(q, &[("low cut", 160.0), ("high freq", 3000.0), ("high gain", -2.0), ("high cut", 14_000.0)]);
     s.mix(surf, -5.0, 0.0);
     s.lane(surf, Target::Pan, &[(0.0, -0.4), (6.0, 0.3), (14.0, -0.3), (24.0, 0.4), (34.0, -0.2), (46.0, 0.3), (57.0, -0.4)]);
 
@@ -279,6 +299,16 @@ fn harbour(s: &mut Composer, hall: u64) {
     }
     s.mix(air, -17.0, 0.0);
 
+    let far = s.audio("Below", 0.72);
+    s.sample(far, SLACK - 0.746, 0.76, "factory/fx/reverse crash long", -14.0);
+    s.sample(far, SLACK, 1.0, "factory/fx/impact deep", -4.0);
+    s.sample(far, CLOCK - 0.746, 0.76, "factory/fx/reverse crash long", -22.0);
+    s.sample(far, EBB, 1.0, "factory/fx/impact deep", -10.0);
+    let q = s.fx(far, "eq", "");
+    s.set(q, &[("high cut", 5000.0)]);
+    s.mix(far, -14.0, 0.0);
+    s.send(far, hall, -8.0);
+
     // The buoy knows two notes, and no bar lines.
     let buoy = s.synth("Buoy", "bells", "hand bell", 0.18);
     let rock = |hits: &[(f64, &str, f32)]| -> Notes { hits.iter().map(|(at, k, v)| Note::new(*at, 2.0, key(k), *v)).collect() };
@@ -292,7 +322,7 @@ fn harbour(s: &mut Composer, hall: u64) {
 
     let horn = s.synth("Foghorn", "horns", "sunday bandstand", 0.05);
     s.tweak(horn, &[("attack", 0.35), ("release", 0.6), ("punch", 0.0), ("brass", 0.45), ("room", 0.6), ("room size", 1.0), ("scoop", 0.6)]);
-    for bar in [5.0, 13.0, 23.0, 29.0, 35.0, 48.0, 55.0] {
+    for bar in [5.0, 13.0, 23.0, 29.0, 35.0, 48.0, 54.4] {
         s.clip(horn, bar, 2.0, "far out", 2.0, mel("d2:3 a1:2.5~"));
     }
     s.mix(horn, -14.0, 0.55);

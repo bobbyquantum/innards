@@ -47,6 +47,7 @@ pub fn composer(b: &mut P) -> [Sig; 3] {
     let [page, strike, heavy, force] = when[..] else { unreachable!("four outputs") };
     let wish = b.instance1("where: the sea", &sea(), &[page]);
     let note = b.instance1("shore: which note", &parts::shore(), &[wish, heavy]);
+    let note = b.instance1("never twice", &never_twice(), &[strike, note, wish]);
     [strike, note, force]
 }
 
@@ -134,7 +135,7 @@ fn memory() -> Arc<Patch> {
     let line = b.knob(ParamSpec::new("line", 11.0, 3.0, 16.0).steps().doc("Steps in a line of melody. Odd numbers never settle on the bar."));
     let returns = b.knob(ParamSpec::new("memory", 3.0, 1.0, 12.0).steps().doc("How many times a line comes back before a new one is written."));
     let almanac = b.knob(ParamSpec::new("almanac", 1.0, 0.0, 99.0).steps().doc("Another number, another book of melodies."));
-    let forget = b.knob(pct("forget", 0.12, "How often a remembered note is changed on its way back."));
+    let forget = b.knob(pct("forget", 0.06, "How often a remembered note is changed on its way back."));
     let lines = b.div(step, line);
     let nth = b.floor(lines);
     let nth = b.label(nth, "line number");
@@ -200,7 +201,7 @@ fn sea() -> Arc<Patch> {
     let swell = b.knob(hz("swell", 0.035, 0.01, 1.0, "How fast the sea heaves under the melody."));
     let wild = b.knob(pct("turbulence", 0.6, "Even swell to unforeseeable weather."));
     let sea = b.kernel("chaos", "chaos", parts::mode(0), &[("hz", swell), ("chaos", wild)]).out("x");
-    let wander = b.knob(semis("wander", 3.0, 0.0, 24.0, "How far the sea carries the melody."));
+    let wander = b.knob(semis("wander", 2.5, 0.0, 24.0, "How far the sea carries the melody."));
     let carried = b.mul(sea, wander);
     let carried = b.scale(carried, 1.5);
 
@@ -219,6 +220,31 @@ fn sea() -> Arc<Patch> {
     let (lo, hi) = (b.konst(33.0), b.konst(98.0));
     let wish = b.clamp(wish, lo, hi);
     b.output("wish", wish);
+    b.build()
+}
+
+/// A note that would only repeat the last one is played an octave away,
+/// towards the middle of the line and never down into the mud.
+fn never_twice() -> Arc<Patch> {
+    let mut b = P::new("never twice");
+    let (strike, note, wish) = (b.input("strike"), b.input("note"), b.input("wish"));
+    let (last, back) = b.feedback("last note");
+    let apart = b.sub(note, last);
+    let apart = b.abs(apart);
+    let half = b.konst(0.5);
+    let same = b.gt(half, apart);
+    let same = b.label(same, "same again?");
+    let below = b.gt(wish, note);
+    let floor = b.konst(52.0);
+    let deep = b.gt(floor, note);
+    let below = b.max(below, deep);
+    let (up, down) = (b.konst(12.0), b.konst(-12.0));
+    let octave = b.select(below, up, down);
+    let away = b.add(note, octave);
+    let out = b.select(same, away, note);
+    let kept = b.kernel("struck", "s&h", Config::default(), &[("in", out), ("trig", strike)]).out("held");
+    b.close(back, kept);
+    b.output("note", out);
     b.build()
 }
 
@@ -269,17 +295,17 @@ fn string(at: f32) -> Arc<Patch> {
     let force = b.kernel("its force", "s&h", c(), &[("in", force), ("trig", turn)]).out("held");
     let hz = b.instance1("pitch", &parts::to_hz(), &[note]);
     let ring = b.knob(secs("ring", 7.0, 0.3, 20.0, "How long a struck string sounds."));
-    let edge = b.knob(pct("edge", 0.35, "Thumb and yarn, or fingernail and steel."));
+    let edge = b.knob(pct("edge", 0.55, "Thumb and yarn, or fingernail and steel."));
     let scratch = b.instance1("rust", &rust(), &[turn, hz]);
-    let stiff = b.konst(0.22);
+    let (stiff, soft) = (b.konst(0.22), b.konst(0.28));
     let wire = b
-        .kernel("wire", "string", parts::mode(3), &[("hz", hz), ("trig", turn), ("velocity", force), ("in", scratch), ("hardness", edge), ("decay", ring), ("stiffness", stiff)])
+        .kernel("wire", "string", parts::mode(3), &[("hz", hz), ("trig", turn), ("velocity", force), ("in", scratch), ("hardness", edge), ("decay", ring), ("damping", soft), ("stiffness", stiff)])
         .first();
     let wire = b.tanh(wire);
     let wire = b.label(wire, "strained");
     let seated = b.instance("seat", &parts::seat(at), &[wire]);
     let material = b.knob(ParamSpec::new("material", 4.0, 1.0, 7.0).doc("What the glass is made of: kalimba 1, vibraphone 2, steel 3, glass 4, bowl 5, church bell 6, gong 7."));
-    let glass = b.kernel("glass", "modal", c(), &[("hz", hz), ("trig", turn), ("velocity", force), ("model", material), ("hardness", edge), ("decay", ring)]);
+    let glass = b.kernel("glass", "modal", c(), &[("hz", hz), ("trig", turn), ("velocity", force), ("model", material), ("hardness", edge), ("decay", ring), ("damping", soft)]);
     let amount = b.knob(pct("glass", 0.35, "From plucked wire to struck glass."));
     let l = b.mix(seated[0], glass.out("left"), amount);
     let r = b.mix(seated[1], glass.out("right"), amount);

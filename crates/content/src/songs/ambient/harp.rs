@@ -34,7 +34,7 @@ pub fn build() -> Arc<Patch> {
     let (l, r) = (b.mul(l, held), b.mul(r, held));
     let (l, r) = (b.voice_sum(l), b.voice_sum(r));
     let (l, r) = (b.label(l, "all voices left"), b.label(r, "all voices right"));
-    let out = b.instance("tone and level", &parts::finish(5000.0), &[l, r]);
+    let out = b.instance("tone and level", &parts::finish(9000.0), &[l, r]);
     b.output("left", out[0]);
     b.output("right", out[1]);
     b.section("Wind", View::Scope, &["wind", "calm", "hiss"], Some("middle string/gust/gust"));

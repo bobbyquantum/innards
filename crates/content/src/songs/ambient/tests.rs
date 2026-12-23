@@ -38,6 +38,7 @@ fn written(track: &str, almanac: Option<f32>) -> Vec<Strike> {
     t.strip = Strip::default();
     t.sends.clear();
     t.output = None;
+    t.automation.retain(|l| l.target != Target::Gain);
     let d = t.instrument.as_mut().expect("a clock");
     d.patch = alone;
     if let Some(a) = almanac {
@@ -95,5 +96,34 @@ fn search() {
     best.sort_by(|a, b| b.0.total_cmp(&a.0));
     for b in &best[..8] {
         println!("{b:?}");
+    }
+}
+
+#[test]
+#[ignore]
+fn cost() {
+    for (kind, cfg) in [("string", super::parts::mode(3)), ("string", super::parts::mode(0)), ("modal", Default::default()), ("quantize", super::parts::text("0 2 7")), ("noise", Default::default()), ("chaos", super::parts::mode(0)), ("lfo", Default::default()), ("svf", Default::default()), ("adsr", Default::default()), ("s&h", Default::default())] {
+        let mut b = P::new(kind);
+        let (n, t) = (b.voice_note(), b.voice_trigger());
+        let ins: &[(&str, _)] = match kind {
+            "string" | "modal" => &[("hz", n), ("trig", t)],
+            "quantize" => &[("note", n)],
+            _ => &[],
+        };
+        let mut xs = Vec::new();
+        for i in 0..5 {
+            xs.push(b.kernel(&format!("k{i}"), kind, cfg.clone(), ins).first());
+        }
+        let x = b.sum(&xs);
+        let x = b.voice_sum(x);
+        b.output("left", x);
+        b.output("right", x);
+        b.voice_mode(innards_engine::VoiceMode::poly(2));
+        let p = b.build();
+        println!("{kind} x10: {:.2}%", innards_devices::check::measure(kind, &p, &Default::default(), &Default::default()).cpu);
+    }
+    for (n, p) in [("clock", clock::build()), ("harp", super::harp::build())] {
+        println!("{:?}", innards_devices::check::structure(&p, &[]));
+        println!("{:?}", innards_devices::check::measure(n, &p, &Default::default(), &Default::default()));
     }
 }

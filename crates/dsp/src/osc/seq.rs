@@ -533,6 +533,8 @@ pub const QUANTIZE: KernelDef = KernelDef {
             scale: parse_scale(cfg.text.as_deref().unwrap_or("major")),
             now: None,
             y: 60.0,
+            seen: [f32::NAN; 4],
+            hz: 0.0,
         })
     },
 };
@@ -588,6 +590,9 @@ struct Quantize {
     /// Scale step currently chosen, counted from the root in octave 0.
     now: Option<i32>,
     y: f32,
+    /// The inputs `y` and `hz` were worked out from, if it wasn't gliding.
+    seen: [f32; 4],
+    hz: f32,
 }
 
 impl Quantize {
@@ -611,6 +616,12 @@ impl Quantize {
 impl Kernel for Quantize {
     fn process(&mut self, inp: &[&[f32]], out: &mut [&mut [f32]]) {
         for i in 0..out[0].len() {
+            // Most notes stand still most of the time.
+            let ins = [inp[0][i], inp[1][i], inp[2][i], inp[3][i]];
+            if ins == self.seen && inp[4][i] <= 0.0 {
+                (out[0][i], out[1][i], out[2][i]) = (self.y, 0.0, self.hz);
+                continue;
+            }
             let root = bi(inp[1][i], 128.0).round();
             let x = bi(inp[0][i], 1000.0) - root;
             let keep = fin(inp[3][i], 0.0, 12.0);
@@ -635,17 +646,21 @@ impl Kernel for Quantize {
             let glide = fin(inp[4][i], 0.0, 100.0);
             if glide > 0.0 {
                 self.y += (note - self.y) * (4.0 / (glide * self.sr)).min(1.0);
+                self.seen[0] = f32::NAN;
             } else {
                 self.y = note;
+                self.seen = ins;
             }
+            self.hz = note_to_hz(self.y);
             out[0][i] = self.y;
             out[1][i] = trig;
-            out[2][i] = note_to_hz(self.y);
+            out[2][i] = self.hz;
         }
     }
     fn reset(&mut self) {
         self.now = None;
         self.y = 60.0;
+        self.seen = [f32::NAN; 4];
     }
     fn telemetry(&self, out: &mut [f32]) -> usize {
         match out.first_mut() {
