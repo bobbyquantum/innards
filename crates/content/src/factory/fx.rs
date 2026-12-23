@@ -60,6 +60,7 @@ fn climb(seconds: f32, from: f32, semis: f32, shake: f32, seed: u64) -> Stereo {
         air: 0.0,
         air_tone: &[],
         width: 1.0,
+        top: 14_000.0,
     };
     let bend = move |t: f32| {
         let x = t / seconds;

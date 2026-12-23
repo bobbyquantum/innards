@@ -68,6 +68,8 @@ pub fn with_character(name: &str, zones: Vec<Zone>, c: &Character) -> Arc<Patch>
     let env = b.instance1("amp envelope", &parts::envelope("amp envelope", "the sound", ["attack", "decay", "sustain", "release"], [c.attack, c.decay, c.sustain, c.release]), &[]);
     let amp = b.instance("amp", &amp(c.trim), &[tone[0], tone[1], env]);
     let all = parts::collect(&mut b, amp[0], amp[1]);
+    // Dirt on a lopsided wave pushes it off centre.
+    let all = [("centre left", all[0]), ("centre right", all[1])].map(|(key, x)| b.kernel(key, "dcblock", Config::default(), &[("in", x)]).first());
     let wide = b.instance("chorus", &chorus(c.chorus), &all);
     let wet = b.instance("hall", &hall(c.hall), &wide);
     parts::finish(&mut b, [wet[0], wet[1]]);

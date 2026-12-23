@@ -106,9 +106,9 @@ impl Groove {
         let mut takes: HashMap<(String, u32, usize), Stereo> = HashMap::new();
         let mut x = Stereo::new(2 * n);
         for (i, s) in strokes.iter().enumerate() {
-            let level = (s.vel * 6.0).round();
-            let key = (format!("{:?}", s.hit), level as u32, i % 3);
-            let one = takes.entry(key).or_insert_with_key(|k| (self.kit.hit)(s.hit, level / 6.0, self.seed * 31 + k.2 as u64).level());
+            let level = (s.vel * 5.0).round();
+            let key = (format!("{:?}", s.hit), level as u32, i % 2);
+            let one = takes.entry(key).or_insert_with_key(|k| (self.kit.hit)(s.hit, level / 5.0, self.seed * 31 + k.2 as u64).level());
             let mut one = one.clone();
             if metal(s.hit) {
                 // The foot or the next stroke closes the hats.
@@ -505,12 +505,12 @@ fn sunday_stabs(name: &str) -> Sample {
         2,
         &ev,
         |k, len, v, s| {
-            let horns = Section { players: 2, ..tones::BRASS };
+            let horns = Section { players: 2, top: 6000.0, ..tones::BRASS };
             let n = frames(len + 0.25);
             let level = move |t: f32| (0.55 + 0.45 * v) * rise(t, 0.014) * (0.8 + 0.2 * (-t / 0.1).exp()) * (1.0 - rise((t - len).max(0.0), 0.05));
             let hz = innards_dsp::math::note_to_hz(k);
             let mut x = horns.play(hz, n, None, level, s);
-            let bed = Section { players: 2, ..tones::STRINGS };
+            let bed = Section { players: 1, top: 6000.0, ..tones::STRINGS };
             x.add(&bed.play(hz, n, None, move |t| rise(t, 0.05) * (1.0 - rise((t - len).max(0.0), 0.07)), s + 50), 0, 0.6);
             x
         },
@@ -530,7 +530,7 @@ fn slow_tide(name: &str) -> Sample {
         2,
         &ev,
         |k, len, _, s| {
-            let bed = Section { players: 2, ..tones::STRINGS };
+            let bed = Section { players: 2, top: 6000.0, ..tones::STRINGS };
             let n = frames(len + 0.9);
             bed.play(innards_dsp::math::note_to_hz(k), n, None, move |t| 0.7 * rise(t, 0.12) * (1.0 - rise((t - len).max(0.0), 0.25)), s)
         },

@@ -37,6 +37,9 @@ pub struct Section {
     pub air: f32,
     pub air_tone: &'static [(f32, f32)],
     pub width: f32,
+    /// Partials above this many Hz are left out: nobody misses them, and they
+    /// cost as much as the others.
+    pub top: f32,
 }
 
 /// Loudness of held notes, dB.
@@ -119,7 +122,7 @@ impl Section {
                 })
                 .collect();
             let (mut one, mut most) = (vec![0.0f32; phase.len()], 0.0f32);
-            let top = (19_000.0 / hz) as usize;
+            let top = (self.top / hz) as usize;
             let pan = place * self.width;
             let (gl, gr) = (share * (1.0 - pan.max(0.0) * 0.7), share * (1.0 + pan.min(0.0) * 0.7));
             for h in 1..=top.min(110) {
