@@ -2,28 +2,14 @@
 //! words; the words are laid onto it syllable by syllable, so both can be
 //! read as they are.
 
-use innards_dsp::singer;
-
 use crate::compose::*;
-
-/// Lay a line of lyrics onto a tune, one note per syllable. Notes that slide
-/// (`~`) carry on the vowel of the note before.
-pub fn sung(words: &str, tune: &str) -> Notes {
-    let mut notes = mel(tune);
-    let mut parts = singer::split_line(words).into_iter();
-    for n in &mut notes {
-        n.lyric = if n.slide { "-".into() } else { parts.next().unwrap_or_else(|| panic!("more notes than syllables: {words}")) };
-    }
-    assert_eq!(parts.next(), None, "more syllables than notes: {words}");
-    notes
-}
 
 /// (beat it starts on, words, tune). Pickups lie before the downbeat.
 pub type Lines = &'static [(f64, &'static str, &'static str)];
 
 /// All lines, `lead_in` beats later than written.
 pub fn song(lines: Lines, lead_in: f64) -> Notes {
-    lines.iter().flat_map(|(at, words, tune)| sung(words, tune).at(at + lead_in)).collect()
+    lines.iter().flat_map(|(at, words, tune)| lyrics(words, tune).at(at + lead_in)).collect()
 }
 
 /// The verse walks, in small steps in the middle of the voice. E major.
@@ -129,7 +115,7 @@ mod tests {
 
     #[test]
     fn syllables_find_their_notes() {
-        let n = sung("Is somebody home?", "f#3:.5 b3 b3 g#3 g#3:1.5 b3:1~");
+        let n = lyrics("Is somebody home?", "f#3:.5 b3 b3 g#3 g#3:1.5 b3:1~");
         let words: Vec<_> = n.iter().map(|n| n.lyric.as_str()).collect();
         assert_eq!(words.last(), Some(&"-"));
         assert_eq!(words.len(), 6);

@@ -11,7 +11,7 @@ use innards_song::{MASTER, Project, Target, TrackKind};
 use super::Song;
 use crate::compose::*;
 use score::*;
-use words::{Lines, PARTS, in_key, song, sung};
+use words::{Lines, PARTS, in_key, song};
 
 pub const SONG: Song = Song {
     id: "pop",
@@ -184,7 +184,7 @@ fn popvox(s: &mut Composer, name: &str, who: f32, hue: f32, pan: f32) -> u64 {
 /// The lines of a chorus that others join in on, as harmonies in the key.
 fn join(lines: Lines, which: std::ops::Range<usize>, root: u8, steps: i32) -> (f64, Notes) {
     let first = lines[which.start].0;
-    let notes = lines[which].iter().flat_map(|(at, words, tune)| sung(words, tune).at(at - first)).collect();
+    let notes = lines[which].iter().flat_map(|(at, words, tune)| lyrics(words, tune).at(at - first)).collect();
     (first, in_key(notes, root, steps))
 }
 

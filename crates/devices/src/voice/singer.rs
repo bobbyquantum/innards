@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use innards_dsp::singer::{LOOK_AHEAD, PRESETS, Preset as Person};
+use innards_dsp::singer::{PRESETS, Preset as Person};
 use innards_engine::{Patch, PatchBuilder, Unit, View, VoiceMode};
 
 use super::parts::{self, *};
@@ -46,7 +46,7 @@ fn build(timing: Timing) -> Arc<Patch> {
 
     let y = b.stage("body and presence", &parts::tone(Tone { low_cut: 75.0, body: -1.0, presence: 2.5, air: 2.0, gain: 9.0 }), y, &[]);
     let y = b.stage("evenness", &parts::evenness(0.4), y, &[]);
-    let y = b.stage("dynamics", &dynamics(timing), y, &[]);
+    let y = b.stage("dynamics", &dynamics(), y, &[]);
     let y = b.stage("de-esser", &parts::de_esser(0.5), y, &[]);
     let y = b.stage("room", &parts::space(0.1, 0.35), y, &[]);
     let y = b.stage("output", &parts::output(3.5), y, &[]);
@@ -62,18 +62,11 @@ fn build(timing: Timing) -> Arc<Patch> {
 }
 
 /// Louder and softer along the line, after the compressors, which would
-/// undo it. The singer looks ahead, so what is drawn beside a note has to
-/// wait until that note is heard.
-fn dynamics(timing: Timing) -> Arc<Patch> {
+/// undo it.
+fn dynamics() -> Arc<Patch> {
     let mut b = PatchBuilder::new("dynamics");
     let x = b.stereo_in();
-    let k = b.knob(db("dynamics", 0.0, -24.0, 12.0, "Louder and softer along the line, exactly in time with the notes: made for automation. Compression doesn't undo it."));
-    let k = match timing {
-        Timing::Live => k,
-        Timing::Ahead => {
-            b.place("wait for the note", "delay", Default::default(), wires! { "in": k, "time": LOOK_AHEAD }).first()
-        }
-    };
+    let k = b.knob(db("dynamics", 0.0, -24.0, 12.0, "Louder and softer along the line: made for automation. Compression doesn't undo it."));
     let y = b.level("volume", x, k);
     b.stereo_out(y);
     finish(b)

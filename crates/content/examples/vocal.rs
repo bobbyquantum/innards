@@ -70,7 +70,12 @@ fn main() -> Result<(), String> {
             }
             let notes = notes.iter().map(|n| Note::new(n.0, n.1, n.2, 0.8).lyric(n.3)).collect();
             s.clip(t, 0.0, bars, line, bars, notes);
-            render(&s.finish(), &RenderOptions { tail: 1.5, helpers: 0, ..Default::default() }, |_| true)
+            let song = s.finish();
+            // `save=FOLDER` keeps the first line as a project to open.
+            if let Some(to) = rest.iter().find_map(|a| a.strip_prefix("save=")).filter(|_| i == 0) {
+                innards_song::file::save(&song, std::path::Path::new(to))?;
+            }
+            render(&song, &RenderOptions { tail: 1.5, helpers: 0, ..Default::default() }, |_| true)
         };
         if let Some((_, why)) = out.errors.first() {
             return Err(why.clone());

@@ -125,7 +125,8 @@ fn sheet(id: &str, preset: &str, knobs: &[(&str, f32)]) -> String {
 
 #[test]
 fn balance_sheet() {
-    for d in DEVICES {
+    let only = std::env::var("ONLY").unwrap_or_default();
+    for d in DEVICES.iter().filter(|d| d.id.contains(&only)) {
         println!("{}", sheet(d.id, "", &[]));
         for p in (d.presets)() {
             println!("{}", sheet(d.id, p.name, &[]));
@@ -166,7 +167,7 @@ fn vowels_fall_on_the_beat() {
     let pop = [("echo", 0.0), ("plate", 0.0), ("double", 0.0)];
     let choir = [("hall", 0.0), ("crowd", 0.0), ("looseness", -1.0)];
     let mut worst = 0.0f64;
-    for (id, key, knobs) in [("singer", 58, &singer[..]), ("popvox", 64, &pop[..]), ("choral", 60, &choir[..]), ("talkbox", 52, &[("chorus", 0.0), ("room", 0.0)][..])] {
+    for (id, key, knobs) in [("singer", 58, &singer[..]), ("popvox", 64, &pop[..]), ("choral", 60, &choir[..]), ("talkbox", 52, &[("chorus", 0.0), ("room", 0.0)][..]), ("anatomy", 58, &singer[..])] {
         for word in ["[S AA]", "[T AA]", "[K AA]", "[SH AA]", "[P AA]", "[F AA]"] {
             // Two choristers on one pitch beat, which can hide one start:
             // the middle one of several keys tells.
@@ -207,7 +208,7 @@ fn melismas_connect_and_words_separate() {
 /// The engine puts silent voices to sleep; the look-ahead must not be cut.
 #[test]
 fn short_and_quiet_notes_are_sung() {
-    for (id, key) in [("singer", 58), ("singer.live", 58), ("choral", 60), ("popvox", 64), ("talkbox", 52)] {
+    for (id, key) in [("singer", 58), ("singer.live", 58), ("choral", 60), ("popvox", 64), ("talkbox", 52), ("anatomy", 58)] {
         let full = perform(id, "", &[], &[(0.5, 0.5, key, 0.8, "[S T AA P S]")], 2.0).mono();
         let short = perform(id, "", &[], &[(0.5, 0.03, key, 0.8, "[S T AA P S]")], 2.0).mono();
         let quiet = perform(id, "", &[], &[(0.5, 0.5, key, 0.02, "[S T AA P S]")], 2.0).mono();
@@ -235,7 +236,7 @@ fn even_across_the_range() {
 
 #[test]
 fn the_vowel_knob_morphs() {
-    for (id, key) in [("choral", 57), ("talkbox", 45)] {
+    for (id, key) in [("choral", 57), ("talkbox", 45), ("anatomy", 50)] {
         // Weight of 600 Hz–1.5 kHz (ah) and 1.8–3.5 kHz (ee) against the low end.
         let at = |v: f32| {
             let x = perform(id, "", &[("vowel", v)], &[(0.5, 1.2, key, 0.8, "")], 2.0).mono();
@@ -278,28 +279,39 @@ fn a_swelling_choir_changes_chords_without_a_click() {
     assert!(change < 1.6 * usual, "{change} against {usual}");
 }
 
+/// Wires that were cut open must still do what their knobs say.
 #[test]
-fn dynamics_are_in_time_with_the_notes() {
-    // Two seconds of one note; the knob falls at 1.0 s of the song.
-    let p = patch("singer").unwrap();
-    let (host, mut engine) = Host::new(&p, CompileOptions::new(SR, 1), p.meta.voice.unwrap_or_default()).unwrap();
-    assert!(host.set_param("own expression", 0.0));
-    let late = host.latency();
-    let mut out = vec![0.0; 2 * SR as usize + late];
-    let mut other = vec![0.0; out.len()];
-    for from in (0..out.len()).step_by(480) {
-        let to = (from + 480).min(out.len());
-        if from == SR as usize {
-            host.set_param("dynamics", -12.0);
-        }
-        let on = Event::NoteOn { key: 57, velocity: 0.8, syllable: 0, slide: false };
-        let now = [Timed { frame: 0, event: on }];
-        let clock = Clock { bpm: BPM, beat: 0.0, playing: true };
-        engine.process(&clock, &[], if from == 0 { &now } else { &[] }, &mut [&mut out[from..to], &mut other[from..to]]);
-    }
-    let x = &out[late..];
-    let level = |from: f64| db(rms(part(x, from, from + 0.03)));
-    let (before, after) = (level(0.955), level(1.045));
-    println!("{before:.1} dB until the knob falls, {after:.1} dB from then on");
-    assert!((before - level(0.8)).abs() < 1.5 && (before - after - 12.0).abs() < 2.0);
+fn anatomy_moves_what_it_names() {
+    let dry = |more: &[(&'static str, f32)], key: u8| {
+        let mut k = vec![("voice", 1.0), ("room", 0.0), ("vibrato", 0.0), ("looseness", -1.0)];
+        k.extend_from_slice(more);
+        let x = perform("anatomy", "", &k, &[(0.5, 1.6, key, 0.8, "")], 2.4).mono();
+        part(&x, 1.0, 1.9).to_vec()
+    };
+    let plain = dry(&[], 50);
+    // The tongue moves the second resonance, the jaw the first.
+    let high = |x: &[f32]| band(x, 1700.0, 2800.0) - band(x, 700.0, 1400.0);
+    let (back, front) = (high(&dry(&[("tongue", -0.6)], 50)), high(&dry(&[("tongue", 0.8)], 50)));
+    println!("tongue back {back:.1}, rest {:.1}, front {front:.1} dB", high(&plain));
+    assert!(front > high(&plain) + 6.0 && back < high(&plain));
+    let low = |x: &[f32]| band(x, 100.0, 450.0) - band(x, 600.0, 1100.0);
+    let (closed, open) = (low(&dry(&[("jaw", -0.8)], 50)), low(&dry(&[("jaw", 0.6)], 50)));
+    println!("jaw closed {closed:.1}, open {open:.1} dB");
+    assert!(closed > open + 8.0);
+    // One overtone stands above its neighbours and moves with the tongue.
+    let whistle = |tongue: f32| {
+        let x = dry(&[("overtones", 1.0), ("tongue", tongue)], 45);
+        let f0 = hz_of(45.0);
+        let at = |n: usize| band(&x, f0 * (n as f32 - 0.3), f0 * (n as f32 + 0.3));
+        let n = (6..=16).max_by(|a, b| at(*a).total_cmp(&at(*b))).unwrap();
+        (n, at(n) - at(n - 1).max(at(n + 1)))
+    };
+    let (a, b) = (whistle(-0.35), whistle(0.3));
+    println!("overtones {a:?} and {b:?}");
+    assert!(a.0 < b.0 && a.1 > 8.0 && b.1 > 8.0);
+    // The second pair of cords sings an octave lower.
+    let sub = |x: &[f32]| band(x, 60.0, 85.0) - band(x, 130.0, 165.0);
+    let (without, with) = (sub(&plain), sub(&dry(&[("undertone", 1.0)], 50)));
+    println!("an octave below {without:.1} and {with:.1} dB");
+    assert!(with > without + 15.0);
 }
