@@ -96,10 +96,8 @@ impl Roll {
             self.put(desk, "Edit words", Some(key), q);
         }
         match out.status {
-            TextStatus::Cancelled => {
-                if self.words.key.take().is_some() && desk.can_undo() == Some("Edit words") {
-                    desk.abort();
-                }
+            TextStatus::Cancelled if self.words.key.take().is_some() && desk.can_undo() == Some("Edit words") => {
+                desk.abort();
             }
             TextStatus::Submitted | TextStatus::Left => {
                 self.words.key = None;

@@ -123,6 +123,10 @@ impl Roll {
                 desk.abort();
             }
         }
+        if matches!(h.act, Act::Paint { .. }) {
+            // Steps are painted, not chosen: the next tool is for all.
+            self.set_pick(Pick::new());
+        }
         if let (Act::Draw | Act::Stretch { .. }, Some(n)) = (&h.act, self.phrase(s).picked().next()) {
             self.prefs.len = n.len;
         }
@@ -271,10 +275,8 @@ impl Roll {
         self.finish(desk, &s);
         let Some(press) = press.filter(|_| resp.clicked && !stamping) else { return };
         match (press.hit, resp.double_clicked) {
-            (Some(Hit { note, .. }), false) => {
-                if press.was_picked && !press.level && act.is_none() {
-                    self.set_pick([note].into());
-                }
+            (Some(Hit { note, .. }), false) if press.was_picked && !press.level && act.is_none() => {
+                self.set_pick([note].into());
             }
             (None, false) if act.is_none() => {
                 self.set_pick(Pick::new());

@@ -119,11 +119,21 @@ impl Roll {
         let (from, to) = geo.visible();
         let base = s.base();
         let h = geo.row_h();
+        // They come sorted by key and time: from afar they join up.
+        let (mut key, mut end) = (255, 0.0);
         for n in self.others.notes.iter().filter(|n| n.from - base < to && n.to - base > from) {
+            if n.key != key {
+                (key, end) = (n.key, f32::MIN);
+            }
             // Where a note would be written to sound the same.
             let row = n.key as i32 - s.clip.transpose as i32;
-            let x = geo.px(n.from - base);
-            let r = rect(x, geo.row_y(row) + h * 0.3, (geo.px(n.to - base) - x - 1.0).max(1.5), h * 0.4);
+            let x = geo.px(n.from - base).max(end);
+            let w = geo.px(n.to - base) - x - 1.0;
+            if w < 0.75 && end > f32::MIN {
+                continue;
+            }
+            let r = rect(x, geo.row_y(row) + h * 0.3, w.max(1.5), h * 0.4);
+            end = r.right() + 0.5;
             p.fill(r, h * 0.2, n.hue.base.alpha(0.2));
         }
     }
@@ -296,7 +306,7 @@ fn lines(p: &mut Painter, s: &Scene, geo: &Geo, step: Tick) {
     } else if px(s.beat) >= 9.0 {
         s.beat
     } else {
-        s.bar * [1, 2, 4, 8, 16, 32].into_iter().find(|n| px(s.bar) * *n as f32 >= 9.0).unwrap_or(64)
+        s.bar * [1, 2, 4, 8, 16, 32].into_iter().find(|n| px(s.bar) * *n as f32 >= 20.0).unwrap_or(64)
     };
     let base = s.base();
     let drums = geo.rows.drums();
@@ -372,7 +382,7 @@ fn bar(p: &mut Painter, r: Rect, hue: Hue, n: &Note, m: Mark, drums: bool) {
     }
     let glow = 0.12 + 0.3 * n.vel * n.vel + 1.5 * m.lit;
     // Struck bright, ringing out towards the end.
-    let tail = fill.mix(hue.ink, if drums { 0.2 } else { 0.34 } * (1.0 - m.lit));
+    let tail = fill.mix(hue.ink, if drums { 0.2 } else { 0.28 } * (1.0 - m.lit));
     let paint = if drums { Paint::vertical(fill, tail) } else { Paint::horizontal(fill, tail) };
     p.lit_fill(body, radius, paint, glow);
     if !drums && r.w > 6.0 {
@@ -393,9 +403,9 @@ fn hit_shape(r: Rect, vel: f32, drums: bool) -> Rect {
 
 /// The colour of a loudness.
 pub fn level(hue: Hue, vel: f32) -> Color {
-    let up = ((vel - 0.2) / 0.7).clamp(0.0, 1.0);
-    let c = hue.ink.mix(hue.dim, (vel * 2.0 + 0.3).min(1.0)).mix(hue.base, up.powf(1.3));
-    c.mix(hue.bright, ((vel - 0.85) / 0.15).clamp(0.0, 1.0) * 0.45)
+    let up = ((vel - 0.12) / 0.7).clamp(0.0, 1.0);
+    let c = hue.ink.mix(hue.dim, (vel * 2.0 + 0.3).min(1.0)).mix(hue.base, up);
+    c.mix(hue.bright, ((vel - 0.8) / 0.2).clamp(0.0, 1.0) * 0.5)
 }
 
 /// Glides: a ramp from the note before into the one that is slid to.

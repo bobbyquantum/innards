@@ -5,7 +5,7 @@ use innards_ui::theme;
 use innards_ui::{Align, Cursor, Id, Rect, Sense, Tip, Ui, rect, vec2};
 
 use super::gesture::{Act, Hold};
-use super::scene::{Geo, Scene, length, position};
+use super::scene::{Geo, Scene, span, position};
 use super::{Plan, Roll};
 use crate::desk::{Desk, id_of};
 
@@ -54,8 +54,8 @@ impl Roll {
             ui.set_cursor(Cursor::Pointer);
         }
         let tip = match grip {
-            Some(Act::LoopEnd) => Tip::new("Loop").value(length(s.period().unwrap_or(0))).text("Drag to change how much of the clip repeats."),
-            Some(Act::ClipEnd) => Tip::new("Clip end").value(length(s.clip.len)).text("Drag to make the clip longer or shorter."),
+            Some(Act::LoopEnd) => Tip::new("Loop").value(span(s.period().unwrap_or(0), s.bar)).text("Drag to change how much of the clip repeats."),
+            Some(Act::ClipEnd) => Tip::new("Clip end").value(span(s.clip.len, s.bar)).text("Drag to make the clip longer or shorter."),
             Some(_) => Tip::new("Clip start").text("Drag to begin the clip earlier or later."),
             None => Tip::new("Song position").text("Click to move the playhead. ⌘-scroll or pinch to zoom."),
         };
@@ -176,9 +176,9 @@ impl Roll {
         });
         if let Some(Hold { act, .. }) = &self.hold {
             let at = match act {
-                Act::ClipEnd => Some((b, length(s.clip.len))),
+                Act::ClipEnd => Some((b, span(s.clip.len, s.bar))),
                 Act::ClipStart => Some((a, position(a + base, s.bar, s.beat))),
-                Act::LoopEnd => s.period().map(|l| (l, length(l))),
+                Act::LoopEnd => s.period().map(|l| (l, span(l, s.bar))),
                 _ => None,
             };
             if let Some((t, text)) = at {

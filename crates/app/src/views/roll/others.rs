@@ -45,6 +45,17 @@ impl Others {
                 self.notes.extend(all.map(|(from, to, i)| Other { from, to, key: key(i), hue }));
             }
         }
+        // Many tracks on one key are still one faint line.
+        self.notes.sort_by_key(|n| (n.key, n.from));
+        let (mut key, mut end) = (255, 0);
+        self.notes.retain_mut(|n| {
+            if n.key != key {
+                (key, end) = (n.key, Tick::MIN);
+            }
+            n.from = n.from.max(end);
+            end = end.max(n.to);
+            n.from < n.to
+        });
     }
 }
 

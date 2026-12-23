@@ -477,6 +477,12 @@ fn words() {
     b.key("enter");
     b.undo();
     assert_eq!(sung(&b)[0], "o-", "the whole line is one step");
+    assert!(b.picked().is_empty());
+    b.click_on("words").key("cmd+a");
+    b.view.type_text("no");
+    b.run(2).key("escape");
+    assert_eq!((sung(&b)[0].as_str(), sung(&b)[1].as_str()), ("o-", "pen"));
+    assert!(matches!(b.shell.desk.place(), Place::Clip(_)));
     // On the notes, a space goes on to the next one.
     let p = b.cell(0, 69);
     b.view.double_click(p);
@@ -593,6 +599,27 @@ fn keyboard_plays_and_lets_go() {
     b.hold(vec2(keys.x + 30.0, y0), vec2(keys.x + 30.0, y1)).shoot("keys");
     assert_eq!(b.shell.desk.auditions(track).collect::<Vec<_>>(), [45]);
     b.release().run(20);
+    assert_eq!(b.shell.desk.auditions(track).count(), 0);
+}
+
+#[test]
+fn slides_and_light() {
+    let mut p = fixture::song();
+    let id = p.tracks[0].clips[0].id;
+    if let Some(n) = p.clip_mut(id).and_then(|c| match &mut c.content {
+        innards_song::Content::Notes(n) => Some(std::sync::Arc::make_mut(n)),
+        _ => None,
+    }) {
+        [2, 4, 7, 17, 19, 22].iter().for_each(|i| n[*i].slide = true);
+        n[9].muted = true;
+        n.iter_mut().skip(12).for_each(|n| n.len = 470);
+    }
+    let mut b = bed(p, "Line");
+    b.shell.desk.toggle_play();
+    b.run(150).shoot("playing");
+    let track = b.shell.desk.p.tracks[0].id;
+    b.key("space").run(5);
+    assert!(!b.shell.desk.playing());
     assert_eq!(b.shell.desk.auditions(track).count(), 0);
 }
 

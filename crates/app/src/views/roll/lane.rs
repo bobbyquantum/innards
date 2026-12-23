@@ -130,6 +130,10 @@ impl Roll {
                 p.vline(geo.px(t - s.base()), r.y, r.bottom(), p.hair(), theme::EDGE);
                 t += every;
             }
+            // Many notes on little room get thinner stems.
+            let seen = s.notes.iter().filter(|n| n.start < to && n.end() > from).count();
+            let room = r.w / (seen.max(1) as f32);
+            let (head, wide) = ((room * 0.5).clamp(1.0, 3.0), (room * 0.4).clamp(0.75, 2.0));
             let mut stem = |n: &Note, shift: Tick, on: bool, ghost: bool| {
                 let x = geo.px(n.start + shift);
                 let len = (n.len as f64 * geo.x.scale) as f32;
@@ -142,12 +146,13 @@ impl Roll {
                 let quiet = if ghost { 0.22 } else if pick.is_empty() || on { 1.0 } else { 0.35 };
                 let c = level(s.hue, n.vel).mix(s.hue.bright, lit);
                 let c = if n.muted { theme::BONE_FAINT } else { c }.alpha(quiet);
-                if !geo.rows.drums() {
+                if !geo.rows.drums() && len > 5.0 {
                     p.hline(x, x + (len - 2.0).max(0.0), y, 1.0, c.alpha(0.35 * quiet));
                 }
-                p.with_glow((0.25 + lit) * quiet, |p| p.fill(rect(x, y, 2.0, r.bottom() - y), 1.0, c));
+                let glow = if room < 3.0 { lit } else { 0.25 + lit };
+                p.with_glow(glow * quiet, |p| p.fill(rect(x, y, wide, r.bottom() - y), 0.5 * wide, c));
                 if !ghost {
-                    p.circle(vec2(x + 1.0, y), 3.0, if on { s.hue.bright } else { c });
+                    p.circle(vec2(x + 0.5 * wide, y), if on { 3.0 } else { head }, if on { s.hue.bright } else { c });
                     if on {
                         p.ring(vec2(x + 1.0, y), 5.0, 1.5, theme::DYE);
                     }

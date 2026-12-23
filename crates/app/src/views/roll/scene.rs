@@ -287,11 +287,19 @@ const LENGTHS: [(&str, Tick); 17] = [
 pub fn length(t: Tick) -> String {
     match LENGTHS.iter().find(|l| l.1 == t) {
         Some(l) => l.0.into(),
-        None if t % (4 * PPQ) == 0 => format!("{} whole", t / (4 * PPQ)),
         None => {
             let s = format!("{:.2}", t as f64 / PPQ as f64);
             format!("{} beats", s.trim_end_matches('0').trim_end_matches('.'))
         }
+    }
+}
+
+/// The length of a clip or loop: in bars where it is even.
+pub fn span(t: Tick, bar: Tick) -> String {
+    match t / bar.max(1) {
+        1 if t == bar => "1 bar".into(),
+        n if n > 0 && t % bar == 0 => format!("{n} bars"),
+        _ => length(t),
     }
 }
 
@@ -360,7 +368,9 @@ mod tests {
         }
         assert_eq!(parse_length("3/16"), Some(720));
         assert_eq!(parse_length(&length(1200)), Some(1200));
+        assert_eq!(parse_length(&length(8 * PPQ)), Some(8 * PPQ));
         assert_eq!(parse_length("0"), None);
+        assert_eq!((span(3840, 3840), span(7680, 3840), span(480, 3840)), ("1 bar".into(), "2 bars".into(), "1/8".into()));
     }
 
     #[test]
