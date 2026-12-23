@@ -942,7 +942,8 @@ fn loop_kernel<const W: usize>(
     if let Some(Some(k)) = node.lanes.get_mut(lane) {
         let ir: [&[f32]; MAX_INPUTS] = std::array::from_fn(|i| &x[i][..]);
         let mut or = y.each_mut().map(|v| &mut v[..]);
-        k.process(&ir[..ins.len()], &mut or[..nouts]);
+        // One frame: every input holds still for the whole call.
+        k.process_steady(u32::MAX, &ir[..ins.len()], &mut or[..nouts]);
     }
     for (p, y) in y.iter().enumerate().take(nouts) {
         s[dst + p][w] = y[0];

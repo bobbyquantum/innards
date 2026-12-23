@@ -517,7 +517,7 @@ impl Seam {
             // Whatever an edit just before this one left behind goes on.
             let mut gap = (Self::rest(self.gap[c], at), 0.0);
             // Noise jumps about all the time: nothing to mend there.
-            if step.is_finite() && step.abs() > 2.0 * way.rough + 1e-5 {
+            if step.is_finite() && kink.is_finite() && step.abs() > 2.0 * way.rough + 1e-5 {
                 gap.0 += step.clamp(-8.0, 8.0);
                 gap.1 = (kink * frames / KINK).clamp(-4.0, 4.0);
             }
