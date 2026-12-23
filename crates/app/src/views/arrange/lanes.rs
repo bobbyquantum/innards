@@ -3,8 +3,8 @@
 
 use std::collections::BTreeSet;
 
-use innards_engine::{NodeKind, ParamSpec, Patch, Prim, Unit};
-use innards_song::score::{bend, gain_spec, pan_spec};
+use innards_engine::{Hand, NodeKind, ParamSpec, Patch, Prim, Unit};
+use innards_song::score::{bend, gain_spec, hand_spec, pan_spec};
 use innards_song::{Device, Lane, Point, Project, Target, Tick, Track};
 use innards_ui::theme::{self, Hue};
 use innards_ui::widgets::{Menu, value_flag};
@@ -49,6 +49,9 @@ pub fn spec(t: &Track, target: &Target) -> Option<ParamSpec> {
         Target::Gain => Some(db(gain_spec())),
         Target::Pan => Some(pan_spec()),
         Target::Send(i) => t.sends.get(*i).map(|_| db(gain_spec())),
+        Target::Wheel => Some(hand_spec(Hand::Wheel)),
+        Target::Bend => Some(hand_spec(Hand::Bend)),
+        Target::Pressure => Some(hand_spec(Hand::Pressure)),
         Target::Param { device, name } => find_spec(&device_of(t, *device)?.patch, name).cloned(),
     }
 }
@@ -66,6 +69,9 @@ pub fn target_name(p: &Project, t: &Track, target: &Target) -> (String, String) 
     match target {
         Target::Gain => ("Volume".into(), String::new()),
         Target::Pan => ("Pan".into(), String::new()),
+        Target::Wheel => ("Mod wheel".into(), String::new()),
+        Target::Bend => ("Pitch bend".into(), String::new()),
+        Target::Pressure => ("Pressure".into(), String::new()),
         Target::Send(i) => {
             let to = t.sends.get(*i).and_then(|s| p.track(s.to));
             (format!("To {}", to.map_or("nowhere", |t| &t.name)), "Send".into())
@@ -81,6 +87,7 @@ pub fn resting(t: &Track, target: &Target, spec: &ParamSpec) -> f32 {
     match target {
         Target::Gain => t.strip.gain_db,
         Target::Pan => t.strip.pan,
+        Target::Wheel | Target::Bend | Target::Pressure => 0.0,
         Target::Send(i) => t.sends.get(*i).map_or(0.0, |s| s.gain_db),
         Target::Param { device, name } => {
             device_of(t, *device).and_then(|d| d.params.get(name).copied()).unwrap_or(spec.default)
@@ -395,6 +402,11 @@ pub fn menu(m: &mut Menu, p: &Project, t: &Track) -> Option<Target> {
         let target = Target::Send(i);
         let name = target_name(p, t, &target).0;
         one(m, target, &name);
+    }
+    if t.instrument.is_some() {
+        one(m, Target::Wheel, "Mod wheel");
+        one(m, Target::Bend, "Pitch bend");
+        one(m, Target::Pressure, "Pressure");
     }
     if t.devices().next().is_some() {
         m.separator();

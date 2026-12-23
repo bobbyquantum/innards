@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use innards_dsp::{Sample, math};
-use innards_engine::{Curve, Event, ParamSpec};
+use innards_engine::{Curve, Event, Hand, ParamSpec, Unit};
 
 use crate::model::{Content, Lane, Note, PPQ, Project, Target, Tick, Track};
 use crate::tempo::TempoMap;
@@ -52,6 +52,7 @@ pub enum Dest {
     Gain,
     Pan,
     Send(usize),
+    Hand(Hand),
     Param { device: u64, slot: u32 },
 }
 
@@ -98,6 +99,13 @@ pub fn gain_spec() -> ParamSpec {
 }
 pub fn pan_spec() -> ParamSpec {
     ParamSpec::new("pan", 0.0, -1.0, 1.0)
+}
+pub fn hand_spec(hand: Hand) -> ParamSpec {
+    match hand {
+        Hand::Wheel => ParamSpec { unit: Unit::Percent, ..ParamSpec::new("mod wheel", 0.0, 0.0, 1.0) },
+        Hand::Bend => ParamSpec { unit: Unit::Semitones, ..ParamSpec::new("pitch bend", 0.0, -12.0, 12.0) },
+        Hand::Pressure => ParamSpec { unit: Unit::Percent, ..ParamSpec::new("pressure", 0.0, 0.0, 1.0) },
+    }
 }
 
 /// (device id, parameter name) → running slot and description.
@@ -249,6 +257,9 @@ fn curves(l: &Lane, slot: &SlotLookup) -> Option<Curves> {
         Target::Gain => (Dest::Gain, gain_spec()),
         Target::Pan => (Dest::Pan, pan_spec()),
         Target::Send(i) => (Dest::Send(*i), gain_spec()),
+        Target::Wheel => (Dest::Hand(Hand::Wheel), hand_spec(Hand::Wheel)),
+        Target::Bend => (Dest::Hand(Hand::Bend), hand_spec(Hand::Bend)),
+        Target::Pressure => (Dest::Hand(Hand::Pressure), hand_spec(Hand::Pressure)),
         Target::Param { device, name } => {
             let (slot, spec) = slot(*device, name)?;
             (Dest::Param { device: *device, slot }, spec)
