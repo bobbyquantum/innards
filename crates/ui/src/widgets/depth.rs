@@ -164,10 +164,28 @@ pub fn depth_rail(
 ) -> Option<usize> {
     const H: f32 = 28.0;
     const STEP: f32 = 58.0;
+    const LINE: f32 = 12.0;
     let mut picked = None;
     let cx = r.center().x;
     let last = levels.len().saturating_sub(1);
-    let end = r.y + STEP * last as f32;
+    // Longer names go on in a second line.
+    let tiny = theme::small().size(theme::T_TINY);
+    let names: Vec<Vec<String>> = levels
+        .iter()
+        .map(|l| {
+            let lines = ui.p.wrap(l.label, &tiny, r.w - 2.0);
+            let rest = lines[1..].join(" ");
+            lines.into_iter().take(1).chain((!rest.is_empty()).then_some(rest)).collect()
+        })
+        .collect();
+    let mut tops = Vec::with_capacity(levels.len() + 1);
+    let mut y = r.y;
+    for n in &names {
+        tops.push(y);
+        y += STEP + LINE * (n.len() - 1) as f32;
+    }
+    tops.push(y);
+    let end = tops[last];
     let hair = ui.p.hair();
     ui.p.vline(
         cx,
@@ -179,8 +197,8 @@ pub fn depth_rail(
     for (i, l) in levels.iter().enumerate() {
         let id = ui.id(("rail", i));
         let here = i == last;
-        let box_ = rect(cx - 20.0, r.y + STEP * i as f32, 40.0, H);
-        let hit = rect(r.x, box_.y, r.w, STEP - 6.0);
+        let box_ = rect(cx - 20.0, tops[i], 40.0, H);
+        let hit = rect(r.x, box_.y, r.w, tops[i + 1] - box_.y - 6.0);
         let resp = ui.interact(id, hit, Sense::CLICK | Sense::TAB);
         ui.name(&format!("depth {}", l.label), hit);
         let hover = ui.animate_bool(id.with("hover"), resp.hovered);
@@ -209,12 +227,13 @@ pub fn depth_rail(
             if !drawn {
                 ui.p.icon(l.icon, box_.center(), 16.0, c);
             }
-            let text = theme::small()
-                .size(theme::T_TINY)
-                .color(if here { theme::BONE } else { c });
-            let line = rect(r.x + 2.0, box_.bottom() + 4.0, r.w - 4.0, 12.0);
-            ui.p.fill(line, 0.0, theme::FILM.alpha(0.85));
-            ui.p.text_in(line, Align::Center, l.label, &text);
+            let text = tiny.color(if here { theme::BONE } else { c });
+            for (k, name) in names[i].iter().enumerate() {
+                let y = box_.bottom() + 4.0 + LINE * k as f32;
+                let line = rect(r.x + 1.0, y, r.w - 2.0, LINE);
+                ui.p.fill(line, 0.0, theme::FILM.alpha(0.85));
+                ui.p.text_in(line, Align::Center, name, &text);
+            }
         });
         if here {
             continue;

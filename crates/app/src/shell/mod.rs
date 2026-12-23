@@ -270,6 +270,7 @@ impl Shell {
             play: self.play_at,
             piano: self.piano_at,
             stage,
+            clip: self.views.arrange.clip_in_view(&self.desk),
             search: self.search_at,
         };
         self.steps.show(ui, &self.desk.library, &scene);

@@ -71,6 +71,7 @@ impl Views {
                     self.rack.head(ui, desk, head, t);
                     self.rack.show(ui, desk, r, t, false);
                 }
+                None if desk.p.tracks.is_empty() => hint(ui, r, "The instrument and effects of a track will be here."),
                 None => hint(ui, r, "Select a track to see its instrument and effects."),
             },
             Dock::Clip => match clip_shown(desk) {

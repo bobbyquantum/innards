@@ -172,7 +172,7 @@ impl Arrange {
         }
         let resp = ui.interact(track_id(ui, t.id, "name"), r, Sense::HOVER);
         let c = if t.strip.mute { theme::BONE_DIM } else { theme::BONE };
-        ui.p.text_in(r, Align::Left, &t.name, &theme::strong().size(12.5).color(c));
+        crate::parts::tight_name(ui, r, &t.name, &theme::strong().size(12.5).color(c));
         if ui.p.text_width(&t.name, &theme::strong().size(12.5)) > r.w {
             ui.tooltip(&resp, || Tip::new(&t.name));
         }
@@ -326,12 +326,6 @@ impl Arrange {
             self.change_lane(desk, t.id, i, Grab::Nothing, LaneAct::TurnOff);
         }
         let b = Button::new(&name).id((t.id, i, "target")).ghost().menu_arrow();
-        // In low lanes the value has to fit beside the name.
-        let low = inner.h < 12.0;
-        let mut line = if low { top.take_right(44.0) } else { inner.take_top(16.0f32.min(inner.h)) };
-        line.take_right(if low { 4.0 } else { 0.0 });
-        let w = b.width(ui, 20.0).min(top.w + 12.0);
-        self.target_menu(ui, desk, p, t, i, b, rect(top.x - 12.0, top.y, w, 20.0));
         let spec = lanes::spec(t, &l.target);
         let value = spec.as_ref().map(|s| {
             let u = lanes::position(&l.points, s, desk.now()).filter(|_| !l.off);
@@ -339,6 +333,13 @@ impl Arrange {
             lanes::format(&l.target, s, v)
         });
         let text = value.unwrap_or_else(|| "gone".into());
+        // In low lanes the value has to fit beside the name.
+        let low = inner.h < 12.0;
+        let beside = ui.p.text_width(&text, &theme::number()) + 8.0;
+        let mut line = if low { top.take_right(beside.max(44.0)) } else { inner.take_top(16.0f32.min(inner.h)) };
+        line.take_right(if low { 4.0 } else { 0.0 });
+        let w = b.width(ui, 20.0).min(top.w + 12.0);
+        self.target_menu(ui, desk, p, t, i, b, rect(top.x - 12.0, top.y, w, 20.0));
         let c = if l.off { theme::BONE_DIM } else { hue.base };
         let w = ui.p.text_in(line, Align::Right, &text, &theme::number().color(c));
         if low {

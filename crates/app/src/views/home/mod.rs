@@ -108,6 +108,8 @@ enum Item {
     Open,
     Recent(usize),
     Film(usize),
+    /// The place after the last film.
+    Blank,
 }
 
 /// Where everything is, relative to the top left of the content.
@@ -170,6 +172,11 @@ impl Plan {
                 let (c, l) = (i % columns, i / columns);
                 let at = vec2(margin + c as f32 * (each + GAP), y + l as f32 * (h + GAP));
                 items.push((Item::Film(i), rect(at.x, at.y, each, h)));
+            }
+            // A gap in the last row is an invitation.
+            if !films.is_multiple_of(columns) {
+                let (c, l) = (films % columns, films / columns);
+                items.push((Item::Blank, rect(margin + c as f32 * (each + GAP), y + l as f32 * (h + GAP), each, h)));
             }
             y += films.div_ceil(columns) as f32 * (h + GAP) + 24.0;
         }
@@ -339,6 +346,7 @@ impl Home {
                     film.draw(ui, r, &self.minis);
                 }
                 Item::Recent(i) => self.recent_card(ui, r, &self.recent.songs[*i], &resp, lit, mine, fade),
+                Item::Blank => blank(ui, r, self.songs.len() + 1, lit, fade),
                 other => self.start_card(ui, desk, r, *other, &resp, lit, mine, fade),
             }
             ui.focus_ring(&resp, r, theme::R_PLATE);
@@ -380,13 +388,14 @@ impl Home {
             Item::Film(i) => self.songs[i].title,
             Item::Recent(i) => &self.recent.songs[i].name,
             Item::Start(i) => STARTS[i].name,
-            Item::Back | Item::Open => "",
+            Item::Back | Item::Open | Item::Blank => "",
         }
     }
 
     fn choose(&mut self, desk: &mut Desk, item: Item) {
         match item {
             Item::Back => desk.go([]),
+            Item::Blank => desk.wishes.push(Wish::New(STARTS[0].name, STARTS[0].build)),
             Item::Start(i) => desk.wishes.push(Wish::New(STARTS[i].name, STARTS[i].build)),
             Item::Open => desk.wishes.push(Wish::Browse),
             Item::Recent(i) => desk.wishes.push(Wish::File(self.recent.songs[i].path.clone())),
@@ -461,6 +470,30 @@ impl Home {
             }
         });
     }
+}
+
+/// A film nobody has exposed yet.
+fn blank(ui: &mut Ui, r: Rect, number: usize, lit: f32, faded: f32) {
+    ui.name("The next one is yours", r);
+    ui.opacity(1.0 - 0.72 * faded, |ui| {
+        ui.p.frosted(r, theme::R_PLATE, theme::FILM.alpha(0.35 + 0.25 * lit), theme::EDGE.alpha(0.6));
+        ui.p.stroke(r, theme::R_PLATE, ui.p.hair(), theme::BONE_DIM.alpha(0.5 * lit));
+        let edge = rect(r.x + 12.0, r.y, r.w - 24.0, 24.0);
+        ui.p.text_in(edge, Align::Left, &format!("{number:02}"), &theme::engraved().color(theme::BONE_DIM));
+        let c = r.center() - vec2(0.0, 12.0);
+        // A wire without a signal, until somebody comes near.
+        let wide = r.w * (0.12 + 0.3 * lit);
+        let hue = theme::hue(LIGHT);
+        let wire = theme::BONE_FAINT.mix(hue.base, lit);
+        ui.p.with_glow(0.8 * lit, |p| {
+            p.hline(c.x - wide, c.x - 16.0, c.y, 1.0, wire);
+            p.hline(c.x + 16.0, c.x + wide, c.y, 1.0, wire);
+            p.ring(c, 14.0, 1.0, wire);
+            p.icon(Icon::Plus, c, 14.0, theme::BONE_DIM.mix(theme::BONE, lit));
+        });
+        let line = rect(r.x, c.y + 26.0, r.w, 20.0);
+        ui.p.text_in(line, Align::Center, "The next one is yours", &theme::strong().color(theme::BONE_DIM.mix(theme::BONE, 0.5 + 0.5 * lit)));
+    });
 }
 
 fn card(ui: &mut Ui, r: Rect, hue: Hue, lit: f32) {

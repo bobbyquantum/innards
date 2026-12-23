@@ -274,21 +274,24 @@ impl Arrange {
         let st = theme::small().size(10.5).color(theme::BONE);
         let naming = self.rename.as_ref().is_some_and(|n| n.0 == Named::Marker(i));
         // Without room for a name there is a plain flag; pointing at it tells.
-        let name = ui.p.shorten(&m.name, &st, room.w - 13.0);
-        let w = name.as_ref().map_or(9.0, |n| ui.p.text_width(n, &st) + 14.0);
+        let name = ui.p.shorten(&m.name, &st, room.w - 9.0);
+        let w = name.as_ref().map_or(9.0, |n| ui.p.text_width(n, &st) + 13.0);
         let r = rect(room.x, room.y + 2.0, if naming { w.max(110.0) } else { w.min(room.w - 1.0).max(6.0) }, room.h - 4.0);
         let resp = ui.interact(ui.id(("marker", i)), r, Sense::CLICK | Sense::DRAG);
         ui.name(&format!("marker {}", m.name), r);
         let lit = ui.animate_bool(resp.id.with("lit"), resp.hovered || moving);
         // The whole part, very faintly, then the flag.
         ui.p.fill(rect(room.x, room.y + 2.0, room.w - 1.0, room.h - 4.0), 1.5, theme::BONE.alpha(0.035));
-        ui.p.fill(r, 1.5, theme::BONE.alpha(0.11 + 0.1 * lit));
+        // An empty tag would look like something is missing in it.
+        if name.is_some() || naming || lit > 0.0 {
+            ui.p.fill(r, 1.5, theme::BONE.alpha(if name.is_some() { 0.11 } else { 0.0 } + 0.1 * lit));
+        }
         ui.p.vline(x, room.y + 1.0, room.bottom(), 1.25, theme::BONE.alpha(0.8));
         if self.rename_here(ui, desk, Named::Marker(i), r.inset_xy(6.0, 0.0)) {
             return;
         }
         if let Some(n) = name {
-            ui.p.text_in(rect(r.x + 7.0, r.y, r.w, r.h), Align::Left, &n, &st);
+            ui.p.text_in(rect(r.x + 6.0, r.y, r.w, r.h), Align::Left, &n, &st);
         }
         if resp.hovered || resp.held {
             ui.set_cursor(if resp.dragging { Cursor::Grabbing } else { Cursor::Pointer });

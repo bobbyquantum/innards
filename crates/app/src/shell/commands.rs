@@ -14,6 +14,10 @@ impl Shell {
         self.edit_commands(ui);
         self.transport_commands(ui);
         self.view_commands(ui);
+        // Last: nobody who looks around in the palette should meet it early.
+        if ui.command(Command::new("Quit").category("App").shortcut("cmd+q").icon(Icon::Close)) {
+            self.dialogs.guard(&mut self.desk, Ask::Quit);
+        }
     }
 
     fn file_commands(&mut self, ui: &mut Ui) {
@@ -25,9 +29,6 @@ impl Shell {
             self.dialogs.guard(&mut self.desk, Ask::Open(Wish::Browse));
         }
         let app = |name| Command::new(name).category("App");
-        if ui.command(app("Quit").shortcut("cmd+q").icon(Icon::Close)) {
-            self.dialogs.guard(&mut self.desk, Ask::Quit);
-        }
         if ui.command(app("Settings").shortcut("cmd+,").icon(Icon::Settings)) {
             self.dialogs.settings_open = true;
         }

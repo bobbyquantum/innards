@@ -13,7 +13,9 @@ pub fn height(w: f32) -> f32 {
     EDGE + picture_h(w) + TEXT
 }
 const EDGE: f32 = 24.0;
-const TEXT: f32 = 92.0;
+const TEXT: f32 = 106.0;
+/// Lines about the song.
+const LINES: usize = 3;
 
 fn picture_h(w: f32) -> f32 {
     (w * 0.34).round()
@@ -158,10 +160,10 @@ impl Film<'_> {
         x.skip_top(3.0);
         let st = theme::body().size(12.5).color(theme::BONE_DIM.mix(theme::BONE, 0.25 + 0.4 * lit));
         let lines = ui.p.wrap(self.song.blurb, &st, x.w);
-        for (i, l) in lines.iter().take(2).enumerate() {
+        for (i, l) in lines.iter().take(LINES).enumerate() {
             let row = x.take_top(18.0);
-            let more = i == 1 && lines.len() > 2;
-            let text = if more { ui.p.ellipsize(&format!("{l} {}", lines[2]), &st, x.w) } else { l.clone() };
+            let more = i + 1 == LINES && lines.len() > LINES;
+            let text = if more { ui.p.ellipsize(&format!("{l} {}", lines[LINES]), &st, x.w) } else { l.clone() };
             ui.p.text_in(row, Align::Left, &text, &st);
         }
     }

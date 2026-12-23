@@ -37,6 +37,8 @@ pub struct Scene {
     pub play: Option<Rect>,
     pub piano: Option<Rect>,
     pub stage: Rect,
+    /// One of the clips.
+    pub clip: Option<Rect>,
     pub search: Option<Rect>,
 }
 
@@ -89,7 +91,7 @@ impl Steps {
         let near = match step {
             0 => s.play,
             2 => s.piano,
-            1 => Some(rect(s.stage.center().x, s.stage.y + s.stage.h * 0.28, 0.0, 0.0)),
+            1 => s.clip.map(|r| rect(r.center().x, r.bottom() - 4.0, 0.0, 0.0)).or(Some(rect(s.stage.center().x, s.stage.y + s.stage.h * 0.28, 0.0, 0.0))),
             _ => s.search,
         };
         let age = ((now - from) as f32 * 3.0).min(1.0);
