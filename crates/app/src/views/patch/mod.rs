@@ -5,6 +5,7 @@ mod actions;
 mod canvas;
 mod edits;
 mod finder;
+mod hints;
 mod inspector;
 mod probes;
 mod problems;
@@ -17,14 +18,15 @@ use std::sync::Arc;
 use innards_engine::{Edge, NodeId, NodeKind, Patch, Port, Prim, Signal, level_key, node_key, patch_at};
 use innards_ui::theme::{self, Hue};
 use innards_ui::widgets::{Button, Canvas, breadcrumbs};
-use innards_ui::{Command, Icon, Key, Rect, Ui, Vec2, rect, vec2};
+use innards_ui::{Cable, Command, Icon, Key, Lane, Rect, Ui, Vec2, rect, vec2};
 
 use crate::desk::{Desk, Place};
-use crate::parts::nodeface::Scene;
+use crate::parts::nodeface::{self, Scene, Wire};
 use crate::parts::{self, place_hue};
 
 use actions::Do;
 use finder::Finder;
+use hints::Hint;
 use probes::Probes;
 
 type Address = (u64, Vec<NodeId>);
@@ -38,6 +40,11 @@ pub struct PatchView {
     inspector: inspector::Inspector,
     /// Outlines of samples, by name.
     samples: HashMap<String, Vec<f32>>,
+    /// Nodes where a note has just arrived, and how brightly they flash.
+    struck: HashMap<NodeId, f32>,
+    hints: hints::Hints,
+    /// Where the canvas was last drawn.
+    stage: Rect,
 }
 
 /// What is remembered about one open patch.
@@ -62,6 +69,12 @@ struct Level {
     seen: Vec2,
     /// Selected as soon as it exists.
     expect: Option<HashSet<NodeId>>,
+    /// When it was opened: its cables light up from the left.
+    opened: f64,
+    /// When it was last drawn.
+    drawn: f64,
+    /// How much there is to hear, 0..1: only then idle parts step back.
+    awake: f32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -148,6 +161,13 @@ impl PatchView {
         // Signals move all the time.
         ui.request_redraw();
         l.refresh(ui, &here);
+        let now = ui.time();
+        if now - l.drawn > 0.4 || l.drawn == 0.0 {
+            // Coming back up from inside is no news.
+            let up = self.active.as_ref().is_some_and(|a| a.0 == device && a.1.len() > path.len() && a.1.starts_with(path));
+            l.opened = if up { now - 60.0 } else { now };
+        }
+        l.drawn = now;
 
         // The view on top is drawn last during a dive.
         let current = *desk.place() == place;
@@ -158,6 +178,7 @@ impl PatchView {
             let mut stage = r;
             let side = self.inspector.width(ui);
             let panel = stage.take_right(side);
+            self.stage = stage;
             let mut todo: Vec<Do> = Vec::new();
             self.canvas(ui, desk, stage, &here, &mut l, &mut todo);
             todo.extend(self.drop_wire(ui, &mut l));
@@ -169,6 +190,11 @@ impl PatchView {
                 self.commands(ui, desk, &here, &mut l, &mut todo);
             }
             for d in todo {
+                match &d {
+                    Do::Connect { .. } => self.hints.learned(&desk.library, Hint::Wire),
+                    Do::Add | Do::AddFor(..) | Do::InsertOn(_) => self.hints.learned(&desk.library, Hint::Add),
+                    _ => {}
+                }
                 self.run(ui, desk, stage, &here, &mut l, d);
             }
             // After the rest, so that it's there in the frame that opens it.
@@ -242,12 +268,14 @@ impl PatchView {
             ui.p.text_in(line(2.0), innards_ui::Align::Center, "Double-click to add a part, then drag from socket to socket.", &theme::body().color(theme::BONE_DIM));
         }
         self.map(ui, r, here, l);
+        let quiet = matches!(l.gesture, Gesture::None) && !ui.any_popup_open() && desk.studio.error(here.device).is_none();
+        self.hints.show(ui, &desk.library, r, quiet);
         self.problem_bar(ui, desk, r, here, todo);
     }
 
     /// A small map of the whole patch while only part of it is visible.
     fn map(&mut self, ui: &mut Ui, r: Rect, here: &Here, l: &mut Level) {
-        let world = l.scene.bounds().inset(-30.0);
+        let world = l.scene.bounds.inset(-30.0);
         let seen = Rect::from_points(l.canvas.to_world(r, r.min()), l.canvas.to_world(r, r.max()));
         let all = seen.intersect(world);
         let hidden = all.w < world.w * 0.92 || all.h < world.h * 0.92;
@@ -263,9 +291,10 @@ impl PatchView {
             ui.p.plate(q.inset(-4.0), 6.0, theme::FILM.alpha(0.86), ui.p.hair(), theme::EDGE);
             let to = |p: Vec2| q.min() + (p - world.min()) * k;
             for w in &l.scene.wires {
-                let (a, b) = (&l.scene.items[w.from], &l.scene.items[w.to]);
-                let (a, b) = (to(a.output(w.edge.from.port)), to(b.input(w.edge.to.port)));
-                ui.p.line(a, b, (0.6, here.hue.dim.alpha(0.6)));
+                let c = l.scene.cable(w);
+                let n = if c.lane.is_some() { 24 } else { 8 };
+                let line: Vec<Vec2> = (0..=n).map(|i| to(c.point(i as f32 / n as f32))).collect();
+                ui.p.polyline(&line, (0.6, here.hue.dim.alpha(0.6)));
             }
             for i in &l.scene.items {
                 let b = i.rect();
@@ -371,6 +400,15 @@ impl Level {
         });
     }
 
+    /// Look a little to the side if `r` is not in view.
+    fn reveal(&mut self, stage: Rect, r: Rect) {
+        let seen = self.canvas.transform(stage).apply_rect(r);
+        let area = stage.inset(24.0);
+        let by = |lo: f32, hi: f32, a: f32, b: f32| if lo < a { lo - a } else { (hi - b).max(0.0).min(lo - a) };
+        let d = vec2(by(seen.x, seen.right(), area.x, area.right()), by(seen.y, seen.bottom(), area.y + 34.0, area.bottom()));
+        self.canvas.center += d / self.canvas.zoom;
+    }
+
     /// Where a node is drawn right now, relative to its place.
     fn offset(&self, id: NodeId) -> Vec2 {
         let hand = match &self.gesture {
@@ -385,18 +423,66 @@ impl Level {
     fn output(&self, w: Port) -> Option<Vec2> {
         self.scene.get(w.node).map(|i| i.output(w.port) + self.offset(w.node))
     }
+    /// A cable at rest, following its ends while they move.
+    fn cable(&self, w: &Wire) -> Cable<'static> {
+        let c = self.scene.cable(w);
+        let (a, b) = (self.offset(w.edge.from.node), self.offset(w.edge.to.node));
+        let lane = c.lane.map(|l| Lane { x1: l.x1 + a.x, x2: l.x2 + b.x, y: l.y + (a.y + b.y) * 0.5 });
+        Cable { from: c.from + a, to: c.to + b, lane, ..c }
+    }
+    /// 0..1 while what is at `x` lights up after opening.
+    fn dawn(&self, x: f32, now: f64) -> f32 {
+        let b = self.scene.bounds;
+        let since = (now - self.opened) as f32;
+        ((since - 0.12 - 0.5 * (x - b.x) / b.w.max(1.0)) / 0.36).clamp(0.0, 1.0)
+    }
 }
 
-/// Go into a sub-patch or circuit from its picture.
-fn enter(ui: &Ui, desk: &mut Desk, here: &Here, id: NodeId, r: Rect) {
-    let mut path = here.path.to_vec();
-    let to = match here.patch().node(id).map(|n| &n.kind) {
-        Some(NodeKind::Sub(_)) => {
-            path.push(id);
-            Place::Patch { device: here.device, path }
+fn blank() -> Canvas {
+    let mut c = Canvas::default();
+    (c.min_zoom, c.max_zoom) = (0.08, 4.0);
+    c
+}
+
+/// A few parts, as large as is useful.
+fn close_up(stage: Rect, world: Rect) -> Canvas {
+    let mut c = blank();
+    c.fit(stage, world, 60.0, 1.6);
+    c
+}
+
+/// The view that shows all of `world` in `stage`.
+fn overview(stage: Rect, world: Rect) -> Canvas {
+    let mut c = blank();
+    // Room for the tools at the top.
+    let margin = (stage.w.min(stage.h) * 0.045).clamp(18.0, 44.0);
+    c.fit(stage, rect(world.x, world.y - 22.0, world.w, world.h + 22.0), margin, 1.25);
+    c
+}
+
+impl PatchView {
+    /// Go into a sub-patch or circuit from its picture. The small picture
+    /// of a sub-patch lies exactly where its wiring will be, so that it
+    /// grows into the real one.
+    fn enter(&self, ui: &Ui, desk: &mut Desk, stage: Rect, here: &Here, l: &Level, id: NodeId) {
+        let (Some(n), Some(i)) = (here.patch().node(id), l.scene.get(id)) else { return };
+        let view = l.canvas.transform(stage);
+        let mut path = here.path.to_vec();
+        match &n.kind {
+            NodeKind::Sub(s) => {
+                path.push(id);
+                let world = nodeface::outline(s).bounds;
+                let small = nodeface::glass(&n.label, &i.face, l.canvas.zoom).translate(i.at).inset_xy(8.0, 7.0);
+                let k = nodeface::outline_scale(world, small);
+                let inside = self.levels.get(&(here.device, path.clone())).map_or_else(|| overview(stage, world), |l| l.canvas);
+                let size = stage.size() * (k / inside.zoom);
+                let from = Rect::from_center(small.center() + (inside.center - world.center()) * k, size.x, size.y);
+                parts::dive(ui, desk, Place::Patch { device: here.device, path }, view.apply_rect(from));
+            }
+            NodeKind::Prim(Prim::Circuit { .. }) => {
+                parts::dive(ui, desk, Place::Circuit { device: here.device, path, node: id }, view.apply_rect(i.rect()));
+            }
+            _ => {}
         }
-        Some(NodeKind::Prim(Prim::Circuit { .. })) => Place::Circuit { device: here.device, path, node: id },
-        _ => return,
-    };
-    parts::dive(ui, desk, to, r);
+    }
 }

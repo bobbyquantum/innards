@@ -29,6 +29,10 @@ pub struct Trace {
     pub level: f32,
     pub value: f32,
     pub history: Vec<f32>,
+    /// How much goes on here, 0..1: loudness of a sound, movement of a value.
+    pub loud: f32,
+    /// When it last jumped (a gate that opened, a new note), and how far.
+    pub strikes: Vec<(f64, f32)>,
     slot: Option<usize>,
     age: u32,
     wanted: f32,
@@ -46,6 +50,8 @@ impl Default for Trace {
             level: 0.0,
             value: 0.0,
             history: Vec::new(),
+            loud: 0.0,
+            strikes: Vec::new(),
             slot: None,
             age: 0,
             wanted: 0.0,
@@ -65,6 +71,8 @@ pub struct Probes {
     watched: Vec<u64>,
     want_watch: Vec<(f32, u64)>,
     telemetry: HashMap<u64, Vec<f32>>,
+    /// Where the engine wrote when we last looked.
+    head: usize,
 }
 
 impl Probes {
@@ -161,12 +169,20 @@ impl Probes {
 
     fn read(&mut self, host: &Host) {
         let mut buf = [0.0f32; PROBE_LEN];
+        let head = host.probe_head();
+        let new = (head + PROBE_LEN - self.head) % PROBE_LEN;
+        self.head = head;
         for t in self.traces.values_mut() {
             t.age += 1;
             let live = t.slot.is_some() && t.age > FRESH;
             t.light += (live as u8 as f32 - t.light) * 0.14;
-            let Some(i) = t.slot.filter(|_| live) else { continue };
+            let Some(i) = t.slot.filter(|_| live) else {
+                // Remembered until its next turn, but not forever.
+                t.loud *= 0.994;
+                continue;
+            };
             if host.read_probe(i, &mut buf) {
+                t.strike(&buf, new, self.time);
                 t.digest(&buf);
             }
         }
@@ -181,6 +197,21 @@ impl Probes {
 }
 
 impl Trace {
+    /// Look for a jump among the `new` latest samples.
+    fn strike(&mut self, s: &[f32], new: usize, now: f64) {
+        self.strikes.retain(|k| now - k.0 < 1.5);
+        let from = s.len().saturating_sub(new).max(1);
+        let opened = (from..s.len()).any(|i| s[i] > 0.5 && s[i - 1] <= 0.5);
+        let (last, v) = (self.value, s[s.len() - 1]);
+        let h = &self.history;
+        let rested = h.len() > 6 && h[h.len() - 4..].iter().all(|x| *x == last);
+        let stepped = rested && self.sound < 0.5 && (v - last).abs() > 1e-3 * last.abs().max(1.0);
+        let recent = self.strikes.last().is_some_and(|k| now - k.0 < 0.03);
+        if (opened || stepped) && !recent {
+            self.strikes.push((now, 1.0));
+        }
+    }
+
     fn digest(&mut self, raw: &[f32]) {
         self.raw.clear();
         self.raw.extend(raw.iter().map(|x| if x.is_finite() { *x } else { 0.0 }));
@@ -208,6 +239,15 @@ impl Trace {
         }
         let peak = if sound { swing } else { 0.0 };
         self.level = peak.max(self.level * 0.9);
+        let aim = if self.sound > 0.5 {
+            self.level.sqrt().min(1.0)
+        } else {
+            let last = &self.history[self.history.len().saturating_sub(40)..];
+            let (lo, hi) = last.iter().fold((self.value, self.value), |(a, b), v| (a.min(*v), b.max(*v)));
+            let moved = (hi - lo) / (hi.abs().max(lo.abs()) + 0.02);
+            if moved > 0.004 { 0.25 + 0.5 * moved.min(1.0) } else { 0.0 }
+        };
+        self.loud += (aim - self.loud) * if aim > self.loud { 0.4 } else { 0.06 };
         if self.history.len() >= HISTORY {
             self.history.remove(0);
         }

@@ -3,14 +3,18 @@
 //! [`Scene`] is the geometry of a whole patch, computed once per edit;
 //! [`draw`] paints one node of it.
 
+mod arrange;
 mod draw;
 mod pictures;
+mod route;
 mod scene;
 mod schematic;
+#[cfg(test)]
+mod tests;
 
-pub use draw::{DETAIL, Live, Style, Turned, brief, capital, draw, mini, socket, symbol};
+pub use draw::{Live, Style, Turned, brief, capital, draw, glass, mini, socket, symbol};
 pub use pictures::unit_curve;
-pub use scene::{Item, Scene, Wire, outline, xray};
+pub use scene::{Scene, Wire, outline, outline_scale, outline_soon, xray};
 pub use schematic::schematic;
 
 use std::collections::HashMap;
@@ -476,7 +480,20 @@ impl Face {
                 let (ni, no) = (inputs.len(), outputs.len());
                 let beside = !chip || ni >= 7;
                 let row = |i: usize, top: f32| top + ROW * (i as f32 + 0.5);
-                let size = if beside {
+                let size = if !chip && ni <= no.max(3) {
+                    // Few inputs: the picture has the whole width below them.
+                    let w = (column + wide(&outputs) + 116.0).max(250.0);
+                    let top = HEAD + 2.0;
+                    let rows = ni.max(no) as f32 * ROW + 6.0;
+                    picture = rect(12.0, top + rows, w - 24.0, 112.0);
+                    for (i, s) in inputs.iter_mut().enumerate() {
+                        s.at = vec2(0.0, row(i, top));
+                    }
+                    for (i, s) in outputs.iter_mut().enumerate() {
+                        s.at = vec2(w, row(i, top));
+                    }
+                    vec2(w, picture.bottom() + 12.0)
+                } else if beside {
                     // What comes out is level with what goes in, so that
                     // chains run straight; the picture is below.
                     let w = column + if chip { 236.0 } else { 216.0 };

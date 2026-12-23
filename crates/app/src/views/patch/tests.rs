@@ -84,6 +84,16 @@ impl Hands {
     fn at(&self, name: &str) -> Vec2 {
         self.view.find(name).unwrap_or_else(|| panic!("no {name} on screen")).center()
     }
+    /// The middle of the cable between two sockets, wherever it runs.
+    fn middle(&self, out: &str, input: &str) -> Vec2 {
+        let l = self.state();
+        let (from, to) = (self.at(out), self.at(input));
+        let near = |a: Vec2, b: Vec2| a.distance(b) < 1.0;
+        let view = l.canvas.transform(self.stage());
+        let cables = l.scene.wires.iter().map(|w| l.cable(w));
+        let c = cables.into_iter().find(|c| near(view.apply(c.from), from) && near(view.apply(c.to), to));
+        view.apply(c.expect("a cable between them").point(0.5))
+    }
     /// Where a plate can be grabbed: its head.
     fn head(&self, name: &str) -> Vec2 {
         let r = self.view.find(name).unwrap_or_else(|| panic!("no {name}"));
@@ -110,6 +120,28 @@ impl Hands {
     }
     fn state(&self) -> &Level {
         &self.shell.views.patch.levels[&(self.device, self.path.clone())]
+    }
+    /// Where the canvas is on screen.
+    fn stage(&self) -> Rect {
+        self.shell.views.patch.stage
+    }
+    /// No other part lies under or over this one.
+    fn covers_nothing(&self, id: NodeId) -> bool {
+        let r = self.state().scene.get(id).unwrap().rect();
+        self.state().scene.items.iter().all(|i| i.id == id || !i.rect().intersects(r))
+    }
+    /// A place on the canvas with nothing near.
+    fn free_spot(&self) -> Vec2 {
+        let (l, stage) = (self.state(), self.stage());
+        let view = l.canvas.transform(stage);
+        let free = |q: &Vec2| {
+            let near = Rect::from_center(*q, 160.0, 120.0);
+            !l.scene.items.iter().any(|i| view.apply_rect(i.rect()).intersects(near))
+                && !l.scene.wires.iter().any(|w| (0..=40).any(|k| near.contains(view.apply(l.cable(w).point(k as f32 / 40.0)))))
+        };
+        let grid = (1..12).flat_map(|y| (1..16).map(move |x| (x, y)));
+        let all = grid.map(|(x, y)| stage.min() + vec2(stage.w * x as f32 / 16.0, stage.h * y as f32 / 12.0));
+        all.into_iter().find(free).expect("an empty place")
     }
     fn finder_open(&mut self) -> bool {
         self.view.ui().is_open(Finder::id())
@@ -224,8 +256,7 @@ fn cables_are_plugged_moved_and_cut() {
     h.go();
     assert_eq!(h.source("ladder", "resonance"), None);
     h.undo_is_one_step(&before);
-    let (a, b) = (h.at("resonance.out"), h.at("ladder.resonance"));
-    let mid = innards_ui::Cable::new(a, b, theme::NEUTRAL).point(0.5);
+    let mid = h.middle("resonance.out", "ladder.resonance");
     h.view.click(mid);
     h.go();
     assert!(h.state().cable.is_some(), "a click selects the cable");
@@ -498,8 +529,7 @@ fn parts_slip_into_cables() {
     let mut h = Hands::new(false);
     let osc = h.id("oscillators");
     let before = h.raw();
-    let (a, b) = (h.at("oscillators.out"), h.at("ladder.in"));
-    let q = innards_ui::Cable::new(a, b, theme::NEUTRAL).point(0.5);
+    let q = h.middle("oscillators.out", "ladder.in");
     // Double-click on a cable: what is chosen goes in between.
     h.view.double_click(q);
     h.wait(300);
@@ -521,7 +551,7 @@ fn parts_slip_into_cables() {
     let before = h.raw();
     let label = h.patch().node(id).unwrap().label.clone();
     let from = h.at(&label);
-    let q = innards_ui::Cable::new(h.at("oscillators.out"), h.at("ladder.in"), theme::NEUTRAL).point(0.5);
+    let q = h.middle("oscillators.out", "ladder.in");
     h.view.drag_hold(from, q);
     h.wait(100);
     h.shot("mid-drop");
@@ -597,8 +627,7 @@ fn in_the_middle_of_things() {
     h.shot("mid-wire");
     h.view.key("escape").release(innards_ui::MouseButton::Primary);
     h.go();
-    let (a, b) = (h.at("oscillators.out"), h.at("ladder.in"));
-    let q = innards_ui::Cable::new(a, b, theme::NEUTRAL).point(0.5);
+    let q = h.middle("oscillators.out", "ladder.in");
     h.view.move_to(q);
     h.wait(700);
     h.shot("mid-scope");
@@ -639,6 +668,85 @@ fn in_the_middle_of_things() {
     h.view.drag(h.at("ladder.lp4"), h.at("oscillators.detune"));
     h.wait(700);
     h.shot("mid-problem");
+    // On the way into a patch, and what it looks like when it opens.
+    h.view.key("cmd+z").wait(300);
+    h.view.double_click(h.head("oscillators"));
+    for i in 0..6 {
+        h.wait(66);
+        h.shot(&format!("mid-dive-{i}"));
+    }
+}
+
+/// What someone does on their first evening, and all of it can be undone.
+#[test]
+fn a_newcomer_builds_something() {
+    let mut h = Hands::new(false);
+    let start = h.raw();
+    h.shell.desk.toggle_play();
+    h.wait(300);
+    h.shot("new-0-hint");
+    let place = h.free_spot();
+    // An oscillator, from an empty place.
+    h.view.double_click(place);
+    h.wait(300);
+    h.view.type_text("oscillator").key("enter");
+    h.wait(400);
+    let osc = h.state().one().expect("the new part is selected");
+    let NodeKind::Prim(p) = &h.patch().node(osc).unwrap().kind else { panic!("not a part") };
+    assert!(p.name().contains("osc"), "found {}", p.name());
+    h.shot("new-1-added");
+    assert!(h.covers_nothing(osc));
+    let mine = h.patch().node(osc).unwrap().label.clone();
+    // Wire it into the filter, beside what is there.
+    let sources = |h: &Hands, name: &str| h.source(name, "in");
+    assert_eq!(sources(&h, "ladder").as_deref(), Some("oscillators"));
+    h.view.drag_hold(h.at(&format!("{mine}.sine")), h.at("ladder.in"));
+    h.wait(100);
+    h.shot("new-2-wiring");
+    h.view.release(innards_ui::MouseButton::Primary);
+    h.wait(300);
+    assert_eq!(sources(&h, "ladder").as_deref(), Some(mine.as_str()));
+    h.shot("new-3-wired");
+    // A filter into that cable.
+    let q = h.middle(&format!("{mine}.sine"), "ladder.in");
+    h.view.double_click(q);
+    h.wait(300);
+    h.view.type_text("state variable").key("enter");
+    h.wait(400);
+    let svf = h.state().one().unwrap();
+    let ladder = h.id("ladder");
+    let p = h.patch();
+    assert!(p.edges.iter().any(|e| e.from.node == osc && e.to.node == svf) && p.edges.iter().any(|e| e.from.node == svf && e.to.node == ladder));
+    let label = p.node(svf).unwrap().label.clone();
+    h.shot("new-4-filter");
+    // A knob on the front for its cutoff.
+    h.view.right_click(h.at(&format!("{label}.cutoff")));
+    h.wait(300);
+    h.view.click_on("Make a knob on the front");
+    h.wait(400);
+    h.shot("new-5-knob");
+    // Listen, look, stop.
+    h.view.key("escape").wait(100);
+    h.view.click(h.head(&label)).key("h");
+    h.wait(300);
+    assert!(h.shell.desk.listening().is_some());
+    h.shot("new-6-listening");
+    h.view.key("h");
+    h.wait(100);
+    // Both into a box of their own.
+    let (a, b) = (h.head(&mine), h.head(&label));
+    h.view.click(a).mods(shift()).click(b).mods(NONE).key("cmd+g");
+    h.wait(700);
+    let group = h.state().one().expect("the group is selected");
+    assert!(matches!(h.patch().node(group).unwrap().kind, NodeKind::Sub(_)));
+    assert!(h.shell.desk.studio.error(h.device).is_none());
+    h.shot("new-7-grouped");
+    assert!(h.covers_nothing(group));
+    for _ in 0..5 {
+        h.view.key("cmd+z");
+        h.wait(50);
+    }
+    assert!(same(&start, &h.raw()), "five steps back to the start");
 }
 
 /// CPU per frame of the whole window, for every stock device:

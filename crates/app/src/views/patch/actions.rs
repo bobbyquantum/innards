@@ -3,12 +3,12 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use innards_engine::{Curve, Edge, NodeId, NodeKind, ParamSpec, Patch, Port, Prim};
+use innards_engine::{Curve, Edge, NodeId, NodeKind, ParamSpec, Patch, Port, Prim, patch_at};
 use innards_song::Target;
 use innards_ui::{Rect, Ui, Vec2, rect, vec2};
 
 use super::finder::{Pick, Purpose};
-use super::{Here, Level, PatchView, edits, enter};
+use super::{Here, Level, PatchView, edits, overview};
 use crate::desk::{Clipboard, Desk, Listen};
 use crate::parts::nodeface::{Role, input_facts};
 
@@ -207,7 +207,12 @@ impl PatchView {
                 }
                 let names: Vec<&str> = p.nodes.iter().filter(|n| l.sel.contains(&n.id)).map(|n| n.label.as_str()).collect();
                 let name = if names.len() == 1 { format!("{} group", names[0]) } else { "group".to_string() };
-                let id = here.edit(desk, l, "Group", |p| p.group(&chosen, &name)).flatten();
+                let id = here.edit(desk, l, "Group", |p| {
+                    let id = p.group(&chosen, &name)?;
+                    step_aside(p, l, id);
+                    Some(id)
+                });
+                let id = id.flatten();
                 if let Some(id) = id {
                     l.expect = Some([id].into());
                     l.rename = None;
@@ -248,16 +253,15 @@ impl PatchView {
             }
             Do::NameIt(id, name) => self.name_it(desk, here, l, id, name.trim()),
             Do::DiveSelected => {
-                if let Some(i) = l.one().and_then(|i| l.scene.get(i)) {
-                    let r = l.canvas.transform(stage).apply_rect(i.rect());
-                    enter(ui, desk, here, i.id, r);
+                if let Some(id) = l.one() {
+                    self.enter(ui, desk, stage, here, l, id);
                 }
             }
             Do::Dive(path) => desk.dive(crate::desk::Place::Patch { device: here.device, path }),
             Do::Tidy => {
-                let fresh = l.scene.arranged(p);
+                let fresh = l.scene.arranged();
                 // Hold the picture still: the middle stays the middle.
-                let old = l.scene.bounds().center();
+                let old = l.scene.bounds.center();
                 let boxes = l.scene.items.iter().filter_map(|i| {
                     let q = fresh.get(&i.id)?;
                     Some(rect(q[0], q[1], i.face.size.x, i.face.size.y))
@@ -281,8 +285,10 @@ impl PatchView {
             }
             Do::Fit => {
                 let chosen = l.scene.items.iter().filter(|i| l.sel.contains(&i.id)).map(|i| i.rect()).reduce(|a, b| a.union(b));
-                let world = chosen.unwrap_or(l.scene.bounds());
-                l.canvas.fit(stage, rect(world.x, world.y - 24.0, world.w, world.h + 24.0), 44.0, 1.6);
+                l.canvas = match chosen {
+                    Some(world) => super::close_up(stage, world),
+                    None => overview(stage, l.scene.bounds),
+                };
             }
             Do::SelectAll => l.sel = l.scene.index.keys().copied().collect(),
             Do::Select(id) => {
@@ -426,6 +432,7 @@ impl PatchView {
             let p = innards_engine::patch_at_mut(&mut d.patch, path)?;
             edits::settle(p, &places);
             let id = edits::add_knob(p, to, spec, [(at.x - 240.0).round(), (at.y - 17.0).round()]);
+            step_aside(p, l, id);
             edits::show_on_front(Arc::make_mut(&mut d.patch), &name, &section);
             Some(id)
         });
@@ -475,7 +482,9 @@ impl PatchView {
         let id = match purpose {
             Purpose::Place => here.edit(desk, l, &format!("Add {label}"), |p| {
                 let label = p.fresh_label(&label);
-                p.add_node(label, kind, at)
+                let id = p.add_node(label, kind, at);
+                step_aside(p, l, id);
+                id
             }),
             Purpose::Wire { fixed, out } => here.edit(desk, l, &format!("Add {label}"), |p| {
                 let label = p.fresh_label(&label);
@@ -488,6 +497,7 @@ impl PatchView {
                 }
                 let new = Port { node: id, port };
                 let _ = if out { p.connect(fixed, new) } else { p.connect(new, fixed) };
+                step_aside(p, l, id);
                 id
             }),
             Purpose::Insert(e) => {
@@ -506,6 +516,10 @@ impl PatchView {
         let Some(id) = id else { return };
         l.expect = Some([id].into());
         l.cable = None;
+        let new = desk.p.device(here.device).and_then(|d| patch_at(&d.1.patch, here.path)).and_then(|p| Some((p.node(id)?.pos?, face_of(p, id)?.size)));
+        if let Some((at, size)) = new {
+            l.reveal(self.stage, rect(at[0], at[1], size.x, size.y));
+        }
         if let Some(k) = knob {
             let section = here.root.meta.sections.last().map_or("Knobs".to_string(), |s| s.title.clone());
             // Part of the same step.
@@ -634,6 +648,33 @@ fn make_room(p: &mut Patch, l: &Level, id: NodeId, e: Edge) {
     let x = if missing > 0.0 { at[0] } else { (a.x + b.x - width) * 0.5 };
     if let Some(n) = p.node_mut(id) {
         n.pos = Some([x.round(), at[1].round()]);
+    }
+    step_aside(p, l, id);
+}
+
+/// Move a new part to the nearest place where it covers nothing.
+fn step_aside(p: &mut Patch, l: &Level, id: NodeId) {
+    const AIR: f32 = 14.0;
+    let (Some(want), Some(face)) = (p.node(id).and_then(|n| n.pos), face_of(p, id)) else { return };
+    let boxes: Vec<Rect> = p
+        .nodes
+        .iter()
+        .filter(|n| n.id != id)
+        .filter_map(|n| Some((n.pos?, l.scene.get(n.id)?.face.size)))
+        .map(|(q, size)| rect(q[0], q[1], size.x, size.y).inset(-AIR))
+        .collect();
+    let want = vec2(want[0], want[1]);
+    let free = |q: Vec2| !boxes.iter().any(|b| b.intersects(rect(q.x, q.y, face.size.x, face.size.y)));
+    if free(want) {
+        return;
+    }
+    // The nearest gap touches a box on one side at least.
+    let xs = boxes.iter().flat_map(|b| [b.x - face.size.x - 1.0, b.right() + 1.0]).chain([want.x]);
+    let ys: Vec<f32> = boxes.iter().flat_map(|b| [b.y - face.size.y - 1.0, b.bottom() + 1.0]).chain([want.y]).collect();
+    let all = xs.flat_map(|x| ys.iter().map(move |y| vec2(x, *y)));
+    let best = all.filter(|q| free(*q)).min_by(|a, b| a.distance(want).total_cmp(&b.distance(want)));
+    if let (Some(q), Some(n)) = (best, p.node_mut(id)) {
+        n.pos = Some([q.x.round(), q.y.round()]);
     }
 }
 

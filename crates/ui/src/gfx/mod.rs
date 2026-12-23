@@ -8,7 +8,7 @@ pub mod painter;
 pub mod renderer;
 pub mod text;
 
-pub use cable::{Cable, CableKind, jack};
+pub use cable::{Cable, CableKind, Lane, jack};
 pub use icons::Icon;
 pub use paint::{Align, Paint, Path, Radii, Stroke, cubic};
 pub use painter::{Painter, TextureId, TextureKind, layer};

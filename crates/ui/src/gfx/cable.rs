@@ -14,12 +14,25 @@ pub enum CableKind {
     /// One strand.
     #[default]
     Mono,
-    /// Three braided strands.
+    /// Braided strands.
     Poly,
     /// Thin dots: a value that doesn't change.
     Constant,
     /// Barely there: connected but unused.
     Unused,
+    /// Dashes: gates and triggers, which are events rather than signals.
+    /// `true` while the gate is open: the dashes join.
+    Event(bool),
+}
+
+/// A street a cable takes: level at height `y` from `x1` to `x2`, so that it
+/// passes above or below what is in between. With `x2 < x1` it runs back to
+/// the left, in a loop around it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lane {
+    pub x1: f32,
+    pub x2: f32,
+    pub y: f32,
 }
 
 /// A cable between two points, leaving horizontally to the right of `from`
@@ -49,6 +62,57 @@ pub struct Cable<'a> {
     pub width: f32,
     /// Hovered or selected: drawn stronger.
     pub lit: bool,
+    pub lane: Option<Lane>,
+    /// Beads of light on their way: place along the cable (0..1) and
+    /// strength. For events, such as a key being struck.
+    pub beads: &'a [(f32, f32)],
+    /// Strands of a [`CableKind::Poly`] cable: as many as voices sound.
+    pub strands: usize,
+    /// How much of it is there yet, from its source: 1 is all.
+    pub grown: f32,
+}
+
+/// The parts of a resting cable: one curve, or curve, street, curve.
+#[derive(Clone, Copy)]
+struct Course {
+    first: [Vec2; 4],
+    /// Where the street ends and the last curve, if there is a street.
+    rest: Option<[Vec2; 4]>,
+    /// Lengths of the first curve, the street, and everything.
+    len: [f32; 3],
+}
+
+fn curve_length(c: &[Vec2; 4]) -> f32 {
+    let hull = c[0].distance(c[1]) + c[1].distance(c[2]) + c[2].distance(c[3]);
+    (hull + c[0].distance(c[3])) * 0.5
+}
+
+impl Course {
+    fn at(&self, t: f32) -> Vec2 {
+        let on = |c: &[Vec2; 4], t: f32| cubic(c[0], c[1], c[2], c[3], t);
+        let Some(last) = &self.rest else { return on(&self.first, t) };
+        let [a, b, all] = self.len;
+        let s = t * all;
+        if s < a {
+            on(&self.first, s / a)
+        } else if s < a + b {
+            self.first[3].lerp(last[0], (s - a) / b.max(1e-3))
+        } else {
+            on(last, ((s - a - b) / (all - a - b).max(1e-3)).min(1.0))
+        }
+    }
+    fn steps(&self, k: f32) -> usize {
+        let of = |c: &[Vec2; 4]| cubic_steps(c[0], c[1], c[2], c[3], k);
+        match &self.rest {
+            None => of(&self.first),
+            // Even steps along everything, dense enough for the curves.
+            Some(last) => {
+                let (a, b) = (self.len[0], self.len[2] - self.len[0] - self.len[1]);
+                let fine = (a / of(&self.first) as f32).min(b / of(last) as f32);
+                (self.len[2] / fine.max(1.0)).ceil() as usize
+            }
+        }
+    }
 }
 
 impl<'a> Cable<'a> {
@@ -63,6 +127,10 @@ impl<'a> Cable<'a> {
             swing: 5.0,
             width: 1.5,
             lit: false,
+            lane: None,
+            beads: &[],
+            strands: 3,
+            grown: 1.0,
         }
     }
     pub fn kind(self, kind: CableKind) -> Self {
@@ -84,6 +152,44 @@ impl<'a> Cable<'a> {
         Self { lit, ..self }
     }
 
+    pub fn lane(self, lane: Option<Lane>) -> Self {
+        Self { lane, ..self }
+    }
+    pub fn beads(self, beads: &'a [(f32, f32)]) -> Self {
+        Self { beads, ..self }
+    }
+    pub fn strands(self, strands: usize) -> Self {
+        Self { strands, ..self }
+    }
+    pub fn grown(self, grown: f32) -> Self {
+        Self { grown, ..self }
+    }
+
+    fn course(&self) -> Course {
+        let Some(l) = self.lane else {
+            let (c1, c2) = self.controls();
+            let first = [self.from, c1, c2, self.to];
+            return Course { first, rest: None, len: [0.0; 3] };
+        };
+        let (p, q) = (Vec2 { x: l.x1, y: l.y }, Vec2 { x: l.x2, y: l.y });
+        let x = |x: f32| Vec2 { x, y: 0.0 };
+        let (first, last) = if l.x2 < l.x1 {
+            // Out, around and back; and the same at the other end.
+            let turn = |dy: f32| (dy.abs() * 0.62).clamp(18.0, 74.0);
+            let (r, s) = (turn(l.y - self.from.y), turn(l.y - self.to.y));
+            ([self.from, self.from + x(r), p + x(r), p], [q, q - x(s), self.to - x(s), self.to])
+        } else {
+            let (r, s) = ((l.x1 - self.from.x) * 0.55, (self.to.x - l.x2) * 0.55);
+            ([self.from, self.from + x(r), p - x(r), p], [q, q + x(s), self.to - x(s), self.to])
+        };
+        let (a, b) = (curve_length(&first).max(1e-3), p.distance(q));
+        Course { first, rest: Some(last), len: [a, b, a + b + curve_length(&last)] }
+    }
+
+    fn length(&self) -> f32 {
+        if self.lane.is_some() { self.course().len[2] } else { self.from.distance(self.to) }.max(1.0)
+    }
+
     fn controls(&self) -> (Vec2, Vec2) {
         let d = self.to - self.from;
         // Backward cables need room to turn around.
@@ -98,16 +204,17 @@ impl<'a> Cable<'a> {
 
     /// The point at `t` in 0..1 along the resting curve.
     pub fn point(&self, t: f32) -> Vec2 {
-        let (c1, c2) = self.controls();
-        cubic(self.from, c1, c2, self.to, t)
+        self.course().at(t)
     }
 
     /// Distance from `p` to the resting curve, for hit testing.
     pub fn distance(&self, p: Vec2) -> f32 {
         let mut best = f32::MAX;
         let mut a = self.from;
-        for i in 1..=32 {
-            let b = self.point(i as f32 / 32.0);
+        let course = self.course();
+        let n = if self.lane.is_some() { 72 } else { 32 };
+        for i in 1..=n {
+            let b = course.at(i as f32 / n as f32);
             let e = b - a;
             let t = ((p - a).dot(e) / e.dot(e).max(1e-9)).clamp(0.0, 1.0);
             best = best.min(p.distance(a + e * t));
@@ -116,11 +223,23 @@ impl<'a> Cable<'a> {
         best
     }
 
+    /// A rectangle that the resting cable never leaves.
+    pub fn reaches(&self) -> Rect {
+        let c = self.course();
+        let of = |c: &[Vec2; 4]| Rect::from_points(c[0], c[3]).union(Rect::from_points(c[1], c[2]));
+        c.rest.iter().fold(of(&c.first), |r, l| r.union(of(l)))
+    }
+
+    /// A close rectangle around the resting cable.
+    pub fn swept(&self) -> Rect {
+        let c = self.course();
+        let points = [Some(c.first), c.rest].into_iter().flatten();
+        let points = points.flat_map(|c| (0..=8).map(move |i| cubic(c[0], c[1], c[2], c[3], i as f32 / 8.0)));
+        points.fold(Rect::from_points(self.from, self.to), |r, q| r.union(Rect::from_points(q, q)))
+    }
+
     fn bounds(&self) -> Rect {
-        let (c1, c2) = self.controls();
-        Rect::from_points(self.from, self.to)
-            .union(Rect::from_points(c1, c2))
-            .inset(-(self.swing + self.width + 4.0))
+        self.reaches().inset(-(self.swing + self.width + 4.0))
     }
 
     /// The signal `t` of the way along a cable of this length, by linear
@@ -145,33 +264,83 @@ impl<'a> Cable<'a> {
         }
         match self.kind {
             CableKind::Unused => {
-                let (c1, c2) = self.controls();
-                let c = self.hue.dim.alpha(if self.lit { 0.8 } else { 0.35 });
-                p.bezier(self.from, c1, c2, self.to, (self.width * 0.6, c));
+                let c = self.hue.dim.alpha(if self.lit { 0.9 } else { 0.6 });
+                self.line(p, Stroke::new(self.width * 0.7, c));
             }
             CableKind::Constant => {
-                let (c1, c2) = self.controls();
                 let c = self.hue.base.alpha(if self.lit { 1.0 } else { 0.6 });
-                let s = Stroke::new(self.width * 0.9, c).dotted(self.width * 3.4);
-                p.bezier(self.from, c1, c2, self.to, s);
+                self.line(p, Stroke::new(self.width * 0.9, c).dotted(self.width * 3.4));
+            }
+            CableKind::Event(false) => {
+                let c = self.hue.base.alpha(if self.lit { 1.0 } else { 0.6 });
+                self.line(p, Stroke::new(self.width * 0.9, c).dashed(self.width * 3.6, self.width * 3.4));
+            }
+            CableKind::Event(true) => {
+                let c = self.hue.bright.alpha(0.9);
+                p.with_glow(0.9, |p| self.line(p, Stroke::new(self.width, c)));
             }
             CableKind::Mono => self.strand(p, 0.0, 0.0, 1.0),
             CableKind::Poly => {
-                for i in 0..3 {
-                    self.strand(p, 1.0, i as f32 / 3.0 * TAU, 0.72);
+                let n = self.strands.clamp(2, 5);
+                // Many strands make a thicker rope of finer threads.
+                let wide = (n as f32 / 3.0).powf(0.3);
+                for i in 0..n {
+                    self.strand(p, wide, i as f32 / n as f32 * TAU, 0.72 / wide.sqrt());
                 }
             }
+        }
+        self.comets(p);
+    }
+
+    /// The resting curve in one stroke.
+    fn line(&self, p: &mut Painter, stroke: Stroke) {
+        if self.lane.is_none() && self.grown >= 1.0 {
+            let (c1, c2) = self.controls();
+            return p.bezier(self.from, c1, c2, self.to, stroke);
+        }
+        let c = self.course();
+        let n = c.steps(p.to_window().scale * p.scale()).max(24);
+        let points: Vec<Vec2> = (0..=n).map(|i| c.at(i as f32 / n as f32 * self.grown.clamp(0.0, 1.0))).collect();
+        p.polyline(&points, stroke);
+    }
+
+    /// Every bead is a point of light with a tail.
+    fn comets(&self, p: &mut Painter) {
+        if self.beads.is_empty() {
+            return;
+        }
+        let course = self.course();
+        let tail = (90.0 / self.length()).min(0.5);
+        for &(t, strength) in self.beads {
+            if !(0.0..1.0 + tail).contains(&t) || strength <= 0.0 {
+                continue;
+            }
+            const N: usize = 18;
+            let mut points = Vec::with_capacity(N + 1);
+            let mut colors = Vec::with_capacity(N + 1);
+            for i in 0..=N {
+                let u = i as f32 / N as f32;
+                points.push(course.at((t - tail * (1.0 - u)).clamp(0.0, 1.0)));
+                colors.push(self.hue.bright.alpha(u * u * strength));
+            }
+            p.with_glow(1.6 * strength, |p| {
+                p.polyline_colored(&points, &colors, self.width * 1.9);
+                if t <= 1.0 {
+                    p.circle(points[N], self.width * 1.8, theme::BONE.alpha(strength));
+                }
+            });
         }
     }
 
     /// One strand: the resting curve displaced by braid and signal, its
     /// brightness following the signal's strength.
     fn strand(&self, p: &mut Painter, braid: f32, phase: f32, width: f32) {
-        let (c1, c2) = self.controls();
+        let course = self.course();
         let k = p.to_window().scale * p.scale();
-        let length = self.from.distance(self.to).max(1.0);
+        let length = self.length();
+        let grown = self.grown.clamp(0.0, 1.0);
         let live = self.signal.len() > 1;
-        let smooth = cubic_steps(self.from, c1, c2, self.to, k);
+        let smooth = course.steps(k);
         // A moving or braided strand needs a point every few pixels.
         let fine = (length * k / 3.5) as usize;
         let n = if live || braid > 0.0 {
@@ -179,17 +348,16 @@ impl<'a> Cable<'a> {
         } else {
             smooth
         };
-        let n = n.clamp(2, 400);
+        let n = n.clamp(2, if self.lane.is_some() { 640 } else { 400 });
         let turns = (length / 26.0).max(1.0).round();
         let mut points = Vec::with_capacity(n + 1);
         let mut colors = Vec::with_capacity(n + 1);
         let mut peak = 0.0f32;
         let rest = if self.lit { 0.95 } else { 0.62 };
         for i in 0..=n {
-            let t = i as f32 / n as f32;
-            let at = cubic(self.from, c1, c2, self.to, t);
-            let next = cubic(self.from, c1, c2, self.to, t + 0.01);
-            let normal = (next - at).normalized().perp();
+            let t = i as f32 / n as f32 * grown;
+            let at = course.at(t);
+            let normal = (course.at((t + 0.005).min(1.0)) - course.at((t - 0.005).max(0.0))).normalized().perp();
             // Held still where it is plugged in.
             let free = smoothstep(0.0, 0.12, t) * smoothstep(1.0, 0.88, t);
             let twist = t * turns * TAU + phase;
@@ -228,5 +396,28 @@ pub fn jack(p: &mut Painter, c: Vec2, r: f32, hue: Hue, plugged: bool, level: f3
     if plugged {
         let core = hue.base.mix(hue.bright, level);
         p.with_glow(0.4 + level, |p| p.circle(c, r * 0.42, core));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geom::vec2;
+
+    #[test]
+    fn a_street_leads_around_things() {
+        let (a, b) = (vec2(300.0, 100.0), vec2(0.0, 60.0));
+        let c = Cable::new(a, b, theme::NEUTRAL).lane(Some(Lane { x1: 304.0, x2: -4.0, y: 200.0 }));
+        assert!(c.point(0.0).distance(a) < 0.1 && c.point(1.0).distance(b) < 0.1);
+        assert!((c.point(0.5).y - 200.0).abs() < 0.1);
+        assert!(c.distance(vec2(150.0, 200.0)) < 0.5);
+        // No jumps, and inside its bounds.
+        let mut last = a;
+        for i in 1..=400 {
+            let q = c.point(i as f32 / 400.0);
+            assert!(q.distance(last) < 4.0, "{i}: {last:?} {q:?}");
+            assert!(c.reaches().inset(-0.1).contains(q));
+            last = q;
+        }
     }
 }
