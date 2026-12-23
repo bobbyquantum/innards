@@ -16,8 +16,6 @@ use innards_engine::Hand;
 use innards_song::score::hand_spec;
 use innards_song::{Clip, Note, Point, Project, RenderOptions, Target, TempoMap, Tick, Track, TrackKind, render};
 
-use crate::views::arrange::ops;
-
 /// What a recording is to become.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wanted {

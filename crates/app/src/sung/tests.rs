@@ -6,6 +6,7 @@ use innards_song::MASTER;
 use innards_ui::{Headless, vec2};
 
 use super::*;
+use crate::views::arrange::ops;
 use crate::{Desk, Place, Shell};
 
 const SR: f32 = 48_000.0;
@@ -164,8 +165,8 @@ fn a_singer_copies_a_singer() {
 }
 
 /// Tracks with their clips and whether those are silent.
-fn shape(p: &Project) -> Vec<(u64, Vec<(u64, Tick, Tick, bool)>)> {
-    p.tracks.iter().map(|t| (t.id, t.clips.iter().map(|c| (c.id, c.start, c.len, c.muted)).collect())).collect()
+fn shape(p: &Project) -> Vec<String> {
+    p.tracks.iter().map(|t| format!("{} {:?}", t.id, t.clips)).collect()
 }
 
 /// The whole interface around that song.
