@@ -68,6 +68,11 @@ pub fn recipes() -> impl Iterator<Item = &'static Recipe> {
     FAMILIES.iter().flat_map(|f| f.iter())
 }
 
+/// Is there a factory sample with this full name?
+pub fn exists(name: &str) -> bool {
+    recipes().any(|r| Some(r.name) == name.strip_prefix(FACTORY))
+}
+
 /// A factory sample by full name (`factory/…`), rendered once per run.
 pub fn get(name: &str) -> Option<Arc<Sample>> {
     type Cell = Arc<OnceLock<Arc<Sample>>>;
