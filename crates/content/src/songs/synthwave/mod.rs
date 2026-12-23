@@ -3,7 +3,7 @@
 mod lamplight;
 mod score;
 
-use innards_song::{Content, Project, Target, TempoPoint, beats};
+use innards_song::{Content, Project, Target, TempoPoint, TrackKind, beats};
 
 use super::Song;
 use crate::compose::*;
@@ -91,6 +91,9 @@ fn build() -> Project {
     transitions(&mut s, &to);
     returns(&mut s, &to);
     levels(&mut s);
+    // Tunes on top, buses at the bottom.
+    let rank = |hue: f32, bus: bool| if bus { 2 } else if hue > 0.8 { 0 } else { 1 };
+    s.p.tracks.sort_by_key(|t| rank(t.hue, t.kind == TrackKind::Bus));
     s.finish()
 }
 
@@ -155,7 +158,13 @@ fn snares(s: &mut Composer, to: &Buses) {
     for t in [snare, clap] {
         s.route(t, to.drums);
     }
-    s.send(snare, to.gate, -3.0);
+    s.send(snare, to.gate, -1.5);
+    // A smaller room in the verses.
+    let near = |from: f64, to: f64| [(from - 0.05, -1.5), (from, -8.0), (to - 0.05, -8.0), (to, -1.5)];
+    s.lane(snare, Target::Send(0), &[near(VERSE_1, PRE_1), near(VERSE_2, PRE_2)].concat());
+    let bite = s.fx(snare, "eq", "");
+    s.set(bite, &[("freq 2", 420.0), ("gain 2", -2.5), ("freq 4", 4200.0), ("gain 4", 3.0)]);
+    s.fx(snare, "clip", "Drum shaver");
     s.send(snare, to.plate, -16.0);
     s.send(clap, to.gate, -12.0);
 }
@@ -243,6 +252,8 @@ fn bass_line(s: &mut Composer, kick: u64) {
     s.clip(t, HOME_AT, 5.0, "Coasting", 5.0, bass(HOME, 33.0, gallop).cut(0.0, 20.0).swell(1.0, 0.7));
     s.clip(t, HOME_AT + 5.0, 1.0, "Easing off", 1.0, bass(&[("Dm6", 4.0)], 33.0, "R_______________").vel(0.75));
     s.clip(t, REST, 1.5, "Parked", 1.5, mel("a1:6").vel(0.8));
+    // The engine dies away under the last chord.
+    s.lane(t, Target::Gain, &[(REST + 0.3, -4.5), (REST + 1.5, -40.0)]);
     let d = s.instrument(t);
     s.automate(t, d, "cutoff", &[
         (INTRO, 130.0), (THEME_AT - 0.1, 620.0), (THEME_AT, 460.0), (VERSE_1 - 0.5, 520.0), (VERSE_1, 300.0), (PRE_1, 340.0),
@@ -309,7 +320,7 @@ fn chords(s: &mut Composer, to: &Buses, kick: u64) {
     let mut lay = |at: f64, bars: f64, name: &str, c: Changes, center: u8, vel: f32| {
         s.clip(t, at, bars, name, bars, pad(c, center, vel));
     };
-    lay(INTRO, 4.0, "Horizon", &[("F#m9", 16.0)], 58, 0.6);
+    lay(INTRO, 4.0, "Horizon", &[("F#m7", 16.0)], 58, 0.6);
     lay(THEME_AT, 8.0, "Night sky", THEME, 60, 0.7);
     lay(VERSE_1, 8.0, "Low clouds", VERSE, 57, 0.55);
     lay(PRE_1, 4.0, "Opening", PRE, 60, 0.7);
@@ -390,7 +401,7 @@ fn colours(s: &mut Composer, to: &Buses) {
 // ---- tunes ----------------------------------------------------------------------------
 
 fn lamplight(s: &mut Composer, name: &str, hue: f32) -> (u64, u64) {
-    let t = s.p.add_track(name, innards_song::TrackKind::Instrument, hue);
+    let t = s.p.add_track(name, TrackKind::Instrument, hue);
     let d = s.p.set_instrument(t, &lamplight::patch());
     (t, d)
 }
@@ -484,10 +495,10 @@ fn transitions(s: &mut Composer, to: &Buses) {
     for bar in [THEME_AT, CHORUS_1, CHORUS_2, CLIMB_AT] {
         place(into(bar, 1.9), 1.9, "factory/fx/reverse crash", -9.0);
     }
-    place(into(BREATH, 8.0), 8.0, "factory/fx/riser air 8s", -13.0);
+    place(into(BREATH, 8.0), 8.0, "factory/fx/riser air 8s", -19.0);
     place(into(HOME_AT, 3.2), 3.2, "factory/fx/reverse crash long", -9.0);
-    place(into(BRIDGE_AT, 1.05), 1.05, "factory/fx/tape stop", -10.0);
-    place(BRIDGE_AT, 4.0, "factory/fx/impact deep", -14.0);
+    place(into(BRIDGE_AT, 1.05), 1.05, "factory/fx/tape stop", -13.0);
+    place(BRIDGE_AT, 4.0, "factory/fx/impact deep", -17.0);
     place(BRIDGE_AT + 2.0, 7.0, "factory/fx/night air", -14.0);
     place(BRIDGE_AT + 5.0, 7.0, "factory/fx/night air", -14.0);
     place(BREATH, 3.0, "factory/fx/downer air", -14.0);
@@ -497,8 +508,23 @@ fn transitions(s: &mut Composer, to: &Buses) {
     s.send(t, to.plate, -14.0);
 }
 
-/// The faders, in one place: (track, dB, pan).
+/// The faders, in one place: (track, dB, pan). Drums and bass step back in
+/// the verses so that the choruses can arrive.
 fn levels(s: &mut Composer) {
+    let ride = |s: &mut Composer, name: &str, points: &[(f64, f32)]| {
+        let id = s.p.tracks.iter().find(|t| t.name == name).expect("track exists").id;
+        let steps: Vec<_> = points.windows(2).flat_map(|w| [w[0], (w[1].0 - 0.02, w[0].1)]).chain(points.last().copied()).collect();
+        s.lane(id, Target::Gain, &steps);
+    };
+    ride(s, "Drum bus", &[
+        (INTRO, 0.5), (THEME_AT, 1.8), (VERSE_1, -0.8), (PRE_1, 0.4), (CHORUS_1, 2.2), (VERSE_2, -0.6), (PRE_2, 0.6),
+        (CHORUS_2, 2.4), (BRIDGE_AT, 0.0), (LAST_AT, 2.4), (CLIMB_AT, 2.8), (HOME_AT, 0.5),
+    ]);
+    ride(s, "Bass", &[
+        (INTRO, -4.0), (THEME_AT, -2.0), (VERSE_1, -3.8), (PRE_1, -2.4), (CHORUS_1, -1.8), (VERSE_2, -3.6), (PRE_2, -2.4),
+        (CHORUS_2, -1.6), (LAST_AT, -1.6), (HOME_AT, -3.0), (REST, -4.5),
+    ]);
+    ride(s, "Lamplight lead", &[(INTRO, 3.0), (BRIDGE_AT, -1.5), (BREATH, 1.5), (LAST_AT, 3.0)]);
     for (name, gain, pan) in [
         ("Kick", 0.0, 0.0),
         ("Snare", 3.0, 0.0),
@@ -515,10 +541,10 @@ fn levels(s: &mut Composer) {
         ("Choir", -7.0, 0.0),
         ("Signs", -4.5, 0.15),
         ("Muted guitar", -3.0, 0.35),
-        ("Cabin light", -2.0, 0.0),
+        ("Cabin light", -4.0, 0.0),
         ("Lamplight lead", 3.0, 0.0),
         ("Second lead", -1.0, 0.0),
-        ("Verse voice", -5.0, 0.0),
+        ("Verse voice", -5.5, 0.0),
         ("Sax", -3.5, -0.2),
     ] {
         let id = s.p.tracks.iter().find(|t| t.name == name).expect("track exists").id;
@@ -534,7 +560,7 @@ fn returns(s: &mut Composer, to: &Buses) {
     s.fx(to.drums, "clip", "Round shoulders");
 
     let eq = s.fx(to.synths, "eq", "Make room for bass");
-    s.set(eq, &[("freq 1", 320.0), ("gain 1", -2.0)]);
+    s.set(eq, &[("freq 1", 320.0), ("gain 1", -2.0), ("freq 2", 900.0), ("gain 2", -1.5), ("high gain", 1.5)]);
     let tape = s.fx(to.synths, "tape", "Studio machine");
     s.set(tape, &[("wow", 0.15), ("flutter", 0.12), ("hiss", 0.0)]);
     s.automate(to.synths, tape, "wow", &[(BRIDGE_AT, 0.15), (BRIDGE_AT + 1.0, 0.5), (BREATH, 0.5), (LAST_AT, 0.15), (HOME_AT + 4.0, 0.15), (REST, 0.45)]);
@@ -551,5 +577,5 @@ fn returns(s: &mut Composer, to: &Buses) {
     let tape = s.fx(master, "tape", "Studio machine");
     s.set(tape, &[("hiss", 0.0), ("wow", 0.03), ("flutter", 0.03)]);
     let end = s.fx(master, "master", "Gentle finish");
-    s.set(end, &[("glue", 0.3), ("density", 0.1), ("air", 1.8), ("tilt", 0.4), ("loudness", 3.0)]);
+    s.set(end, &[("glue", 0.3), ("density", 0.1), ("air", 1.8), ("tilt", 0.4), ("loudness", 4.5)]);
 }

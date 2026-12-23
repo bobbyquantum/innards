@@ -17,24 +17,24 @@ pub const VERSE: Changes = &[
     ("F#m9", 8.0), ("Dmaj9", 8.0), ("Bm9", 8.0), ("Gmaj7", 4.0), ("C#7sus4", 2.0), ("C#7", 2.0),
 ];
 /// The bass climbs B C♯ D E E♯ into the chorus.
-pub const PRE: Changes = &[("Bm9", 4.0), ("A/C#", 4.0), ("Dmaj7", 4.0), ("E", 2.0), ("C#7/E#", 2.0)];
+pub const PRE: Changes = &[("Bm7", 4.0), ("A/C#", 4.0), ("D6", 4.0), ("E", 2.0), ("C#7/E#", 2.0)];
 /// Bar 6 is B major, borrowed from the dorian mode: its D♯ falls to the D
 /// of bar 7 and the C♯ of bar 8.
 pub const CHORUS: Changes = &[
     ("F#m9", 4.0), ("Dmaj7", 4.0), ("A", 4.0), ("E/G#", 4.0),
-    ("F#m7", 4.0), ("B", 4.0), ("Dmaj7", 4.0), ("C#7sus4", 2.0), ("C#7", 2.0),
+    ("F#m7", 4.0), ("B", 4.0), ("Dadd9", 4.0), ("C#7sus4", 2.0), ("C#7", 2.0),
 ];
 pub const TURN: Changes = &[("Dmaj9", 4.0), ("E", 4.0)];
 pub const BRIDGE: Changes = &[
     ("Dmaj9", 8.0), ("C#m7", 8.0), ("Cmaj7#11", 8.0), ("Bm7b5", 4.0), ("E7sus4", 2.0), ("E7b9", 2.0),
 ];
 pub const LAST: Changes = &[
-    ("Am9", 4.0), ("Fmaj7", 4.0), ("C", 4.0), ("G/B", 4.0),
-    ("Am7", 4.0), ("D", 4.0), ("Fmaj7", 4.0), ("E7sus4", 2.0), ("E7", 2.0),
+    ("Am7", 4.0), ("Fmaj7", 4.0), ("C", 4.0), ("G/B", 4.0),
+    ("Am7", 4.0), ("D", 4.0), ("Fadd9", 4.0), ("E7sus4", 2.0), ("E7", 2.0),
 ];
 /// Goes its own way after four bars: F, F♯, G, G♯ in the bass, up to A.
 pub const CLIMB: Changes = &[
-    ("Am9", 4.0), ("Fmaj7", 4.0), ("C", 4.0), ("G/B", 4.0),
+    ("Am7", 4.0), ("Fmaj7", 4.0), ("C", 4.0), ("G/B", 4.0),
     ("Fmaj7", 4.0), ("D/F#", 4.0), ("G", 4.0), ("E/G#", 4.0),
 ];
 pub const HOME: Changes = &[
@@ -153,13 +153,13 @@ pub fn climb() -> Notes {
 
 /// Under the first half of the last chorus, mostly in thirds.
 pub fn harmony() -> Notes {
-    mel("c5:1.5 e5:1.5 g5:1 | a5:1.5 g5:.5 f5:1.5 e5:.5 | c5:2.5 b4:.5 c5 e5 | b4:2.5 .:.5 g4 b4
-         c5:1.5 e5:1.5 g5:1 | a5:1.5 g5:.5 f#5:1 d5 | a4:1.5 g4:.5 a4:1 c5 | e5:2 d5:1.5 .:.5")
+    mel("c5:1.5 e5:1.5 g5:1 | a5:1.5 g5:.5 e5:2 | c5:2.5 b4:.5 c5 e5 | b4:2.5 .:.5 g4 b4
+         c5:1.5 e5:1.5 g5:1 | a5:1.5 f#5:.5 f#5:1 d5 | a4:1.5 g4:.5 a4:1 c5 | e5:2 d5:1.5 .:.5")
 }
 
 pub fn climb_harmony() -> Notes {
-    mel("c5:1.5 e5:1.5 g5:1 | a5:1.5 g5:.5 f5:1.5 e5:.5 | c5:2.5 b4:.5 c5 e5 | b4:2.5 .:.5 g4 b4
-         a5:1.5 g5:.5 f5:1 a5 | a5:1.5 a5:.5 f#5:1 d5 | g5:1.5 d5:.5 d5:1 g5 | g#5:2 e5:1 g#5")
+    mel("c5:1.5 e5:1.5 g5:1 | a5:1.5 g5:.5 e5:2 | c5:2.5 b4:.5 c5 e5 | b4:2.5 .:.5 g4 b4
+         a5:1.5 g5:.5 e5:1 a5 | a5:1.5 a5:.5 f#5:1 d5 | g5:1.5 d5:.5 d5:1 g5 | g#5:2 e5:1 g#5")
 }
 
 /// Low and close, leaving room at the end of every second bar.
@@ -170,7 +170,7 @@ pub fn verse() -> Notes {
 
 pub fn verse_two() -> Notes {
     mel(".:.5 f#4 a4 b4 c#5:.75 c#5:.25 b4:.5 a4 | c#5:1 g#4:.5 f#4:2 .:.5 | .:.5 f#4 a4 b4 c#5:1 f#5 | e5:.5 c#5:1 a4:2 .:.5
-         .:.5 b4 c#5 d5 e5:.75 e5:.25 d5:.5 c#5 | d5:1.5 a4:.5 f#4:1.5 .:.5 | .:.5 g4 b4 d5 f#5:1 g5:.5 f#5 | g#5:2 f5:1~ .:1")
+         .:.5 b4 c#5 d5 e5:.75 e5:.25 d5:.5 c#5 | c#5:1.5 a4:.5 f#4:1.5 .:.5 | .:.5 g4 b4 d5 f#5:1 g5:.5 f#5 | g#5:2 f5:1~ .:1")
 }
 
 /// Bells in the gaps of the verse.
@@ -196,7 +196,7 @@ pub fn pre() -> Notes {
 
 /// Alone in the bridge.
 pub fn bridge() -> Notes {
-    mel(".:2 e5:1 f#5 | c#5:2.5 a4:1.5~ | .:2 g#4:1 b4 | e5:3.5~ .:.5 | .:1 e5 f#5 g5 | b4:3~ .:1 | d5:2 f5 | e5:2 d5:1.5~ .:.5")
+    mel(".:2 e5:1 f#5 | c#5:2.5 a4:1.5~ | .:2 g#4:1 b4 | e5:3.5~ .:.5 | .:1 e5 f#5 a5 | b4:3~ .:1 | d5:2 f5 | e5:2 d5:1.5~ .:.5")
 }
 
 /// The hook as a memory: still in the old key, now a sixth degree.
