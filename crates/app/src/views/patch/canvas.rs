@@ -11,7 +11,6 @@ use super::actions::Do;
 use super::{Gesture, Here, Level, Loose, PatchView, edits, enter};
 use crate::desk::{Desk, id_of};
 use crate::parts::nodeface::{self, Live, Shape, Style, Turned, brief, socket};
-use crate::views::hint;
 
 /// How near a cable end has to come to a socket to snap in, on screen.
 const MAGNET: f32 = 26.0;
@@ -40,10 +39,10 @@ impl PatchView {
         });
         l.canvas = canvas;
         if let Some(bg) = &background {
-            self.background_menu(ui, desk, here.path.is_empty(), bg, todo);
-        }
-        if here.patch().nodes.is_empty() {
-            hint(ui, r, "Nothing in here yet. Double-click to add the first part.");
+            // A cable under the pointer has a menu of its own.
+            let mut empty = *bg;
+            empty.secondary_clicked &= self.near_cable(l, l.pointer, zoom).is_none();
+            self.background_menu(ui, desk, here.path.is_empty(), &empty, todo);
         }
         let busy = ui.pointer_down() || ui.any_popup_open();
         self.scope_tip(ui, desk, r, here, l, tip.filter(|_| !busy));

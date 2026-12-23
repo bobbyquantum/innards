@@ -607,10 +607,13 @@ fn in_the_middle_of_things() {
     h.view.right_click(q);
     h.wait(300);
     h.shot("mid-cable");
-    h.view.key("escape");
+    let before = h.raw();
+    h.view.click_on("Cut cable");
+    h.go();
+    let (osc, ladder) = (h.id("oscillators"), h.id("ladder"));
+    assert!(!h.patch().edges.iter().any(|e| e.from.node == osc && e.to.node == ladder), "cut");
+    h.undo_is_one_step(&before);
     h.wait(200);
-    h.view.key("escape");
-    h.wait(100);
     let q = h.head("ladder");
     h.view.drag_hold(q, q + vec2(40.0, -120.0));
     h.wait(100);
