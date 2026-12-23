@@ -4,19 +4,18 @@ use std::sync::Arc;
 
 use innards_dsp::measure::Report;
 use innards_dsp::testkit::{peak, rms, spectrum};
-use innards_engine::{Clock, CompileOptions, Event, Host, Patch, Timed, VoiceMode};
+use innards_engine::{Clock, CompileOptions, Event, Host, Patch, Timed};
 
 use crate::{DeviceDef, Preset};
 
 pub const SR: f32 = 48_000.0;
 const N: usize = 240;
 
-/// An instrument to play: patch, knobs, voices.
+/// An instrument to play: patch and knobs.
 pub struct Player {
     pub id: &'static str,
     pub patch: Arc<Patch>,
     pub preset: Preset,
-    pub voice: Option<VoiceMode>,
 }
 
 /// Processor time this thread has used, in seconds. Unlike the clock on the
@@ -52,7 +51,7 @@ pub fn dbs(x: f32) -> f32 {
 
 impl Player {
     pub fn new(d: &DeviceDef) -> Self {
-        Self { id: d.id, patch: (d.build)(), preset: Preset::default(), voice: None }
+        Self { id: d.id, patch: (d.build)(), preset: Preset::default() }
     }
     pub fn set(mut self, params: &[(&'static str, f32)]) -> Self {
         self.preset.params.extend_from_slice(params);
@@ -66,14 +65,10 @@ impl Player {
         self.preset = p;
         self
     }
-    pub fn poly(mut self, voices: u8) -> Self {
-        self.voice = Some(VoiceMode::poly(voices));
-        self
-    }
 
     /// Left, right, percent of a core.
     pub fn play(&self, score: &Score, seconds: f32) -> (Vec<f32>, Vec<f32>, f32) {
-        let mode = self.voice.or(self.preset.voice).or(self.patch.meta.voice).unwrap_or_default();
+        let mode = self.preset.voice.or(self.patch.meta.voice).unwrap_or_default();
         let (host, mut e) = Host::new(&self.patch, CompileOptions::new(SR, 1), mode).unwrap_or_else(|e| panic!("{}: {}", self.id, e.0));
         for (k, v) in &self.preset.params {
             host.set_param(k, *v);
@@ -177,7 +172,6 @@ pub fn page(p: &Player, keys: &[u8]) {
     println!("== {}", p.id);
     println!("key  cents  loud  rms   peak   T60   centroid at velocity .25/.6/1   level .25/1  0.6 s after release");
     for &key in keys {
-        let hz = 440.0 * ((key as f32 - 69.0) / 12.0).exp2();
         let x = p.mono(&note(key, 0.75, 0.0, 2.5), 3.5);
         let bright: Vec<(f32, f32)> = [0.25, 0.6, 1.0]
             .iter()
@@ -188,7 +182,7 @@ pub fn page(p: &Player, keys: &[u8]) {
             .collect();
         println!(
             "{key:>3} {:>6.1} {:>6.1} {:>5.1} {:>6.2} {:>6.2}   {:>5.0} {:>5.0} {:>5.0}   {:>6.1} {:>6.1}   {:>6.1}",
-            cents_off(at(&x, 0.25, 1.2), hz),
+            cents_off(at(&x, 0.25, 1.2), hz(key)),
             loudness(at(&x, 0.0, 1.0)),
             dbs(rms(at(&x, 0.0, 1.0))),
             peak(&x),
@@ -201,10 +195,138 @@ pub fn page(p: &Player, keys: &[u8]) {
             dbs(rms(at(&x, 3.1, 3.3))),
         );
     }
-    let eight = [40u8, 47, 52, 56, 59, 64, 68, 71];
-    let score = chord(&eight, 0.75, 0.0, 3.5);
-    let (l, r, _) = p.play(&score, 4.0);
-    // The machine has other things to do: the fastest run counts.
-    let cpu = (0..5).map(|_| p.play(&score, 1.0).2).fold(f32::MAX, f32::min);
+    let (l, r, _) = p.play(&chord(&EIGHT, 0.75, 0.0, 3.5), 4.0);
+    let cpu = cost(p, 8);
     println!("8-note chord: {cpu:.2} % of a core\n{}", Report::of(&l, &r, SR));
+}
+
+/// A chord of eight with some of everything.
+pub const EIGHT: [u8; 8] = [40, 47, 52, 56, 59, 64, 68, 71];
+
+/// Percent of a core for a held chord. The machine has other things to do:
+/// the fastest run counts.
+pub fn cost(p: &Player, notes: usize) -> f32 {
+    let score = chord(&EIGHT[..notes], 0.75, 0.0, 3.5);
+    (0..12).map(|_| p.play(&score, 0.5).2).fold(f32::MAX, f32::min)
+}
+
+/// What an instrument has to prove besides passing `check`.
+pub struct Exam {
+    pub id: &'static str,
+    /// The keys it is made for.
+    pub keys: &'static [u8],
+    /// How much more overtone-rich the hardest touch is than a soft one.
+    pub brighter: f32,
+    /// Struck and plucked notes die away; bowed and blown ones don't.
+    pub dies: bool,
+    /// Seconds after which a released note must be gone.
+    pub gone: f32,
+}
+
+/// Everything that moves the pitch on purpose, switched off. Knobs an
+/// instrument doesn't have are ignored.
+const STRAIGHT: &[(&str, f32)] = &[
+    ("vibrato", 0.0),
+    ("detune", 0.0),
+    ("players", 0.0),
+    ("scoop", 0.0),
+    ("unsteady", 0.0),
+    ("beating", 0.0),
+    ("slide", 0.0),
+    ("chorus", 0.0),
+    ("tremolo", 0.0),
+];
+
+/// Runs all exams and reports everything that is wrong at once.
+pub fn sit(devices: &[DeviceDef], exams: &[Exam]) {
+    let mut wrong = Vec::new();
+    for d in devices {
+        match exams.iter().find(|e| e.id == d.id) {
+            Some(exam) => wrong.extend(grade(d, exam).into_iter().map(|w| format!("{}: {w}", d.id))),
+            None => wrong.push(format!("{}: nobody wrote an exam", d.id)),
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+fn grade(d: &DeviceDef, exam: &Exam) -> Vec<String> {
+    let mut wrong = Vec::new();
+    let mut bad = |ok: bool, what: String| {
+        if !ok {
+            wrong.push(what);
+        }
+    };
+    let p = Player::new(d).dry().set(STRAIGHT);
+    let (mut loud, mut ring) = (Vec::new(), Vec::new());
+    for &key in exam.keys {
+        let x = p.mono(&note(key, 0.75, 0.0, 2.2), 2.2 + exam.gone + 0.2);
+        let off = cents_off(at(&x, 0.25, 1.2), hz(key));
+        bad(off.abs() <= 5.0, format!("key {key} is {off:.1} cents off"));
+        loud.push(loudness(at(&x, 0.0, 1.0)));
+        ring.push(t60(&x, 0.3, 1.5));
+        let left = dbs(rms(at(&x, 2.2 + exam.gone, 2.4 + exam.gone)));
+        bad(left < -60.0, format!("key {key} still at {left:.0} dB {} s after release", exam.gone));
+    }
+    let (lo, hi) = loud.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+    bad(hi - lo <= 6.5, format!("loudness differs by {:.1} dB over the keys: {loud:.1?}", hi - lo));
+    if exam.dies {
+        let falls = ring.windows(2).all(|w| w[1] < w[0] * 1.2) && ring[ring.len() - 1] < ring[0] * 0.6;
+        bad(falls, format!("decay should shorten with pitch: {ring:.1?} s"));
+    }
+
+    let middle = exam.keys[exam.keys.len() / 2];
+    let touch: Vec<(f32, f32)> = [0.25, 0.6, 1.0]
+        .iter()
+        .map(|v| {
+            let x = p.mono(&note(middle, *v, 0.0, 1.0), 0.6);
+            (centroid(at(&x, 0.0, 0.35)), loudness(&x))
+        })
+        .collect();
+    let opens = touch.windows(2).all(|w| w[1].0 > w[0].0 * 0.98 && w[1].1 > w[0].1 + 0.5) && touch[2].0 > touch[0].0 * exam.brighter;
+    bad(opens, format!("touch should shape tone and level: {touch:.0?} (Hz, dB)"));
+
+    // Fast repeats: nothing may be sharper than the attack of a single note.
+    let once = p.mono(&note(middle, 0.8, 0.0, 0.5), 0.5);
+    let again: Score = (0..12).flat_map(|k| note(middle, 0.8, k as f32 * 0.09, k as f32 * 0.09 + 0.06)).collect();
+    let many = p.mono(&again, 1.4);
+    let (one, many) = (snap(&once), snap(&many));
+    bad(many < one * 2.0, format!("repeated notes click: {many:.4} against {one:.4}"));
+
+    // What a mono speaker keeps, room and all.
+    let (l, r, _) = Player::new(d).play(&chord(&[48, 55, 60, 64], 0.75, 0.0, 2.0), 2.5);
+    let m: Vec<f32> = l.iter().zip(&r).map(|(a, b)| 0.5 * (a + b)).collect();
+    let both = ((rms(&l).powi(2) + rms(&r).powi(2)) * 0.5).sqrt();
+    let lost = dbs(rms(&m)) - dbs(both);
+    bad(lost > -2.5, format!("loses {lost:.1} dB in mono"));
+    wrong
+}
+
+fn hz(key: u8) -> f32 {
+    440.0 * ((key as f32 - 69.0) / 12.0).exp2()
+}
+
+/// The sharpest corner in a waveform: the peak of its second difference.
+fn snap(x: &[f32]) -> f32 {
+    x.windows(3).fold(0.0, |m, w| m.max((w[2] - 2.0 * w[1] + w[0]).abs()))
+}
+
+/// Every knob at both ends, one at a time: nothing may blow up.
+pub fn turn_every_knob(devices: &[DeviceDef]) {
+    let mut wrong = Vec::new();
+    for d in devices {
+        let patch = (d.build)();
+        let (host, _) = Host::new(&patch, CompileOptions::new(SR, 1), patch.meta.voice.unwrap_or_default()).unwrap_or_else(|e| panic!("{}: {}", d.id, e.0));
+        for info in host.info().params.iter().filter(|i| i.spec.name != "level") {
+            for v in [info.spec.min, info.spec.max] {
+                let mut p = Player::new(d);
+                p.preset.params.push((String::leak(info.spec.name.to_string()), v));
+                let (l, r, _) = p.play(&chord(&[40, 60, 76], 0.9, 0.0, 0.7), 0.8);
+                let top = dbs(peak(&l).max(peak(&r)));
+                if top > 9.0 {
+                    wrong.push(format!("{}: {top:.1} dB with {} at {v}", d.id, info.spec.name));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }

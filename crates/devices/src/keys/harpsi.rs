@@ -72,13 +72,17 @@ fn key() -> Arc<Patch> {
         let hz = b.instance1(&format!("{label} pitch"), &parts::pitch(), &[n]);
         let place = b.scale(dice, 0.004);
         let place = b.offset(place, point);
+        // A choir that is pushed in is not plucked at all.
+        let out = b.konst(0.001);
+        let out = b.gt(level, out);
+        let pluck = b.mul(trig, out);
         let string = b.part(
             label,
             "string",
             2,
             &[
                 ("hz", hz),
-                ("trig", trig),
+                ("trig", pluck),
                 ("velocity", vel),
                 ("gate", gate),
                 ("position", place),

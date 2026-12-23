@@ -17,14 +17,8 @@ pub fn pct(name: &str, default: f32, doc: &str) -> ParamSpec {
 pub fn secs(name: &str, default: f32, min: f32, max: f32, doc: &str) -> ParamSpec {
     ParamSpec::new(name, default, min, max).log().unit(Unit::Seconds).doc(doc)
 }
-pub fn hertz(name: &str, default: f32, min: f32, max: f32, doc: &str) -> ParamSpec {
-    ParamSpec::new(name, default, min, max).log().unit(Unit::Hz).doc(doc)
-}
 pub fn db(name: &str, default: f32, min: f32, max: f32, doc: &str) -> ParamSpec {
     ParamSpec::new(name, default, min, max).unit(Unit::Db).doc(doc)
-}
-pub fn cents(name: &str, default: f32, max: f32, doc: &str) -> ParamSpec {
-    ParamSpec::new(name, default, 0.0, max).unit(Unit::Cents).doc(doc)
 }
 pub fn choice(name: &str, default: usize, names: &[&str], doc: &str) -> ParamSpec {
     ParamSpec::choice(name, default, names).doc(doc)
@@ -202,10 +196,10 @@ pub fn seat(low_left: bool) -> Arc<Patch> {
     let width = b.input("width");
     let note = b.voice_note();
     let from_middle = b.offset(note, -60.0);
-    let side = b.scale(from_middle, if low_left { 1.0 / 36.0 } else { -1.0 / 36.0 });
+    let side = b.scale(from_middle, if low_left { 1.0 / 28.0 } else { -1.0 / 28.0 });
     let side = b.limit(side, -1.0, 1.0);
     let side = b.mul(side, width);
-    let side = b.scale(side, 0.7);
+    let side = b.scale(side, 0.85);
     let (right, left) = (b.offset(side, 1.0), b.flip(side));
     let (left, right) = (b.sqrt(left), b.sqrt(right));
     let (l, r) = (b.mul(l, left), b.mul(r, right));

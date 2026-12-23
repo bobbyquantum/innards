@@ -41,7 +41,7 @@ fn desk() -> Arc<Patch> {
     let vel = b.instance1("touch", &parts::touch(1.0), &[]);
     let bows = b.instance("bows", &bows(), &[vel]);
     let bend = b.instance1("vibrato", &parts::vibrato(0.16, 5.4, 0.4), &[]);
-    let cents = b.scale(dice, 0.03);
+    let cents = b.scale(dice, 0.015);
     let note = b.sum(&[note, bend, cents]);
     let hz = b.instance1("pitch", &parts::pitch(), &[note]);
 
@@ -138,7 +138,7 @@ fn section() -> Arc<Patch> {
     let players = b.knob(pct("players", 0.5, "A tight chamber group to a hundred people who nearly agree."));
     let basses = b.knob(pct("basses", 0.0, "Double basses join an octave below on the lower notes."));
     let rosin = b.knob(pct("rosin", 0.25, "Bow noise of the whole section."));
-    let detune = b.ratio(players, 0.07, 0.34);
+    let detune = b.ratio(players, 0.04, 0.34);
     let mix = b.line(players, 0.55, 0.9);
     let flock = b.part("players", "supersaw", 7, &[("hz", hz), ("detune", detune), ("mix", mix)], &[("spread", 0.85)]);
     let low_hz = b.scale(hz, 0.5);
@@ -257,9 +257,9 @@ fn presets() -> Vec<Preset> {
     vec![
         p("velvet curtain", &["warm", "pad", "classic"], &[("attack", 0.35), ("warmth", 3.0), ("brightness", -3.0), ("release", 0.8), ("level", -2.5)]),
         p("rising action", &["swell", "cinematic"], &[("attack", 1.4), ("swell", 1.0), ("basses", 0.6), ("players", 0.75), ("hall", 0.55), ("release", 1.2), ("level", -2.5)]),
-        p("sharp corners", &["staccato", "rhythmic"], &[("playing", 1.0), ("bite", 0.7), ("front desk", 0.6), ("hall", 0.3), ("level", 3.0)]),
+        p("sharp corners", &["staccato", "rhythmic"], &[("playing", 1.0), ("bite", 0.7), ("front desk", 0.6), ("hall", 0.3), ("level", 1.0)]),
         p("tiptoe", &["pizzicato", "playful"], &[("playing", 3.0), ("hall", 0.4), ("level", 6.0)]),
-        p("held breath", &["tremolo", "tense"], &[("playing", 2.0), ("attack", 0.5), ("brightness", 2.0), ("rosin", 0.5), ("hall", 0.45), ("level", 2.0)]),
+        p("held breath", &["tremolo", "tense"], &[("playing", 2.0), ("attack", 0.5), ("brightness", 2.0), ("rosin", 0.5), ("hall", 0.45), ("level", 3.0)]),
         p("four players", &["chamber", "intimate"], &[("players", 0.0), ("front desk", 0.9), ("rosin", 0.45), ("attack", 0.09), ("hall", 0.2), ("hall time", 1.2), ("width", 0.8)]),
         p("low tide", &["dark", "deep"], &[("basses", 1.0), ("brightness", -7.0), ("warmth", 2.0), ("attack", 0.5), ("hall", 0.45), ("release", 1.0), ("level", -4.5)]),
         p("disco section", &["pop", "bright"], &[("attack", 0.04), ("bite", 0.55), ("release", 0.18), ("brightness", 4.0), ("warmth", -4.0), ("players", 0.65), ("hall", 0.2), ("hall time", 1.0), ("level", 3.5)]),
