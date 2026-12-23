@@ -392,3 +392,82 @@ fn params_format_and_map() {
     let ids: HashSet<_> = Prim::palette().iter().map(|p| p.name()).collect();
     assert_eq!(ids.len(), Prim::palette().len());
 }
+
+// ---- editing -----------------------------------------------------------
+
+/// Render a patch with one held note, for comparing before and after.
+fn sound(p: &Patch) -> Vec<f32> {
+    let (_h, mut e) = host(p, 2);
+    let mut l = vec![0.0; 4096];
+    let mut r = vec![0.0; 4096];
+    let ev = [Timed { frame: 0, event: Event::on(57, 0.9) }];
+    e.process(&Clock::default(), &[], &ev, &mut [&mut l, &mut r]);
+    l
+}
+
+#[test]
+fn grouping_and_dissolving_do_not_change_the_sound() {
+    let lib = Library::new();
+    let p = demo_instrument(&lib, Variant::Feedback);
+    let before = sound(&p);
+    assert!(rms(&before) > 0.01);
+    let ids: Vec<NodeId> = p.nodes.iter().map(|n| n.id).collect();
+    for take in [1, 2, 3, ids.len()] {
+        for start in 0..ids.len() {
+            let some: Vec<NodeId> = ids.iter().cycle().skip(start).take(take).copied().collect();
+            let mut q = (*p).clone();
+            let Some(g) = q.group(&some, "bundle") else { continue };
+            // Oscillator noise seeds and state are keyed by path, but this
+            // patch has neither, so output must be identical.
+            assert!(sound(&q) == before, "grouping {some:?}");
+            q.dissolve(g);
+            assert!(sound(&q) == before, "dissolving {some:?}");
+            assert_eq!(q.edges.len(), p.edges.len());
+        }
+    }
+}
+
+#[test]
+fn removing_from_a_chain_heals_it_and_splicing_restores_it() {
+    let mut b = PatchBuilder::new("t");
+    let x = b.param("x", 0.5, 0.0, 1.0);
+    let y = b.tanh(x);
+    let z = b.abs(y);
+    b.output("out", z);
+    let mut p = (*b.build()).clone();
+    p.remove_healing(&[y.node]);
+    assert_eq!(sound(&p)[9], 0.5);
+    let edge = p.edges[0];
+    let t = p.add_node("t".into(), NodeKind::Prim(Prim::Tanh), [0.0; 2]);
+    p.splice(t, edge).unwrap();
+    assert!((sound(&p)[9] - 0.5f32.tanh()).abs() < 1e-3);
+    let copy = p.copy(&[t, z.node]);
+    assert_eq!((copy.nodes.len(), p.paste(&copy, [10.0, 0.0]).len()), (2, 2));
+    assert_eq!(p.nodes.last().unwrap().label.split(' ').next_back(), Some("2"));
+}
+
+#[test]
+fn layout_flows_left_to_right_without_overlaps() {
+    let lib = Library::new();
+    fn check(p: &Patch) {
+        let size = |n: &Node| Some([120.0, 30.0 + 18.0 * n.kind.num_inputs().max(n.kind.num_outputs()) as f32]);
+        let at = layout(p, &size, &|_, port, _| 30.0 + 18.0 * port as f32);
+        assert_eq!(at.len(), p.nodes.len());
+        for e in &p.edges {
+            let back = matches!(p.node(e.to.node).unwrap().kind, NodeKind::Prim(Prim::Delay1));
+            assert!(back || at[&e.from.node][0] < at[&e.to.node][0], "{} {e:?}", p.name);
+        }
+        for a in &p.nodes {
+            for b in p.nodes.iter().filter(|b| b.id > a.id) {
+                let (pa, pb) = (at[&a.id], at[&b.id]);
+                let (sa, sb) = (size(a).unwrap(), size(b).unwrap());
+                let apart = pa[0] + sa[0] <= pb[0] || pb[0] + sb[0] <= pa[0] || pa[1] + sa[1] <= pb[1] || pb[1] + sb[1] <= pa[1];
+                assert!(apart, "{} and {} overlap in {}", a.label, b.label, p.name);
+            }
+            if let NodeKind::Sub(s) = &a.kind {
+                check(s);
+            }
+        }
+    }
+    check(&demo_instrument(&lib, Variant::Feedback));
+}
