@@ -47,7 +47,11 @@ impl Default for WindowOptions {
 /// How long to wait for the pointer position after a file drop.
 const DROP_PATIENCE: Duration = Duration::from_millis(120);
 
+/// Before the next try to draw when the system refused.
+const BREATH: Duration = Duration::from_millis(50);
+
 struct Surface {
+    instance: wgpu::Instance,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     renderer: Renderer,
@@ -84,6 +88,7 @@ impl Surface {
         };
         surface.configure(&device, &config);
         Ok(Self {
+            instance,
             surface,
             config,
             renderer: Renderer::new(device, queue, format),
@@ -96,12 +101,20 @@ impl Surface {
     }
 
     /// Returns false if there was nothing to draw on; try again then.
-    fn present(&mut self, driver: &mut Driver, window: &Window) -> bool {
+    fn present(&mut self, driver: &mut Driver, window: &Arc<Window>) -> bool {
         use wgpu::CurrentSurfaceTexture as T;
         let frame = match self.surface.get_current_texture() {
             T::Success(f) | T::Suboptimal(f) => f,
-            T::Outdated | T::Lost => {
+            T::Outdated => {
                 self.surface.configure(&self.renderer.device, &self.config);
+                return false;
+            }
+            // Setting it up again is not enough then.
+            T::Lost => {
+                if let Ok(s) = self.instance.create_surface(window.clone()) {
+                    self.surface = s;
+                    self.surface.configure(&self.renderer.device, &self.config);
+                }
                 return false;
             }
             // Hidden: drawing resumes with the next event.
@@ -213,12 +226,13 @@ impl Shell<'_> {
         let size = vec2(px.width as f32 / scale, px.height as f32 / scale);
         let now = 1.0 + self.start.elapsed().as_secs_f64();
         self.driver.run(self.app, size, scale, now);
-        if let Some(s) = &mut self.surface
-            && !s.present(&mut self.driver, &window)
-        {
-            window.request_redraw();
-        }
+        let drawn = self.surface.as_mut().is_none_or(|s| s.present(&mut self.driver, &window));
         self.obey(el, &window, now);
+        if !drawn {
+            // Not at once: it may go on like this for a while.
+            let again = Instant::now() + BREATH;
+            self.wake_at = Some(self.wake_at.map_or(again, |t| t.min(again)));
+        }
     }
 
     /// Carry out what the frame asked of the window.

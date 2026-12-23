@@ -439,7 +439,7 @@ mod tests {
     fn one_microphone_on_a_big_interface_is_mono_and_not_quiet() {
         let heard = |f: &dyn Fn(usize) -> Vec<f32>| Heard {
             sample_rate: 48_000.0,
-            frames: (0..100).map(|i| fold(&f(i))).collect(),
+            sound: (0..100).map(|i| fold(&f(i))).collect(),
             first: None,
         };
         let x = |i: usize| (i as f32).sin() * 0.5;

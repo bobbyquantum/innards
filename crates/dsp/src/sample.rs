@@ -18,6 +18,10 @@ pub struct Sample {
     pub bpm: Option<f32>,
 }
 
+/// Bytes of sound a WAV file can hold: its header counts with 32 bits. The
+/// writer doesn't notice when it gets more, and the file is broken.
+pub const MOST_WAV: u64 = u32::MAX as u64 - 4096;
+
 impl Sample {
     pub fn mono(name: &str, sample_rate: f32, data: Vec<f32>) -> Self {
         Self {
@@ -118,6 +122,9 @@ impl Sample {
 
     /// 32-bit float WAV.
     pub fn save_wav(&self, path: &Path) -> Result<(), String> {
+        if self.len() as u64 * self.channels.len() as u64 * 4 > MOST_WAV {
+            return Err("it is too long for a WAV file, which can have 4 GB".into());
+        }
         let spec = hound::WavSpec {
             channels: self.channels.len().max(1) as u16,
             sample_rate: self.sample_rate as u32,

@@ -15,8 +15,11 @@ use anyhow::Result;
 pub use headless::Headless;
 pub use window::{WindowOptions, run_window};
 
-use crate::geom::Vec2;
+use crate::geom::{Vec2, vec2};
 use crate::ui::{Clipboard, Event, Ui, Waker};
+
+/// Smaller windows come from window managers and from being minimized.
+const LEAST: Vec2 = vec2(480.0, 320.0);
 
 /// An application, or a single view of one.
 pub trait App {
@@ -97,8 +100,10 @@ impl Driver {
     }
 
     /// Run frames until all events are used. Only the last one is left in
-    /// the painter to be drawn.
+    /// the painter to be drawn. No app has to think of windows smaller than
+    /// [`LEAST`]: it draws for that, and what doesn't fit isn't seen.
     pub fn run(&mut self, app: &mut dyn App, size: Vec2, scale: f32, now: f64) {
+        let size = vec2(size.x.max(LEAST.x), size.y.max(LEAST.y));
         loop {
             let events = self.next_events();
             for e in &events {

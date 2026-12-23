@@ -4,10 +4,10 @@
 //! take in progress outlives a crash.
 
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -18,7 +18,7 @@ use innards_song::file::write_text;
 use serde::{Deserialize, Serialize};
 
 /// Left and right of every frame, 32-bit floats with the low byte first.
-const SOUND: &str = "take.sound";
+const FILE: &str = "take.sound";
 /// [`Memo`] as text.
 const MEMO: &str = "take.ron";
 
@@ -40,9 +40,10 @@ pub struct Spot {
 }
 
 /// What a microphone heard.
+#[derive(Clone)]
 pub struct Heard {
     pub sample_rate: f32,
-    pub frames: Vec<[f32; 2]>,
+    pub sound: Sound,
     /// When the first frame was in the air, on the clock of the output.
     pub first: Option<f64>,
 }
@@ -51,22 +52,71 @@ impl Heard {
     /// Too short, or nothing but zeros: what a microphone gives that isn't
     /// allowed to listen.
     pub fn is_nothing(&self) -> bool {
-        self.frames.len() < 1000 || self.frames.iter().all(|f| *f == [0.0; 2])
+        self.sound.len() < 1000 || self.sound.sides().all(|s| s.iter().all(|x| *x == 0.0))
     }
 
     /// Left and right, or only one of them if nothing was plugged into the
     /// other.
-    pub fn channels(&self) -> Vec<Vec<f32>> {
-        let peak = |c: usize| self.frames.iter().fold(0.0f32, |m, f| m.max(f[c].abs()));
-        let (l, r) = (peak(0), peak(1));
-        let side = |c: usize| self.frames.iter().map(|f| f[c]).collect();
+    pub fn channels(self) -> Vec<Vec<f32>> {
+        let peak = |x: &[f32]| x.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        let Sound { left, right } = self.sound;
+        let Some(right) = right else { return vec![left] };
+        let (l, r) = (peak(&left), peak(&right));
         // −40 dB: no more than noise and crosstalk.
         match () {
-            _ if r <= l * 0.01 => vec![side(0)],
-            _ if l <= r * 0.01 => vec![side(1)],
-            _ if self.frames.iter().all(|f| f[0] == f[1]) => vec![side(0)],
-            _ => vec![side(0), side(1)],
+            _ if r <= l * 0.01 => vec![left],
+            _ if l <= r * 0.01 => vec![right],
+            _ => vec![left, right],
         }
+    }
+}
+
+/// Frames in memory. Hours of them are gigabytes, and most microphones have
+/// one channel: as long as both sides are the same, there is only one.
+#[derive(Clone, Default)]
+pub struct Sound {
+    left: Vec<f32>,
+    right: Option<Vec<f32>>,
+}
+
+impl Sound {
+    fn push(&mut self, [l, r]: [f32; 2]) {
+        /// Longer lists don't grow to twice their size but by this part.
+        const LONG: usize = 1 << 24;
+        let room = |x: &mut Vec<f32>| {
+            if x.len() == x.capacity() && x.len() >= LONG {
+                x.reserve_exact(x.len() / 8);
+            }
+        };
+        if r != l && self.right.is_none() {
+            self.right = Some(self.left.clone());
+        }
+        room(&mut self.left);
+        self.left.push(l);
+        if let Some(right) = &mut self.right {
+            room(right);
+            right.push(r);
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.left.len()
+    }
+
+    fn sides(&self) -> impl Iterator<Item = &[f32]> {
+        [Some(&self.left), self.right.as_ref()].into_iter().flatten().map(Vec::as_slice)
+    }
+
+    fn frame(&self, i: usize) -> [f32; 2] {
+        [self.left[i], self.right.as_ref().unwrap_or(&self.left)[i]]
+    }
+}
+
+impl FromIterator<[f32; 2]> for Sound {
+    fn from_iter<I: IntoIterator<Item = [f32; 2]>>(frames: I) -> Self {
+        let mut s = Self::default();
+        frames.into_iter().for_each(|f| s.push(f));
+        s
     }
 }
 
@@ -85,13 +135,15 @@ pub struct Head {
     queue: Arc<ArrayQueue<[f32; 2]>>,
     /// When the first frame was in the air (f64 bits); NaN = not yet.
     first: Arc<AtomicU64>,
+    /// Frames on the tape.
+    long: Arc<AtomicUsize>,
 }
 
 impl Head {
     fn new(sample_rate: f32) -> Self {
         // Enough for the machine to be busy with something else for a while.
         let queue = Arc::new(ArrayQueue::new(sample_rate as usize * 20));
-        Self { queue, first: Arc::new(AtomicU64::new(f64::NAN.to_bits())) }
+        Self { queue, first: Arc::new(AtomicU64::new(f64::NAN.to_bits())), long: Arc::default() }
     }
 
     /// Frames heard at `when` (of the first) in seconds.
@@ -125,9 +177,11 @@ enum Order {
 pub struct Tape {
     pub head: Head,
     sample_rate: f32,
-    /// `None` once it has been stopped.
+    /// Frames that fit into a file when both sides differ: three hours at
+    /// 48 kHz. What doesn't fit can't be saved with the song.
+    most: usize,
     orders: Option<Sender<Order>>,
-    worker: Option<JoinHandle<Vec<[f32; 2]>>>,
+    worker: Option<JoinHandle<Sound>>,
     spot: Option<Spot>,
 }
 
@@ -135,12 +189,13 @@ impl Tape {
     pub fn new(sample_rate: f32) -> Self {
         let head = Head::new(sample_rate);
         let (orders, rx) = channel();
-        let mut reel = Reel { head: head.clone(), sample_rate, take: Vec::new(), spot: None, safe: None, copy: None, told: None };
+        let mut reel = Reel { head: head.clone(), sample_rate, take: Sound::default(), spot: None, safe: None, copy: None, told: None };
         let worker = std::thread::spawn(move || {
             while reel.turn(&rx) {}
             reel.take
         });
-        Self { head, sample_rate, orders: Some(orders), worker: Some(worker), spot: None }
+        let most = innards_dsp::MOST_WAV as usize / 8 - 60 * sample_rate as usize;
+        Self { head, sample_rate, most, orders: Some(orders), worker: Some(worker), spot: None }
     }
 
     /// Write a copy to the disk from now on, and what came so far.
@@ -156,6 +211,16 @@ impl Tape {
         }
     }
 
+    /// Nothing more should be recorded on it.
+    pub fn is_full(&self) -> bool {
+        self.head.long.load(Ordering::Relaxed) >= self.most
+    }
+
+    #[cfg(test)]
+    pub fn cut(&mut self, most: usize) {
+        self.most = most;
+    }
+
     fn order(&self, o: Order) {
         if let Some(orders) = &self.orders {
             let _ = orders.send(o);
@@ -164,12 +229,12 @@ impl Tape {
 
     /// Stop and hand over what was recorded.
     pub fn finish(mut self) -> Heard {
-        let frames = self.stop();
-        Heard { sample_rate: self.sample_rate, frames, first: self.head.first() }
+        let sound = self.stop();
+        Heard { sample_rate: self.sample_rate, sound, first: self.head.first() }
     }
 
     /// Takes a moment at most: the thread wakes up at once.
-    fn stop(&mut self) -> Vec<[f32; 2]> {
+    fn stop(&mut self) -> Sound {
         self.orders = None;
         self.worker.take().and_then(|w| w.join().ok()).unwrap_or_default()
     }
@@ -185,7 +250,7 @@ impl Drop for Tape {
 struct Reel {
     head: Head,
     sample_rate: f32,
-    take: Vec<[f32; 2]>,
+    take: Sound,
     spot: Option<Spot>,
     safe: Option<Safe>,
     copy: Option<Backup>,
@@ -216,7 +281,10 @@ impl Reel {
             }
             Err(e) => e == RecvTimeoutError::Timeout,
         };
-        self.take.extend(std::iter::from_fn(|| self.head.queue.pop()));
+        while let Some(f) = self.head.queue.pop() {
+            self.take.push(f);
+        }
+        self.head.long.store(self.take.len(), Ordering::Relaxed);
         if let Err(e) = self.save() {
             // Once is enough; the recording itself goes on.
             if let Some(safe) = self.safe.take() {
@@ -231,7 +299,7 @@ impl Reel {
         let Some(safe) = &self.safe else { return Ok(()) };
         if self.copy.is_none() {
             let Ok(dir) = safe.folder.try_recv() else { return Ok(()) };
-            let file = File::create(dir.join(SOUND))?;
+            let file = File::create(dir.join(FILE))?;
             self.copy = Some(Backup { dir, file, written: 0, synced: Instant::now() });
         }
         let Some(c) = &mut self.copy else { return Ok(()) };
@@ -244,11 +312,12 @@ impl Reel {
             }
         }
         // What is written is safe from a crash of this program at once.
-        for part in self.take[c.written..].chunks(4096) {
-            let bytes: Vec<u8> = part.iter().flatten().flat_map(|x| x.to_le_bytes()).collect();
+        while c.written < self.take.len() {
+            let to = self.take.len().min(c.written + 4096);
+            let bytes: Vec<u8> = (c.written..to).flat_map(|i| self.take.frame(i)).flat_map(f32::to_le_bytes).collect();
             c.file.write_all(&bytes)?;
+            c.written = to;
         }
-        c.written = self.take.len();
         if c.synced.elapsed() > SYNC {
             c.file.sync_data()?;
             c.synced = Instant::now();
@@ -260,23 +329,39 @@ impl Reel {
 /// The take that a crash has left in `dir`.
 pub fn read(dir: &Path) -> Option<(Heard, Spot)> {
     let memo: Memo = ron::from_str(&std::fs::read_to_string(dir.join(MEMO)).ok()?).ok()?;
-    let bytes = std::fs::read(dir.join(SOUND)).ok()?;
+    let mut file = std::io::BufReader::new(File::open(dir.join(FILE)).ok()?);
     let number = |b: &[u8]| b.try_into().map_or(0.0, f32::from_le_bytes);
     let clean = |x: f32| if x.is_finite() { x } else { 0.0 };
+    let mut b = [0; 8];
     // The last frame may be half there.
-    let frames = bytes.chunks_exact(8).map(|b| [clean(number(&b[..4])), clean(number(&b[4..]))]).collect();
-    let heard = Heard { sample_rate: memo.sample_rate, frames, first: memo.first };
+    let frames = std::iter::from_fn(|| file.read_exact(&mut b).ok().map(|_| [clean(number(&b[..4])), clean(number(&b[4..]))]));
+    let heard = Heard { sample_rate: memo.sample_rate, sound: frames.collect(), first: memo.first };
     (memo.sample_rate > 0.0 && !heard.is_nothing()).then_some((heard, memo.spot))
 }
 
 /// Is there one? Without reading it.
 pub fn is_in(dir: &Path) -> bool {
-    dir.join(MEMO).exists() && std::fs::metadata(dir.join(SOUND)).is_ok_and(|m| m.len() > 8000)
+    dir.join(MEMO).exists() && std::fs::metadata(dir.join(FILE)).is_ok_and(|m| m.len() > 8000)
 }
 
 /// Remove the take in `dir`: it is part of the project now, or not wanted.
 pub fn forget(dir: &Path) {
-    for f in [MEMO, SOUND] {
+    for f in [MEMO, FILE] {
         let _ = std::fs::remove_file(dir.join(f));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_channel_is_kept_once_and_two_are_when_they_differ() {
+        let one = |n: usize| (0..n).map(|i| [i as f32; 2]);
+        let s: Sound = one(5000).collect();
+        assert!(s.right.is_none() && s.len() == 5000);
+        let s: Sound = one(5000).chain([[1.0, 2.0], [3.0, 4.0]]).collect();
+        assert_eq!((s.frame(7), s.frame(5000), s.frame(5001)), ([7.0; 2], [1.0, 2.0], [3.0, 4.0]));
+        assert_eq!(s.sides().map(<[f32]>::len).collect::<Vec<_>>(), [5002; 2]);
     }
 }

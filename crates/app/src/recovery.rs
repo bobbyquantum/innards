@@ -130,7 +130,9 @@ fn work(root: &Path, orders: &Receiver<Order>, trouble: &Sender<String>) {
 
 fn keep(root: &Path, mine: &mut Option<(PathBuf, File)>, p: &Project, origin: Option<&Path>) -> Result<PathBuf, String> {
     let text = |e: std::io::Error| e.to_string();
-    if mine.is_none() {
+    // Somebody may have tidied up; another program that starts right now also
+    // removes a folder that isn't locked yet.
+    if mine.as_ref().is_none_or(|(dir, _)| !dir.join(LOCK).exists()) {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let dir = root.join(format!("{now:020}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).map_err(text)?;
@@ -181,7 +183,7 @@ impl Leftover {
         if let Some((heard, spot)) = tape::read(&self.dir) {
             let taken = |p: &Project, n: &str| p.samples.get(n).is_some() || p.missing.iter().any(|d| d.name == n);
             let name = (1..).map(|i| format!("rescued take {i}")).find(|n| !taken(&p, n)).unwrap_or_default();
-            take::lay(&mut p, &heard, spot, &name, 0.0);
+            take::lay(&mut p, heard, spot, &name, 0.0);
         }
         Ok(p)
     }

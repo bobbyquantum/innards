@@ -335,6 +335,10 @@ impl Desk {
     /// Call once per frame with the seconds since the last one.
     pub fn tick(&mut self, dt: f32) {
         self.studio.collect();
+        for id in self.studio.crashed() {
+            let name = self.p.device(id).map_or(String::new(), |d| d.1.name.clone());
+            self.complain(format!("{name} ran into a bug and is switched off until it is changed"));
+        }
         self.looks.apply(&mut self.studio);
         if self.supply.tick(&mut self.p) || self.studio.behind() {
             self.sync();
@@ -866,8 +870,13 @@ impl Desk {
         }
     }
 
-    /// End a recording whose microphone was unplugged, and keep what it has.
+    /// End a recording whose microphone was unplugged, or whose tape is full,
+    /// and keep what it has.
     fn follow_microphone(&mut self) {
+        if self.recording.as_ref().and_then(|t| t.mic.as_ref()).is_some_and(|m| m.tape.is_full()) {
+            self.stop_recording();
+            self.complain("The recording has ended, since no file can be longer. All of it is on the track");
+        }
         if self.recording.as_ref().and_then(|t| t.mic.as_ref()).is_some_and(Microphone::is_gone) {
             self.stop_recording();
             self.complain("The microphone is gone. What it recorded until then is on the track");
@@ -888,7 +897,7 @@ impl Desk {
             Some(m) => {
                 let heard = m.finish();
                 if take.begun {
-                    self.keep_sound(&heard, spot);
+                    self.keep_sound(heard, spot);
                 }
                 self.settle_copy();
             }
@@ -922,7 +931,7 @@ impl Desk {
         self.sel.clips = [id].into();
     }
 
-    fn keep_sound(&mut self, h: &Heard, spot: Spot) {
+    fn keep_sound(&mut self, h: Heard, spot: Spot) {
         if h.is_nothing() {
             return self.complain("Nothing was recorded. Is the microphone allowed in System Settings?");
         }
@@ -1142,12 +1151,11 @@ impl Desk {
 
     /// Show a project, replacing the open one.
     pub fn open(&mut self, p: Project, path: Option<PathBuf>) {
-        if self.recording.take().is_some() {
-            self.studio.record(false);
-            self.studio.metronome(self.metronome);
-        }
+        self.stop_recording();
         self.recovery.clear();
         self.studio.stop();
+        self.studio.forget();
+        self.levels.clear();
         self.p = p;
         self.songs += 1;
         if let Some(dir) = &path {
@@ -1264,6 +1272,8 @@ impl Desk {
     }
 
     fn opened(&mut self, p: Project, o: Opening) {
+        // Begun while it was loading.
+        self.stop_recording();
         if self.is_dirty() && self.history.revision != o.revision {
             // Edited while it was loading, so nobody was asked about that.
             return self.complain(format!("{} wasn't opened, because this song has changed meanwhile", o.title));
@@ -1714,6 +1724,25 @@ mod tests {
     }
 
     #[test]
+    fn copies_go_on_when_their_folder_is_taken_away() {
+        let dir = folder("tidy");
+        let mut d = Desk::offline_at(Library::at(&dir));
+        d.open(crate::fixture::song(), None);
+        d.rename("First");
+        d.autosave_now();
+        d.recovery.finish();
+        std::fs::remove_dir_all(dir.join("recovery")).unwrap();
+        d.rename("Second");
+        d.autosave_now();
+        d.recovery.finish();
+        d.tick(0.01);
+        assert!(d.notices.iter().all(|n| !n.bad), "{:?}", d.notices);
+        drop(d);
+        assert_eq!(restart(&dir).leftovers.len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn recording_starts_where_the_music_is() {
         let mut d = Desk::offline();
         d.open(crate::fixture::song(), None);
@@ -1764,6 +1793,44 @@ mod tests {
         let mut c: Vec<_> = d.p.track(t).unwrap().clips.iter().map(|c| (c.start, c.end())).collect();
         c.sort();
         assert!(c.windows(2).all(|w| w[0].1 <= w[1].0), "{c:?}");
+    }
+
+    #[test]
+    fn a_take_begun_while_a_song_was_loading_is_kept() {
+        let mut d = Desk::offline();
+        d.open(crate::fixture::song(), None);
+        d.open_later("Slow".into(), None, false, || Ok(Project::new("Slow", 120.0)));
+        let t = d.p.tracks[0].id;
+        d.edit("Clear", |p| p.track_mut(t).map(|t| t.clips.clear()));
+        d.jobs.iter_mut().for_each(|j| if let Job::Open(o) = j { o.revision = d.history.revision });
+        d.saved = d.history.revision;
+        d.select_track(t);
+        d.record();
+        d.studio.live_sender().send(Event::on(60, 0.8));
+        d.run(0.5);
+        d.finish_jobs();
+        assert!(!d.is_recording() && d.p.name != "Slow", "the take is lost");
+        assert_eq!(d.p.track(t).unwrap().clips.len(), 1);
+    }
+
+    #[test]
+    fn a_take_ends_before_it_is_too_long_for_a_file() {
+        let mut d = Desk::offline_at(Library::at(&folder("long")));
+        d.open(crate::fixture::song(), None);
+        let t = d.edit("Add track", |p| p.add_track("Voice", TrackKind::Audio, 0.0));
+        let mut m = Microphone::silent(48_000.0);
+        m.tape.cut(96_000);
+        d.record_on(t, Some(m));
+        d.run(0.1);
+        for seconds in [1.0, 1.5] {
+            assert!(d.is_recording());
+            sing(&d, seconds);
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            d.tick(0.01);
+        }
+        assert!(!d.is_recording() && d.notices.iter().any(|n| n.bad));
+        assert_eq!(d.p.samples.get("take 1").unwrap().len(), 120_000);
+        d.farewell();
     }
 
     #[test]

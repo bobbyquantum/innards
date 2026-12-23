@@ -48,7 +48,7 @@ const MOST: f64 = 10.0;
 /// Line up what the microphone heard with what the player heard. The song's
 /// loop, if it was on: then the clip shows the last complete round, and the
 /// others are in the sample before it.
-pub fn place(h: &Heard, spot: Spot, tempo: &TempoMap, looped: Option<(Tick, Tick)>) -> Placed {
+pub fn place(h: Heard, spot: Spot, tempo: &TempoMap, looped: Option<(Tick, Tick)>) -> Placed {
     let from = spot.from;
     let sr = h.sample_rate as f64;
     let begin = tempo.seconds(from as f64);
@@ -57,6 +57,7 @@ pub fn place(h: &Heard, spot: Spot, tempo: &TempoMap, looped: Option<(Tick, Tick
         _ => 0.0,
     };
     let into = if into.abs() < MOST + spot.count { into } else { 0.0 };
+    let sample_rate = h.sample_rate;
     let mut channels = h.channels();
     if into < 0.0 {
         // The microphone woke up late.
@@ -66,7 +67,7 @@ pub fn place(h: &Heard, spot: Spot, tempo: &TempoMap, looped: Option<(Tick, Tick
         }
     }
     let into = into.max(0.0);
-    let sample = Sample { sample_rate: h.sample_rate, channels, root: 60.0, ..Default::default() };
+    let sample = Sample { sample_rate, channels, root: 60.0, ..Default::default() };
     let long = (sample.len() as f64 / sr - into).max(0.0);
     let to = |seconds: f64| tempo.tick(seconds).round() as Tick;
     if let Some((a, b)) = looped.filter(|l| l.0 < l.1 && from < l.1) {
@@ -149,7 +150,7 @@ pub fn notes_between(t: &Track, from: Tick, to: Tick) -> Vec<Note> {
 
 /// Put a recording on its track, as the sample `name`. Returns the track, the
 /// clip and how many rounds of the loop there are.
-pub fn lay(p: &mut Project, h: &Heard, spot: Spot, name: &str, hue: f32) -> (u64, u64, usize) {
+pub fn lay(p: &mut Project, h: Heard, spot: Spot, name: &str, hue: f32) -> (u64, u64, usize) {
     let placed = place(h, spot, &p.tempo_map(), loop_of(p));
     p.samples.insert(name, named(placed.sample, name));
     let track = track_for(p, spot.track, TrackKind::Audio, hue);
@@ -222,7 +223,7 @@ mod tests {
         let first = song + from - early;
         let frame = ((song + click - first) * sr).round() as usize;
         let frames = (0..(seconds * sr) as usize).map(|i| [(i == frame) as u8 as f32; 2]).collect();
-        (Heard { sample_rate: sr as f32, frames, first: Some(first) }, song)
+        (Heard { sample_rate: sr as f32, sound: frames, first: Some(first) }, song)
     }
 
     fn at(from: Tick, heard_from: Option<f64>) -> Spot {
@@ -239,19 +240,19 @@ mod tests {
         let tempo = TempoMap::new(&[TempoPoint { tick: 0, bpm: 120.0 }]);
         for early in [0.3, 0.0, -0.2] {
             let (h, song) = click_at(3.0, early, 2.0, 4.0);
-            let p = place(&h, at(4 * PPQ, Some(song)), &tempo, None);
+            let p = place(h.clone(), at(4 * PPQ, Some(song)), &tempo, None);
             assert_eq!(p.at, 4 * PPQ);
             assert!((click_in(&p, &tempo) - 3.0).abs() < 1e-4, "{early}: {}", click_in(&p, &tempo));
             assert!(((p.len as f64) / PPQ as f64 * 0.5 - (4.0 - early)).abs() < 0.01);
         }
         // Twelve seconds of count-in are in the sample, before the clip.
         let (h, song) = click_at(3.0, 12.0, 2.0, 16.0);
-        let p = place(&h, Spot { count: 12.0, ..at(4 * PPQ, Some(song)) }, &tempo, None);
+        let p = place(h.clone(), Spot { count: 12.0, ..at(4 * PPQ, Some(song)) }, &tempo, None);
         assert!((p.start - 12.0).abs() < 1e-6 && (click_in(&p, &tempo) - 3.0).abs() < 1e-4);
         // No clock, or nonsense: from the beginning.
         let (h, _) = click_at(3.0, 0.0, 2.0, 4.0);
-        assert_eq!(place(&h, at(0, Some(1e6)), &tempo, None).start, 0.0);
-        assert_eq!(place(&h, at(0, None), &tempo, None).start, 0.0);
+        assert_eq!(place(h.clone(), at(0, Some(1e6)), &tempo, None).start, 0.0);
+        assert_eq!(place(h.clone(), at(0, None), &tempo, None).start, 0.0);
     }
 
     #[test]
@@ -261,13 +262,13 @@ mod tests {
         let tempo = TempoMap::new(&[TempoPoint { tick: 0, bpm: 120.0 }]);
         let round = (0, 4 * PPQ);
         let (h, song) = click_at(4.5, 0.1, 1.0, 6.1);
-        let p = place(&h, at(2 * PPQ, Some(song)), &tempo, Some(round));
+        let p = place(h.clone(), at(2 * PPQ, Some(song)), &tempo, Some(round));
         assert_eq!((p.at, p.len, p.rounds), (0, 4 * PPQ, 3));
         // Song time 4.5 without the loop is 0.5 in the round from 4 to 6.
         assert!((click_in(&p, &tempo) - 0.5).abs() < 1e-4, "{}", click_in(&p, &tempo));
         // Not once around: what there is, up to the end of the loop.
         let (h, song) = click_at(1.5, 0.0, 1.0, 1.5);
-        let p = place(&h, at(2 * PPQ, Some(song)), &tempo, Some(round));
+        let p = place(h.clone(), at(2 * PPQ, Some(song)), &tempo, Some(round));
         assert_eq!((p.at, p.len, p.rounds), (2 * PPQ, 2 * PPQ, 1));
     }
 }
