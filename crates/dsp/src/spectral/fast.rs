@@ -82,9 +82,18 @@ fn quarters(x: &[f32]) -> [&[f32]; 4] {
 fn radix4(xr: &[f32], xi: &[f32], yr: &mut [f32], yi: &mut [f32], s: usize, tw: &[[f32; 6]]) {
     let [ar, br, cr, dr] = quarters(xr);
     let [ai, bi, ci, di] = quarters(xi);
-    for (p, (w, (yr, yi))) in tw.iter().zip(yr.chunks_exact_mut(4 * s).zip(yi.chunks_exact_mut(4 * s))).enumerate() {
+    for (p, (w, (yr, yi))) in tw
+        .iter()
+        .zip(yr.chunks_exact_mut(4 * s).zip(yi.chunks_exact_mut(4 * s)))
+        .enumerate()
+    {
         let r = p * s..(p + 1) * s;
-        let (ar, br, cr, dr) = (&ar[r.clone()], &br[r.clone()], &cr[r.clone()], &dr[r.clone()]);
+        let (ar, br, cr, dr) = (
+            &ar[r.clone()],
+            &br[r.clone()],
+            &cr[r.clone()],
+            &dr[r.clone()],
+        );
         let (ai, bi, ci, di) = (&ai[r.clone()], &bi[r.clone()], &ci[r.clone()], &di[r]);
         let (y0r, y1r, y2r, y3r) = quarters_mut(yr, s);
         let (y0i, y1i, y2i, y3i) = quarters_mut(yi, s);
@@ -149,7 +158,10 @@ mod tests {
             let mut fast = Fast::new(n);
             fast.forward(&mut br, &mut bi);
             for i in 0..n {
-                assert!((ar[i] - br[i]).abs() < 2e-3 && (ai[i] - bi[i]).abs() < 2e-3, "{n} at {i}");
+                assert!(
+                    (ar[i] - br[i]).abs() < 2e-3 && (ai[i] - bi[i]).abs() < 2e-3,
+                    "{n} at {i}"
+                );
             }
             fast.inverse(&mut br, &mut bi);
             assert!(br.iter().zip(&x).all(|(a, b)| (a - b).abs() < 1e-5), "{n}");

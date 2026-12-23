@@ -5,7 +5,7 @@
 
 use innards_dsp::pitch::sing::{AH, Sound, sing};
 use innards_dsp::testkit::make;
-use innards_dsp::{BLOCK, Config, SamplePool, Sample, find, pitch};
+use innards_dsp::{BLOCK, Config, Sample, SamplePool, find, pitch};
 use std::time::Instant;
 
 const SR: f32 = 48_000.0;
@@ -21,10 +21,17 @@ fn main() {
         _ => Sound::Silence,
     })
     .audio;
-    println!("{:<18}{:>9}{:>9}{:>12}", "kernel", "avg %", "worst %", "latency ms");
+    println!(
+        "{:<18}{:>9}{:>9}{:>12}",
+        "kernel", "avg %", "worst %", "latency ms"
+    );
     for (kind, mode, inputs) in [
         ("autotune", 0, &[("speed", 0.0)][..]),
-        ("autotune", 0, &[("speed", 0.0), ("transpose", 12.0), ("formant", 3.0)]),
+        (
+            "autotune",
+            0,
+            &[("speed", 0.0), ("transpose", 12.0), ("formant", 3.0)],
+        ),
         ("autotune", 1, &[]),
         ("harmony", 0, &[]),
         ("pitch.track", 0, &[]),
@@ -48,15 +55,24 @@ fn main() {
     let seconds = clip.seconds() as f64;
     let t = Instant::now();
     std::hint::black_box(pitch::stretch(&clip, 1.3, 2.0));
-    println!("stretch: {:.0}x real time (stereo)", seconds / t.elapsed().as_secs_f64());
+    println!(
+        "stretch: {:.0}x real time (stereo)",
+        seconds / t.elapsed().as_secs_f64()
+    );
     let t = Instant::now();
     std::hint::black_box(pitch::track_pitch(&voice, SR));
-    println!("track_pitch: {:.0}x real time", seconds / t.elapsed().as_secs_f64());
+    println!(
+        "track_pitch: {:.0}x real time",
+        seconds / t.elapsed().as_secs_f64()
+    );
 }
 
 fn kernel(kind: &str, mode: u32, set: &[(&str, f32)], voice: &[f32]) {
     let Some(def) = find(kind) else { return };
-    let config = Config { mode, ..Config::default() };
+    let config = Config {
+        mode,
+        ..Config::default()
+    };
     let blocks = voice.len() / BLOCK;
     let mut best = vec![f64::MAX; blocks];
     let mut latency = 0;
@@ -64,19 +80,30 @@ fn kernel(kind: &str, mode: u32, set: &[(&str, f32)], voice: &[f32]) {
         .inputs
         .iter()
         .map(|p| {
-            let v = set.iter().find(|s| s.0 == p.name).map_or(p.default, |s| s.1);
+            let v = set
+                .iter()
+                .find(|s| s.0 == p.name)
+                .map_or(p.default, |s| s.1);
             vec![v; BLOCK]
         })
         .collect();
     // Audio inputs are the ones declared −1..1 with a default of 0.
-    let audio: Vec<bool> = def.inputs.iter().map(|p| p.min == -1.0 && p.max == 1.0).collect();
+    let audio: Vec<bool> = def
+        .inputs
+        .iter()
+        .map(|p| p.min == -1.0 && p.max == 1.0)
+        .collect();
     let mut outs = vec![vec![0.0f32; BLOCK]; def.outputs.len()];
     for _ in 0..PASSES {
         let mut k = make(kind, &config, SR, &SamplePool::default());
         latency = k.latency();
         for (b, best) in best.iter_mut().enumerate() {
             let x = &voice[b * BLOCK..(b + 1) * BLOCK];
-            let ins: Vec<&[f32]> = constants.iter().zip(&audio).map(|(c, a)| if *a { x } else { c.as_slice() }).collect();
+            let ins: Vec<&[f32]> = constants
+                .iter()
+                .zip(&audio)
+                .map(|(c, a)| if *a { x } else { c.as_slice() })
+                .collect();
             let mut or: Vec<&mut [f32]> = outs.iter_mut().map(|o| o.as_mut_slice()).collect();
             let t = Instant::now();
             k.process(&ins, &mut or);
@@ -86,6 +113,13 @@ fn kernel(kind: &str, mode: u32, set: &[(&str, f32)], voice: &[f32]) {
     let budget = BLOCK as f64 / SR as f64;
     let avg = best.iter().sum::<f64>() / blocks as f64 / budget * 100.0;
     let worst = best.iter().fold(0.0f64, |m, t| m.max(*t)) / budget * 100.0;
-    let name = if mode == 0 { kind.to_string() } else { format!("{kind} m{mode}") };
-    println!("{name:<18}{avg:>9.2}{worst:>9.2}{:>12.1}", latency as f32 / SR * 1e3);
+    let name = if mode == 0 {
+        kind.to_string()
+    } else {
+        format!("{kind} m{mode}")
+    };
+    println!(
+        "{name:<18}{avg:>9.2}{worst:>9.2}{:>12.1}",
+        latency as f32 / SR * 1e3
+    );
 }

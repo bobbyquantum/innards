@@ -176,7 +176,11 @@ impl<const PAIRS: usize> Stft<PAIRS> {
     /// Push one stereo sample per input pair, get one back. Every hop,
     /// `edit` sees the spectra; what it leaves in the first one is played.
     #[inline]
-    pub fn run(&mut self, x: [[f32; 2]; PAIRS], edit: impl FnOnce(&mut [Spectrum; PAIRS])) -> [f32; 2] {
+    pub fn run(
+        &mut self,
+        x: [[f32; 2]; PAIRS],
+        edit: impl FnOnce(&mut [Spectrum; PAIRS]),
+    ) -> [f32; 2] {
         for (ring, x) in self.input.iter_mut().zip(x) {
             ring[0][self.pos] = x[0];
             ring[1][self.pos] = x[1];
@@ -235,7 +239,13 @@ impl<const PAIRS: usize> Stft<PAIRS> {
         for (out, y) in self.output.iter_mut().zip([&self.re, &self.im]) {
             let (new, old) = out.split_at_mut(self.pos);
             let quiet = n - self.span;
-            for (i, (o, w)) in old.iter_mut().chain(new).zip(&self.back).enumerate().skip(quiet) {
+            for (i, (o, w)) in old
+                .iter_mut()
+                .chain(new)
+                .zip(&self.back)
+                .enumerate()
+                .skip(quiet)
+            {
                 *o += y[(i + turn) & (n - 1)] * w;
             }
         }

@@ -20,8 +20,16 @@ use crate::spectral::{Onsets, Peaks, size_for};
 /// `(len * ratio_time).round()` frames long; slices, loop points, tempo and
 /// root follow.
 pub fn stretch(sample: &Sample, ratio_time: f64, semitones: f32) -> Sample {
-    let ratio = if ratio_time.is_finite() { ratio_time.clamp(0.02, 50.0) } else { 1.0 };
-    let semitones = if semitones.is_finite() { semitones.clamp(-48.0, 48.0) } else { 0.0 };
+    let ratio = if ratio_time.is_finite() {
+        ratio_time.clamp(0.02, 50.0)
+    } else {
+        1.0
+    };
+    let semitones = if semitones.is_finite() {
+        semitones.clamp(-48.0, 48.0)
+    } else {
+        0.0
+    };
     let pitch = (semitones as f64 / 12.0).exp2();
     let len = (sample.len() as f64 * ratio).round() as usize;
     // Stretch by both ratios, then play faster by the pitch ratio.
@@ -34,7 +42,13 @@ pub fn stretch(sample: &Sample, ratio_time: f64, semitones: f32) -> Sample {
     };
     let channels = longer
         .into_iter()
-        .map(|c| if pitch == 1.0 { fit(c, len) } else { resample(&c, pitch, len) })
+        .map(|c| {
+            if pitch == 1.0 {
+                fit(c, len)
+            } else {
+                resample(&c, pitch, len)
+            }
+        })
         .collect();
     let at = |i: usize| ((i as f64 * ratio).round() as usize).min(len);
     Sample {
@@ -77,7 +91,8 @@ fn resample(x: &[f32], step: f64, len: usize) -> Vec<f32> {
                     let p = (k as f64 - at).abs() * FINE as f64;
                     let j = (p as usize).min(size);
                     let t = (p - j as f64) as f32;
-                    x.get(k).map_or(0.0, |v| v * (table[j] + (table[j + 1] - table[j]) * t))
+                    x.get(k)
+                        .map_or(0.0, |v| v * (table[j] + (table[j + 1] - table[j]) * t))
                 })
                 .sum()
         })
@@ -125,7 +140,10 @@ impl TimeMap {
     }
 
     fn input(&self, out: f64) -> f64 {
-        let i = self.knots.partition_point(|k| k.0 <= out).clamp(1, self.knots.len() - 1);
+        let i = self
+            .knots
+            .partition_point(|k| k.0 <= out)
+            .clamp(1, self.knots.len() - 1);
         let (a, b) = (self.knots[i - 1], self.knots[i]);
         a.1 + (b.1 - a.1) * (out - a.0) / (b.0 - a.0).max(1e-9)
     }
@@ -134,7 +152,11 @@ impl TimeMap {
     /// (start, end) in output and in input time.
     fn segment(&self, out: f64) -> ((f64, f64), (f64, f64)) {
         let i = self.attacks.partition_point(|a| a.0 <= out);
-        let from = if i == 0 { (f64::MIN, f64::MIN) } else { self.attacks[i - 1] };
+        let from = if i == 0 {
+            (f64::MIN, f64::MIN)
+        } else {
+            self.attacks[i - 1]
+        };
         let to = self.attacks.get(i).copied().unwrap_or((f64::MAX, f64::MAX));
         ((from.0, to.0), (from.1, to.1))
     }
@@ -162,7 +184,10 @@ impl Stretcher {
         let (tonal, percussive) = separate(&s.channels, size_for(sr, 2048));
         // A little lead-in, as the attack is located by its steepest slope.
         let map = TimeMap::new(
-            &attacks.iter().map(|a| a.saturating_sub((0.0015 * sr) as usize)).collect::<Vec<_>>(),
+            &attacks
+                .iter()
+                .map(|a| a.saturating_sub((0.0015 * sr) as usize))
+                .collect::<Vec<_>>(),
             s.len(),
             factor,
             0.012 * sr as f64,
@@ -195,7 +220,9 @@ impl Stretcher {
             for (i, w) in window.iter().enumerate() {
                 let k = i as i64 - half;
                 let v = usize::try_from(from + k).ok().and_then(|i| x.get(i));
-                let o = usize::try_from(centre + k).ok().and_then(|i| out.get_mut(i));
+                let o = usize::try_from(centre + k)
+                    .ok()
+                    .and_then(|i| out.get_mut(i));
                 if let (Some(v), Some(o)) = (v, o) {
                     *o += v * w;
                 }
@@ -228,7 +255,13 @@ impl Stretcher {
             last_start = so;
             // Never look across an attack, or it would be heard early.
             now.load([pair(0), pair(1)], from, (si, ei), &window, &mut fft);
-            before.load([pair(0), pair(1)], from - hop as i64, (si, ei), &window, &mut fft);
+            before.load(
+                [pair(0), pair(1)],
+                from - hop as i64,
+                (si, ei),
+                &window,
+                &mut fft,
+            );
             for (k, p) in power.iter_mut().enumerate() {
                 *p = now.power(k);
             }
@@ -237,7 +270,11 @@ impl Stretcher {
                 // Rotate the whole region so its peak carries on from where
                 // the last output frame left it, having turned as far as the
                 // input did over the same time.
-                let (c, s) = if fresh { (1.0, 0.0) } else { played.lead_over(&before, r.peak) };
+                let (c, s) = if fresh {
+                    (1.0, 0.0)
+                } else {
+                    played.lead_over(&before, r.peak)
+                };
                 now.rotate(r.from, r.to, c, s);
             }
             played.keep(&now);
@@ -245,7 +282,8 @@ impl Stretcher {
             for (i, w) in window.iter().enumerate() {
                 let k = i as i64 - half;
                 let (o, x) = (centre + k, from + k);
-                let inside = (o as f64) >= so && (o as f64) < eo && (x as f64) >= si && (x as f64) < ei;
+                let inside =
+                    (o as f64) >= so && (o as f64) < eo && (x as f64) >= si && (x as f64) < ei;
                 if !inside || o < 0 || o >= frames as i64 {
                     continue;
                 }
@@ -258,7 +296,9 @@ impl Stretcher {
         }
         out.truncate(self.tonal.len());
         for c in &mut out {
-            c.iter_mut().zip(&weight).for_each(|(x, w)| *x /= w.max(0.05));
+            c.iter_mut()
+                .zip(&weight)
+                .for_each(|(x, w)| *x /= w.max(0.05));
         }
         out
     }
@@ -284,7 +324,14 @@ impl Frame {
 
     /// Window and transform the input around `centre`, ignoring everything
     /// outside `limits`.
-    fn load(&mut self, x: [&Vec<f32>; 2], centre: i64, limits: (f64, f64), window: &[f32], fft: &mut Fast) {
+    fn load(
+        &mut self,
+        x: [&Vec<f32>; 2],
+        centre: i64,
+        limits: (f64, f64),
+        window: &[f32],
+        fft: &mut Fast,
+    ) {
         let n = window.len();
         for (i, w) in window.iter().enumerate() {
             let at = centre + i as i64 - n as i64 / 2;
@@ -316,7 +363,12 @@ impl Frame {
     fn rotate(&mut self, from: usize, to: usize, c: f32, s: f32) {
         for b in &mut self.bins[from..to] {
             let [lr, li, rr, ri] = *b;
-            *b = [lr * c - li * s, lr * s + li * c, rr * c - ri * s, rr * s + ri * c];
+            *b = [
+                lr * c - li * s,
+                lr * s + li * c,
+                rr * c - ri * s,
+                rr * s + ri * c,
+            ];
         }
     }
 
@@ -330,7 +382,11 @@ impl Frame {
         let re = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
         let im = a[1] * b[0] - a[0] * b[1] + a[3] * b[2] - a[2] * b[3];
         let size = re.hypot(im);
-        if size > 1e-20 { (re / size, im / size) } else { (1.0, 0.0) }
+        if size > 1e-20 {
+            (re / size, im / size)
+        } else {
+            (1.0, 0.0)
+        }
     }
 
     /// Back to the time domain, left in `re`, right in `im`.
@@ -375,7 +431,9 @@ fn separate(channels: &[Vec<f32>], n: usize) -> (Vec<Vec<f32>>, Vec<Vec<f32>>) {
         for (k, m) in mags[slot].iter_mut().enumerate() {
             *m = spectra[slot].power(k).sqrt();
         }
-        let Some(mid) = t.checked_sub(REACH) else { continue };
+        let Some(mid) = t.checked_sub(REACH) else {
+            continue;
+        };
         let here = mid % ring;
         for k in 0..bins {
             for (l, m) in line.iter_mut().zip(&mags) {
@@ -394,7 +452,9 @@ fn separate(channels: &[Vec<f32>], n: usize) -> (Vec<Vec<f32>>, Vec<Vec<f32>>) {
         spectra[here].synthesise(&mut fft);
         for (i, w) in window.iter().enumerate() {
             let at = centre(mid) + i as i64 - n as i64 / 2;
-            let Some(at) = usize::try_from(at).ok().filter(|a| *a < len) else { continue };
+            let Some(at) = usize::try_from(at).ok().filter(|a| *a < len) else {
+                continue;
+            };
             let j = i ^ (n / 2);
             // Squared Hann at four-fold overlap adds up to 1.5.
             tonal[0][at] += spectra[here].re[j] * w / 1.5;
@@ -433,7 +493,11 @@ pub struct PitchPoint {
 /// Pitch curve of a monophonic clip, a point every ~5 ms. Looks at the whole
 /// clip before deciding, so it is more reliable than the live tracker.
 pub fn track_pitch(x: &[f32], sr: f32) -> Vec<PitchPoint> {
-    let sr = if sr.is_finite() { sr.clamp(4_000.0, 768_000.0) } else { 48_000.0 };
+    let sr = if sr.is_finite() {
+        sr.clamp(4_000.0, 768_000.0)
+    } else {
+        48_000.0
+    };
     let mut tracker = Tracker::new(sr, 50.0, 1500.0_f32.min(sr / 8.0));
     let mut seen: Vec<Seen> = vec![];
     let tail = tracker.lag() as usize + tracker.hop();
@@ -494,7 +558,11 @@ fn best_path(seen: &[Seen]) -> Vec<usize> {
         let mut next = vec![f64::MAX; CANDS];
         let mut from = [0u8; CANDS];
         for (j, c) in s.set.0[..s.set.1].iter().enumerate() {
-            let options: &[_] = if t == 0 { &[] } else { &seen[t - 1].set.0[..seen[t - 1].set.1] };
+            let options: &[_] = if t == 0 {
+                &[]
+            } else {
+                &seen[t - 1].set.0[..seen[t - 1].set.1]
+            };
             let (i, come) = options
                 .iter()
                 .enumerate()
@@ -507,7 +575,9 @@ fn best_path(seen: &[Seen]) -> Vec<usize> {
         cost = next;
         back.push(from);
     }
-    let mut at = (0..CANDS).min_by(|a, b| cost[*a].total_cmp(&cost[*b])).unwrap_or(0);
+    let mut at = (0..CANDS)
+        .min_by(|a, b| cost[*a].total_cmp(&cost[*b]))
+        .unwrap_or(0);
     let mut path = vec![0; seen.len()];
     for (t, p) in path.iter_mut().enumerate().rev() {
         *p = at;

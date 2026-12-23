@@ -45,9 +45,10 @@ impl Kernel for PitchShift {
                 let keep = ctl(i[3][s], 0.0, 1.0, 0.0);
                 let formant = ctl(i[4][s], -12.0, 12.0, 0.0);
                 let ratio = exp2(shift / 12.0);
-                let formants = (keep * shift.abs() > 0.01 || formant.abs() > 0.01).then(|| Formants {
-                    ratio: exp2((shift * (1.0 - keep) + formant) / 12.0),
-                });
+                let formants =
+                    (keep * shift.abs() > 0.01 || formant.abs() > 0.01).then(|| Formants {
+                        ratio: exp2((shift * (1.0 - keep) + formant) / 12.0),
+                    });
                 let ahead = half - onsets.age();
                 let attack = (ahead > 0 && ahead < half).then_some(ahead as f32);
                 shifter.run(&mut spec[0], |f| f * ratio, formants, attack);
@@ -132,7 +133,10 @@ impl Octaver {
         }
         for b in 0..BANDS {
             let f = centres[b].0;
-            let sum: f32 = centres.iter().map(|(g, w)| (1.0 + ((f - g) / w).powi(2)).powi(-4)).sum();
+            let sum: f32 = centres
+                .iter()
+                .map(|(g, w)| (1.0 + ((f - g) / w).powi(2)).powi(-4))
+                .sum();
             // Real input: half of it is at negative frequencies.
             let sum = 0.5 * sum;
             k.level[b] = 1.0 / sum;
@@ -205,11 +209,15 @@ impl Kernel for Octaver {
                 two += l2[b];
                 up += lu[b];
             }
-            let k = smooth_coef(1.0 / (std::f32::consts::TAU * ctl(i[5][s], 200.0, 8000.0, 2000.0)), self.sr);
+            let k = smooth_coef(
+                1.0 / (std::f32::consts::TAU * ctl(i[5][s], 200.0, 8000.0, 2000.0)),
+                self.sr,
+            );
             self.tone[0] += (one - self.tone[0]) * k;
             self.tone[1] += (two - self.tone[1]) * k;
             let level = |p: usize| ctl(i[p][s], 0.0, 2.0, 0.0);
-            o[0][s] = x * level(1) + self.tone[0] * level(2) + self.tone[1] * level(3) + up * level(4);
+            o[0][s] =
+                x * level(1) + self.tone[0] * level(2) + self.tone[1] * level(3) + up * level(4);
             o[1][s] = self.tone[0];
             o[2][s] = self.tone[1];
             o[3][s] = up;
@@ -295,7 +303,9 @@ impl Kernel for FreqShift {
 /// Used here rotated by 90° as a phase splitter. `transition` is relative to
 /// the sample rate of the half-band design.
 fn halfband_poles(count: usize, transition: f64) -> Vec<f32> {
-    let k = ((1.0 - 2.0 * transition) * std::f64::consts::FRAC_PI_4).tan().powi(2);
+    let k = ((1.0 - 2.0 * transition) * std::f64::consts::FRAC_PI_4)
+        .tan()
+        .powi(2);
     let root = (1.0 - k * k).powf(0.25);
     let e = 0.5 * (1.0 - root) / (1.0 + root);
     let e4 = e.powi(4);

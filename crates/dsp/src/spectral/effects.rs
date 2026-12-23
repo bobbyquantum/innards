@@ -55,7 +55,14 @@ impl Freeze {
 }
 
 /// Remember this spectrum and how fast its partials turn.
-fn capture(held: &mut Spectrum, prev: &Spectrum, now: &Spectrum, peaks: &mut Peaks, power: &mut [f32], advance: &mut [f32]) {
+fn capture(
+    held: &mut Spectrum,
+    prev: &Spectrum,
+    now: &Spectrum,
+    peaks: &mut Peaks,
+    power: &mut [f32],
+    advance: &mut [f32],
+) {
     held.copy_from(now);
     now.power(power);
     peaks.find(power);
@@ -67,7 +74,11 @@ fn capture(held: &mut Spectrum, prev: &Spectrum, now: &Spectrum, peaks: &mut Pea
             re += now.re[c][p] * prev.re[c][p] + now.im[c][p] * prev.im[c][p];
             im += now.im[c][p] * prev.re[c][p] - now.re[c][p] * prev.im[c][p];
         }
-        let cycles = if re == 0.0 && im == 0.0 { 0.0 } else { im.atan2(re) / std::f32::consts::TAU };
+        let cycles = if re == 0.0 && im == 0.0 {
+            0.0
+        } else {
+            im.atan2(re) / std::f32::consts::TAU
+        };
         advance[r.from..r.to].fill(cycles);
     }
 }
@@ -230,7 +241,11 @@ impl Kernel for Blur {
         for s in 0..o[0].len() {
             let y = stft.run([[audio(i[0][s]), audio(i[1][s])]], |spec| {
                 let time = ctl(i[2][s], 0.0, 20.0, 0.0);
-                let keep = if time < 1e-3 { 0.0 } else { (-smear.seconds_per_hop / time).exp() };
+                let keep = if time < 1e-3 {
+                    0.0
+                } else {
+                    (-smear.seconds_per_hop / time).exp()
+                };
                 let spread = ctl(i[3][s], 0.0, 4000.0, 0.0) / smear.bin_hz;
                 smear.run(&mut spec[0], keep, spread as usize);
             });
@@ -349,7 +364,10 @@ impl Kernel for Gate {
             let y = stft.run([[audio(i[0][s]), audio(i[1][s])]], |spec| {
                 let threshold = db_to_gain(2.0 * ctl(i[3][s], -60.0, 80.0, 0.0));
                 let floor = db_to_gain(-ctl(i[4][s], 0.0, 120.0, 0.0));
-                let release = smooth_coef(ctl(i[5][s], 1.0, 5000.0, 80.0) * 1e-3, 1.0 / denoise.hop_seconds);
+                let release = smooth_coef(
+                    ctl(i[5][s], 1.0, 5000.0, 80.0) * 1e-3,
+                    1.0 / denoise.hop_seconds,
+                );
                 denoise.edit(&mut spec[0], i[2][s] > 0.5, threshold, floor, release);
             });
             o[0][s] = y[0];
@@ -558,7 +576,11 @@ impl Kernel for Morph {
                 [audio(i[2][s]), audio(i[3][s])],
             ];
             let y = stft.run(x, |spec| {
-                blend.run(spec, ctl(i[4][s], 0.0, 1.0, 0.5), ctl(i[5][s], 0.0, 1.0, 0.5));
+                blend.run(
+                    spec,
+                    ctl(i[4][s], 0.0, 1.0, 0.5),
+                    ctl(i[5][s], 0.0, 1.0, 0.5),
+                );
             });
             o[0][s] = y[0];
             o[1][s] = y[1];
@@ -669,7 +691,11 @@ impl Robot {
         let split = ((3000.0 / self.bin_hz) as usize).min(self.mag.len());
         let sum = |x: &[f32]| x.iter().map(|m| m * m).sum::<f32>();
         let (low, high) = (sum(&self.mag[..split]), sum(&self.mag[split..]));
-        self.hiss = if high > low { 1.0 } else { (high / (low + 1e-12)).powi(2) };
+        self.hiss = if high > low {
+            1.0
+        } else {
+            (high / (low + 1e-12)).powi(2)
+        };
         self.envelope.run(&self.mag, &mut self.raw_env);
         for (k, e) in self.env.iter_mut().enumerate() {
             *e = sample_at(&self.raw_env, k as f32 / formant);
