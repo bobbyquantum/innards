@@ -546,7 +546,9 @@ fn sockets_of_a_patch_come_and_go() {
     h.wait(900);
     h.path = vec![osc];
     let ins = h.patch().inputs.len();
-    h.view.right_click(vec2(700.0, 900.0)).wait(300).click_on("Add an input");
+    h.view.right_click(vec2(700.0, 900.0));
+    h.wait(300);
+    h.view.click_on("Add an input");
     h.wait(300);
     assert_eq!(h.patch().inputs.len(), ins + 1);
     h.view.key("f2").wait(100).key("cmd+a").type_text("wobble").key("enter");
@@ -566,7 +568,9 @@ fn sockets_of_a_patch_come_and_go() {
 fn a_knob_becomes_a_number_and_a_patch_can_be_emptied() {
     let mut h = Hands::new(false);
     let before = h.raw();
-    h.view.right_click(h.at("resonance.out") - vec2(16.0, 0.0)).wait(300).click_on("Turn into a number");
+    h.view.right_click(h.at("resonance.out") - vec2(16.0, 0.0));
+    h.wait(300);
+    h.view.click_on("Turn into a number");
     h.wait(200);
     let mut names = HashSet::new();
     edits::knob_names(&h.raw(), &mut names);
