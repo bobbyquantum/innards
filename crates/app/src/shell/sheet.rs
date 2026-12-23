@@ -1,7 +1,7 @@
 //! The sheet with all shortcuts, opened with `?`.
 
 use innards_ui::theme;
-use innards_ui::{Align, Rect, Ui, vec2};
+use innards_ui::{Align, Command, Rect, Ui, vec2};
 
 use super::Shell;
 use super::steps::key_cap;
@@ -72,7 +72,8 @@ impl Shell {
         let tall = |c: &Vec<Group>| c.iter().map(|g| HEAD + LINE * g.lines.len() as f32).sum::<f32>();
         let content = columns.iter().map(tall).fold(0.0, f32::max);
         let size = vec2(size.x, (content + 86.0).min(w.h - 40.0));
-        ui.modal("Keyboard shortcuts", size, &mut open, |ui, r| {
+        let again = ui.modal("Keyboard shortcuts", size, &mut open, |ui, r| {
+            let again = ui.command(Command::new("Close shortcuts").shortcut("?").hidden());
             let area = innards_ui::widgets::ScrollArea::new("shortcuts");
             area.show(ui, r, |ui, r| {
                 const GAP: f32 = 30.0;
@@ -83,8 +84,9 @@ impl Shell {
                 }
                 vec2(r.w, content)
             });
+            again
         });
-        self.dialogs.sheet_open = open;
+        self.dialogs.sheet_open = open && again != Some(true);
     }
 }
 

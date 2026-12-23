@@ -1,7 +1,7 @@
 //! The frame, start screen and browser, used the way a person would.
 
 use innards_song::Project;
-use innards_ui::{App, Headless, Rect, Vec2};
+use innards_ui::{App, Headless, Rect, Vec2, vec2};
 
 use super::Shell;
 use crate::desk::{Desk, Dock, Place};
@@ -389,6 +389,37 @@ fn sheets_open_and_close_with_keys() {
         assert!(!h.ui().any_popup_open(), "{key}");
         assert_eq!(shell.desk.place(), &Place::Song);
     }
+}
+
+/// Nobody should have to know about esc.
+#[test]
+fn dialogs_can_be_closed_with_the_mouse() {
+    let (mut shell, mut h) = song("cross");
+    for key in ["?", "cmd+,", "cmd+e"] {
+        // The export dialog has choices: its key doesn't close it.
+        let ways = if key == "cmd+e" { &["cross", "beside"][..] } else { &["cross", "beside", "again"] };
+        for way in ways {
+            h.key(key).frame(&mut shell).wait(400).frame(&mut shell);
+            assert!(h.ui().any_popup_open(), "{key}");
+            match *way {
+                "cross" => h.click_on("Close"),
+                "beside" => h.click(vec2(6.0, 450.0)),
+                _ => h.key(key),
+            };
+            h.frame(&mut shell).wait(300).frame(&mut shell).wait(300).frame(&mut shell);
+            assert!(!h.ui().any_popup_open(), "{key} {way}");
+            assert_eq!(shell.desk.place(), &Place::Song);
+        }
+    }
+}
+
+#[test]
+fn the_browser_has_a_way_out() {
+    let (mut shell, mut h) = song("way-out");
+    h.key("cmd+b").frame(&mut shell).wait(400).frame(&mut shell);
+    assert!(shell.browser_open);
+    h.click_on("Close the browser").frame(&mut shell).wait(300).frame(&mut shell);
+    assert!(!shell.browser_open);
 }
 
 #[test]

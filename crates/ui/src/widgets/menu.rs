@@ -5,6 +5,7 @@ use std::hash::Hash;
 use crate::geom::{Rect, Vec2, rect, vec2};
 use crate::gfx::{Align, Icon};
 use crate::theme::{self, Hue};
+use super::Button;
 use crate::ui::{Cursor, Edit, Id, IdSource, Key, Placement, Response, Sense, Shortcut, Ui};
 
 const ROW: f32 = 26.0;
@@ -280,8 +281,9 @@ impl Ui {
     }
 
     /// A dialog in the middle of the window that blocks everything else
-    /// while `open`. Esc sets `open` to false. `f` draws into the inside,
-    /// below the title.
+    /// while `open`. Esc, the cross in its corner and a click beside it set
+    /// `open` to false, so closing must always be harmless. `f` draws into
+    /// the inside, below the title.
     ///
     /// Use it rarely: prefer doing things at once with undo.
     pub fn modal<R>(
@@ -308,9 +310,18 @@ impl Ui {
             let head = inner.take_top(20.0);
             ui.p.text_in(head, Align::Left, title, &theme::title());
             inner.take_top(14.0);
-            ui.scope(title, |ui| f(ui, inner))
+            let out = ui.scope(title, |ui| f(ui, inner));
+            let cross = rect(r.right() - 44.0, head.center().y - 15.0, 30.0, 30.0);
+            let b = Button::icon(Icon::Close).id((title, "close dialog")).ghost();
+            (out, b.tip_key("Close", "", "esc").show(ui, cross).clicked)
         });
-        if out.is_none() {
+        let closed = out.as_ref().is_some_and(|(_, closed)| *closed);
+        let out = out.map(|(out, _)| out);
+        if closed {
+            // The next frame, which sees it closed, puts it away.
+            *open = false;
+            self.request_redraw();
+        } else if out.is_none() {
             *open = false;
             *self.state::<bool>(id) = false;
         }

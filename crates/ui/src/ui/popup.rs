@@ -203,7 +203,9 @@ impl Ui {
         let r = rect(r.x, r.y + lerp(10.0, 0.0, t), r.w, r.h);
         Some(self.overlay(layer_of(depth, true), |ui| {
             let id = id.with("outside");
-            if ui.interact(id, w, Sense::BLOCK | Sense::CLICK).clicked && from_top.is_some() {
+            // Not the second half of a double-click that opened it.
+            let settled = from_top.is_some() || t > 0.5;
+            if ui.interact(id, w, Sense::BLOCK | Sense::CLICK).clicked && settled {
                 ui.popups.stack.truncate(depth);
             }
             ui.interact(id.with("inside"), r, Sense::BLOCK | Sense::SCROLL);

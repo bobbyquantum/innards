@@ -9,7 +9,7 @@ use innards_song::Project;
 use innards_song::file::{EXTENSION, Refused};
 use innards_ui::theme;
 use innards_ui::widgets::{Button, Segmented, Switch, progress};
-use innards_ui::{Align, Key, Rect, Ui, Waker, rect, vec2};
+use innards_ui::{Align, Command, Key, Rect, Ui, Waker, rect, vec2};
 
 use super::Shell;
 use crate::desk::{Desk, Wish, title_of};
@@ -413,8 +413,9 @@ impl Shell {
     fn settings(&mut self, ui: &mut Ui) {
         let mut open = self.dialogs.settings_open;
         let (desk, keys, steps) = (&mut self.desk, &self.keys, &mut self.steps);
-        let mut sheet = false;
+        let (mut sheet, mut again) = (false, false);
         ui.modal("Settings", vec2(560.0, 488.0), &mut open, |ui, mut r| {
+            again = ui.command(Command::new("Close settings").shortcut("cmd+,").hidden());
             heading(ui, &mut r, "Sound");
             let ms = |frames: usize| frames as f32 / desk.studio.sample_rate() * 1000.0;
             line(ui, &mut r, "Output", &format!("{}, {} kHz", desk.output_name(), desk.studio.sample_rate() / 1000.0));
@@ -456,7 +457,7 @@ impl Shell {
                 desk.notice("The first steps are back");
             }
         });
-        self.dialogs.settings_open = open && !sheet;
+        self.dialogs.settings_open = open && !sheet && !again;
         self.dialogs.sheet_open |= sheet;
     }
 

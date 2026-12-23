@@ -48,6 +48,8 @@ pub struct Browser {
     reveal: Option<usize>,
     /// Put the cursor into the search field.
     pub find: bool,
+    /// Its cross was clicked.
+    pub leave: bool,
     /// A file that is in the pool only because it is being dragged.
     guest: Option<String>,
 }
@@ -68,6 +70,7 @@ impl Default for Browser {
             made_from: 0,
             reveal: None,
             find: false,
+            leave: false,
             guest: None,
         }
     }
@@ -126,7 +129,11 @@ impl Browser {
         ui.p.vline(r.x, r.y, r.bottom(), hair, theme::EDGE);
         let mut x = r;
         x.skip_top(10.0);
-        self.search_field(ui, desk, x.take_top(30.0).inset_xy(10.0, 0.0));
+        let mut head = x.take_top(30.0).inset_xy(10.0, 0.0);
+        let cross = Button::icon(Icon::Close).id("close browser").ghost().tip_key("Close the browser", "", "cmd+b");
+        self.leave |= cross.show(ui, head.take_right(28.0)).clicked;
+        head.take_right(4.0);
+        self.search_field(ui, desk, head);
         x.skip_top(8.0);
         if !self.filter.searching() {
             self.sections(ui, x.take_top(32.0).inset_xy(10.0, 0.0));

@@ -305,6 +305,10 @@ impl App for Shell {
             let gap = r.take_right(5.0);
             splitter(ui, "browser", gap, &mut self.browser_w, 220.0..=520.0, true);
             ui.clip(drawer, 0.0, |ui| ui.scope("browser", |ui| self.views.browser.show(ui, &mut self.desk, drawer)));
+            if std::mem::take(&mut self.views.browser.leave) {
+                self.browser_open = false;
+                ui.request_redraw();
+            }
         }
         self.stage(ui, r);
         self.rail(ui, rail);
