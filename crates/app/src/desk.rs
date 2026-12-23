@@ -1723,6 +1723,71 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// On macOS: `hdiutil create -size 6m -fs HFS+ -volname small small.dmg`,
+    /// `hdiutil attach -nobrowse -mountpoint DIR small.dmg`.
+    #[test]
+    #[ignore = "needs a small empty disk at SMALL_DISK"]
+    fn a_full_disk_costs_nothing_that_was_there() {
+        let disk = PathBuf::from(std::env::var("SMALL_DISK").expect("SMALL_DISK"));
+        let mut d = Desk::offline_at(Library::at(&disk.join("library")));
+        d.open(crate::fixture::song(), None);
+        let song = disk.join("Song");
+        d.save(&song);
+        assert!(!d.is_dirty(), "{:?}", d.notices);
+        let was = std::fs::read_to_string(song.join("project.ron")).unwrap();
+        // Ten times as long as there is room for.
+        let t = d.edit("Add track", |p| p.add_track("Voice", TrackKind::Audio, 0.0));
+        d.record_on(t, Some(Microphone::silent(48_000.0)));
+        d.run(0.1);
+        for _ in 0..15 {
+            sing(&d, 10.0);
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            d.tick(0.01);
+        }
+        d.recovery.finish();
+        d.tick(0.01);
+        let bad = |d: &Desk| d.notices.iter().filter(|n| n.bad).map(|n| n.text.clone()).collect::<Vec<_>>();
+        println!("{:?}", bad(&d));
+        assert_eq!(bad(&d).len(), 1);
+        d.stop_recording();
+        assert_eq!(d.p.samples.get("take 1").unwrap().len(), 150 * 48_000);
+        d.recovery.finish();
+        d.save(&song);
+        assert!(d.is_dirty() && bad(&d).len() == 2, "{:?}", bad(&d));
+        assert_eq!(std::fs::read_to_string(song.join("project.ron")).unwrap(), was);
+        file::load(&song, factory::get).unwrap();
+        d.export(disk.join("mix.wav"), None, true);
+        d.finish_jobs();
+        println!("{:?}", bad(&d));
+        assert_eq!(bad(&d).len(), 3);
+        let mut left: Vec<_> = std::fs::read_dir(&disk).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect();
+        left.retain(|n| !n.starts_with('.'));
+        left.sort();
+        assert_eq!(left, ["Song", "library"]);
+        // Without the long take there is room again.
+        d.undo();
+        d.save(&song);
+        assert!(!d.is_dirty(), "{:?}", bad(&d));
+        d.farewell();
+    }
+
+    #[test]
+    fn a_song_whose_folder_is_gone_is_saved_whole() {
+        let dir = folder("gone");
+        let mut d = Desk::offline_at(Library::at(&dir.join("library")));
+        d.open(crate::fixture::song(), None);
+        let song = dir.join("songs/Song");
+        d.save(&song);
+        d.rename("Later");
+        std::fs::remove_dir_all(dir.join("songs")).unwrap();
+        d.autosave_now();
+        d.recovery.finish();
+        d.save(&song);
+        assert!(!d.is_dirty() && d.notices.iter().all(|n| !n.bad), "{:?}", d.notices);
+        assert!(file::load(&song, factory::get).unwrap().missing.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn copies_go_on_when_their_folder_is_taken_away() {
         let dir = folder("tidy");
