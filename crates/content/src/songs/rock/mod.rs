@@ -387,7 +387,7 @@ fn stage(s: &mut Composer) -> Band {
     let crowd = s.synth("Everyone", "choral", "whole stadium", 0.9);
     let hum = s.p.add_track("Power line", TrackKind::Instrument, 0.65);
     s.p.set_instrument(hum, &workbench::hum());
-    let air = s.audio("Cymbals backwards", 0.5);
+    let air = s.audio("Backwards", 0.5);
 
     // ---- signal chains
     let left_amp = s.fx(left, "crunchamp", "rolling chords");

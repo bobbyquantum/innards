@@ -115,7 +115,7 @@ pub fn stand_close(guitar: &mut Device) {
     // The string kernel's fifth input shakes it where it is plucked.
     plug(string, air, wave, 4);
     p.meta.sections.push(innards_engine::Section {
-        title: "Loudspeaker".into(),
+        title: "Speaker".into(),
         view: View::Knobs,
         params: vec!["howl".into(), "overtone".into()],
         source: None,
