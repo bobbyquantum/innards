@@ -1550,7 +1550,9 @@ mod tests {
 
     #[test]
     fn a_recording_can_be_counted_in() {
-        let mut d = Desk::offline();
+        // A recording leaves copies: not in the folder that others share.
+        let dir = folder("count-in");
+        let mut d = Desk::offline_at(Library::at(&dir));
         d.open(crate::fixture::song(), None);
         let t = d.p.tracks[0].id;
         d.edit("Clear", |p| {
@@ -1610,6 +1612,8 @@ mod tests {
         assert_eq!(c.start, bar);
         assert!((a.start as f32 - bars(&d, 1.0)).abs() < 0.02, "{} for {}", a.start, bars(&d, 1.0));
         assert!((c.len as f64 - d.p.tempo_map().tick(1.0)).abs() < 40.0, "{}", c.len);
+        d.farewell();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

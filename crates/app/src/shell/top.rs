@@ -22,7 +22,7 @@ impl Shell {
         if !home {
             let name = self.song_name(ui, left);
             // In the middle, but never over the name.
-            let w = 5.0 * 33.0 + 15.0 + READOUT_W;
+            let w = 5.0 * 33.0 + COUNT_W + 15.0 + READOUT_W;
             let x = (r.center().x - w / 2.0).max(left.x + name + 12.0);
             self.transport(ui, rect(x, r.y, w, r.h));
         }
@@ -80,7 +80,8 @@ impl Shell {
             self.desk.record();
         }
         if recording {
-            let beat = (self.desk.now() / PPQ as f64).fract() as f32;
+            let at_beat = self.desk.counting().map_or(self.desk.now(), |left| -left);
+            let beat = (at_beat / PPQ as f64).rem_euclid(1.0) as f32;
             ui.p.with_glow(1.5, |p| p.ring(at.center(), 9.0 + beat * 5.0, 1.2, theme::DYE.alpha(0.8 * (1.0 - beat))));
         }
         let looping = Button::icon(Icon::Loop).on(self.desk.p.loop_on);
@@ -91,8 +92,39 @@ impl Shell {
         if b.show(ui, cell(30.0)).clicked {
             self.desk.set_metronome(!self.desk.metronome);
         }
+        let at = cell(COUNT_W - 3.0);
+        self.count_in(ui, Rect { x: at.x - 3.0, ..at });
         cell(4.0);
         self.readout(ui, cell(READOUT_W));
+    }
+
+    /// Beside the metronome: how many bars of it come before a recording.
+    fn count_in(&mut self, ui: &mut Ui, r: Rect) {
+        let bars = self.desk.count_in();
+        let resp = ui.interact(ui.id("count-in"), r, Sense::CLICK | Sense::TAB);
+        ui.name("Count-in", r);
+        let menu = ui.id("count-in menu");
+        let c = ui.hover_mix(&resp, theme::BONE_DIM, theme::BONE);
+        let mut x = r;
+        ui.p.icon(Icon::ChevronDown, x.take_right(10.0).center(), 8.0, c);
+        if bars > 0 {
+            ui.p.text_in(x, Align::Right, &bars.to_string(), &theme::number().size(11.0).color(c));
+        }
+        ui.focus_ring(&resp, r, theme::R_CONTROL);
+        ui.tooltip(&resp, || {
+            Tip::new(format!("Count-in: {}", COUNTS[bars as usize].to_lowercase())).text("Metronome before a recording starts.")
+        });
+        if resp.clicked || (resp.focused && ui.key_pressed(innards_ui::Key::Enter)) {
+            ui.toggle_popup(menu, r);
+        }
+        ui.menu(menu, |m| {
+            m.heading("Count-in before recording");
+            for (i, name) in COUNTS.into_iter().enumerate() {
+                if m.check(name, i == bars as usize) {
+                    self.desk.set_count_in(i as u8);
+                }
+            }
+        });
     }
 
     /// Where we are, how fast, in what time and key: one plate, four windows.
@@ -120,6 +152,9 @@ impl Shell {
         let beat = PPQ as f64 * 4.0 / unit as f64;
         let bar = beat * beats as f64;
         let places = [(t / bar) as i64 + 1, (t % bar / beat) as i64 + 1, (t % beat / (beat / 4.0)) as i64 + 1];
+        if let Some(left) = self.desk.counting() {
+            return self.countdown(ui, r, left, beat, beats as usize);
+        }
         // A breath of light on every beat.
         let pulse = if self.desk.playing() { 1.0 - ((t % beat / beat) as f32 * 2.5).min(1.0) } else { 0.0 };
         let st = theme::number().size(20.0);
@@ -142,6 +177,31 @@ impl Shell {
         let hover = ui.interact(ui.id("clock"), r, Sense::HOVER);
         let s = self.desk.p.tempo_map().seconds(t);
         ui.tooltip(&hover, || Tip::new(format!("{}:{:06.3}", s as i64 / 60, s % 60.0)).text("Bar, beat, sixteenth."));
+    }
+
+    /// In place of the clock while a recording is counted in: how many beats
+    /// are left, and a row of lights for each bar that go out one by one.
+    fn countdown(&mut self, ui: &mut Ui, r: Rect, left: f64, beat: f64, in_bar: usize) {
+        let n = (left / beat - 1e-3).ceil().max(1.0) as usize;
+        let fresh = (left / beat - (n - 1) as f64).clamp(0.0, 1.0) as f32;
+        let mut x = r.inset_xy(12.0, 0.0);
+        let st = theme::number().size(20.0).color(theme::DYE);
+        ui.p.with_glow(0.3 + fresh * 1.2, |p| p.text_in(x.take_left(28.0), Align::Center, &n.to_string(), &st));
+        x.take_left(8.0);
+        let rows = (self.desk.count_in() as usize).max(n.div_ceil(in_bar));
+        let step = (x.w / in_bar as f32).min(11.0);
+        for i in 0..rows * in_bar {
+            let (row, col) = (i / in_bar, i % in_bar);
+            let y = r.center().y + (row as f32 - (rows - 1) as f32 * 0.5) * 9.0;
+            // The last beats are at the end.
+            let on = rows * in_bar - i <= n;
+            let c = if on { theme::DYE } else { theme::BONE_FAINT };
+            let now = rows * in_bar - i == n;
+            ui.p.with_glow(if now { fresh * 1.5 } else { 0.0 }, |p| {
+                p.circle(vec2(x.x + (col as f32 + 0.5) * step, y), (step * 0.24).min(2.4), c);
+            });
+        }
+        ui.name("counting in", r);
     }
 
     fn set_tempo(&mut self, bpm: f64) {
@@ -335,6 +395,10 @@ impl Shell {
         ui.tooltip(&hover, || Tip::new(format!("Engine: {:.0}% busy", load * 100.0)).text(what));
     }
 }
+
+/// The choices of bars to count in, from 0.
+const COUNTS: [&str; 3] = ["None", "1 bar", "2 bars"];
+const COUNT_W: f32 = 25.0;
 
 /// Clock, tempo, signature, key.
 const CELLS: [f32; 4] = [104.0, 86.0, 48.0, 92.0];

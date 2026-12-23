@@ -204,11 +204,14 @@ impl Shell {
             let mut buttons = r.take_bottom(30.0);
             r.take_bottom(16.0);
             let what = match &l.origin {
+                Some(dir) if l.take => format!("“{}” was being recorded", title_of(dir)),
+                None if l.take => "A song that had never been saved was being recorded".into(),
                 Some(dir) => format!("“{}” had changes that weren't saved", title_of(dir)),
                 None => "There was a song that had never been saved".into(),
             };
             let when = l.age().map_or(String::new(), |a| format!(" Its last copy was made {}.", ago(a)));
-            let text = format!("{what} when innards stopped.{when}");
+            let more = if l.take { " What was recorded is there." } else { "" };
+            let text = format!("{what} when innards stopped.{when}{more}");
             ui.p.paragraph(r, Align::Left, &text, &theme::body().color(theme::BONE_DIM));
             let enter = ui.key_pressed(Key::Enter);
             let back = Button::new("Get it back").primary().show(ui, buttons.take_right(108.0)).clicked || enter;
