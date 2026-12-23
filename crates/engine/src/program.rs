@@ -279,6 +279,8 @@ pub struct Program {
     pub(crate) outputs: Vec<u32>,
     pub(crate) state_layout: Vec<StateEntry>,
     pub(crate) latency: usize,
+    /// A voice may be silent for so long, in seconds, and go on after that.
+    pub(crate) pause: f32,
     /// Choke group per key; 0 = none.
     pub(crate) choke: Option<Box<[u8; 128]>>,
     pub(crate) lanes: Lanes,

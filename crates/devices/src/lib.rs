@@ -117,4 +117,33 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
         assert!(super::devices().all(|d| seen.insert(d.id)));
     }
+
+    /// An open input of a sub-patch reads 0. Where the part behind it takes
+    /// something else for granted, somebody was mistaken.
+    #[test]
+    fn what_is_left_open_is_meant_to_be_zero() {
+        use innards_engine::{NodeKind, Patch, Port};
+        fn rests(p: &Patch, input: usize) -> bool {
+            let door = p.nodes.iter().find(|n| matches!(n.kind, NodeKind::Input(i) if i == input)).map(|n| n.id);
+            p.edges.iter().filter(|e| Some(e.from.node) == door).all(|e| match &p.node(e.to.node).unwrap().kind {
+                NodeKind::Prim(x) => x.input_default(e.to.port) == 0.0,
+                NodeKind::Sub(s) => rests(s, e.to.port),
+                _ => true,
+            })
+        }
+        fn walk(p: &Patch, at: &str, bad: &mut Vec<String>) {
+            for n in &p.nodes {
+                let NodeKind::Sub(s) = &n.kind else { continue };
+                let at = format!("{at}/{}", n.label);
+                let open = (0..s.inputs.len()).filter(|i| p.edge_into(Port { node: n.id, port: *i }).is_none() && !rests(s, *i));
+                bad.extend(open.map(|i| format!("{at}.{}", s.inputs[i])));
+                walk(s, &at, bad);
+            }
+        }
+        let mut bad = Vec::new();
+        for d in super::devices() {
+            walk(&super::patch(d.id).unwrap(), d.id, &mut bad);
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
 }

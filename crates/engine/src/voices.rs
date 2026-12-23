@@ -483,8 +483,9 @@ impl VoiceAllocator {
     }
 
     /// Put voices that have rung out to sleep.
-    pub(crate) fn end(&mut self, lanes: &Lanes, n: usize) {
-        let limit = (SILENT_SECONDS * self.sr) as u32;
+    /// `pause`: they may be silent for so long and go on after that.
+    pub(crate) fn end(&mut self, lanes: &Lanes, pause: f32, n: usize) {
+        let limit = (SILENT_SECONDS.max(pause + 0.1) * self.sr) as u32;
         for &l in &lanes.list[..lanes.count] {
             let v = &mut self.voices[l as usize];
             if v.fading && v.fade <= 0.0 {

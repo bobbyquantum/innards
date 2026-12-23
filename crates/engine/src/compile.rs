@@ -25,6 +25,8 @@ use crate::program::{
 
 pub const MAX_VOICES: usize = 32;
 pub const PARAM_CAPACITY: usize = 256;
+/// Seconds between two repeats that a voice waits for.
+const LONGEST_ECHO: f32 = 2.1;
 
 #[derive(Clone, Debug)]
 pub struct CompileOptions {
@@ -567,6 +569,7 @@ impl<'a> Emitter<'a> {
         let latency = self.latency(&comps);
         let signals = flat.sources.iter().map(|(&k, &r)| (k, self.tap(r))).collect();
         let choke = choke_table(flat, self.live);
+        let pause = self.pause();
         infos.sort_by_key(|p| p.slot);
 
         let (steps, labels) = regroup(self.steps, self.labels, self.nregs as usize, v);
@@ -591,6 +594,7 @@ impl<'a> Emitter<'a> {
             outputs,
             state_layout: self.state_layout,
             latency,
+            pause,
             choke,
             lanes: Lanes::default(),
             probing: false,
@@ -617,6 +621,43 @@ impl<'a> Emitter<'a> {
             latency,
         };
         Ok(Compiled { program, info, running: self.running })
+    }
+
+    /// The longest silence, in seconds, after which something may still come
+    /// out of a voice: the time between two echoes.
+    fn pause(&self) -> f32 {
+        let flat = self.flat;
+        let tempo = |from: usize| {
+            let (mut seen, mut todo) = (HashSet::new(), vec![from]);
+            while let Some(i) = todo.pop() {
+                if matches!(flat.nodes[i].prim, Prim::Tempo) {
+                    return true;
+                }
+                if seen.insert(i) {
+                    todo.extend(flat.nodes[i].inputs.iter().flatten().map(|r| r.node));
+                }
+            }
+            false
+        };
+        let waits = |i: usize| {
+            let Prim::Kernel(k) = &flat.nodes[i].prim else { return 0.0 };
+            match k.kind.as_str() {
+                "echo" | "multitap" => LONGEST_ECHO,
+                "delay" => match flat.nodes[i].inputs.get(1).copied().flatten() {
+                    None => flat.nodes[i].prim.input_default(1),
+                    Some(r) => match (self.folded[r.node], &flat.nodes[r.node].prim) {
+                        (Some(t), _) => t.clamp(0.0, 4.0),
+                        (_, Prim::Param(s)) => s.max.clamp(0.0, LONGEST_ECHO),
+                        // Worked out from something else: short, as a rule,
+                        // unless it keeps time with the song.
+                        _ if tempo(r.node) => LONGEST_ECHO,
+                        _ => 0.0,
+                    },
+                },
+                _ => 0.0,
+            }
+        };
+        (0..flat.nodes.len()).filter(|&i| self.live[i] && self.poly[i]).map(waits).fold(0.0, f32::max)
     }
 
     fn tap(&self, r: FlatRef) -> Tap {
