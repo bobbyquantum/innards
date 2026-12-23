@@ -29,6 +29,11 @@ fn main() {
             let mut ins: Vec<Vec<f32>> = def.inputs.iter().map(|p| vec![p.default; BLOCK]).collect();
             let mut outs = vec![vec![0.0f32; BLOCK]; def.outputs.len()];
             let at = |name: &str| def.inputs.iter().position(|p| p.name == name);
+            // Granular mode 0 at its limit of 48 grains, mode 1 as it comes.
+            if let (Some(d), 0) = (at("density"), mode) {
+                ins[d].fill(200.0);
+                ins[at("size").unwrap_or(d)].fill(0.25);
+            }
             let blocks = SECONDS * SR as usize / BLOCK;
             let mut best = f64::MAX;
             for _ in 0..6 {
