@@ -853,12 +853,13 @@ fn a_large_patch_opens_without_holding_up_a_frame() {
     let Place::Patch { device, .. } = place else { panic!() };
     let patch = shell.desk.p.device(device).unwrap().1.patch.clone();
     let right = Scene::new(&patch, &mut HashMap::new()).places();
-    nodeface::layouts::in_background();
+    let go = nodeface::layouts::held_back();
     shell.desk.go([place]);
     view.frame(&mut shell);
     // The interface went on without it.
     let empty = |s: &Shell| s.views.patch.levels[&(device, vec![])].scene.items.is_empty();
     assert!(empty(&shell));
+    drop(go);
     // A minute at most: the machine may be busy with other tests.
     for _ in 0..6000 {
         std::thread::sleep(Duration::from_millis(10));

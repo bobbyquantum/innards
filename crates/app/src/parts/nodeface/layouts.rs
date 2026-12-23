@@ -26,9 +26,23 @@ struct Worker {
 
 /// From now on, nothing on this thread waits for a layout.
 pub fn in_background() {
+    start(|| ());
+}
+
+/// The same, but nothing is worked out before the returned end is dropped or
+/// written to: on a busy machine the thread can be quicker than a frame.
+#[cfg(test)]
+pub fn held_back() -> Sender<()> {
+    let (go, gate) = channel::<()>();
+    start(move || drop(gate.recv()));
+    go
+}
+
+fn start(first: impl FnOnce() + Send + 'static) {
     let (jobs, todo) = channel::<(Key, Patch)>();
     let (tx, done) = channel();
     std::thread::spawn(move || {
+        first();
         for (key, p) in todo {
             if tx.send((key, find(&p))).is_err() {
                 break;
