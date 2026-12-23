@@ -17,7 +17,7 @@ use innards_engine::{Patch, VoiceMode};
 use innards_song::Target;
 use innards_ui::theme::{self, Hue};
 use innards_ui::widgets::beneath;
-use innards_ui::{Edit, Icon, Rect, Sense, Ui, rect, vec2};
+use innards_ui::{Edit, Icon, Rect, Sense, Ui, Vec2, rect, vec2};
 
 use crate::desk::{Desk, Place};
 use crate::parts::hand::Hand;
@@ -25,6 +25,10 @@ use anatomy::Anatomy;
 use layout::{Plan, plan};
 
 pub const HEAD: f32 = 34.0;
+
+/// Layouts kept per device. The full view tries several heights each frame,
+/// and laying out is far too slow to do again and again.
+const PLANS: usize = 12;
 
 /// Dragged by its faceplate: a device that is already on a track.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -41,6 +45,17 @@ pub enum Act {
     Paste,
     Replace,
     Remove,
+}
+
+/// Where a plate is drawn.
+#[derive(Clone, Copy)]
+pub struct Seat {
+    pub r: Rect,
+    /// The height at which cables come in and go out.
+    pub jack: f32,
+    /// Height of the row it was measured for with [`Plate::size`].
+    pub row: f32,
+    pub full: bool,
 }
 
 /// Everything remembered about one device's plate.
@@ -119,17 +134,18 @@ impl Plate {
         }
         let least = head::least(ui, desk, id, a);
         let p = Arc::new(plan(ui, a, h - HEAD, full, least));
-        if self.plans.len() > 3 {
+        if self.plans.len() >= PLANS {
             self.plans.remove(0);
         }
         self.plans.push((key, p.clone()));
         p
     }
 
-    /// The width it needs at a height.
-    pub fn width(&mut self, ui: &mut Ui, desk: &Desk, id: u64, h: f32, full: bool) -> f32 {
-        let Some(a) = self.study(desk, id) else { return 0.0 };
-        self.plan(ui, desk, id, &a, h, full).w
+    /// The size it takes in a row of this height.
+    pub fn size(&mut self, ui: &mut Ui, desk: &Desk, id: u64, row: f32, full: bool) -> Vec2 {
+        let Some(a) = self.study(desk, id) else { return Vec2::ZERO };
+        let p = self.plan(ui, desk, id, &a, row, full);
+        vec2(p.w, p.h + HEAD)
     }
 
     /// Signals to show on the cables before and after this device.
@@ -152,9 +168,10 @@ impl Plate {
         out
     }
 
-    pub fn show(&mut self, ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, id: u64, r: Rect, jack: f32, full: bool) -> Option<Act> {
+    pub fn show(&mut self, ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, id: u64, seat: Seat) -> Option<Act> {
+        let Seat { r, jack, row, full } = seat;
         let a = self.study(desk, id)?;
-        let plan = self.plan(ui, desk, id, &a, r.h, full);
+        let plan = self.plan(ui, desk, id, &a, row, full);
         let (track, d) = desk.p.device(id)?;
         let hue = theme::hue(track.hue);
         let now = desk.now();

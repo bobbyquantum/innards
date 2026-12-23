@@ -19,7 +19,7 @@ use crate::desk::{Clipboard, Desk, Place};
 use crate::parts::catalogue::wants_instrument;
 use crate::parts::hand::Hand;
 use crate::parts::payload::{DevicePayload, UserDevicePayload};
-use crate::parts::plate::{Act, DeviceMove, Plates};
+use crate::parts::plate::{Act, DeviceMove, Plates, Seat};
 use crate::parts::{dive, track_icon};
 use add::{Adder, Purpose};
 use chain::Spot;
@@ -55,6 +55,8 @@ struct Placed {
     r: Rect,
     /// Height of the jacks.
     jack: f32,
+    /// Top and height of the row it is in.
+    row: (f32, f32),
 }
 
 impl Rack {
@@ -99,7 +101,7 @@ impl Rack {
             let at = content.min();
             // Little content sits in the middle when there is room for it.
             let middle = if full { vec2(((r.w - total.x) * 0.5).max(0.0), ((r.h - total.y) * 0.5).max(0.0)) } else { Vec2::ZERO };
-            let placed: Vec<Placed> = placed.iter().map(|p| Placed { item: p.item, r: p.r.translate(at + middle), jack: p.jack + at.y + middle.y }).collect();
+            let placed: Vec<Placed> = placed.iter().map(|p| Placed { item: p.item, r: p.r.translate(at + middle), jack: p.jack + at.y + middle.y, row: (p.row.0 + at.y + middle.y, p.row.1) }).collect();
             self.cables(ui, desk, t, &placed, r);
             for p in &placed {
                 if !p.r.intersect(r).is_empty() {
@@ -123,19 +125,20 @@ impl Rack {
         let y = MARGIN * 0.5;
         let mut out = Vec::new();
         for item in items {
-            let w = self.width(ui, desk, *item, h, false);
-            out.push(Placed { item: *item, r: rect(x, y, w, h), jack: y + h * 0.52 });
+            let w = self.size(ui, desk, *item, h, false).x;
+            out.push(Placed { item: *item, r: rect(x, y, w, h), jack: y + h * 0.52, row: (y, h) });
             x += w + GAP;
         }
         (out, vec2(x - GAP + MARGIN, h))
     }
 
-    fn width(&mut self, ui: &mut Ui, desk: &Desk, item: Item, h: f32, full: bool) -> f32 {
+    fn size(&mut self, ui: &mut Ui, desk: &Desk, item: Item, h: f32, full: bool) -> Vec2 {
+        let low = |w: f32| vec2(w, if full { h.min(380.0) } else { h });
         match item {
-            Item::Source => SOURCE,
-            Item::Empty => 240.0,
-            Item::Out => OUT,
-            Item::Device(id) => self.plates.get(id).width(ui, desk, id, h, full),
+            Item::Source => low(SOURCE),
+            Item::Empty => low(240.0),
+            Item::Out => low(OUT),
+            Item::Device(id) => self.plates.get(id).size(ui, desk, id, h, full),
         }
     }
 
@@ -146,11 +149,11 @@ impl Rack {
             let (mut x, mut y, mut widest) = (MARGIN + 8.0, MARGIN, 0.0f32);
             let mut out: Vec<Placed> = Vec::new();
             for item in items {
-                let w = self.width(ui, desk, *item, h, true);
+                let Vec2 { x: w, y: own } = self.size(ui, desk, *item, h, true);
                 if x + w + MARGIN > size.x && x > MARGIN + 8.0 {
                     (x, y) = (MARGIN + 8.0, y + h + 36.0);
                 }
-                out.push(Placed { item: *item, r: rect(x, y, w, h), jack: y + h * 0.5 });
+                out.push(Placed { item: *item, r: rect(x, y + (h - own) * 0.5, w, own), jack: y + h * 0.5, row: (y, h) });
                 x += w + GAP;
                 widest = widest.max(x - GAP + MARGIN);
             }
@@ -169,8 +172,8 @@ impl Rack {
         let mut samples = [0.0f32; 512];
         for (k, pair) in placed.windows(2).enumerate() {
             let (a, b) = (&pair[0], &pair[1]);
-            let seen = rect(a.r.right() - 8.0, a.r.y, b.r.x - a.r.right() + 16.0, a.r.h.max(b.r.h));
-            if seen.intersect(view).is_empty() && a.r.y == b.r.y {
+            let seen = rect(a.r.right() - 8.0, a.row.0, b.r.x - a.r.right() + 16.0, a.row.1);
+            if seen.intersect(view).is_empty() && a.row.0 == b.row.0 {
                 continue;
             }
             // The last cable carries what leaves the last device.
@@ -195,12 +198,12 @@ impl Rack {
             }
             let (from, to) = (vec2(a.r.right(), a.jack), vec2(b.r.x, b.jack));
             let signal: &[f32] = if live { &samples } else { &[] };
-            if a.r.y == b.r.y {
+            if a.row.0 == b.row.0 {
                 Cable::new(from, to, hue).kind(CableKind::Mono).signal(signal).swing(6.0).width(2.0).draw(&mut ui.p);
             } else {
                 // To the next row: out at the right, along the space between
                 // the rows, in at the left.
-                let mid = (a.r.bottom() + b.r.y) * 0.5;
+                let mid = (a.row.0 + a.row.1 + b.row.0) * 0.5;
                 let (right, left) = (from.x + 22.0, to.x - 16.0);
                 let path = [from, vec2(right, from.y), vec2(right, mid), vec2(left, mid), vec2(left, to.y), to];
                 ui.p.with_glow(0.35, |p| p.polyline(&path, (2.0, hue.base.alpha(0.7))));
@@ -215,7 +218,7 @@ impl Rack {
         match p.item {
             Item::Device(id) => {
                 let plate = self.plates.get(id);
-                let act = plate.show(ui, desk, &mut self.hand, id, p.r, p.jack, full);
+                let act = plate.show(ui, desk, &mut self.hand, id, Seat { r: p.r, jack: p.jack, row: p.row.1, full });
                 return act.map(|a| (id, a));
             }
             Item::Source => source(ui, desk, t, p.r),
@@ -265,7 +268,8 @@ impl Rack {
         let stock = ui.dragged::<DevicePayload>();
         let own = ui.dragged::<UserDevicePayload>();
         let carrying = moving.is_some() || stock.is_some() || own.is_some();
-        // (insert index, x, beside which plate)
+        let across = |p: &Placed| rect(p.r.x, p.row.0, p.r.w, p.row.1);
+        // (insert index, x, the plate's part of the row)
         let mut spots: Vec<(usize, f32, Rect)> = Vec::new();
         let mut index = 0;
         for pair in placed.windows(2) {
@@ -273,11 +277,11 @@ impl Rack {
             if matches!(a.item, Item::Device(id) if t.inserts.iter().any(|d| d.id == id)) {
                 index += 1;
             }
-            let x = if a.r.y == b.r.y { (a.r.right() + b.r.x) * 0.5 } else { a.r.right() + 22.0 };
-            spots.push((index, x, a.r));
-            if carrying && a.r.y != b.r.y {
+            let x = if a.row.0 == b.row.0 { (a.r.right() + b.r.x) * 0.5 } else { a.r.right() + 22.0 };
+            spots.push((index, x, across(a)));
+            if carrying && a.row.0 != b.row.0 {
                 // The same place, seen from the start of the next row.
-                spots.push((index, b.r.x - 16.0, b.r));
+                spots.push((index, b.r.x - 16.0, across(b)));
             }
         }
         for (i, x, r) in &spots {

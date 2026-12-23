@@ -17,6 +17,8 @@ const PICKER: innards_ui::Vec2 = innards_ui::Vec2 { x: 288.0, y: 372.0 };
 pub struct State {
     /// Name being edited.
     rename: Option<String>,
+    /// The field isn't shown yet: focus can only be given to what is there.
+    fresh: bool,
     /// Name for the user's library.
     save: Option<String>,
     query: String,
@@ -147,10 +149,14 @@ impl Plate {
         let name = x.take_left(name_w);
         act = self.name(ui, desk, cx, &d, name).or(act);
         x.take_left(8.0);
-        self.preset_button(ui, desk, cx, &d, x);
+        // The field for a new name needs the room.
+        if self.head.rename.is_none() {
+            self.preset_button(ui, desk, cx, &d, x);
+        }
         if wish.rename {
             self.head.rename = Some(d.name.clone());
-            ui.set_focus(TextField::new("rename").id(ui));
+            self.head.fresh = true;
+            ui.request_redraw();
         }
         if wish.reset {
             desk.edit("Reset knobs", |p| {
@@ -174,6 +180,9 @@ impl Plate {
     fn name(&mut self, ui: &mut Ui, desk: &mut Desk, cx: &Cx, d: &Device, r: Rect) -> Option<Act> {
         if let Some(text) = &mut self.head.rename {
             let field = rect(r.x - 6.0, r.y, (r.w + 24.0).max(110.0), r.h);
+            if std::mem::take(&mut self.head.fresh) {
+                ui.set_focus(TextField::new("rename").id(ui));
+            }
             let t = TextField::new("rename").show(ui, field, text);
             if t.finished() || t.status == TextStatus::Cancelled {
                 let name = std::mem::take(text).trim().to_string();
@@ -193,7 +202,8 @@ impl Plate {
         ui.name(&format!("name {}", cx.id), r);
         if resp.double_clicked {
             self.head.rename = Some(d.name.clone());
-            ui.set_focus(TextField::new("rename").id(ui));
+            self.head.fresh = true;
+            ui.request_redraw();
         }
         ui.tooltip(&resp, || about(desk, cx, d));
         // Otherwise it is a handle like the rest of the plate.

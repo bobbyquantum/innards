@@ -51,6 +51,7 @@ pub struct Placed {
 #[derive(Clone, Debug)]
 pub struct Plan {
     pub w: f32,
+    pub h: f32,
     pub sections: Vec<Placed>,
     /// Edges between columns.
     pub rules: Vec<f32>,
@@ -224,6 +225,9 @@ fn height(m: &Measured, w: f32) -> Option<f32> {
     Some(picture + knobs)
 }
 
+/// No plate is lower than this, below its header.
+const LOWEST: f32 = 200.0;
+
 /// Lay a plate out for a body `h` high and at least `least` wide.
 pub fn plan(ui: &mut Ui, a: &Anatomy, h: f32, full: bool, least: f32) -> Plan {
     let m: Vec<Measured> = a.sections.iter().map(|s| measure(ui, a, s, full)).collect();
@@ -270,7 +274,7 @@ pub fn plan(ui: &mut Ui, a: &Anatomy, h: f32, full: bool, least: f32) -> Plan {
     let extra = (least - total).max(0.0) / count;
 
     let mut x = PAD;
-    let mut out = Plan { w: total.max(least), sections: Vec::new(), rules: Vec::new(), boxes: Vec::new() };
+    let mut out = Plan { w: total.max(least), h, sections: Vec::new(), rules: Vec::new(), boxes: Vec::new() };
     for (i, j, w) in columns {
         let w = w + extra;
         if x > PAD {
@@ -279,8 +283,12 @@ pub fn plan(ui: &mut Ui, a: &Anatomy, h: f32, full: bool, least: f32) -> Plan {
         deal(&m, i..j, rect(x, PAD, w, room), &mut out.sections);
         x += w + GAP;
     }
+    // In the dock plates share one height; with more room around they end
+    // where their content does.
+    let used = out.sections.iter().map(|s| s.at.bottom()).fold(0.0, f32::max) + PAD;
+    out.h = if full { used.max(LOWEST).min(h) } else { h };
     let taken = out.taken(full);
-    out.boxes = a.wiring.arrange(vec2(out.w, h), &taken);
+    out.boxes = a.wiring.arrange(vec2(out.w, out.h), &taken);
     out
 }
 

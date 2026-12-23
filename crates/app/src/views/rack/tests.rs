@@ -4,8 +4,9 @@ use innards_song::TrackKind;
 use innards_ui::{Headless, Rect, View, rect, vec2};
 
 use super::*;
+
+use crate::parts::plate::{Plates, Seat};
 use crate::{Shell, fixture};
-use crate::parts::plate::Plates;
 
 /// A desk with every stock device on a playing track of its own.
 fn everything(ids: &[&str]) -> (Desk, Vec<u64>) {
@@ -46,9 +47,9 @@ fn every_plate_lays_out_cleanly() {
         for (name, id) in ids.iter().zip(&devices) {
             for (h, full) in [(258.0, false), (250.0, false), (320.0, true), (460.0, true), (640.0, true)] {
                 let plate = plates.get(*id);
-                let w = plate.width(ui, &desk, *id, h, full);
+                let Vec2 { x: w, y: own } = plate.size(ui, &desk, *id, h, full);
                 let areas = plate.areas(ui, &desk, *id, h, full);
-                let inside = rect(0.0, 0.0, w, h).inset(4.0);
+                let inside = rect(0.0, 0.0, w, own).inset(4.0);
                 let mut say = |what: String| wrong.push(format!("{name} {h} {full}: {what}"));
                 for (i, (a, r)) in areas.iter().enumerate() {
                     if r.x < inside.x || r.y < inside.y || r.right() > inside.right() || r.bottom() > inside.bottom() {
@@ -98,12 +99,13 @@ fn sheets() {
                     desk.tick(ui.dt());
                     let (mut x, mut y) = (12.0, 12.0);
                     for id in &devices {
-                        let w = plates.get(*id).width(ui, &desk, *id, h, full);
+                        let Vec2 { x: w, y: own } = plates.get(*id).size(ui, &desk, *id, h, full);
                         if x + w > 1590.0 {
                             (x, y) = (12.0, y + h + 14.0);
                         }
-                        let r = rect(x, y, w, h);
-                        plates.get(*id).show(ui, &mut desk, &mut hand, *id, r, y + h * 0.52, full);
+                        let jack = y + h * 0.5;
+                        let seat = Seat { r: rect(x, jack - own * 0.5, w, own), jack, row: h, full };
+                        plates.get(*id).show(ui, &mut desk, &mut hand, *id, seat);
                         x += w + 14.0;
                     }
                 }));
@@ -218,6 +220,11 @@ fn pictures_can_be_grabbed() {
     let at = vec2(x(s.param(id, "freq 2")), r.center().y);
     s.h.drag(at, at + vec2(20.0, -30.0));
     s.settle();
+    // The curve is the engine's own.
+    for _ in 0..30 {
+        s.shell.desk.run(1.0 / 60.0);
+        s.h.frame(&mut s.shell);
+    }
     s.picture("eq-dragged");
     assert!(s.param(id, "gain 2") > 2.0, "{}", s.param(id, "gain 2"));
     s.undone(&was);
@@ -313,6 +320,7 @@ fn names_menus_and_values() {
     s.h.double_click(at);
     s.settle();
     assert_eq!(s.shell.desk.depth().len(), 3, "renaming must not dive");
+    s.picture("renaming");
     s.h.key("cmd+a").type_text("Fuzz").key("enter");
     s.settle();
     assert_eq!(s.shell.desk.p.device(s.clipper).expect("clipper").1.name, "Fuzz");
@@ -378,13 +386,16 @@ fn frames_are_cheap() {
     for id in ["eq", "comp", "echo", "plate"] {
         chain::add(&mut shell.desk, track, 9, &innards_devices::patch(id).expect("patch"), None);
     }
+    shell.desk.go([]);
+    shell.desk.select_track(track);
     shell.desk.toggle_play();
     let mut h = Headless::new(1440, 900, 1.0).expect("gpu");
+    let frames = std::env::var("FRAMES").ok().and_then(|n| n.parse().ok()).unwrap_or(90);
     let mut out = Vec::new();
     for place in [None, Some(Place::Track(track)), Some(Place::Mixer)] {
         shell.desk.go(place.clone());
         let mut times = Vec::new();
-        for i in 0..90 {
+        for i in 0..frames {
             shell.desk.run(1.0 / 60.0);
             let start = std::time::Instant::now();
             h.frame(&mut shell);

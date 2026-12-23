@@ -137,3 +137,17 @@ fn slots_carry_devices_between_channels() {
     s.settle();
     assert_eq!(s.shell.desk.p.tracks[3].inserts.len(), 1);
 }
+
+#[test]
+fn channels_are_renamed() {
+    let mut s = Stage::new();
+    let title = s.at("title Lead");
+    s.h.double_click(title - vec2(10.0, 0.0));
+    s.settle();
+    s.h.key("cmd+a").type_text("Voice").key("enter");
+    s.settle();
+    assert_eq!(s.shell.desk.p.tracks[2].name, "Voice");
+    assert_eq!(*s.shell.desk.place(), Place::Mixer);
+    s.shell.desk.undo();
+    assert_eq!(s.shell.desk.p.tracks[2].name, "Lead");
+}

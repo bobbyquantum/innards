@@ -33,6 +33,8 @@ pub struct Mixer {
     /// Where ⇧ counts from.
     anchor: Option<u64>,
     rename: Option<(u64, String)>,
+    /// The field isn't shown yet: focus can only be given to what is there.
+    fresh: bool,
 }
 
 impl Mixer {
@@ -176,6 +178,9 @@ impl Mixer {
         if let Some((id, text)) = &mut self.rename
             && *id == t.id
         {
+            if std::mem::take(&mut self.fresh) {
+                ui.set_focus(TextField::new("channel name").id(ui));
+            }
             let f = TextField::new("channel name").show(ui, r, text);
             if f.finished() || f.status == TextStatus::Cancelled {
                 let name = std::mem::take(text).trim().to_string();
@@ -201,7 +206,8 @@ impl Mixer {
         }
         if resp.double_clicked && t.id != MASTER {
             self.rename = Some((t.id, t.name.clone()));
-            ui.set_focus(TextField::new("channel name").id(ui));
+            self.fresh = true;
+            ui.request_redraw();
         }
         ui.tooltip(&resp, || Tip::new(t.name.clone()).text("Click to select, with ⇧ or ⌘ for several. Double-click the name to change it."));
     }
