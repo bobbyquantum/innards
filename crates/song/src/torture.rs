@@ -584,10 +584,13 @@ fn another_song_starts_with_nothing_of_the_last_one() {
     play(&mut a, SR as usize);
     s.stop();
     play(&mut a, 512);
+    // A loop that never dies away, held down by the ear protection.
     let rings = last(&mut a);
-    assert!(rings > 0.3, "{rings}");
+    assert!(rings > 0.1, "{rings}");
     let (mut p, t, c) = long_note();
     assert_eq!(p.add_insert(t, &feedback()), fx);
+    // The same endless loop, with nothing to feed it.
+    p.device_mut(fx).unwrap().set("again", 1.0);
     p.track_mut(t).unwrap().clips.retain(|x| x.id != c);
     s.forget();
     s.sync(&p);

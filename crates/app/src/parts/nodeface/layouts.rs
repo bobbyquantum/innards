@@ -34,7 +34,9 @@ pub fn in_background() {
 #[cfg(test)]
 pub fn held_back() -> Sender<()> {
     let (go, gate) = channel::<()>();
-    start(move || drop(gate.recv()));
+    start(move || {
+        let _ = gate.recv();
+    });
     go
 }
 
