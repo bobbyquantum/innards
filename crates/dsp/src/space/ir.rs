@@ -47,19 +47,18 @@ fn finish(mut ir: Response, cut: bool, sr: f32) -> Response {
     ir
 }
 
-/// Energy after a filter falling 3 dB per octave, the average spectrum of
-/// music (Paul Kellet's economy pink filter).
+/// Energy after a filter that falls about 3 dB per octave above 300 Hz, like
+/// the average spectrum of music.
 fn loudness(ir: &[f32]) -> f64 {
-    let mut b = [0.0f64; 3];
+    let mut b = [0.0f64; 2];
     // The filter needs a while to fall silent after the response.
     ir.iter()
-        .chain(std::iter::repeat_n(&0.0, 8192))
+        .chain(std::iter::repeat_n(&0.0, 1024))
         .map(|x| {
             let x = *x as f64;
-            b[0] = 0.997_65 * b[0] + x * 0.099_046;
-            b[1] = 0.963 * b[1] + x * 0.296_516_4;
-            b[2] = 0.57 * b[2] + x * 1.052_691_3;
-            (b[0] + b[1] + b[2] + x * 0.1848).powi(2)
+            b[0] = 0.963 * b[0] + x * 0.296_516_4;
+            b[1] = 0.57 * b[1] + x * 1.052_691_3;
+            (b[0] + b[1] + x * 0.1848).powi(2)
         })
         .sum()
 }

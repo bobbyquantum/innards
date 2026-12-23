@@ -27,7 +27,10 @@ struct Phaser {
     fast: f32,
     /// Weight of the output after each pair of stages.
     weight: Ramp<6>,
-    state: [[f32; STAGE]; 2],
+    /// Pairs of stages that are heard now; the rest rests.
+    used: usize,
+    need: usize,
+    state: [Frame; STAGE],
     back: Frame,
     hz: Frame,
     stages: f32,
@@ -44,7 +47,9 @@ impl Fx<N> for Phaser {
             moved: 0.0,
             fast: crate::math::smooth_coef(0.001, c.sample_rate),
             weight: Ramp::new(),
-            state: [[0.0; STAGE]; 2],
+            used: 0,
+            need: 0,
+            state: [[0.0; 2]; STAGE],
             back: [0.0; 2],
             hz: [0.0; 2],
             stages: 0.0,
@@ -56,6 +61,10 @@ impl Fx<N> for Phaser {
         self.lfo.aim(&[sin2pi(self.phase), sin2pi(self.phase + 0.5 * c.v[SPREAD])]);
         self.stages = c.v[STAGES];
         let pairs = 0.5 * self.stages - 1.0;
+        // Stages on their way out are still heard until this period ends.
+        let need = (pairs.ceil() as usize + 1).min(6);
+        self.used = need.max(self.need);
+        self.need = need;
         self.weight.aim(&std::array::from_fn(|i| (1.0 - (pairs - i as f32).abs()).max(0.0)));
     }
 
@@ -65,27 +74,32 @@ impl Fx<N> for Phaser {
             self.lfo.tick();
             self.weight.tick();
             self.moved += (c.v[MOD] - self.moved) * self.fast;
-            let mut wet = [0.0; 2];
+            let mut g = [0.0; 2];
+            let mut v = [0.0; 2];
             for ch in 0..2 {
                 let sweep = (self.lfo.v[ch] * c.v[DEPTH] + self.moved).clamp(-1.0, 1.0);
                 let hz = (c.v[CENTRE] * exp2(2.0 * sweep)).min(0.45 * self.sr);
                 self.hz[ch] = hz;
                 let turn = 0.5 * hz / self.sr;
-                let g = sin2pi(turn) / sin2pi(turn + 0.25);
-                let g = g / (1.0 + g);
-                let mut v = x[ch] - 1.5 * tanh(c.v[FEEDBACK] * self.back[ch] * (1.0 / 1.5));
-                for (i, s) in self.state[ch].iter_mut().enumerate() {
-                    // Trapezoidal one-pole lowpass turned into an allpass.
-                    let d = (v - *s) * g;
-                    let low = d + *s;
-                    *s = clean(low + d);
-                    v = 2.0 * low - v;
-                    if i % 2 == 1 {
-                        wet[ch] += v * self.weight.v[i / 2];
+                let tan = sin2pi(turn) / sin2pi(turn + 0.25);
+                g[ch] = tan / (1.0 + tan);
+                v[ch] = x[ch] - 1.5 * tanh(c.v[FEEDBACK] * self.back[ch] * (1.0 / 1.5));
+            }
+            let mut wet = [0.0; 2];
+            for (pair, w) in self.state[..2 * self.used].chunks_exact_mut(2).zip(&self.weight.v) {
+                for s in pair {
+                    for ch in 0..2 {
+                        // Trapezoidal one-pole lowpass turned into an allpass.
+                        let d = (v[ch] - s[ch]) * g[ch];
+                        let low = d + s[ch];
+                        s[ch] = clean(low + d);
+                        v[ch] = 2.0 * low - v[ch];
                     }
                 }
-                self.back[ch] = wet[ch];
+                wet[0] += v[0] * w;
+                wet[1] += v[1] * w;
             }
+            self.back = wet;
             let m = c.v[MIX];
             let trim = 1.0 + 1.2 * m * (1.0 - m) - 0.3 * c.v[FEEDBACK].abs() * m;
             *y = lerp(*x, wet, m).map(|v| v * trim);
@@ -94,10 +108,11 @@ impl Fx<N> for Phaser {
 
     fn reset(&mut self) {
         self.phase = 0.0;
+        self.need = 0;
         self.lfo = Ramp::new();
         self.weight = Ramp::new();
         self.moved = 0.0;
-        self.state = [[0.0; STAGE]; 2];
+        self.state = [[0.0; 2]; STAGE];
         self.back = [0.0; 2];
     }
 

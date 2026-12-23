@@ -105,6 +105,28 @@ fn parameter_jumps_do_not_click() {
     assert!(bad.is_empty(), "clicks:\n{}", bad.join("\n"));
 }
 
+/// Sweep every port over its whole range with a 2 Hz LFO: no zipper noise.
+#[test]
+fn modulation_is_smooth() {
+    let n = 48_000;
+    let x = sine(110.0, 0.4, SR, n);
+    let mut bad = Vec::new();
+    for d in all().filter(|d| !["lofi", "vinyl", "stutter"].contains(&d.kind)) {
+        for p in &d.inputs[2..] {
+            let lfo: Vec<f32> = sine(2.0, 0.5, SR, n).iter().map(|v| p.min + (p.max - p.min) * (v + 0.5)).collect();
+            let mut ins: Vec<(&str, &[f32])> = vec![("left", &x), ("right", &x), (p.name, &lfo)];
+            if d.kind == "tape" && p.name != "hiss" {
+                ins.push(("hiss", &[0.0]));
+            }
+            let got = roughness(&fx(d.kind, &ins, n)[0][4800..]);
+            if got > 0.02 && !(d.kind == "tape" && p.name == "hiss") {
+                bad.push(format!("{}.{}: {got:.4}", d.kind, p.name));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "zipper noise:\n{}", bad.join("\n"));
+}
+
 /// Nothing may add an offset, and everything must fall silent (or to its own
 /// noise floor) after the input ends.
 #[test]
@@ -391,4 +413,24 @@ fn tapestop_stops_and_lands_on_time() {
     assert!(peak(&out[0][46_000..60_000]) < 1e-3, "still sounding");
     let late = 60_000 + 15_000;
     assert!((late..n).all(|i| (out[0][i] - x[i]).abs() < 1e-3), "did not land on the live signal");
+}
+
+#[test]
+fn looper_loops_layers_and_clears() {
+    let n = 48_000 * 3;
+    // 100 Hz held for exactly half a second loops without a seam.
+    let x: Vec<f32> = sine(100.0, 0.4, SR, n).iter().enumerate().map(|(i, v)| if (9600..33_600 + 300).contains(&i) { *v } else { 0.0 }).collect();
+    let gate = |a: usize, b: usize| move |i: usize| if (a..b).contains(&i) { 1.0f32 } else { 0.0 };
+    let record: Vec<f32> = (0..n).map(gate(9600, 33_600)).collect();
+    let clear: Vec<f32> = (0..n).map(gate(120_000, 120_100)).collect();
+    let out = fx("looper", &[("left", &x), ("right", &x), ("record", &record), ("clear", &clear)], n);
+    let whole = sine(100.0, 0.4, SR, n);
+    assert!((34_200..119_900).all(|i| (out[0][i] - whole[i]).abs() < 0.01), "loop differs from the held note");
+    assert!(peak(&out[0][121_000..]) == 0.0);
+
+    // A second layer adds up.
+    let second: Vec<f32> = (0..n).map(|i| gate(9600, 33_600)(i) + gate(60_000, 90_000)(i)).collect();
+    let x: Vec<f32> = (0..n).map(|i| if i < 50_000 { 0.2 } else if i < 95_000 { 0.1 } else { 0.0 }).collect();
+    let out = fx("looper", &[("left", &x), ("right", &x), ("record", &second)], n);
+    assert!((out[0][n - 5000] - 0.3).abs() < 0.01, "{}", out[0][n - 5000]);
 }
