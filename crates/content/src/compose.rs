@@ -173,6 +173,11 @@ impl Composer {
     /// Supply factory samples and hand over the finished project.
     pub fn finish(mut self) -> Project {
         crate::factory::fill(&mut self.p);
+        for c in self.p.tracks.iter().flat_map(|t| &t.clips) {
+            if let Content::Audio(a) = &c.content {
+                assert!(self.p.samples.get(&a.sample).is_some(), "no sample `{}`; factory ones start with `factory/`", a.sample);
+            }
+        }
         self.p
     }
 }
@@ -601,6 +606,15 @@ mod tests {
         let got: Vec<_> = m.iter().map(|n| (n.start, n.len, n.key)).collect();
         assert_eq!(got, [(0, 480, 60), (960, 2880, 64), (960, 2880, 67), (3840, 1920, 69)]);
         assert!(m[3].slide && m[3].lyric == "oh" && m[0].vel == 1.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "no sample")]
+    fn missing_samples_are_noticed() {
+        let mut s = Composer::new("t", 120.0, "C", "major");
+        let t = s.audio("fx", 0.0);
+        s.sample(t, 0.0, 1.0, "fx/reverse crash", 0.0);
+        s.finish();
     }
 
     #[test]
