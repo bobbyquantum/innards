@@ -1,124 +1,173 @@
-//! Audio device + MIDI setup shared by `play` and the editor.
+//! Sound card and MIDI.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use innards_engine::{CompileOptions, Event, EventSender, Host, Patch};
+use crossbeam_queue::ArrayQueue;
+use innards_engine::Event;
+use innards_song::{AudioSide, LiveSender, MAX_FRAMES, Studio};
 
-pub const VOICES: usize = 8;
-
-pub struct Audio {
+/// The running output stream.
+pub struct Speakers {
     _stream: cpal::Stream,
-    _midi: Option<midir::MidiInputConnection<()>>,
-    load: Arc<AtomicU32>,
-    pub sample_rate: u32,
-    pub channels: usize,
     pub device: String,
-    pub midi_port: Option<String>,
+    /// Set by the driver when the device went away.
+    failed: Arc<AtomicBool>,
 }
 
-impl Audio {
-    /// Fraction of the audio callback's time budget spent in DSP (smoothed).
-    pub fn dsp_load(&self) -> f32 {
-        f32::from_bits(self.load.load(Ordering::Relaxed))
-    }
-}
-
-pub fn start(patch: &Patch, with_midi: bool) -> Result<(Host, Audio)> {
-    let audio = cpal::default_host();
-    let device = audio
-        .default_output_device()
-        .context("no default audio output device")?;
-    let supported = device.default_output_config()?;
-    if supported.sample_format() != cpal::SampleFormat::F32 {
-        bail!(
-            "output device wants {:?} samples; only f32 is supported so far",
-            supported.sample_format()
-        );
-    }
-    let config = supported.config();
-    let channels = config.channels as usize;
-    let sr = config.sample_rate;
-
-    let (host, mut engine) = Host::new(
-        patch,
-        CompileOptions {
-            sample_rate: sr as f32,
-            voices: VOICES,
-        },
-    )
-    .map_err(|e| anyhow!(e))?;
-
-    let load = Arc::new(AtomicU32::new(0));
-    let load_cb = load.clone();
-    let mut smoothed = 0.0f32;
-    let stream = device.build_output_stream(
-        config,
-        move |data: &mut [f32], _| {
-            let t = Instant::now();
-            engine.process(data, channels);
-            let budget = (data.len() / channels) as f32 / sr as f32;
-            let used = t.elapsed().as_secs_f32() / budget;
-            smoothed += (used - smoothed) * 0.05;
-            load_cb.store(smoothed.to_bits(), Ordering::Relaxed);
-        },
-        |e| eprintln!("audio error: {e}"),
-        None,
-    )?;
-    stream.play()?;
-    let name = device
-        .description()
-        .map(|d| d.name().to_string())
-        .unwrap_or_else(|_| "default device".into());
-
-    let (midi, midi_port) = if with_midi {
-        match connect_midi(host.sender()) {
-            Some((c, n)) => (Some(c), Some(n)),
-            None => (None, None),
+impl Speakers {
+    /// Open the default output and create a studio at its sample rate.
+    pub fn open() -> Result<(Studio, Speakers)> {
+        let device = cpal::default_host().default_output_device().context("no audio output device")?;
+        let supported = device.default_output_config()?;
+        if supported.sample_format() != cpal::SampleFormat::F32 {
+            bail!("the output device wants {:?} samples", supported.sample_format());
         }
-    } else {
-        (None, None)
-    };
+        let config = supported.config();
+        let channels = config.channels as usize;
+        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+        let (studio, mut audio) = Studio::new(config.sample_rate as f32, (cores / 2).saturating_sub(1).min(5));
+        let (mut l, mut r) = (vec![0.0f32; MAX_FRAMES], vec![0.0f32; MAX_FRAMES]);
+        let failed = Arc::new(AtomicBool::new(false));
+        let flag = failed.clone();
+        let stream = device.build_output_stream(
+            config,
+            move |data: &mut [f32], _| play(&mut audio, data, channels, &mut l, &mut r),
+            move |e| {
+                eprintln!("audio: {e}");
+                flag.store(true, Ordering::Relaxed);
+            },
+            None,
+        )?;
+        stream.play()?;
+        let device = device.description().map_or("default output".into(), |d| d.name().to_string());
+        Ok((studio, Speakers { _stream: stream, device, failed }))
+    }
 
-    Ok((
-        host,
-        Audio {
-            _stream: stream,
-            _midi: midi,
-            load,
-            sample_rate: sr,
-            channels,
-            device: name,
-            midi_port,
-        },
-    ))
+    pub fn failed(&self) -> bool {
+        self.failed.load(Ordering::Relaxed)
+    }
 }
 
-fn connect_midi(sender: EventSender) -> Option<(midir::MidiInputConnection<()>, String)> {
-    let input = midir::MidiInput::new("innards").ok()?;
-    let port = input.ports().into_iter().next()?;
-    let name = input.port_name(&port).unwrap_or_default();
-    let conn = input
-        .connect(
-            &port,
-            "innards-in",
-            move |_, msg, _| {
-                let ev = match msg {
-                    [s, n, v] if s & 0xf0 == 0x90 => Event::NoteOn {
-                        note: *n,
-                        velocity: *v as f32 / 127.0,
-                    },
-                    [s, n, _] if s & 0xf0 == 0x80 => Event::NoteOff { note: *n },
-                    [s, 123, _] if s & 0xf0 == 0xb0 => Event::AllNotesOff,
-                    _ => return,
-                };
-                sender.send(ev);
+fn play(audio: &mut AudioSide, data: &mut [f32], channels: usize, l: &mut [f32], r: &mut [f32]) {
+    for out in data.chunks_mut(MAX_FRAMES * channels) {
+        let n = out.len() / channels;
+        audio.process(&mut l[..n], &mut r[..n]);
+        for (i, f) in out.chunks_exact_mut(channels).enumerate() {
+            match f {
+                [m] => *m = (l[i] + r[i]) * 0.5,
+                [a, b, rest @ ..] => {
+                    (*a, *b) = (l[i], r[i]);
+                    rest.fill(0.0);
+                }
+                [] => {}
+            }
+        }
+    }
+}
+
+/// Records the default input while it exists.
+pub struct Microphone {
+    _stream: cpal::Stream,
+    pub sample_rate: f32,
+    queue: Arc<ArrayQueue<f32>>,
+    pub take: Vec<f32>,
+}
+
+impl Microphone {
+    pub fn open() -> Result<Microphone> {
+        let device = cpal::default_host().default_input_device().context("no audio input device")?;
+        let supported = device.default_input_config()?;
+        if supported.sample_format() != cpal::SampleFormat::F32 {
+            bail!("the input device delivers {:?} samples", supported.sample_format());
+        }
+        let config = supported.config();
+        let (channels, sample_rate) = (config.channels as usize, config.sample_rate as f32);
+        let queue = Arc::new(ArrayQueue::new(sample_rate as usize * 4));
+        let q = queue.clone();
+        let stream = device.build_input_stream(
+            config,
+            move |data: &[f32], _| {
+                for f in data.chunks_exact(channels) {
+                    let _ = q.push(f.iter().sum::<f32>() / channels as f32);
+                }
             },
-            (),
-        )
-        .ok()?;
-    Some((conn, name))
+            |e| eprintln!("audio input: {e}"),
+            None,
+        )?;
+        stream.play()?;
+        Ok(Microphone { _stream: stream, sample_rate, queue, take: Vec::new() })
+    }
+
+    /// Move what arrived into [`Self::take`]; call every frame.
+    pub fn collect(&mut self) {
+        while let Some(x) = self.queue.pop() {
+            self.take.push(x);
+        }
+    }
+}
+
+/// Connections to every MIDI input present when opened.
+pub struct Midi {
+    _ports: Vec<midir::MidiInputConnection<()>>,
+    pub names: Vec<String>,
+}
+
+impl Midi {
+    pub fn open(live: LiveSender) -> Midi {
+        let mut out = Midi { _ports: Vec::new(), names: Vec::new() };
+        let ports = midir::MidiInput::new("innards").map(|m| m.ports()).unwrap_or_default();
+        for port in ports {
+            let Ok(input) = midir::MidiInput::new("innards") else { continue };
+            let name = input.port_name(&port).unwrap_or_default();
+            let live = live.clone();
+            let conn = input.connect(
+                &port,
+                "innards-in",
+                move |_, msg, _| {
+                    if let Some(ev) = parse(msg) {
+                        live.send(ev);
+                    }
+                },
+                (),
+            );
+            if let Ok(c) = conn {
+                out._ports.push(c);
+                out.names.push(name);
+            }
+        }
+        out
+    }
+}
+
+fn parse(msg: &[u8]) -> Option<Event> {
+    let unit = |v: u8| v as f32 / 127.0;
+    Some(match *msg {
+        [s, k, 0] if s & 0xf0 == 0x90 => Event::off(k),
+        [s, k, v] if s & 0xf0 == 0x90 => Event::on(k, unit(v)),
+        [s, k, _] if s & 0xf0 == 0x80 => Event::off(k),
+        [s, 1, v] if s & 0xf0 == 0xb0 => Event::ModWheel(unit(v)),
+        [s, 120 | 123, _] if s & 0xf0 == 0xb0 => Event::AllNotesOff,
+        [s, v] if s & 0xf0 == 0xd0 => Event::Pressure(unit(v)),
+        [s, lo, hi] if s & 0xf0 == 0xe0 => {
+            let v = (hi as i32) << 7 | lo as i32;
+            Event::Bend((v - 8192) as f32 / 8192.0 * 2.0)
+        }
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn midi_messages() {
+        assert_eq!(parse(&[0x93, 60, 127]), Some(Event::on(60, 1.0)));
+        assert_eq!(parse(&[0x90, 60, 0]), Some(Event::off(60)));
+        assert_eq!(parse(&[0xe0, 0, 64]), Some(Event::Bend(0.0)));
+        assert_eq!(parse(&[0xf8]), None);
+    }
 }

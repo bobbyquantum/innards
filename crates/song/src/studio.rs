@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use innards_dsp::SamplePool;
+use innards_dsp::{Sample, SamplePool};
 use innards_dsp::math::db_to_gain;
 use innards_engine::{CompileOptions, Engine, Event, Host, NodeKind, Patch, PatchBuilder, Prim, VoiceMode};
 
@@ -360,6 +360,10 @@ impl Studio {
     /// While on and playing, live events are queued for [`Studio::recorded`].
     pub fn record(&self, on: bool) {
         self.push(Cmd::Record(on));
+    }
+    /// Preview a sample outside the song; `None` stops it.
+    pub fn audition(&self, sample: Option<Arc<Sample>>) {
+        self.push(Cmd::Audition(sample));
     }
     /// Stop everything that sounds, including tails.
     pub fn panic(&self) {

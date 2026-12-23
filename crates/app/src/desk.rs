@@ -1,0 +1,814 @@
+//! Everything behind the interface: the open project with undo, the running
+//! engine, selection, where in the depth we are, recording, files.
+//!
+//! Views read [`Desk::p`] and change it through [`Desk::edit`] (one undo
+//! step) or [`Desk::drag`] (one step per gesture). Both keep the engine in
+//! sync, so what you see is what plays.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::Instant;
+
+use innards_content::{factory, songs};
+use innards_dsp::Sample;
+use innards_engine::{Event, NodeId, Patch, patch_at, patch_at_mut};
+use innards_song::*;
+
+use crate::audio::{Microphone, Midi, Speakers};
+use crate::history::History;
+
+/// A place you can dive to. The way there is [`Desk::depth`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum Place {
+    /// Start screen: demos, recent projects.
+    Home,
+    /// Arrangement with the dock below.
+    Song,
+    Mixer,
+    /// Note or audio clip, full size.
+    Clip(u64),
+    /// All devices of a track.
+    Track(u64),
+    /// Inside a device: the patch at `path` (empty = top level).
+    Patch { device: u64, path: Vec<NodeId> },
+    /// A circuit node on the bench.
+    Circuit { device: u64, path: Vec<NodeId>, node: NodeId },
+    /// A sample from the pool.
+    Sample(String),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Dock {
+    /// Devices of the selected track.
+    #[default]
+    Devices,
+    /// Contents of the selected clip.
+    Clip,
+    Mixer,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Selection {
+    pub track: Option<u64>,
+    pub clips: BTreeSet<u64>,
+    pub device: Option<u64>,
+    /// Time range on the arrangement, if one was swept.
+    pub range: Option<(Tick, Tick)>,
+}
+
+/// What ⌘C holds. Text goes to the system clipboard instead.
+#[derive(Clone, Default)]
+pub enum Clipboard {
+    #[default]
+    Empty,
+    /// Starts relative to the first; keys as they were.
+    Notes(Vec<Note>),
+    /// (track, clip) with starts relative to the first.
+    Clips(Vec<(u64, Clip)>),
+    Device(Box<Device>),
+}
+
+/// Grid for snapping, in fractions of a quarter note.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Grid {
+    pub step: Tick,
+    pub on: bool,
+}
+
+impl Grid {
+    pub fn snap(&self, t: Tick) -> Tick {
+        if self.on { (t + self.step / 2).div_euclid(self.step) * self.step } else { t }
+    }
+    pub fn floor(&self, t: Tick) -> Tick {
+        if self.on { t.div_euclid(self.step) * self.step } else { t }
+    }
+}
+
+/// Work on another thread whose result replaces or extends the project.
+enum Job {
+    Open { title: String, result: Receiver<Result<Project, String>>, path: Option<PathBuf>, play: bool },
+    Export { result: Receiver<Result<PathBuf, String>>, progress: Arc<AtomicU32>, cancel: Arc<AtomicBool> },
+}
+
+/// Message for the user, shown as a toast by the shell.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Notice {
+    pub text: String,
+    pub bad: bool,
+}
+
+enum Sound {
+    Live(Speakers),
+    /// Headless: time only passes in [`Desk::run`].
+    Offline(AudioSide),
+    None,
+}
+
+pub struct Desk {
+    pub p: Project,
+    history: History,
+    saved: u64,
+    pub path: Option<PathBuf>,
+
+    pub studio: Studio,
+    sound: Sound,
+    midi: Option<Midi>,
+
+    pub sel: Selection,
+    pub dock: Dock,
+    pub grid: Grid,
+    pub clipboard: Clipboard,
+    pub follow: bool,
+    pub metronome: bool,
+    /// Where play starts and stop returns to.
+    pub cursor: Tick,
+    depth: Vec<Place>,
+    /// Counts dives and surfacings, for the transition.
+    pub moves: u64,
+
+    recording: Option<Take>,
+    pub notices: Vec<Notice>,
+    jobs: Vec<Job>,
+    autosaved: (Instant, u64),
+}
+
+struct Take {
+    from: Tick,
+    notes: Vec<Recorded>,
+    mic: Option<Microphone>,
+    track: u64,
+}
+
+impl Desk {
+    /// With sound card and MIDI, or silent if there is none.
+    pub fn live() -> Self {
+        let (studio, sound, notice) = match Speakers::open() {
+            Ok((s, out)) => (s, Sound::Live(out), None),
+            Err(e) => (Studio::new(48_000.0, 0).0, Sound::None, Some(format!("No sound: {e}"))),
+        };
+        let mut d = Self::with(studio, sound);
+        d.midi = Some(Midi::open(d.studio.live_sender()));
+        d.notices.extend(notice.map(|text| Notice { text, bad: true }));
+        d
+    }
+
+    /// For tests and screenshots: silent, driven by [`Self::run`].
+    pub fn offline() -> Self {
+        let (studio, audio) = Studio::new(48_000.0, 2);
+        Self::with(studio, Sound::Offline(audio))
+    }
+
+    fn with(studio: Studio, sound: Sound) -> Self {
+        Self {
+            p: Project::default(),
+            history: History::default(),
+            saved: 0,
+            path: None,
+            studio,
+            sound,
+            midi: None,
+            sel: Selection::default(),
+            dock: Dock::default(),
+            grid: Grid { step: PPQ / 4, on: true },
+            clipboard: Clipboard::default(),
+            follow: true,
+            metronome: false,
+            cursor: 0,
+            depth: vec![Place::Home],
+            moves: 0,
+            recording: None,
+            notices: Vec::new(),
+            jobs: Vec::new(),
+            autosaved: (Instant::now(), 0),
+        }
+    }
+
+    /// Render `seconds` of audio if offline.
+    pub fn run(&mut self, seconds: f32) {
+        let frames = (seconds * self.studio.sample_rate()) as usize;
+        if let Sound::Offline(a) = &mut self.sound {
+            let (mut l, mut r) = ([0.0; 512], [0.0; 512]);
+            for at in (0..frames).step_by(512) {
+                let n = (frames - at).min(512);
+                a.process(&mut l[..n], &mut r[..n]);
+            }
+        }
+    }
+
+    pub fn output_name(&self) -> &str {
+        match &self.sound {
+            Sound::Live(s) => &s.device,
+            _ => "no output",
+        }
+    }
+    pub fn midi_names(&self) -> &[String] {
+        self.midi.as_ref().map_or(&[], |m| &m.names)
+    }
+
+    /// Call once per frame.
+    pub fn tick(&mut self) {
+        self.studio.collect();
+        if let Some(t) = &mut self.recording {
+            t.notes.extend(self.studio.recorded());
+            if let Some(m) = &mut t.mic {
+                m.collect();
+            }
+        }
+        if matches!(&self.sound, Sound::Live(s) if s.failed()) {
+            self.reopen_audio();
+        }
+        self.poll_jobs();
+        self.autosave();
+    }
+
+    /// Reconnect to the (new) default output and look for MIDI devices.
+    pub fn reopen_audio(&mut self) {
+        self.sound = Sound::None;
+        match Speakers::open() {
+            Ok((s, out)) => {
+                self.notice(format!("Playing through {}", out.device));
+                self.studio = s;
+                self.sound = Sound::Live(out);
+                self.studio.sync(&self.p);
+                self.studio.seek(self.cursor);
+                self.midi = Some(Midi::open(self.studio.live_sender()));
+                self.aim_live();
+            }
+            Err(e) => self.complain(format!("No sound: {e}")),
+        }
+    }
+
+    pub fn notice(&mut self, text: impl Into<String>) {
+        self.notices.push(Notice { text: text.into(), bad: false });
+    }
+    pub fn complain(&mut self, text: impl Into<String>) {
+        self.notices.push(Notice { text: text.into(), bad: true });
+    }
+
+    // ---- editing ---------------------------------------------------------------
+
+    /// Change the project as one undo step.
+    pub fn edit<R>(&mut self, name: &str, f: impl FnOnce(&mut Project) -> R) -> R {
+        self.history.record(name, None, &self.p);
+        let r = f(&mut self.p);
+        self.studio.sync(&self.p);
+        r
+    }
+
+    /// Change the project as part of a gesture: calls with the same `key`
+    /// form one undo step until [`Self::seal`] (on release).
+    pub fn drag<R>(&mut self, name: &str, key: u64, f: impl FnOnce(&mut Project) -> R) -> R {
+        self.history.record(name, Some(key), &self.p);
+        let r = f(&mut self.p);
+        self.studio.sync(&self.p);
+        r
+    }
+
+    pub fn seal(&mut self) {
+        self.history.seal();
+    }
+
+    /// Throw away the gesture in progress (Esc while dragging).
+    pub fn abort(&mut self) {
+        self.undo();
+    }
+
+    pub fn undo(&mut self) {
+        if self.history.undo(&mut self.p).is_some() {
+            self.after_time_travel();
+        }
+    }
+    pub fn redo(&mut self) {
+        if self.history.redo(&mut self.p).is_some() {
+            self.after_time_travel();
+        }
+    }
+    pub fn can_undo(&self) -> Option<&str> {
+        self.history.can_undo()
+    }
+    pub fn can_redo(&self) -> Option<&str> {
+        self.history.can_redo()
+    }
+
+    fn after_time_travel(&mut self) {
+        self.studio.sync(&self.p);
+        self.sel.clips.retain(|c| self.p.clip(*c).is_some());
+        self.sel.track = self.sel.track.filter(|t| self.p.track(*t).is_some());
+        self.sel.device = self.sel.device.filter(|d| self.p.device(*d).is_some());
+        while self.depth.len() > 1 && !self.exists(self.place()) {
+            self.depth.pop();
+            self.moves += 1;
+        }
+        self.aim_live();
+    }
+
+    /// Turn a knob (part of a gesture; seal on release).
+    pub fn turn(&mut self, device: u64, knob: &str, value: f32) {
+        let key = id_of(&(device, knob));
+        self.drag(&format!("Change {knob}"), key, |p| {
+            if let Some(d) = p.device_mut(device) {
+                d.params.insert(knob.into(), value);
+            }
+        });
+    }
+
+    /// Edit the patch at `path` inside a device. Only this instance changes.
+    pub fn rewire<R>(&mut self, name: &str, device: u64, path: &[NodeId], f: impl FnOnce(&mut Patch) -> R) -> Option<R> {
+        self.edit(name, |p| p.device_mut(device).and_then(|d| patch_at_mut(&mut d.patch, path)).map(f))
+    }
+
+    /// Like [`Self::rewire`], as part of a gesture.
+    pub fn rewire_drag<R>(
+        &mut self,
+        name: &str,
+        key: u64,
+        device: u64,
+        path: &[NodeId],
+        f: impl FnOnce(&mut Patch) -> R,
+    ) -> Option<R> {
+        self.drag(name, key, |p| p.device_mut(device).and_then(|d| patch_at_mut(&mut d.patch, path)).map(f))
+    }
+
+    // ---- selection and depth -----------------------------------------------------
+
+    pub fn select_track(&mut self, id: u64) {
+        if self.sel.track != Some(id) {
+            self.sel.track = Some(id);
+            self.sel.device = None;
+            self.studio.focus(id);
+            self.aim_live();
+        }
+    }
+
+    /// Live playing goes to the selected instrument track.
+    fn aim_live(&mut self) {
+        let t = self.sel.track.filter(|t| self.p.track(*t).is_some_and(|t| t.instrument.is_some()));
+        self.studio.set_live_target(t.unwrap_or(0));
+    }
+
+    pub fn place(&self) -> &Place {
+        &self.depth[self.depth.len() - 1]
+    }
+    pub fn depth(&self) -> &[Place] {
+        &self.depth
+    }
+
+    /// Go deeper.
+    pub fn dive(&mut self, to: Place) {
+        if *self.place() != to && self.exists(&to) {
+            self.depth.push(to);
+            self.moves += 1;
+        }
+    }
+
+    /// Go up one level; the bottom of the stack stays.
+    pub fn surface(&mut self) {
+        if self.depth.len() > 1 {
+            self.depth.pop();
+            self.moves += 1;
+        }
+    }
+
+    /// Go up to level `n` (0 = start screen).
+    pub fn surface_to(&mut self, n: usize) {
+        if n + 1 < self.depth.len() {
+            self.depth.truncate(n + 1);
+            self.moves += 1;
+        }
+    }
+
+    /// Jump: home, song, then the given places.
+    pub fn go(&mut self, places: impl IntoIterator<Item = Place>) {
+        let mut d = vec![Place::Home, Place::Song];
+        d.extend(places.into_iter().filter(|p| self.exists(p)));
+        if d != self.depth {
+            self.depth = d;
+            self.moves += 1;
+        }
+    }
+
+    fn exists(&self, place: &Place) -> bool {
+        match place {
+            Place::Home | Place::Song | Place::Mixer => true,
+            Place::Clip(c) => self.p.clip(*c).is_some(),
+            Place::Track(t) => self.p.track(*t).is_some(),
+            Place::Patch { device, path } => self.p.device(*device).is_some_and(|d| patch_at(&d.1.patch, path).is_some()),
+            Place::Circuit { device, path, node } => {
+                self.p.device(*device).and_then(|d| patch_at(&d.1.patch, path)).is_some_and(|p| p.node(*node).is_some())
+            }
+            Place::Sample(s) => self.p.samples.get(s).is_some(),
+        }
+    }
+
+    // ---- transport ---------------------------------------------------------------
+
+    pub fn playing(&self) -> bool {
+        self.studio.playing()
+    }
+
+    pub fn toggle_play(&mut self) {
+        if self.recording.is_some() {
+            self.stop_recording();
+        } else if self.playing() {
+            self.stop();
+        } else {
+            self.studio.seek(self.cursor);
+            self.studio.play();
+        }
+    }
+
+    pub fn stop(&mut self) {
+        self.studio.stop();
+        self.studio.seek(self.cursor);
+    }
+
+    /// Move the playhead, playing or not.
+    pub fn locate(&mut self, t: Tick) {
+        self.cursor = t.max(0);
+        self.studio.seek(self.cursor);
+    }
+
+    pub fn set_metronome(&mut self, on: bool) {
+        self.metronome = on;
+        self.studio.metronome(on || self.recording.is_some());
+    }
+
+    pub fn is_recording(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// Record notes into the selected instrument track, or the microphone
+    /// into the selected audio track, from the cursor on.
+    pub fn record(&mut self) {
+        if self.recording.is_some() {
+            return self.stop_recording();
+        }
+        let Some(t) = self.sel.track.and_then(|t| self.p.track(t)).cloned() else {
+            return self.complain("Select a track to record on");
+        };
+        let mic = match t.kind {
+            TrackKind::Instrument => None,
+            TrackKind::Bus => return self.complain("Buses can't record; select an instrument or audio track"),
+            TrackKind::Audio => match Microphone::open() {
+                Ok(m) => Some(m),
+                Err(e) => return self.complain(format!("Can't record: {e}")),
+            },
+        };
+        self.recording = Some(Take { from: self.cursor, notes: Vec::new(), mic, track: t.id });
+        self.studio.recorded();
+        self.studio.record(true);
+        self.studio.metronome(true);
+        if !self.playing() {
+            self.studio.seek(self.cursor);
+            self.studio.play();
+        }
+    }
+
+    pub fn stop_recording(&mut self) {
+        let end = self.studio.position();
+        let Some(mut take) = self.recording.take() else { return };
+        self.studio.record(false);
+        self.studio.metronome(self.metronome);
+        self.stop();
+        take.notes.extend(self.studio.recorded());
+        let bar = self.p.bar();
+        match take.mic {
+            Some(mut m) => {
+                m.collect();
+                if m.take.len() < 1000 {
+                    return self.complain("Nothing was recorded. Is the microphone allowed in System Settings?");
+                }
+                let name = self.fresh_sample_name("take");
+                let s = Arc::new(Sample::mono(&name, m.sample_rate, m.take));
+                self.place_sample(take.track, take.from, &name, s);
+            }
+            None => {
+                let from = take.from.div_euclid(bar) * bar;
+                let notes = notes_from(&take.notes, from, end as Tick);
+                if notes.is_empty() {
+                    return self.notice("No notes were played");
+                }
+                let last = notes.iter().map(|n| n.end()).max().unwrap_or(bar);
+                let len = (last + bar - 1).div_euclid(bar) * bar;
+                let id = self.edit("Record notes", |p| p.add_notes(take.track, from, len, "Take", notes));
+                self.sel.clips = [id].into();
+            }
+        }
+    }
+
+    pub fn fresh_sample_name(&self, stem: &str) -> String {
+        (1..).map(|i| format!("{stem} {i}")).find(|n| self.p.samples.get(n).is_none()).unwrap_or_default()
+    }
+
+    /// Add a sample to the pool and a clip playing it.
+    pub fn place_sample(&mut self, track: u64, at: Tick, name: &str, s: Arc<Sample>) -> u64 {
+        let map = self.p.tempo_map();
+        let end = map.tick(map.seconds(at as f64) + s.seconds() as f64).ceil() as Tick;
+        let id = self.edit("Add audio", |p| {
+            p.samples.insert(name, s);
+            let id = p.fresh_id();
+            let content = Content::Audio(AudioClip { sample: name.into(), ..Default::default() });
+            let short = name.rsplit('/').next().unwrap_or(name).to_string();
+            let c = Clip { id, start: at, len: (end - at).max(1), name: short, content, ..Default::default() };
+            if let Some(t) = p.track_mut(track) {
+                t.clips.push(Arc::new(c));
+            }
+            id
+        });
+        self.sel.clips = [id].into();
+        id
+    }
+
+    /// Read a WAV file and put it on an audio track at `at`; makes a new
+    /// track if `track` isn't an audio track.
+    pub fn import(&mut self, file: &Path, track: Option<u64>, at: Tick) {
+        let s = match Sample::load_wav(file) {
+            Ok(s) => s,
+            Err(e) => return self.complain(format!("Can't read {}: {e}", file.display())),
+        };
+        let stem = file.file_stem().map_or("audio".into(), |s| s.to_string_lossy().to_string());
+        let name = if self.p.samples.get(&stem).is_some() { self.fresh_sample_name(&stem) } else { stem.clone() };
+        let audio = track.filter(|t| self.p.track(*t).is_some_and(|t| t.kind == TrackKind::Audio));
+        let track = audio.unwrap_or_else(|| {
+            let hue = self.next_hue();
+            self.edit("Add track", |p| p.add_track(&stem, TrackKind::Audio, hue))
+        });
+        self.place_sample(track, at, &name, Arc::new(s));
+    }
+
+    /// A hue away from the last track's.
+    pub fn next_hue(&self) -> f32 {
+        let last = self.p.tracks.last().map_or(0.0, |t| t.hue);
+        (last + 0.382).fract()
+    }
+
+    // ---- files -------------------------------------------------------------------
+
+    pub fn is_dirty(&self) -> bool {
+        self.history.revision != self.saved
+    }
+
+    /// Show a project, replacing the open one.
+    pub fn open(&mut self, p: Project, path: Option<PathBuf>) {
+        self.studio.stop();
+        self.p = p;
+        self.path = path;
+        self.history.clear();
+        self.history.revision += 1;
+        self.saved = self.history.revision;
+        self.sel = Selection::default();
+        self.cursor = 0;
+        self.studio.sync(&self.p);
+        self.studio.seek(0);
+        if let Some(t) = self.p.tracks.first().map(|t| t.id) {
+            self.select_track(t);
+        }
+        self.go([]);
+    }
+
+    pub fn new_song(&mut self) {
+        let mut p = Project::new("Untitled", 120.0);
+        p.key = Key { root: 9, scale: 2 };
+        self.open(p, None);
+    }
+
+    /// Build a demo song in the background, then show it.
+    pub fn open_demo(&mut self, song: &'static songs::Song, play: bool) {
+        let build = song.build;
+        self.open_later(song.title.into(), None, play, move || Ok(build()));
+    }
+
+    pub fn open_file(&mut self, dir: &Path) {
+        let d = dir.to_path_buf();
+        let title = dir.file_stem().map_or(String::new(), |s| s.to_string_lossy().to_string());
+        self.open_later(title, Some(d.clone()), false, move || file::load(&d, factory::get));
+    }
+
+    fn open_later(
+        &mut self,
+        title: String,
+        path: Option<PathBuf>,
+        play: bool,
+        f: impl FnOnce() -> Result<Project, String> + std::marker::Send + 'static,
+    ) {
+        let (tx, result) = channel();
+        std::thread::spawn(move || {
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+            let _ = tx.send(r.unwrap_or_else(|_| Err("something went wrong while building it".into())));
+        });
+        self.jobs.retain(|j| !matches!(j, Job::Open { .. }));
+        self.jobs.push(Job::Open { title, result, path, play });
+    }
+
+    /// Title of the project being opened.
+    pub fn opening(&self) -> Option<&str> {
+        self.jobs.iter().find_map(|j| match j {
+            Job::Open { title, .. } => Some(title.as_str()),
+            _ => None,
+        })
+    }
+
+    /// Wait for background work (headless use).
+    pub fn finish_jobs(&mut self) {
+        while !self.jobs.is_empty() {
+            self.poll_jobs();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    fn poll_jobs(&mut self) {
+        for j in std::mem::take(&mut self.jobs) {
+            match j {
+                Job::Open { title, result, path, play } => match result.try_recv() {
+                    Err(std::sync::mpsc::TryRecvError::Empty) => self.jobs.push(Job::Open { title, result, path, play }),
+                    Ok(Ok(p)) => {
+                        self.open(p, path);
+                        if play {
+                            self.studio.play();
+                        }
+                    }
+                    Ok(Err(e)) => self.complain(format!("Can't open {title}: {e}")),
+                    Err(_) => self.complain(format!("Can't open {title}")),
+                },
+                Job::Export { result, progress, cancel } => match result.try_recv() {
+                    Err(std::sync::mpsc::TryRecvError::Empty) => self.jobs.push(Job::Export { result, progress, cancel }),
+                    Ok(Ok(path)) => self.notice(format!("Exported {}", path.display())),
+                    Ok(Err(e)) => self.complain(format!("Export failed: {e}")),
+                    Err(_) => self.complain("Export failed"),
+                },
+            }
+        }
+    }
+
+    pub fn save(&mut self, dir: &Path) {
+        match file::save(&self.p, dir) {
+            Ok(()) => {
+                self.path = Some(dir.to_path_buf());
+                self.saved = self.history.revision;
+                self.notice(format!("Saved {}", dir.display()));
+            }
+            Err(e) => self.complain(format!("Couldn't save: {e}")),
+        }
+    }
+
+    /// Keep a recovery copy next to the saved project every minute.
+    fn autosave(&mut self) {
+        let (at, rev) = self.autosaved;
+        if at.elapsed().as_secs() < 60 || rev == self.history.revision || !self.is_dirty() {
+            return;
+        }
+        self.autosaved = (Instant::now(), self.history.revision);
+        if let Some(dir) = &self.path
+            && let Ok(text) = file::to_text(&self.p)
+        {
+            let _ = std::fs::write(dir.join("recovered.ron"), text);
+        }
+    }
+
+    /// Render to a WAV file in the background; `stems` adds a folder with
+    /// one file per track.
+    pub fn export(&mut self, to: PathBuf, range: Option<(Tick, Tick)>, stems: bool) {
+        let p = self.p.clone();
+        let sample_rate = self.studio.sample_rate();
+        let (tx, result) = channel();
+        let progress = Arc::new(AtomicU32::new(0));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (pr, ca) = (progress.clone(), cancel.clone());
+        std::thread::spawn(move || {
+            let o = RenderOptions { sample_rate, range, stems, helpers: 2, ..Default::default() };
+            let r = render(&p, &o, |x| {
+                pr.store(x.to_bits(), Ordering::Relaxed);
+                !ca.load(Ordering::Relaxed)
+            });
+            let done = if ca.load(Ordering::Relaxed) {
+                Err("cancelled".into())
+            } else {
+                write_files(&p, r, &to).map(|_| to)
+            };
+            let _ = tx.send(done);
+        });
+        self.jobs.push(Job::Export { result, progress, cancel });
+    }
+
+    /// Progress of a running export.
+    pub fn exporting(&self) -> Option<f32> {
+        self.jobs.iter().find_map(|j| match j {
+            Job::Export { progress, .. } => Some(f32::from_bits(progress.load(Ordering::Relaxed))),
+            _ => None,
+        })
+    }
+
+    pub fn cancel_export(&mut self) {
+        for j in &self.jobs {
+            if let Job::Export { cancel, .. } = j {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+fn write_files(p: &Project, r: Rendered, to: &Path) -> Result<(), String> {
+    r.save_wav(to)?;
+    if r.stems.is_empty() {
+        return Ok(());
+    }
+    let dir = to.with_extension("stems");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let sample_rate = r.sample_rate;
+    for (i, (id, left, right)) in r.stems.into_iter().enumerate() {
+        let name = p.track(id).map_or(String::new(), |t| t.name.replace(['/', ':'], "-"));
+        let one = Rendered { sample_rate, left, right, stems: Vec::new(), errors: Vec::new(), took: 0.0 };
+        one.save_wav(&dir.join(format!("{:02} {name}.wav", i + 1)))?;
+    }
+    Ok(())
+}
+
+/// A stable gesture key from anything hashable.
+pub fn id_of(x: &impl std::hash::Hash) -> u64 {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    x.hash(&mut h);
+    h.finish()
+}
+
+/// Pair recorded note-ons and -offs; times relative to `from`.
+fn notes_from(events: &[Recorded], from: Tick, end: Tick) -> Vec<Note> {
+    let mut held: [Option<(Tick, f32)>; 128] = [None; 128];
+    let mut out = Vec::new();
+    let mut close = |held: &mut [Option<(Tick, f32)>; 128], key: u8, at: Tick| {
+        if let Some((start, vel)) = held[key as usize & 127].take() {
+            // The loop may have wrapped while the key was down.
+            let len = if at > start { at - start } else { PPQ / 4 };
+            out.push(Note { start: (start - from).max(0), len, key, vel, ..Default::default() });
+        }
+    };
+    for r in events {
+        let at = r.tick.round() as Tick;
+        match r.event {
+            Event::NoteOn { key, velocity, .. } => {
+                close(&mut held, key, at);
+                held[key as usize & 127] = Some((at, velocity));
+            }
+            Event::NoteOff { key } => close(&mut held, key, at),
+            _ => {}
+        }
+    }
+    for key in 0..128 {
+        close(&mut held, key, end);
+    }
+    out.sort_by_key(|n| (n.start, n.key));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gestures_are_one_undo_step() {
+        let mut d = Desk::offline();
+        let t = d.edit("Add track", |p| p.add_track("a", TrackKind::Audio, 0.0));
+        for i in 0..10 {
+            d.drag("Move fader", 7, |p| p.track_mut(t).unwrap().strip.gain_db = -(i as f32));
+        }
+        d.seal();
+        d.drag("Move fader", 7, |p| p.track_mut(t).unwrap().strip.gain_db = -20.0);
+        assert_eq!(d.can_undo(), Some("Move fader"));
+        d.undo();
+        assert_eq!(d.p.track(t).unwrap().strip.gain_db, -9.0);
+        d.undo();
+        assert_eq!(d.p.track(t).unwrap().strip.gain_db, 0.0);
+        d.undo();
+        assert!(d.p.tracks.is_empty());
+        d.redo();
+        d.redo();
+        assert_eq!(d.p.track(t).unwrap().strip.gain_db, -9.0);
+        assert!(d.is_dirty());
+    }
+
+    #[test]
+    fn undo_surfaces_from_places_that_vanish() {
+        let mut d = Desk::offline();
+        d.new_song();
+        let t = d.edit("Add track", |p| p.add_track("a", TrackKind::Instrument, 0.0));
+        let c = d.edit("Add clip", |p| p.add_notes(t, 0, 960, "c", vec![]));
+        d.dive(Place::Clip(c));
+        assert_eq!(d.depth().len(), 3);
+        d.undo();
+        assert_eq!(d.place(), &Place::Song);
+    }
+
+    #[test]
+    fn recorded_events_become_notes() {
+        let ev = |tick, event| Recorded { track: 1, tick, event };
+        let n = notes_from(
+            &[ev(100.0, Event::on(60, 0.5)), ev(300.0, Event::off(60)), ev(400.0, Event::on(62, 1.0))],
+            0,
+            960,
+        );
+        assert_eq!(n.iter().map(|n| (n.start, n.len, n.key)).collect::<Vec<_>>(), [(100, 200, 60), (400, 560, 62)]);
+    }
+}

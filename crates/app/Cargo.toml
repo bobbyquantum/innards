@@ -13,14 +13,8 @@ innards-song.workspace = true
 innards-ui.workspace = true
 anyhow.workspace = true
 crossbeam-queue.workspace = true
-hound.workspace = true
-ron.workspace = true
 serde.workspace = true
-bytemuck = { version = "1.25.2", features = ["derive"] }
+ron.workspace = true
 cpal = "0.18.2"
-fontdue = "0.9.5"
 midir = "0.11.2"
-png = "0.18.1"
-pollster = "1.0.3"
-wgpu = "30.0.2"
-winit = "0.30.13"
+rfd = "0.15"

@@ -1,0 +1,75 @@
+//! Undo by snapshots. A project is a tree of `Arc`s, so a step costs a few
+//! pointers plus whatever was really changed.
+
+use innards_song::Project;
+
+const LIMIT: usize = 500;
+
+struct Step {
+    name: String,
+    before: Project,
+}
+
+#[derive(Default)]
+pub struct History {
+    undo: Vec<Step>,
+    redo: Vec<Step>,
+    /// While set, further edits with the same key belong to the last step.
+    open: Option<u64>,
+    /// Counts up with every change; for "unsaved changes".
+    pub revision: u64,
+}
+
+impl History {
+    /// Call before changing `p`. Edits with the same `gesture` merge until
+    /// [`Self::seal`].
+    pub fn record(&mut self, name: &str, gesture: Option<u64>, p: &Project) {
+        self.revision += 1;
+        if gesture.is_some() && gesture == self.open {
+            return;
+        }
+        self.open = gesture;
+        self.redo.clear();
+        self.undo.push(Step { name: name.into(), before: p.clone() });
+        if self.undo.len() > LIMIT {
+            self.undo.remove(0);
+        }
+    }
+
+    /// The gesture is over.
+    pub fn seal(&mut self) {
+        self.open = None;
+    }
+
+    pub fn undo(&mut self, p: &mut Project) -> Option<String> {
+        swap(&mut self.undo, &mut self.redo, p, &mut self.revision, &mut self.open)
+    }
+
+    pub fn redo(&mut self, p: &mut Project) -> Option<String> {
+        swap(&mut self.redo, &mut self.undo, p, &mut self.revision, &mut self.open)
+    }
+
+    pub fn can_undo(&self) -> Option<&str> {
+        self.undo.last().map(|s| s.name.as_str())
+    }
+    pub fn can_redo(&self) -> Option<&str> {
+        self.redo.last().map(|s| s.name.as_str())
+    }
+
+    pub fn clear(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+        self.open = None;
+    }
+}
+
+fn swap(from: &mut Vec<Step>, to: &mut Vec<Step>, p: &mut Project, rev: &mut u64, open: &mut Option<u64>) -> Option<String> {
+    let s = from.pop()?;
+    *open = None;
+    *rev += 1;
+    let now = std::mem::replace(p, s.before);
+    // Ids are never reused, not even after undo.
+    p.next_id = p.next_id.max(now.next_id);
+    to.push(Step { name: s.name.clone(), before: now });
+    Some(s.name)
+}

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use crossbeam_queue::ArrayQueue;
-use innards_dsp::BLOCK;
+use innards_dsp::{BLOCK, Sample};
 use innards_dsp::math::{db_to_gain, hermite};
 use innards_engine::{Clock, Engine, Event, Timed};
 
@@ -80,12 +80,15 @@ pub(crate) enum Cmd {
     Focus(u64),
     /// Kill all sound and state.
     Reset,
+    /// Play a sample straight to the output, replacing the previous one.
+    Audition(Option<Arc<Sample>>),
 }
 
 #[allow(dead_code)] // held only to be dropped on the host thread
 pub(crate) enum Trash {
     Rig(Box<Rig>),
     Score(Box<Score>),
+    Sample(Arc<Sample>),
 }
 
 /// A stereo ring for visualisers.
@@ -600,6 +603,8 @@ pub struct AudioSide {
     live: Vec<(u64, Event)>,
     /// (samples since the click started, frequency)
     tick_sound: Option<(usize, f32)>,
+    /// Auditioned sample and how far it has played, in its own frames.
+    audition: Option<(Arc<Sample>, f64)>,
 }
 
 impl AudioSide {
@@ -623,6 +628,7 @@ impl AudioSide {
             slices: Vec::with_capacity(MAX_FRAMES / BLOCK * 4 + 64),
             live: Vec::with_capacity(1024),
             tick_sound: None,
+            audition: None,
         }
     }
 
@@ -666,12 +672,40 @@ impl AudioSide {
                         self.live.push((track, ev));
                     }
                 }
+                Cmd::Audition(s) => {
+                    self.end_audition();
+                    self.audition = s.map(|s| (s, 0.0));
+                }
                 Cmd::Reset => {
                     for e in self.rig.iter_mut().flat_map(|t| &mut t.slots).filter_map(|s| s.engine.as_mut()) {
                         e.reset();
                     }
                 }
             }
+        }
+    }
+
+    fn end_audition(&mut self) {
+        if let Some((s, _)) = self.audition.take() {
+            self.discard(|_| Trash::Sample(s));
+        }
+    }
+
+    fn play_audition(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let Some((s, pos)) = &mut self.audition else { return };
+        let step = s.sample_rate as f64 / self.sr as f64;
+        let len = s.len();
+        for (l, r) in left.iter_mut().zip(right) {
+            let k = *pos as usize;
+            if k + 1 >= len {
+                self.end_audition();
+                return;
+            }
+            let t = (*pos - k as f64) as f32;
+            let at = |c: &[f32]| (c[k] + (c[k + 1] - c[k]) * t) * 0.7;
+            *l += at(s.left());
+            *r += at(s.right());
+            *pos += step;
         }
     }
 
@@ -792,6 +826,7 @@ impl AudioSide {
             left.fill(0.0);
             right.fill(0.0);
         }
+        self.play_audition(left, right);
         self.link.master.write(left, right);
         if self.click {
             self.metronome(left, right);
