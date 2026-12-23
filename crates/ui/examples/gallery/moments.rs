@@ -192,7 +192,7 @@ fn browser(ui: &mut Ui, r: Rect, s: &mut State) {
     );
     let mut pads = rest;
     pads.take_left(24.0);
-    for i in 0..8 {
+    for (i, sound) in SOUNDS.iter().take(8).enumerate() {
         let c = pads.grid(4, 2, 12.0, i);
         let d = ui.drop_target::<usize>(i, c);
         let h = theme::track_hue(i);
@@ -202,7 +202,7 @@ fn browser(ui: &mut Ui, r: Rect, s: &mut State) {
         let inner = c.inset(14.0);
         let empty = i == 5 || i == 6;
         let st = theme::strong().color(if empty { theme::BONE_DIM } else { theme::BONE });
-        let name = if empty { "Empty" } else { SOUNDS[i] };
+        let name = if empty { "Empty" } else { sound };
         ui.p.text_in(
             rect(inner.x, inner.y, inner.w, 16.0),
             Align::Left,
