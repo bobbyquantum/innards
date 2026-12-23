@@ -86,6 +86,9 @@ fn swell() -> Arc<Patch> {
     let late = b.konst(LOOK_AHEAD - 0.1);
     let late = b.label(late, "singer's look-ahead");
     let later = b.place("in step", "delay", Config::default(), wires! { "in": rise, "time": late }).first();
+    // Singers who carry on into the next chord step back before they grow
+    // again; dropped at once, the note they still hold would click.
+    let later = b.place("step back gently", "slew", Config::default(), wires! { "in": later, "up": 0.0, "down": 0.07, "curve": 0.0 }).first();
     let least = b.konst(0.01);
     let any = b.gt(time, least);
     let one = b.konst(1.0);

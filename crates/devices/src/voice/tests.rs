@@ -267,3 +267,13 @@ fn popvox_is_in_tune() {
 fn hz_of(note: f32) -> f32 {
     440.0 * ((note - 69.0) / 12.0).exp2()
 }
+
+#[test]
+fn a_swelling_choir_changes_chords_without_a_click() {
+    let t = perform("choral", "ooh behind the band", &[("hall", 0.0)], &[(0.0, 2.0, 57, 0.8, ""), (2.0, 2.0, 59, 0.8, "")], 4.0);
+    // A broken wave has a corner: far more curvature than singing around it.
+    let kink = |from, to| part(&t.left, from, to).windows(3).fold(0.0f32, |m, w| m.max((w[0] - 2.0 * w[1] + w[2]).abs()));
+    let (change, usual) = (kink(1.8, 2.1), kink(1.2, 1.7));
+    println!("curvature {usual:.5}, at the change {change:.5}");
+    assert!(change < 1.6 * usual, "{change} against {usual}");
+}
