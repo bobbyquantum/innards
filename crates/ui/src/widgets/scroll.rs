@@ -99,7 +99,7 @@ impl ScrollArea {
             let l = s.content - r.size();
             vec2(l.x.max(0.0) * axis.x, l.y.max(0.0) * axis.y)
         };
-        let max = limit(&s);
+        let mut max = limit(&s);
         let at_end = s.target.y >= max.y - 1.0;
         let mut d = ui.scroll_on(id);
         if !self.vertical && d.x == 0.0 {
@@ -114,6 +114,10 @@ impl ScrollArea {
             let into = |t: f32, a: f32, b: f32, size: f32| t.max(b - size).min(a);
             s.target.x = into(s.target.x, part.x, part.right(), r.w);
             s.target.y = into(s.target.y, part.y, part.bottom(), r.h);
+            // In the first frame the size of the content isn't known yet, but
+            // it reaches at least to this part.
+            max.x = max.x.max((part.right() - r.w) * axis.x);
+            max.y = max.y.max((part.bottom() - r.h) * axis.y);
         }
         s.target = vec2(s.target.x.clamp(0.0, max.x), s.target.y.clamp(0.0, max.y));
         if ui.scroll_is_precise() && d != Vec2::ZERO {

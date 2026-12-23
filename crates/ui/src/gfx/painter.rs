@@ -388,7 +388,9 @@ impl Painter {
         texture: Option<TextureId>,
         backdrop: bool,
     ) {
-        if self.state.opacity <= 0.0 || !bounds.inset(-1.0).intersects(self.state.clip_px) {
+        // An empty clip would still show its edge as a hairline.
+        let clip = self.state.clip_px;
+        if self.state.opacity <= 0.0 || clip.is_empty() || !bounds.inset(-1.0).intersects(clip) {
             return;
         }
         let l = self.layers.entry(self.state.layer).or_default();
@@ -1062,5 +1064,20 @@ impl Painter {
     /// Comfortable distance between lines.
     pub fn line_height(&self, style: &TextStyle) -> f32 {
         (style.size * self.text_scale * 1.42).round()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clips_that_do_not_meet_show_nothing() {
+        let mut p = Painter::new().expect("fonts");
+        p.begin(vec2(100.0, 100.0), 1.0);
+        p.with_clip(rect(0.0, 0.0, 20.0, 20.0), 0.0, |p| {
+            p.with_clip(rect(50.0, 0.0, 10.0, 20.0), 0.0, |p| p.fill(rect(50.0, 0.0, 10.0, 20.0), 0.0, Color::WHITE));
+        });
+        assert!(p.layers.values().all(|l| l.insts.is_empty()));
     }
 }

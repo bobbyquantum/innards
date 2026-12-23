@@ -2,10 +2,14 @@
 
 pub mod catalogue;
 pub mod ear;
+pub mod hand;
+pub mod looks;
 pub mod miniature;
 pub mod payload;
 pub mod peaks;
 pub mod schematic;
+pub mod plate;
+pub mod supply;
 pub mod thumb;
 pub mod xray;
 

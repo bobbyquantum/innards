@@ -1,0 +1,545 @@
+//! The top edge of a faceplate: power, name, presets, voices, side chain.
+
+use innards_devices::Preset;
+use innards_song::Device;
+use innards_ui::widgets::*;
+use innards_ui::{Align, Edit, Icon, Id, Key, Placement, Rect, Sense, Tip, Ui, rect, theme, vec2};
+
+use super::anatomy::Anatomy;
+use super::controls::clear;
+use super::{Act, Cx, Plate};
+use crate::desk::{Clipboard, Desk, id_of};
+use crate::library::Saved;
+
+const PICKER: innards_ui::Vec2 = innards_ui::Vec2 { x: 288.0, y: 372.0 };
+
+#[derive(Default)]
+pub struct State {
+    /// Name being edited.
+    rename: Option<String>,
+    /// The field isn't shown yet: focus can only be given to what is there.
+    fresh: bool,
+    /// Name for the user's library.
+    save: Option<String>,
+    query: String,
+    tag: Option<&'static str>,
+    /// Highlighted row in the picker.
+    row: usize,
+    saved: Vec<Saved>,
+}
+
+/// The least width the header can live with.
+pub fn least(ui: &mut Ui, desk: &Desk, id: u64, a: &Anatomy) -> f32 {
+    let Some((_, d)) = desk.p.device(id) else { return 0.0 };
+    let name = ui.p.text_width(&d.name, &theme::strong()).min(150.0);
+    let voices = if a.is_instrument() { 66.0 } else { 0.0 };
+    let side = if d.has_sidechain() { 24.0 } else { 0.0 };
+    34.0 + name + 12.0 + 92.0 + voices + side + 56.0
+}
+
+/// Knobs of a preset as the device would have them; `None` for the factory
+/// setting.
+fn differs(d: &Device, a: &Anatomy, preset: Option<&Preset>) -> bool {
+    let want = |name: &str, default: f32| {
+        preset.and_then(|p| p.params.iter().find(|q| q.0 == name)).map_or(default, |q| q.1)
+    };
+    let knob = |s: &innards_engine::ParamSpec| {
+        let v = d.params.get(&s.name).copied().unwrap_or(s.default);
+        (v - want(&s.name, s.default)).abs() > 1e-4 * (s.max - s.min).abs()
+    };
+    let voice = preset.and_then(|p| p.voice).or(d.patch.meta.voice).unwrap_or_default();
+    a.rewired || d.voice != voice || a.specs.iter().any(knob)
+}
+
+fn current<'a>(a: &'a Anatomy, d: &Device) -> Option<&'a Preset> {
+    a.presets.iter().find(|p| Some(p.name) == d.preset.as_deref())
+}
+
+/// The next (or previous) preset; one step to undo however far you go.
+pub fn step(desk: &mut Desk, a: &Anatomy, id: u64, by: i32) {
+    let Some((_, d)) = desk.p.device(id) else { return };
+    let n = a.presets.len() as i32;
+    if n == 0 {
+        return;
+    }
+    let at = a.presets.iter().position(|p| Some(p.name) == d.preset.as_deref());
+    let next = match at {
+        Some(i) => (i as i32 + by).rem_euclid(n),
+        None if by > 0 => 0,
+        None => n - 1,
+    };
+    wear(desk, id, &a.presets[next as usize]);
+}
+
+fn wear(desk: &mut Desk, id: u64, preset: &Preset) {
+    desk.drag("Choose preset", id_of(&("preset", id)), |p| {
+        if let Some(d) = p.device_mut(id) {
+            innards_content::compose::apply(d, preset);
+        }
+    });
+}
+
+pub fn device_menu(m: &mut Menu, desk: &Desk) -> Option<Act> {
+    let mut act = None;
+    let mut item = |m: &mut Menu, icon, text, key, a| {
+        if m.item_with(icon, text, key) {
+            act = Some(a);
+        }
+    };
+    item(m, Icon::DiveIn, "Open the wiring", "cmd+down", Act::Open);
+    m.separator();
+    item(m, Icon::Copy, "Copy", "cmd+c", Act::Copy);
+    if matches!(desk.clipboard, Clipboard::Device(_)) {
+        item(m, Icon::Paste, "Paste after this", "cmd+v", Act::Paste);
+    }
+    item(m, Icon::Duplicate, "Duplicate", "cmd+d", Act::Duplicate);
+    item(m, Icon::Loop, "Replace…", "", Act::Replace);
+    m.separator();
+    item(m, Icon::Trash, "Delete", "backspace", Act::Remove);
+    act
+}
+
+impl Plate {
+    pub(super) fn head(&mut self, ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, r: Rect) -> Option<Act> {
+        let id = cx.id;
+        let d = desk.p.device(id)?.1.clone();
+        let mut act = None;
+        let mut x = r.inset_xy(8.0, 5.0);
+        ui.p.fill(r.inset_xy(1.0, 1.0), innards_ui::Radii::top(theme::R_PLATE - 1.0), theme::PLATE.alpha(0.72));
+        let power = x.take_left(24.0);
+        let b = Button::icon(Icon::Power).id("power").on(cx.on).hue(cx.hue);
+        if b.tip(if cx.on { "Bypass" } else { "Switch on" }, "The sound passes unchanged while it is off.").show(ui, power).clicked {
+            desk.edit(if cx.on { "Bypass" } else { "Switch on" }, |p| {
+                if let Some(d) = p.device_mut(id) {
+                    d.bypass = !d.bypass;
+                }
+            });
+        }
+        x.take_left(4.0);
+
+        // From the right: open, menu, voices, side chain.
+        let open = x.take_right(24.0);
+        if Button::icon(Icon::DiveIn).id("open").tip_key("Open the wiring", "Or double-click the plate.", "cmd+down").show(ui, open).clicked {
+            act = Some(Act::Open);
+        }
+        let more = x.take_right(24.0);
+        let menu = ui.id("menu");
+        if Button::icon(Icon::More).id("more").tip("Device menu", "").show(ui, more).clicked {
+            ui.toggle_popup(menu, more);
+        }
+        let mut wish = Wish::default();
+        ui.menu(menu, |m| {
+            wish.reset = m.item_with(Icon::Undo, "All knobs back to the start", "");
+            wish.rename = m.item_with(Icon::Pencil, "Rename", "");
+            wish.save = m.item_with(Icon::Save, "Save as my own device…", "");
+            m.separator();
+            act = device_menu(m, desk).or(act);
+        });
+        if d.has_sidechain() {
+            let side = x.take_right(24.0);
+            self.side_chain(ui, desk, &d, cx, side);
+        }
+        if cx.a.is_instrument() {
+            let v = x.take_right(66.0);
+            voices(ui, desk, cx, &d, v.inset_xy(3.0, 1.0));
+        }
+        x.take_right(4.0);
+
+        let name_w = ui.p.text_width(&d.name, &theme::strong()).min(150.0).ceil() + 2.0;
+        let name = x.take_left(name_w);
+        act = self.name(ui, desk, cx, &d, name).or(act);
+        x.take_left(8.0);
+        // The field for a new name needs the room.
+        if self.head.rename.is_none() {
+            self.preset_button(ui, desk, cx, &d, x);
+        }
+        if wish.rename {
+            self.head.rename = Some(d.name.clone());
+            self.head.fresh = true;
+            ui.request_redraw();
+        }
+        if wish.reset {
+            desk.edit("Reset knobs", |p| {
+                if let Some(d) = p.device_mut(id) {
+                    d.params.clear();
+                    d.preset = None;
+                    d.voice = d.patch.meta.voice.unwrap_or_default();
+                }
+            });
+        }
+        if wish.save {
+            self.head.save = Some(d.preset.clone().unwrap_or(d.name.clone()));
+            let at = ui.id("save");
+            ui.open_popup(at, r);
+            ui.set_focus(TextField::new("save name").id(ui));
+        }
+        self.save(ui, desk, &d);
+        act
+    }
+
+    fn name(&mut self, ui: &mut Ui, desk: &mut Desk, cx: &Cx, d: &Device, r: Rect) -> Option<Act> {
+        if let Some(text) = &mut self.head.rename {
+            let field = rect(r.x - 6.0, r.y, (r.w + 24.0).max(110.0), r.h);
+            if std::mem::take(&mut self.head.fresh) {
+                ui.set_focus(TextField::new("rename").id(ui));
+            }
+            let t = TextField::new("rename").show(ui, field, text);
+            if t.finished() || t.status == TextStatus::Cancelled {
+                let name = std::mem::take(text).trim().to_string();
+                self.head.rename = None;
+                if t.finished() && !name.is_empty() && name != d.name {
+                    desk.edit("Rename device", |p| {
+                        if let Some(d) = p.device_mut(cx.id) {
+                            d.name = name;
+                        }
+                    });
+                }
+            }
+            return None;
+        }
+        ui.p.text_in(r, Align::Left, &d.name, &theme::strong());
+        let resp = ui.interact(ui.id("name"), r, Sense::CLICK | Sense::DRAG);
+        ui.name(&format!("name {}", cx.id), r);
+        if resp.double_clicked {
+            self.head.rename = Some(d.name.clone());
+            self.head.fresh = true;
+            ui.request_redraw();
+        }
+        ui.tooltip(&resp, || about(desk, cx, d));
+        // Otherwise it is a handle like the rest of the plate.
+        match () {
+            _ if resp.drag_started => Some(Act::Grab),
+            _ if resp.pressed => Some(Act::Select),
+            _ => None,
+        }
+    }
+
+    fn preset_button(&mut self, ui: &mut Ui, desk: &mut Desk, cx: &Cx, d: &Device, r: Rect) {
+        let known = current(cx.a, d);
+        let edited = differs(d, cx.a, known);
+        let text = match (&d.preset, edited) {
+            (Some(p), _) => p.clone(),
+            (None, false) => "Presets".into(),
+            (None, _) => "Own setting".into(),
+        };
+        let st = theme::small();
+        let mark = if edited && d.preset.is_some() { 9.0 } else { 0.0 };
+        let steps = if r.w > 128.0 && !cx.a.presets.is_empty() { 36.0 } else { 0.0 };
+        let w = (ui.p.text_width(&text, &st) + 24.0 + mark).min(r.w - steps);
+        let b = rect(r.x, r.y + 1.0, w, r.h - 2.0);
+        let picker = ui.id("presets");
+        let resp = ui.interact(ui.id("preset button"), b, Sense::CLICK | Sense::TAB);
+        ui.name("presets", b);
+        let open = ui.is_open(picker);
+        let c = ui.hover_mix(&resp, theme::BONE_DIM, theme::BONE);
+        if resp.hovered || open {
+            ui.set_cursor(innards_ui::Cursor::Pointer);
+            ui.p.fill(b, theme::R_CONTROL, theme::BONE.alpha(0.07));
+        }
+        let mut inner = b.inset_xy(5.0, 0.0);
+        let arrow = inner.take_right(10.0).center();
+        ui.p.icon(Icon::ChevronDown, arrow, 9.0, c);
+        if mark > 0.0 {
+            let at = inner.take_right(mark).center();
+            ui.p.circle(at, 2.0, cx.hue.base);
+        }
+        inner.take_right(2.0);
+        ui.p.text_in(inner, Align::Left, &text, &st.color(c));
+        ui.focus_ring(&resp, b, theme::R_CONTROL);
+        ui.tooltip(&resp, || {
+            let tip = Tip::new(if d.preset.is_some() { text.clone() } else { "Presets".into() });
+            tip.text(if mark > 0.0 { "Changed since it was loaded." } else { "Pick a preset, or one of your own devices." })
+        });
+        if resp.clicked {
+            self.head.query.clear();
+            self.head.tag = None;
+            self.head.saved = desk.library.devices();
+            self.head.row = cx.a.presets.iter().position(|p| Some(p.name) == d.preset.as_deref()).unwrap_or(0);
+            ui.toggle_popup(picker, b);
+            ui.set_focus(TextField::search(picker).id(ui));
+        }
+        if steps > 0.0 {
+            let mut s = rect(b.right(), b.y, 36.0, b.h);
+            for (icon, by, tip, key) in
+                [(Icon::ChevronLeft, -1, "Previous preset", "cmd+["), (Icon::ChevronRight, 1, "Next preset", "cmd+]")]
+            {
+                if Button::icon(icon).id(tip).tip_key(tip, "", key).show(ui, s.take_left(18.0)).clicked {
+                    step(desk, cx.a, cx.id, by);
+                }
+            }
+        }
+        let was = open;
+        self.picker(ui, desk, cx, d, picker);
+        if was && !ui.is_open(picker) {
+            desk.seal();
+        }
+    }
+
+    fn picker(&mut self, ui: &mut Ui, desk: &mut Desk, cx: &Cx, d: &Device, id: Id) {
+        if !ui.is_open(id) {
+            return;
+        }
+        let head = &mut self.head;
+        let mut close = false;
+        ui.popup(id, PICKER, Placement::Below, |ui, r| {
+            let mut r = r.inset(10.0);
+            let field = TextField::search(id).placeholder("Search presets").keep_focus();
+            let t = field.show(ui, r.take_top(28.0), &mut head.query);
+            if t.changed() {
+                head.row = 0;
+            }
+            r.take_top(8.0);
+            tags(ui, &mut r, cx, &mut head.tag);
+            let fits = |p: &Preset| {
+                let tagged = head.tag.is_none_or(|t| p.tags.contains(&t));
+                let text = format!("{} {}", p.name, p.tags.join(" "));
+                tagged && (head.query.is_empty() || fuzzy(&head.query, &text).is_some())
+            };
+            let stock: Vec<&Preset> = cx.a.presets.iter().filter(|p| fits(p)).collect();
+            let own: Vec<&Saved> = head
+                .saved
+                .iter()
+                .filter(|s| head.tag.is_none() && (head.query.is_empty() || fuzzy(&head.query, &s.name).is_some()))
+                .collect();
+            let n = stock.len() + own.len();
+            let step = ui.key_pressed(Key::Down) as i32 - ui.key_pressed(Key::Up) as i32;
+            ui.consume_key(Key::Down);
+            ui.consume_key(Key::Up);
+            let mut pick = None;
+            if step != 0 && n > 0 {
+                head.row = (head.row as i32 + step).rem_euclid(n as i32) as usize;
+                // Arrows let you hear one after the other.
+                pick = Some(head.row).filter(|i| *i < stock.len());
+            }
+            if t.submitted() && n > 0 {
+                pick = Some(head.row.min(n - 1));
+                close = true;
+            }
+            let mut foot = r.take_bottom(26.0);
+            r.take_bottom(6.0);
+            let hair = ui.p.hair();
+            ui.p.hline(foot.x, foot.right(), foot.y - 4.0, hair, theme::EDGE);
+            if n == 0 {
+                let text = if head.query.is_empty() { "No presets for this device." } else { "Nothing called that." };
+                ui.p.text_in(r.take_top(32.0), Align::Left, text, &theme::small());
+            }
+            let edge = stock.len();
+            let to = rect(0.0, head.row as f32 * 26.0, 1.0, 26.0);
+            let area = ScrollArea::new("rows").scroll_to((step != 0).then_some(to));
+            list(ui, area, r, n, 26.0, |ui, i, row| {
+                let (name, detail, on) = match i.checked_sub(edge) {
+                    None => (stock[i].name, stock[i].tags.join(", "), d.preset.as_deref() == Some(stock[i].name)),
+                    Some(k) => (own[k].name.as_str(), "my own".to_string(), false),
+                };
+                let line = ListRow::new(name).id(("row", i)).detail(&detail).selected(on || i == head.row);
+                let line = if on { line.icon(Icon::Check) } else { line };
+                let resp = line.show(ui, row).response;
+                if resp.clicked {
+                    pick = Some(i);
+                    head.row = i;
+                    close |= resp.double_clicked;
+                }
+                close |= resp.double_clicked;
+            });
+            if let Some(i) = pick {
+                match i.checked_sub(edge) {
+                    None => wear(desk, cx.id, stock[i]),
+                    Some(k) => {
+                        match desk.library.load_device(own[k]) {
+                            Ok(patch) => super::replace(desk, cx.id, &patch, None),
+                            Err(e) => desk.complain(format!("Can't open {}: {e}", own[k].name)),
+                        }
+                        close = true;
+                    }
+                }
+            }
+            let hint = "↑ ↓ to listen, double-click to take";
+            ui.p.text_in(foot.take_left(r.w), Align::Left, hint, &theme::small());
+        });
+        if close {
+            ui.close_popup(id);
+        }
+    }
+
+    fn save(&mut self, ui: &mut Ui, desk: &mut Desk, d: &Device) {
+        let id = ui.id("save");
+        if !ui.is_open(id) {
+            self.head.save = None;
+            return;
+        }
+        let Some(name) = &mut self.head.save else { return };
+        let mut done = false;
+        ui.popover(id, vec2(272.0, 116.0), Placement::Below, |ui, r| {
+            let mut r = r;
+            ui.p.text_in(r.take_top(16.0), Align::Left, "Keep it for other songs as", &theme::small());
+            r.take_top(4.0);
+            let t = TextField::new("save name").placeholder("Name").show(ui, r.take_top(28.0), name);
+            r.take_top(10.0);
+            let mut foot = r.take_top(28.0);
+            let b = Button::new("Save").primary().enabled(!name.trim().is_empty());
+            done = b.show(ui, foot.take_right(72.0)).clicked || t.submitted();
+        });
+        if done {
+            match desk.library.save_device(d, name) {
+                Ok(s) => desk.notice(format!("Saved {} to your devices", s.name)),
+                Err(e) => desk.complain(format!("Couldn't save it: {e}")),
+            }
+            ui.close_popup(id);
+        }
+    }
+
+    fn side_chain(&mut self, ui: &mut Ui, desk: &mut Desk, d: &Device, cx: &Cx, r: Rect) {
+        let menu = ui.id("side");
+        let from = d.sidechain.and_then(|t| desk.p.track(t)).map(|t| (t.name.clone(), theme::hue(t.hue)));
+        let tip = match &from {
+            Some((name, _)) => format!("Listens to {name}."),
+            None => "Choose a track for it to listen to.".into(),
+        };
+        let b = Button::icon(Icon::Headphones).id("side").on(from.is_some()).hue(from.map_or(cx.hue, |f| f.1));
+        if b.tip("Side chain", &tip).show(ui, r).clicked {
+            ui.toggle_popup(menu, r);
+        }
+        let mut pick = None;
+        ui.menu(menu, |m| {
+            m.heading("Side chain from");
+            if m.check("Nothing", d.sidechain.is_none()) {
+                pick = Some(None);
+            }
+            for t in desk.p.tracks.iter().filter(|t| t.id != cx.track) {
+                let on = d.sidechain == Some(t.id);
+                let hue = Some(theme::hue(t.hue));
+                if m.row(MenuRow { text: &t.name, hue, checked: on.then_some(true), ..Default::default() }) {
+                    pick = Some(Some(t.id));
+                }
+            }
+        });
+        if let Some(to) = pick {
+            let switch = cx.find("sidechain");
+            desk.edit("Side chain", |p| {
+                if let Some(d) = p.device_mut(cx.id) {
+                    d.sidechain = to;
+                    // Choosing a source is asking for it to be heard.
+                    if switch.is_some() {
+                        d.params.insert("sidechain".into(), to.is_some() as u8 as f32);
+                    }
+                }
+            });
+        }
+    }
+}
+
+#[derive(Default)]
+struct Wish {
+    rename: bool,
+    reset: bool,
+    save: bool,
+}
+
+fn tags(ui: &mut Ui, r: &mut Rect, cx: &Cx, chosen: &mut Option<&'static str>) {
+    let mut all: Vec<&'static str> = Vec::new();
+    for t in cx.a.presets.iter().flat_map(|p| p.tags) {
+        if !all.contains(t) {
+            all.push(t);
+        }
+    }
+    if all.len() < 2 {
+        return;
+    }
+    let (mut x, mut y) = (r.x, r.y);
+    for t in all {
+        let on = *chosen == Some(t);
+        let chip = Chip::new(t).id(("tag", t)).selected(on).hue(cx.hue);
+        let w = chip.width(ui);
+        if x + w > r.right() {
+            (x, y) = (r.x, y + CHIP_H + 4.0);
+        }
+        // Two rows are plenty; the rest is found by typing.
+        if y > r.y + CHIP_H + 5.0 {
+            break;
+        }
+        if chip.show(ui, rect(x, y, w, CHIP_H)).response.clicked {
+            *chosen = if on { None } else { Some(t) };
+        }
+        x += w + 4.0;
+    }
+    r.take_top(y - r.y + CHIP_H + 8.0);
+}
+
+fn about(desk: &Desk, cx: &Cx, d: &Device) -> Tip {
+    let mut text = d.patch.meta.blurb.clone();
+    if let Some(h) = desk.studio.device(cx.id) {
+        let i = h.info();
+        let ms = h.latency() as f32 / desk.studio.sample_rate() * 1000.0;
+        text += &format!("\n{} operations per sample", i.instructions);
+        if !i.chips.is_empty() {
+            text += &format!(", {} chips", i.chips.len());
+        }
+        if ms > 0.05 {
+            text += &format!("\nLate by {ms:.1} ms (made up for)");
+        }
+        if cx.a.is_instrument() {
+            text += &format!("\n{} of {} voices sounding", h.sounding_voices(), cx.voice.voices);
+        }
+    }
+    let tip = Tip::new(d.patch.name.clone()).text(text);
+    if cx.a.rewired { tip.value("rewired") } else { tip }
+}
+
+/// Poly or mono, how many, stacked how, gliding or not.
+fn voices(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, d: &Device, r: Rect) {
+    let mode = d.voice;
+    let mut text = if mode.voices == 1 { "mono".to_string() } else { format!("{} voices", mode.voices) };
+    if mode.unison > 1 {
+        text = if mode.voices == 1 { format!("mono ×{}", mode.unison) } else { format!("{} ×{}", mode.voices, mode.unison) };
+    }
+    let id = ui.id("voices");
+    if Button::new(&text).id("voices button").ghost().tip("Voices", "How notes share the instrument.").show(ui, r).clicked {
+        ui.toggle_popup(id, r);
+    }
+    let mut v = mode;
+    let mut edit = Edit::NONE;
+    ui.popover(id, vec2(248.0, 156.0), Placement::Below, |ui, r| {
+        let mut r = r;
+        let mut kind = if mode.voices > 1 { 0 } else { 1 + mode.legato as usize };
+        let seg = Segmented::new("kind").hue(cx.hue).show(ui, r.take_top(26.0), &mut kind, &["Poly", "Mono", "Legato"]);
+        if seg.changed() {
+            v.voices = if kind == 0 { 8 } else { 1 };
+            v.legato = kind == 2;
+            edit = edit.or(seg.edit);
+        }
+        r.take_top(12.0);
+        let text = match kind {
+            0 => "Every key gets its own voice.",
+            1 => "One note at a time; each strikes anew.",
+            _ => "One note at a time; tied notes slide.",
+        };
+        ui.p.text_in(r.take_top(14.0), Align::Left, text, &theme::small());
+        r.take_top(12.0);
+        let knob = |ui: &mut Ui, i: usize, k: Knob, x: &mut f32| {
+            let c = r.col(i, 4, 0.0);
+            clear(ui, vec2(c.center().x, c.y + 20.0), 30.0);
+            k.hue(cx.hue).show(ui, rect(c.x + 4.0, c.y, c.w - 8.0, 56.0), x).edit
+        };
+        let (mut n, mut u) = (v.voices as f32, v.unison as f32);
+        let count = |a, b| ValueRange::stepped(a, b, 1.0);
+        edit = edit.or(ui.disabled(kind != 0, |ui| {
+            knob(ui, 0, Knob::new("Voices").range(count(2.0, 16.0)).unit(Unit::Count("")).default(8.0), &mut n)
+        }));
+        if kind == 0 {
+            v.voices = n as u8;
+        }
+        edit = edit.or(knob(ui, 1, Knob::new("Unison").range(count(1.0, 8.0)).unit(Unit::Count("")).default(1.0), &mut u));
+        v.unison = u as u8;
+        let detune = Knob::new("Detune").range(ValueRange::linear(0.0, 100.0)).unit(Unit::Cents).default(12.0);
+        edit = edit.or(knob(ui, 2, detune, &mut v.detune));
+        let glide = Knob::new("Glide").range(ValueRange::power(0.0, 2.0, 4.0)).unit(Unit::Seconds).default(0.0);
+        edit = edit.or(knob(ui, 3, glide, &mut v.glide));
+    });
+    if edit.changed || edit.ended {
+        cx.hand.change(desk, "Change voices", id_of(&("voices", cx.id)), edit, |p| {
+            if let Some(d) = p.device_mut(cx.id) {
+                d.voice = v;
+            }
+        });
+    }
+}

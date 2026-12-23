@@ -90,6 +90,9 @@ impl Views {
             Place::Sample(_) => self.sample.wants_escape(),
             Place::Patch { .. } => self.patch.wants_escape(),
             Place::Circuit { .. } => self.bench.wants_escape(),
+            Place::Track(_) => self.rack.wants_escape(),
+            Place::Mixer => self.mixer.wants_escape(),
+            Place::Song => self.rack.wants_escape() || self.mixer.busy(),
             _ => false,
         }
     }
