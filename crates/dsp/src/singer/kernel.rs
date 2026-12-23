@@ -205,13 +205,18 @@ struct Singer {
     vib_phase: f32,
     vib_age: f32,
     vib_fade: f32,
-    wander: [Wander; 4],
+    wander: [Wander; 6],
     level: f32,
     level_wait: usize,
     held: super::score::Target,
     effort: f32,
     sung: f32,
     formants: [f32; FORMANTS],
+    /// The mouth never stands quite still either: log2 of F1 and F2.
+    sway: [f32; 2],
+    /// Fixed part of this singer's lateness, 0..1.
+    lag: f32,
+    swell: f32,
 
     glottis: &'static Glottis,
     tone: Tone,
@@ -309,13 +314,16 @@ impl Singer {
             vib_phase: 0.0,
             vib_age: 0.0,
             vib_fade: 0.0,
-            wander: [Wander::default(); 4],
+            wander: [Wander::default(); 6],
             level: 0.0,
             level_wait: 0,
             held: held(table::get(0)),
             effort: 0.5,
             sung: 60.0,
             formants: [0.0; FORMANTS],
+            sway: [0.0; 2],
+            lag: 0.0,
+            swell: 1.0,
             glottis: Glottis::shared(),
             tone: Tone::default(),
             phase: 0.0,
@@ -356,6 +364,7 @@ impl Singer {
     fn restart(&mut self) {
         self.rng = Rng::new(self.seed);
         self.size = self.rng.bipolar();
+        self.lag = self.rng.unit();
         self.vib_phase = self.rng.unit();
         self.phase = self.rng.unit();
         for r in &mut self.ring {
@@ -385,7 +394,10 @@ impl Singer {
         let slot = (self.tick as usize) % n;
         let was = self.ring[(self.tick as usize - 1) % n];
         self.ring[slot] = input;
-        let at = self.tick + self.look as i64;
+        // Singers in a choir are never together to the millisecond.
+        let loose = (input[inp::DRIFT] - 0.5).max(0.0) * 0.07;
+        let late = loose * (0.6 * self.lag + 0.4 * self.rng.unit());
+        let at = self.tick + self.look as i64 + (late / self.dt) as i64;
         let syllable = table::get(input[inp::SYLLABLE] as u32);
         // A new lyric under a held note counts as a new note.
         let changed = self.was_gated && input[inp::SYLLABLE] != was[inp::SYLLABLE] && self.tick > 1;
@@ -584,11 +596,12 @@ impl Singer {
     fn sing(&mut self, c: &Ctl, soon: f32) {
         let dt = self.dt;
         let drift = c[inp::DRIFT];
-        let hum: [f32; 4] = {
+        let hum: [f32; 6] = {
             let rng = &mut self.rng;
-            let hz = [1.1, 5.0, 0.7, 0.25];
+            let hz = [1.1, 5.0, 0.7, 0.25, 1.7, 2.3];
             std::array::from_fn(|i| self.wander[i].step(rng, hz[i], dt))
         };
+        self.sway = [0.05 * drift * hum[4], 0.035 * drift * hum[5]];
         let t = &self.tracks;
         let av = t.get(VOICE).max(0.0);
 
@@ -626,8 +639,7 @@ impl Singer {
 
         // Voice quality.
         let breath = c[inp::AIR];
-        use super::phone::tune;
-        let rd = tune("rd", 2.15) - 1.65 * self.effort + 0.75 * breath + t.get(RD) * 0.8 + 0.08 * drift * hum[1];
+        let rd = 2.15 - 1.65 * self.effort + 0.75 * breath + t.get(RD) * 0.8 + 0.08 * drift * hum[1];
         self.tone = Glottis::tone(rd, hz, self.sr);
         self.jitter = 0.004 * drift + 0.035 * c[inp::GROWL];
         self.shimmer = 0.05 * drift + 0.12 * c[inp::GROWL];
@@ -638,16 +650,26 @@ impl Singer {
         self.formants = shape.freq;
         self.even_out(&shape, c, hz);
 
+        // Held notes bloom a little, then settle.
+        let bloom = if self.stage == Stage::Vowel {
+            let t = self.secs(self.tick - self.vowel_since);
+            1.0 + 0.12 * (t * 4.0).min(1.0) - 0.10 * ((t - 0.7) * 0.6).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        self.swell += smooth_coef(0.05, 1.0 / dt) * (bloom - self.swell);
+
         let loud = 0.10 + 0.90 * self.vel.powf(1.4);
         let t = &self.tracks;
-        let gain = 0.115 * loud * exp2(self.level) * db_to_gain(0.9 * drift * hum[3]);
+        let gain = 0.108 * loud * self.swell * exp2(self.level) * db_to_gain(0.9 * drift * hum[3]);
         // Pushing air costs a little voice.
         self.voice.to(av * gain * (1.0 - 0.35 * breath), n);
-        self.breath.to(av * gain * (tune("bfloor", 0.012) + 0.75 * breath * breath + 0.1 * breath) * 0.55, n);
-        self.air.to(t.get(BREATH).max(0.0) * gain * 1.0, n);
+        self.breath.to(av * gain * (0.012 + 0.75 * breath * breath + 0.1 * breath) * 0.55, n);
+        self.air.to(t.get(BREATH).max(0.0) * gain, n);
         self.hiss.to(t.get(HISS).max(0.0) * 0.5 * (0.35 + 0.65 * loud), n);
         self.shut.to(t.get(SHUT).clamp(0.0, 1.0), n);
-        let bright = tune("bright", 0.0) + c[inp::BRIGHT] * 9.0 + 3.0 * (self.effort - 0.5);
+        // Three more dB of highs than the plain model help words to be understood.
+        let bright = 3.0 + c[inp::BRIGHT] * 9.0 + 3.0 * (self.effort - 0.5);
         self.shelf_gain.to(db_to_gain(bright) - 1.0, n);
         if self.tick % 64 == 0 {
             self.tract.check();
@@ -662,12 +684,12 @@ impl Singer {
         // Formant tuning: sopranos open the mouth so that F1 stays above the
         // sung pitch.
         let above = |x: f32, floor: f32, width: f32| floor + width * log2(1.0 + exp2((x - floor) / width));
-        let f1 = above(t.get(F1) + g * t.get(R1), l0, 0.10);
-        let f2 = above(t.get(F2) + g * t.get(R2), f1 + 0.42, 0.08);
+        let f1 = above(t.get(F1) + g * t.get(R1) + self.sway[0], l0, 0.10);
+        let f2 = above(t.get(F2) + g * t.get(R2) + self.sway[1], f1 + 0.42, 0.08);
         let f3 = above(t.get(F3) + g * t.get(R3), f2 + 0.18, 0.05);
         let size = exp2(0.225 * g);
         // Singer's formant: F3, F4 and F5 move together (mostly low voices).
-        let ring = c[inp::RING] * super::phone::tune("ring", 0.75) * t.get(VOICE).clamp(0.0, 1.0);
+        let ring = c[inp::RING] * 0.75 * t.get(VOICE).clamp(0.0, 1.0);
         let center = 2850.0 * exp2(0.17 * g);
         let third = exp2(f3);
         let fourth = (3400.0 * size).max(third + 350.0);

@@ -1,0 +1,517 @@
+//! Hands on the patch editor, without a window.
+
+use innards_ui::Headless;
+
+use super::*;
+use crate::fixture;
+use crate::shell::Shell;
+
+/// A project with every stock device, for pictures:
+/// `ZOO=dir cargo test -p innards zoo -- --ignored`.
+#[test]
+#[ignore = "writes a project for taking pictures"]
+fn zoo() {
+    let dir = std::env::var("ZOO").expect("ZOO is the folder to write to");
+    let mut p = fixture::song();
+    let clips: Vec<_> = p.tracks[1].clips.clone();
+    let mut sizes = Vec::new();
+    for d in innards_devices::devices() {
+        let Some(patch) = innards_devices::patch(d.id) else { continue };
+        fn count(p: &Patch) -> usize {
+            p.nodes.iter().map(|n| 1 + if let NodeKind::Sub(s) = &n.kind { count(s) } else { 0 }).sum()
+        }
+        sizes.push((patch.nodes.len(), count(&patch), d.id));
+        if d.is_effect() {
+            let t = p.add_track(&format!("fx {}", d.id), innards_song::TrackKind::Instrument, patch.meta.hue);
+            p.set_instrument(t, &fixture::synth());
+            p.add_insert(t, &patch);
+            p.track_mut(t).unwrap().clips = clips.clone();
+        } else {
+            let t = p.add_track(d.id, innards_song::TrackKind::Instrument, patch.meta.hue);
+            p.set_instrument(t, &patch);
+            p.track_mut(t).unwrap().clips = clips.clone();
+        }
+    }
+    sizes.sort();
+    for s in sizes {
+        println!("{s:?}");
+    }
+    innards_song::file::save(&p, std::path::Path::new(&dir)).unwrap();
+}
+
+struct Hands {
+    view: Headless,
+    shell: Shell,
+    device: u64,
+    path: Vec<NodeId>,
+}
+
+impl Hands {
+    /// The bass synthesizer of the fixture, or its clipper.
+    fn new(effect: bool) -> Self {
+        let mut desk = Desk::offline();
+        desk.open(fixture::song(), None);
+        let t = &desk.p.tracks[0];
+        let device = if effect { t.inserts[0].id } else { t.instrument.as_ref().unwrap().id };
+        desk.go([Place::Patch { device, path: vec![] }]);
+        let view = Headless::new(1600, 1000, 1.0).unwrap();
+        let mut h = Self { view, shell: Shell::new(desk), device, path: vec![] };
+        h.shell.arrive();
+        h.wait(900);
+        h
+    }
+    fn wait(&mut self, ms: u32) {
+        for _ in 0..ms.div_ceil(17).max(1) {
+            self.shell.desk.run(1.0 / 60.0);
+            self.view.frame(&mut self.shell);
+        }
+    }
+    fn go(&mut self) {
+        self.wait(50);
+    }
+    fn patch(&self) -> &Patch {
+        patch_at(&self.shell.desk.p.device(self.device).unwrap().1.patch, &self.path).unwrap()
+    }
+    fn raw(&self) -> Arc<Patch> {
+        self.shell.desk.p.device(self.device).unwrap().1.patch.clone()
+    }
+    fn at(&self, name: &str) -> Vec2 {
+        self.view.find(name).unwrap_or_else(|| panic!("no {name} on screen")).center()
+    }
+    /// Where a plate can be grabbed: its head.
+    fn head(&self, name: &str) -> Vec2 {
+        let r = self.view.find(name).unwrap_or_else(|| panic!("no {name}"));
+        vec2(r.center().x, r.y + 5.0)
+    }
+    fn id(&self, label: &str) -> NodeId {
+        self.patch().nodes.iter().find(|n| n.label == label).unwrap_or_else(|| panic!("no node {label}")).id
+    }
+    fn has(&self, label: &str) -> bool {
+        self.patch().nodes.iter().any(|n| n.label == label)
+    }
+    /// What feeds an input.
+    fn source(&self, label: &str, input: &str) -> Option<String> {
+        let id = self.id(label);
+        let p = self.patch();
+        let e = p.edges.iter().find(|e| e.to.node == id && p.input_name(e.to) == input)?;
+        p.node(e.from.node).map(|n| n.label.clone())
+    }
+    fn undo_is_one_step(&mut self, before: &Arc<Patch>) {
+        assert!(self.shell.desk.can_undo().is_some());
+        self.view.key("cmd+z");
+        self.go();
+        assert!(same(before, &self.raw()), "one undo brings back what was there");
+    }
+    fn state(&self) -> &Level {
+        &self.shell.views.patch.levels[&(self.device, self.path.clone())]
+    }
+    fn finder_open(&mut self) -> bool {
+        self.view.ui().is_open(Finder::id())
+    }
+}
+
+fn same(a: &Patch, b: &Patch) -> bool {
+    let line = |p: &Patch| {
+        let mut v: Vec<String> = p.nodes.iter().map(|n| format!("{:?} {} {:?} {} {:?}", n.id, n.label, n.pos, n.off, n.kind)).collect();
+        v.extend(p.edges.iter().map(|e| format!("{e:?}")));
+        v
+    };
+    line(a) == line(b)
+}
+
+const NONE: innards_ui::Mods = innards_ui::Mods::NONE;
+fn alt() -> innards_ui::Mods {
+    innards_ui::Mods { alt: true, ..NONE }
+}
+fn shift() -> innards_ui::Mods {
+    innards_ui::Mods { shift: true, ..NONE }
+}
+
+#[test]
+fn looking_changes_nothing() {
+    let mut h = Hands::new(false);
+    let before = h.raw();
+    h.view.move_to(h.at("ladder")).scroll(30.0, 40.0).pinch(1.2).key("z");
+    h.wait(500);
+    h.view.key("i");
+    h.wait(400);
+    assert!(Arc::ptr_eq(&before, &h.raw()));
+    assert!(h.shell.desk.can_undo().is_none());
+}
+
+#[test]
+fn parts_are_moved_together_in_one_step() {
+    let mut h = Hands::new(false);
+    let before = h.raw();
+    let from = h.head("ladder");
+    h.view.drag(from, from + vec2(60.0, 90.0));
+    h.go();
+    let l = h.state();
+    assert_eq!(l.sel.len(), 1);
+    // Everything has a place now, or the rest would jump around.
+    assert!(h.patch().nodes.iter().all(|n| n.pos.is_some() || l.scene.docked.contains_key(&n.id)));
+    let moved = h.at("ladder") - vec2(0.0, 0.0);
+    assert!(moved.y > from.y + 60.0);
+    h.undo_is_one_step(&before);
+    // ⌥ drags out a copy.
+    let count = h.patch().nodes.len();
+    let from = h.head("ladder");
+    h.view.mods(alt()).drag(from, from + vec2(40.0, 200.0)).mods(NONE);
+    h.go();
+    assert!(h.patch().nodes.len() > count && h.has("ladder"));
+    h.undo_is_one_step(&before);
+}
+
+#[test]
+fn escape_lets_go_of_a_cable_and_of_parts() {
+    let mut h = Hands::new(false);
+    let before = h.raw();
+    let from = h.head("ladder");
+    h.view.drag_hold(from, from + vec2(80.0, 80.0)).key("escape");
+    h.go();
+    h.view.release(innards_ui::MouseButton::Primary);
+    h.go();
+    assert!(Arc::ptr_eq(&before, &h.raw()));
+    h.view.drag_hold(h.at("resonance.out"), vec2(700.0, 800.0)).key("escape").release(innards_ui::MouseButton::Primary);
+    h.go();
+    assert!(Arc::ptr_eq(&before, &h.raw()) && !h.finder_open());
+    assert!(matches!(h.state().gesture, Gesture::None));
+    // Then the selection, then the place.
+    h.view.click(h.head("ladder"));
+    h.go();
+    assert_eq!(h.state().sel.len(), 1);
+    h.view.key("escape");
+    h.go();
+    assert!(h.state().sel.is_empty());
+    assert!(matches!(h.shell.desk.place(), Place::Patch { .. }));
+}
+
+#[test]
+fn cables_are_plugged_moved_and_cut() {
+    let mut h = Hands::new(false);
+    let before = h.raw();
+    assert_eq!(h.source("ladder", "drive"), None);
+    h.view.drag(h.at("env depth.out"), h.at("ladder.drive"));
+    h.go();
+    assert_eq!(h.source("ladder", "drive").as_deref(), Some("env depth"));
+    h.undo_is_one_step(&before);
+    // From the input to an output works as well, and near is enough.
+    h.view.drag(h.at("ladder.drive"), h.at("env depth.out") + vec2(9.0, 8.0));
+    h.go();
+    assert_eq!(h.source("ladder", "drive").as_deref(), Some("env depth"));
+    h.undo_is_one_step(&before);
+    // Pulled out of one socket and into another.
+    h.view.drag(h.at("ladder.resonance"), h.at("ladder.drive"));
+    h.go();
+    assert_eq!(h.source("ladder", "resonance"), None);
+    assert_eq!(h.source("ladder", "drive").as_deref(), Some("resonance"));
+    h.undo_is_one_step(&before);
+    // Pulled out into nothing.
+    h.view.drag(h.at("ladder.resonance"), vec2(800.0, 900.0));
+    h.go();
+    assert_eq!(h.source("ladder", "resonance"), None);
+    assert!(!h.finder_open());
+    h.undo_is_one_step(&before);
+    // ⌥ click on the socket, or on the cable.
+    let q = h.at("ladder.resonance");
+    h.view.mods(alt()).click(q).mods(NONE);
+    h.go();
+    assert_eq!(h.source("ladder", "resonance"), None);
+    h.undo_is_one_step(&before);
+    let (a, b) = (h.at("resonance.out"), h.at("ladder.resonance"));
+    let mid = innards_ui::Cable::new(a, b, theme::NEUTRAL).point(0.5);
+    h.view.click(mid);
+    h.go();
+    assert!(h.state().cable.is_some(), "a click selects the cable");
+    h.view.key("backspace");
+    h.go();
+    assert_eq!(h.source("ladder", "resonance"), None);
+    h.undo_is_one_step(&before);
+}
+
+#[test]
+fn a_cable_into_the_void_asks_for_a_part() {
+    let mut h = Hands::new(false);
+    let before = h.raw();
+    h.view.drag(h.at("ladder.lp4"), vec2(1200.0, 850.0));
+    h.wait(300);
+    assert!(h.finder_open());
+    h.view.type_text("tanh").key("enter");
+    h.wait(200);
+    assert!(!h.finder_open());
+    let new = h.state().one().expect("the new part is selected");
+    let p = h.patch();
+    let e = p.edge_into(Port { node: new, port: 0 }).expect("and connected");
+    assert_eq!(p.node(e.from.node).unwrap().label, "ladder");
+    h.undo_is_one_step(&before);
+}
+
+#[test]
+fn parts_are_found_and_placed() {
+    let mut h = Hands::new(true);
+    let before = h.raw();
+    h.view.double_click(vec2(700.0, 860.0));
+    h.wait(300);
+    assert!(h.finder_open());
+    h.view.key("escape");
+    h.wait(300);
+    assert!(!h.finder_open() && Arc::ptr_eq(&before, &h.raw()));
+    for (words, kind) in [("reverb", "reverb"), ("wavetable", "wavetable"), ("one-sample", "z")] {
+        h.view.move_to(vec2(700.0, 860.0)).key("a");
+        h.wait(300);
+        assert!(h.finder_open(), "{words}");
+        h.view.type_text(words).key("enter");
+        h.wait(200);
+        let id = h.state().one().expect(words);
+        let n = h.patch().node(id).unwrap();
+        let NodeKind::Prim(p) = &n.kind else { panic!("{words} found {}", n.label) };
+        assert!(p.name().contains(kind), "{words} found {}", p.name());
+        assert!(n.pos.is_some());
+        h.undo_is_one_step(&before);
+    }
+    // Clicking works too, and so does a whole device.
+    h.view.move_to(vec2(700.0, 860.0)).key("a").wait(200).type_text("Chorus");
+    h.wait(200);
+    h.view.click_on("part Chorus");
+    h.wait(300);
+    assert!(h.state().one().is_some());
+    h.undo_is_one_step(&before);
+}
+
+#[test]
+fn deleting_heals_and_grouping_can_be_undone() {
+    let mut h = Hands::new(false);
+    let before = h.raw();
+    h.view.click(h.head("ladder")).key("backspace");
+    h.go();
+    assert!(!h.has("ladder"));
+    let osc = h.id("oscillators");
+    assert!(h.patch().edges.iter().any(|e| e.from.node == osc), "the oscillators go on to what followed the filter");
+    h.undo_is_one_step(&before);
+
+    let (a, b) = (h.head("ladder"), h.head("amp envelope"));
+    h.view.click(a).mods(shift()).click(b).mods(NONE);
+    h.go();
+    assert_eq!(h.state().sel.len(), 2);
+    h.view.key("cmd+g");
+    h.wait(200);
+    let id = h.state().one().expect("the group is selected");
+    let NodeKind::Sub(s) = &h.patch().node(id).unwrap().kind else { panic!() };
+    assert_eq!(s.nodes.iter().filter(|n| matches!(n.kind, NodeKind::Prim(Prim::Kernel(_)))).count(), 2);
+    assert!(h.shell.desk.studio.error(h.device).is_none());
+    h.view.key("cmd+shift+g");
+    h.wait(200);
+    assert!(h.has("ladder") && h.has("amp envelope"));
+    assert!(h.shell.desk.studio.error(h.device).is_none());
+    h.view.key("cmd+z");
+    h.go();
+    h.undo_is_one_step(&before);
+}
+
+#[test]
+fn a_rubber_band_selects_and_the_clipboard_carries_across_devices() {
+    let mut h = Hands::new(false);
+    let r = h.view.find("ladder").unwrap();
+    h.view.drag(r.min() - vec2(12.0, 14.0), r.max() + vec2(2.0, 2.0));
+    h.go();
+    let ladder = h.id("ladder");
+    assert!(h.state().sel.contains(&ladder));
+    h.view.click(h.head("ladder")).key("cmd+c");
+    h.go();
+    let fx = h.shell.desk.p.tracks[0].inserts[0].id;
+    h.shell.desk.go([Place::Patch { device: fx, path: vec![] }]);
+    h.device = fx;
+    h.wait(900);
+    let before = h.raw();
+    h.view.move_to(vec2(700.0, 860.0)).key("cmd+v");
+    h.wait(100);
+    assert!(h.has("ladder"));
+    h.undo_is_one_step(&before);
+}
+
+#[test]
+fn values_are_turned_in_place() {
+    let mut h = Hands::new(false);
+    let before = h.raw();
+    let q = h.at("ladder drive");
+    h.view.drag(q, q - vec2(0.0, 40.0));
+    h.go();
+    let id = h.id("ladder");
+    let p = h.patch();
+    let port = (0..9).find(|i| p.input_name(Port { node: id, port: *i }) == "drive").unwrap();
+    let e = p.edge_into(Port { node: id, port }).expect("a constant was made");
+    let Some(innards_engine::Node { kind: NodeKind::Prim(Prim::Const(v)), pos: None, .. }) = p.node(e.from.node) else { panic!("docked") };
+    assert!(*v > 0.05, "{v}");
+    // Double-click: back to rest, and the constant is gone.
+    h.view.wait(600).double_click(q);
+    h.go();
+    assert!(h.patch().edge_into(Port { node: id, port }).is_none());
+    h.view.key("cmd+z");
+    h.go();
+    h.undo_is_one_step(&before);
+    // A knob of the front.
+    let q = h.at("resonance");
+    h.view.drag(q, q - vec2(0.0, 50.0));
+    h.go();
+    assert!(h.shell.desk.p.device(h.device).unwrap().1.params["resonance"] > 0.4);
+    h.view.key("cmd+z");
+    h.go();
+    assert!(h.shell.desk.p.device(h.device).unwrap().1.params.get("resonance").is_none_or(|v| (*v - 0.35).abs() < 1e-4));
+}
+
+#[test]
+fn a_loop_is_explained_and_mended() {
+    let mut h = Hands::new(false);
+    let before = h.raw();
+    // The filter's output back into its own cutoff path.
+    h.view.drag(h.at("ladder.lp4"), h.at("oscillators.detune"));
+    h.wait(400);
+    assert!(h.shell.desk.studio.error(h.device).is_some());
+    let path = h.path.clone();
+    let p = problems::explain(h.shell.desk.studio.error(h.device).unwrap(), &h.raw(), &path);
+    assert!(p.nodes.contains(&h.id("ladder")), "{}", p.text);
+    h.view.click_on("Insert one-sample delay");
+    h.wait(400);
+    assert_eq!(h.shell.desk.studio.error(h.device), None);
+    h.view.key("cmd+z").wait(50).key("cmd+z");
+    h.go();
+    assert!(same(&before, &h.raw()));
+}
+
+#[test]
+fn voices_are_summed_when_they_reach_an_output() {
+    let mut h = Hands::new(false);
+    h.view.drag(h.at("ladder.lp4"), h.at("out:left.left"));
+    h.wait(400);
+    assert!(h.shell.desk.studio.error(h.device).is_some());
+    h.view.click_on("Sum voices");
+    h.wait(400);
+    assert_eq!(h.shell.desk.studio.error(h.device), None);
+}
+
+#[test]
+fn listening_is_never_saved() {
+    let mut h = Hands::new(false);
+    let before = h.raw();
+    h.view.click(h.head("filter envelope")).key("h");
+    h.wait(200);
+    assert!(h.shell.desk.listening().is_some());
+    assert!(Arc::ptr_eq(&before, &h.raw()) && h.shell.desk.can_undo().is_none());
+    h.view.key("h");
+    h.wait(100);
+    assert!(h.shell.desk.listening().is_none());
+}
+
+#[test]
+fn an_input_becomes_a_knob_on_the_front() {
+    let mut h = Hands::new(false);
+    let before = h.raw();
+    h.view.right_click(h.at("ladder.drive")).wait(200);
+    h.go();
+    h.view.click_on("Make a knob on the front");
+    h.wait(300);
+    assert!(h.source("ladder", "drive").is_some());
+    let front = |p: &Patch| p.meta.sections.iter().any(|s| s.params.iter().any(|n| n == "drive"));
+    assert!(front(&h.raw()));
+    // Renaming it renames it everywhere.
+    h.view.key("f2").wait(100).key("cmd+a").type_text("dirt").key("enter");
+    h.wait(100);
+    let mut names = HashSet::new();
+    edits::knob_names(&h.raw(), &mut names);
+    assert!(names.contains("dirt") && !names.contains("drive"));
+    assert!(h.raw().meta.sections.iter().any(|s| s.params.iter().any(|n| n == "dirt")));
+    h.view.key("cmd+z");
+    h.go();
+    h.undo_is_one_step(&before);
+}
+
+#[test]
+fn off_swapped_and_renamed() {
+    let mut h = Hands::new(false);
+    let before = h.raw();
+    h.view.click(h.head("ladder")).key("m");
+    h.go();
+    assert!(h.patch().node(h.id("ladder")).unwrap().off);
+    h.undo_is_one_step(&before);
+    h.view.click(h.head("ladder")).key("f2").wait(100).key("cmd+a").type_text("mud").key("enter");
+    h.wait(100);
+    assert!(h.has("mud"));
+    h.undo_is_one_step(&before);
+    h.view.click(h.head("ladder")).key("s");
+    h.wait(200);
+    h.view.type_text("svf").key("enter");
+    h.wait(200);
+    let id = h.state().one().unwrap();
+    let NodeKind::Prim(Prim::Kernel(k)) = &h.patch().node(id).unwrap().kind else { panic!() };
+    assert_ne!(k.kind, "ladder");
+    assert!(h.patch().edges.iter().any(|e| e.to.node == id) && h.patch().edges.iter().any(|e| e.from.node == id));
+    h.undo_is_one_step(&before);
+}
+
+#[test]
+fn tidy_only_moves_and_dives_go_inside() {
+    let mut h = Hands::new(false);
+    let from = h.head("ladder");
+    h.view.drag(from, from + vec2(0.0, 300.0));
+    h.go();
+    let before = h.raw();
+    h.view.key("escape").key("t");
+    h.wait(700);
+    assert_eq!(before.edges.len(), h.patch().edges.len());
+    h.undo_is_one_step(&before);
+    h.view.key("z");
+    h.wait(300);
+    h.view.double_click(h.head("oscillators"));
+    h.wait(900);
+    let osc = h.id("oscillators");
+    assert_eq!(*h.shell.desk.place(), Place::Patch { device: h.device, path: vec![osc] });
+    h.path = vec![osc];
+    h.view.click(h.head("one")).key("cmd+d");
+    h.wait(100);
+    assert!(h.state().one().is_some());
+    // What is shown may vanish under the hands.
+    h.view.drag_hold(h.at("one.out"), vec2(900.0, 900.0));
+    h.go();
+    let d = h.device;
+    h.shell.desk.edit("Remove", |p| p.tracks.retain(|t| t.instrument.as_ref().is_none_or(|i| i.id != d)));
+    h.view.release(innards_ui::MouseButton::Primary);
+    h.wait(300);
+    assert!(h.shell.desk.p.device(d).is_none());
+}
+
+/// CPU per frame of the whole window, for every stock device:
+/// `cargo test -p innards speed_of_patches -- --ignored --nocapture`.
+#[test]
+#[ignore = "takes a while"]
+fn speed_of_patches() {
+    let mut all = Vec::new();
+    for d in innards_devices::devices() {
+        let mut desk = Desk::offline();
+        desk.open(fixture::song(), None);
+        let t = desk.p.tracks[0].id;
+        desk.select_track(t);
+        desk.add_stock(d.id, None);
+        let device = desk.sel.device.unwrap();
+        desk.go([Place::Patch { device, path: vec![] }]);
+        desk.toggle_play();
+        let mut shell = Shell::new(desk);
+        shell.arrive();
+        let mut view = Headless::new(1440, 900, 2.0).unwrap();
+        let mut times = Vec::new();
+        for i in 0..150 {
+            shell.desk.run(1.0 / 60.0);
+            let t = std::time::Instant::now();
+            view.frame(&mut shell);
+            if i > 60 {
+                times.push(t.elapsed().as_secs_f32() * 1000.0);
+            }
+        }
+        times.sort_by(f32::total_cmp);
+        let nodes = shell.desk.p.device(device).unwrap().1.patch.nodes.len();
+        all.push((times[times.len() / 2], times[times.len() * 95 / 100], nodes, d.id));
+    }
+    all.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for a in all.iter().take(25) {
+        println!("{:6.2} ms median {:6.2} ms 95% {:4} nodes  {}", a.0, a.1, a.2, a.3);
+    }
+}

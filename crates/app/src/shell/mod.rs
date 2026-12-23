@@ -21,7 +21,7 @@ const DIVE_SECONDS: f64 = 0.34;
 
 pub struct Shell {
     pub desk: Desk,
-    views: Views,
+    pub(crate) views: Views,
     ear: Ear,
     keys: keys::Keys,
     dialogs: dialogs::Dialogs,

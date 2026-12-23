@@ -168,7 +168,7 @@ impl Scene {
         let was: Vec<f32> = at.iter().map(|p| p.x).collect();
         let boxed = |i: usize, at: &[Vec2]| rect(at[i].x, at[i].y, self.items[i].face.size.x, self.items[i].face.size.y);
         // Room between two boxes above each other, and beside each other.
-        let slack = |i: usize| if self.items[i].face.shape.is_plate() { 12.0 } else { 3.0 };
+        let slack = |i: usize| -> f32 { if self.items[i].face.shape.is_plate() { 12.0 } else { 3.0 } };
         let mut order: Vec<usize> = (0..at.len()).collect();
         order.sort_by(|a, b| was[*b].total_cmp(&was[*a]));
         let mut done: Vec<usize> = Vec::new();
@@ -188,7 +188,7 @@ impl Scene {
             for _ in 0..self.items.len() {
                 let r = rect(right - size.x, at[i].y, size.x, size.y);
                 let hit = done.iter().find(|j| {
-                    let s = slack(i).max(slack(**j));
+                    let s = f32::max(slack(i), slack(**j));
                     let q = boxed(**j, &at);
                     q.y < r.bottom() + s && r.y < q.bottom() + s && q.x < r.right() + 24.0 && r.x < q.right() + 24.0
                 });

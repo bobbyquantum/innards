@@ -75,6 +75,8 @@ pub struct Port {
     inject: Sparse,
     /// Series resistance inside the junction.
     rs: f64,
+    /// Holds an op-amp's output within its rails.
+    pub clamp: bool,
 }
 
 /// One term of the current into a part terminal.
@@ -84,8 +86,9 @@ pub enum Term {
     Cond { a: usize, b: usize, g: f64 },
     /// `k` times a device current.
     Port { port: usize, k: f64 },
-    /// The same, for one half of a merged antiparallel pair.
-    Half { port: usize, k: f64 },
+    /// The same, for the half of a merged antiparallel pair that conducts
+    /// `way` (±1) only.
+    Half { port: usize, way: f64, k: f64 },
     State { state: usize, k: f64 },
     Seg { seg: usize, k: f64 },
     /// An unknown branch current.
@@ -161,6 +164,9 @@ pub struct System {
     /// (flat terminal index, term)
     pub terms: Vec<(usize, Term)>,
     pub terminals: usize,
+    /// Unknown currents (transformers): each turns the sign of the
+    /// determinant around.
+    branches: usize,
 }
 
 /// Network solution at one step size and pot setting. Matrices are
@@ -170,6 +176,9 @@ pub struct Reduced {
     pub z: Vec<f64>,
     /// Node voltages × injections.
     pub x: Vec<f64>,
+    /// The determinant of the nodal matrix is negative: without its
+    /// junctions the network would run away faster than the step size.
+    pub runaway: bool,
 }
 
 fn sane(v: f64, lo: f64, hi: f64) -> f64 {
@@ -183,6 +192,7 @@ struct Builder {
     ports: Vec<Port>,
     segs: Vec<(usize, usize)>,
     terms: Vec<(usize, Term)>,
+    branches: usize,
 }
 
 impl Builder {
@@ -218,6 +228,7 @@ impl Builder {
             read: vec![(hi, 1.0), (lo, -1.0)],
             inject,
             rs: 0.0,
+            clamp: false,
         });
         self.ports.len() - 1
     }
@@ -238,6 +249,7 @@ impl System {
             ports: Vec::new(),
             segs: Vec::new(),
             terms: Vec::new(),
+            branches: 0,
         };
         let mut shafts = Vec::new();
         let mut inputs = Vec::new();
@@ -410,6 +422,7 @@ impl System {
             outputs,
             terms: b.terms,
             terminals: at,
+            branches: b.branches,
         }
     }
 
@@ -470,6 +483,7 @@ impl System {
         }
 
         let lu = Lu::new(a, n).ok_or("the circuit equations have no solution")?;
+        let runaway = lu.negative() != (self.branches % 2 == 1);
         for col in x.chunks_exact_mut(n) {
             lu.solve(col);
         }
@@ -489,7 +503,7 @@ impl System {
         if z.iter().any(|v| !v.is_finite()) {
             return Err("the circuit equations have no solution".into());
         }
-        Ok(Reduced { z, x })
+        Ok(Reduced { z, x, runaway })
     }
 }
 
@@ -532,10 +546,10 @@ impl Builder {
                     if let Term::Port { port: p, k } = *term
                         && p == port
                     {
-                        *term = Term::Half { port, k };
+                        *term = Term::Half { port, way: 1.0, k };
                     }
                 }
-                self.through(t0 + 1, t0, |k| Term::Half { port, k });
+                self.through(t0, t0 + 1, |k| Term::Half { port, way: -1.0, k });
                 return;
             }
         }
@@ -583,7 +597,8 @@ impl Builder {
         let state = self.state((id, 0), x, 0, Memory::Cap(opamp::CC));
         self.states[state].stiff = true;
         let clamp = Law::Junction(opamp::clamp(rail));
-        self.port((id, 0), clamp, x, 0, vec![(x, -1.0)]);
+        let port = self.port((id, 0), clamp, x, 0, vec![(x, -1.0)]);
+        self.ports[port].clamp = true;
         // Output buffer.
         let g = 1.0 / opamp::OUT_OHMS;
         self.fixed[t[2]][t[2]] += g;
@@ -594,6 +609,7 @@ impl Builder {
     /// Terminals: p1, p2, s1, s2. The unknown is the primary current.
     fn transformer(&mut self, id: u32, n: f64, t: &[usize], t0: usize) {
         let j = self.node();
+        self.branches += 1;
         for (node, k) in [(t[0], 1.0), (t[1], -1.0), (t[2], -n), (t[3], n)] {
             self.fixed[node][j] += k;
             self.fixed[j][node] += k;
@@ -614,6 +630,12 @@ struct Lu {
 }
 
 impl Lu {
+    /// Is the determinant negative?
+    fn negative(&self) -> bool {
+        let swapped = self.perm.iter().enumerate().filter(|(k, p)| k != *p).count();
+        let below = (0..self.n).filter(|k| self.a[k * self.n + k] < 0.0).count();
+        (swapped + below) % 2 == 1
+    }
     fn new(mut a: Vec<f64>, n: usize) -> Option<Lu> {
         let mut perm = Vec::with_capacity(n);
         for k in 0..n {
