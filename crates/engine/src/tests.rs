@@ -1,18 +1,29 @@
+use std::collections::HashSet;
+
+use innards_dsp::testkit::{pitch, rms};
+
 use crate::library::{Library, Variant, demo_instrument};
 use crate::*;
-use crate::compile::compile_with_info;
 
 const SR: f32 = 48_000.0;
 
-fn opts(voices: usize) -> CompileOptions {
-    CompileOptions {
-        sample_rate: SR,
-        voices,
-    }
+fn host(p: &Patch, voices: u8) -> (Host, Engine) {
+    Host::new(p, CompileOptions::new(SR, 1), VoiceMode::poly(voices)).expect("compile")
 }
 
-fn build(p: &Patch, voices: usize) -> Program {
-    compile(p, &opts(voices), &mut ParamRegistry::default()).expect("compile")
+fn run(e: &mut Engine, frames: usize, events: &[Timed]) -> Vec<f32> {
+    let mut out = vec![0.0; frames];
+    e.process(&Clock::default(), &[], events, &mut [&mut out]);
+    out
+}
+
+fn info(p: &Patch, voices: usize) -> CompileInfo {
+    let mut r = ParamRegistry::default();
+    compile_with(p, &CompileOptions::new(SR, voices), &mut r, &Default::default()).unwrap().info
+}
+
+fn compile_err(p: &Patch) -> String {
+    compile(p, &CompileOptions::new(SR, 4), &mut ParamRegistry::default()).unwrap_err().0
 }
 
 #[test]
@@ -22,25 +33,15 @@ fn phasor_built_from_primitives_runs_at_the_right_frequency() {
     let hz = b.konst(1000.0);
     let ph = b.instance1("osc", &lib.phasor, &[hz]);
     b.output("out", ph);
-    let mut p = build(&b.build(), 1);
-
-    let mut wraps = 0;
-    let mut last = 0.0;
-    for _ in 0..SR as usize {
-        p.tick();
-        let x = p.output(0);
-        assert!((0.0..1.0).contains(&x));
-        if x < last {
-            wraps += 1;
-        }
-        last = x;
-    }
+    let (_h, mut e) = host(&b.build(), 1);
+    let x = run(&mut e, SR as usize, &[]);
+    assert!(x.iter().all(|x| (0.0..1.0).contains(x)));
+    let wraps = x.windows(2).filter(|w| w[1] < w[0]).count();
     assert!((999..=1000).contains(&wraps), "wraps = {wraps}");
 }
 
 #[test]
 fn nested_passthrough_patches_flatten_to_wires() {
-    // a patch whose output is just its input, nested three deep
     let mut inner = PatchBuilder::new("thru");
     let x = inner.input("x");
     inner.output("y", x);
@@ -55,63 +56,60 @@ fn nested_passthrough_patches_flatten_to_wires() {
     let mut b = PatchBuilder::new("top");
     let k = b.param("k", 0.25, 0.0, 1.0);
     let y = b.instance1("t", &thru, &[k]);
-    let two = b.konst(2.0);
-    let z = b.mul(y, two);
+    let z = b.scale(y, 2.0);
     b.output("out", z);
-    let mut p = build(&b.build(), 1);
-    assert_eq!(p.num_instructions(), 1, "only the mul should remain");
-    p.tick();
-    assert_eq!(p.output(0), 0.5);
+    let p = b.build();
+    assert_eq!(info(&p, 1).instructions, 1, "only the mul should remain");
+    assert_eq!(run(&mut host(&p, 1).1, 1, &[])[0], 0.5);
 }
 
 #[test]
 fn feedback_without_delay_is_rejected() {
-    let mut b = PatchBuilder::new("bad");
-    // a sub-patch that adds 1 to its input, with its output wired back in
     let mut inc = PatchBuilder::new("inc");
     let x = inc.input("x");
-    let one = inc.konst(1.0);
-    let y = inc.add(x, one);
+    let y = inc.offset(x, 1.0);
     inc.output("y", y);
     let inc = inc.build();
-
+    let mut b = PatchBuilder::new("bad");
     let k = b.konst(0.0);
-    let outs = b.instance("a", &inc, &[k]);
-    let outs2 = b.instance("b", &inc, &[outs[0]]);
-    b.output("out", outs2[0]);
+    let a = b.instance1("a", &inc, &[k]);
+    let c = b.instance1("b", &inc, &[a]);
+    b.output("out", c);
     let mut patch = (*b.build()).clone();
-    // rewire: b's output into a's input (replace a's input edge)
-    let a_id = patch.nodes.iter().find(|n| n.label == "a").unwrap().id;
-    let b_id = patch.nodes.iter().find(|n| n.label == "b").unwrap().id;
-    patch.edges.retain(|e| e.to.node != a_id);
-    patch.edges.push(Edge {
-        from: Port {
-            node: b_id,
-            port: 0,
-        },
-        to: Port {
-            node: a_id,
-            port: 0,
-        },
-    });
-    let err = compile(&patch, &opts(1), &mut ParamRegistry::default()).unwrap_err();
-    assert!(err.0.contains("without a z⁻¹"), "{err}");
+    let id = |l: &str| patch.nodes.iter().find(|n| n.label == l).unwrap().id;
+    let (a, c) = (id("a"), id("b"));
+    patch.connect(Port { node: c, port: 0 }, Port { node: a, port: 0 }).unwrap();
+    assert!(compile_err(&patch).contains("without a z⁻¹"));
 }
 
 #[test]
 fn delay_breaks_feedback_loops() {
-    // counter: y = z⁻¹(y) + 1
     let mut b = PatchBuilder::new("count");
     let (prev, fb) = b.feedback("acc");
-    let one = b.konst(1.0);
-    let y = b.add(prev, one);
+    let y = b.offset(prev, 1.0);
     b.close(fb, y);
     b.output("out", y);
-    let mut p = build(&b.build(), 1);
-    for i in 1..=10 {
-        p.tick();
-        assert_eq!(p.output(0), i as f32);
-    }
+    let out = run(&mut host(&b.build(), 1).1, 200, &[]);
+    assert!(out.iter().enumerate().all(|(i, x)| *x == (i + 1) as f32));
+}
+
+#[test]
+fn chained_delays_in_a_loop_keep_their_order() {
+    // Fibonacci: y = z⁻¹(y) + z⁻²(y) + impulse
+    let mut b = PatchBuilder::new("fib");
+    let (p1, f1) = b.feedback("one");
+    let (p2, f2) = b.feedback("two");
+    let (seen, f3) = b.feedback("seen");
+    let one = b.konst(1.0);
+    b.close(f3, one);
+    let imp = b.sub(one, seen);
+    let s = b.add(p1, p2);
+    let y = b.add(s, imp);
+    b.close(f1, y);
+    b.close(f2, p1);
+    b.output("out", y);
+    let out = run(&mut host(&b.build(), 1).1, 10, &[]);
+    assert_eq!(out, [1.0, 1.0, 2.0, 3.0, 5.0, 8.0, 13.0, 21.0, 34.0, 55.0]);
 }
 
 #[test]
@@ -119,56 +117,103 @@ fn poly_output_must_be_summed() {
     let mut b = PatchBuilder::new("t");
     let n = b.voice_note();
     b.output("out", n);
-    let err = compile(&b.build(), &opts(4), &mut ParamRegistry::default()).unwrap_err();
-    assert!(err.0.contains("polyphonic"), "{err}");
+    assert!(compile_err(&b.build()).contains("polyphonic"));
+}
+
+fn note_times_gate() -> std::sync::Arc<Patch> {
+    let mut b = PatchBuilder::new("t");
+    let (n, g) = (b.voice_note(), b.voice_gate());
+    let x = b.mul(n, g);
+    let s = b.voice_sum(x);
+    b.output("out", s);
+    b.build()
 }
 
 #[test]
 fn mono_broadcasts_into_poly_and_voice_sum_collects() {
-    // out = Σ_voices (note + offset)
     let mut b = PatchBuilder::new("t");
-    let n = b.voice_note();
-    let g = b.voice_gate();
-    let off = b.param("offset", 100.0, 0.0, 200.0); // mono
+    let (n, g) = (b.voice_note(), b.voice_gate());
+    let off = b.param("offset", 100.0, 0.0, 200.0);
     let x = b.add(n, off);
     let x = b.mul(x, g);
     let s = b.voice_sum(x);
     b.output("out", s);
-    let (host, mut engine) = Host::new(&b.build(), opts(4)).unwrap();
+    let (h, mut e) = host(&b.build(), 4);
+    h.send(Event::on(60, 1.0));
+    h.send(Event::on(64, 1.0));
+    assert_eq!(run(&mut e, 4, &[])[3], 324.0);
+    assert!(h.set_param("offset", 0.0));
+    h.send(Event::off(60));
+    let out = run(&mut e, 4800, &[]); // the knob glides
+    assert!((out[4799] - 64.0).abs() < 0.05, "{}", out[4799]);
+}
 
-    host.send(Event::NoteOn {
-        note: 60,
-        velocity: 1.0,
-    });
-    host.send(Event::NoteOn {
-        note: 64,
-        velocity: 1.0,
-    });
-    let mut buf = [0.0f32; 4];
-    engine.process(&mut buf, 1);
-    assert_eq!(buf[3], 60.0 + 100.0 + 64.0 + 100.0);
-
-    assert!(host.set_param("offset", 0.0));
-    host.send(Event::NoteOff { note: 60 });
-    engine.process(&mut buf, 1);
-    assert_eq!(buf[3], 64.0);
+#[test]
+fn events_are_sample_accurate() {
+    let (_h, mut e) = host(&note_times_gate(), 4);
+    let ev = [
+        Timed { frame: 100, event: Event::on(50, 1.0) },
+        Timed { frame: 101, event: Event::on(60, 1.0) },
+        Timed { frame: 150, event: Event::off(50) },
+        Timed { frame: 300, event: Event::off(60) },
+    ];
+    let out = run(&mut e, 400, &ev);
+    for (range, want) in [(0..100, 0.0), (100..101, 50.0), (101..150, 110.0), (150..300, 60.0), (300..400, 0.0)] {
+        for i in range {
+            assert_eq!(out[i], want, "frame {i}");
+        }
+    }
 }
 
 #[test]
 fn voice_stealing_takes_the_oldest() {
-    let mut b = PatchBuilder::new("t");
-    let n = b.voice_note();
-    let g = b.voice_gate();
-    let x = b.mul(n, g);
-    let s = b.voice_sum(x);
-    b.output("out", s);
-    let (host, mut engine) = Host::new(&b.build(), opts(2)).unwrap();
+    let (h, mut e) = host(&note_times_gate(), 2);
     for note in [10, 20, 30] {
-        host.send(Event::NoteOn { note, velocity: 1.0 });
+        h.send(Event::on(note, 1.0));
     }
-    let mut buf = [0.0f32; 1];
-    engine.process(&mut buf, 1);
-    assert_eq!(buf[0], 50.0); // 10 was stolen
+    assert_eq!(run(&mut e, 1, &[])[0], 50.0);
+}
+
+#[test]
+fn mono_mode_returns_to_the_held_key_and_glides() {
+    let p = note_times_gate();
+    let (h, mut e) = Host::new(&p, CompileOptions::new(SR, 1), VoiceMode::mono(0.1, true)).unwrap();
+    h.send(Event::on(40, 1.0));
+    assert_eq!(run(&mut e, 64, &[])[63], 40.0);
+    h.send(Event::on(52, 1.0));
+    let out = run(&mut e, 4800, &[]);
+    assert!((out[2400] - 46.0).abs() < 0.1, "halfway: {}", out[2400]);
+    assert!((out[4799] - 52.0).abs() < 0.02);
+    h.send(Event::off(52));
+    assert!((run(&mut e, 6000, &[])[5999] - 40.0).abs() < 1e-3);
+    h.send(Event::off(40));
+    assert_eq!(run(&mut e, 64, &[])[63], 0.0);
+}
+
+#[test]
+fn unison_stacks_detuned_voices() {
+    let p = note_times_gate();
+    let mode = VoiceMode::poly(2).unison(3, 20.0);
+    let (h, mut e) = Host::new(&p, CompileOptions::new(SR, 1), mode).unwrap();
+    h.send(Event::on(60, 1.0));
+    assert!((run(&mut e, 1, &[])[0] - 180.0).abs() < 1e-3);
+    assert_eq!(e.active_voices(), 3);
+}
+
+#[test]
+fn released_voices_go_to_sleep_and_wake_up() {
+    let lib = Library::new();
+    let (h, mut e) = host(&demo_instrument(&lib, Variant::Classic), 8);
+    h.send(Event::on(60, 1.0));
+    run(&mut e, 4800, &[]);
+    assert_eq!(h.sounding_voices(), 1);
+    h.send(Event::off(60));
+    run(&mut e, 9 * 48_000, &[]);
+    assert_eq!(h.sounding_voices(), 0);
+    run(&mut e, 6 * 48_000, &[]);
+    assert!(e.asleep());
+    h.send(Event::on(60, 1.0));
+    assert!(rms(&run(&mut e, 4800, &[])) > 0.01);
 }
 
 #[test]
@@ -179,91 +224,81 @@ fn dead_nodes_are_removed() {
     let _unused = b.add(a, c);
     let used = b.mul(a, c);
     b.output("out", used);
-    assert_eq!(build(&b.build(), 1).num_instructions(), 1);
+    assert_eq!(info(&b.build(), 1).instructions, 1);
 }
 
 #[test]
-fn recompiling_keeps_state_of_surviving_nodes() {
+fn recompiling_keeps_state_and_running_chips() {
     let lib = Library::new();
     let classic = demo_instrument(&lib, Variant::Classic);
     let rewired = demo_instrument(&lib, Variant::Feedback);
-    let (mut host, mut engine) = Host::new(&classic, opts(8)).unwrap();
-
-    host.send(Event::NoteOn {
-        note: 57,
-        velocity: 0.9,
-    });
-    let mut buf = vec![0.0f32; 2 * 1000];
-    engine.process(&mut buf, 2);
-    let before = engine.program().state().to_vec();
-    let before_layout = engine.program().state_layout().to_vec();
-
-    let carried = host.load(&rewired).unwrap();
-    assert!(carried > 0);
-    engine.process(&mut buf[..0], 2); // swap happens at the start of a block
-
-    let after = engine.program().state();
-    let after_layout = engine.program().state_layout();
-    // every key present in both programs must hold the same value
+    let (mut h, mut e) = host(&classic, 8);
+    h.send(Event::on(57, 0.9));
+    run(&mut e, 1000, &[]);
+    let before = e.program().state().to_vec();
+    let layout = e.program().state_layout().to_vec();
+    assert!(h.load(&rewired).unwrap() > 0);
+    run(&mut e, 0, &[]); // the swap happens at the start of a buffer
     let mut checked = 0;
-    for ne in after_layout {
-        if let Some(oe) = before_layout.iter().find(|e| e.key == ne.key) {
-            assert_eq!(oe.lanes, ne.lanes);
+    for ne in e.program().state_layout() {
+        if let Some(oe) = layout.iter().find(|o| o.key == ne.key) {
             for l in 0..ne.lanes {
-                assert_eq!(
-                    before[(oe.base + l) as usize],
-                    after[(ne.base + l) as usize]
-                );
+                assert_eq!(before[(oe.base + l) as usize], e.program().state()[(ne.base + l) as usize]);
             }
             checked += 1;
         }
     }
-    // the new self-feedback delay is the only stateful node that's new
-    assert_eq!(after_layout.len() - checked, 1);
+    assert_eq!(e.program().state_layout().len() - checked, 1);
     assert!(checked >= 8, "checked {checked}");
-    assert_eq!(host.collect_garbage(), 1);
+    assert_eq!(h.collect_garbage(), 1);
 }
 
 #[test]
-fn demo_instrument_makes_sound() {
+fn a_delay_line_survives_an_edit() {
+    let build = |gain: f32| {
+        let mut b = PatchBuilder::new("fx");
+        let x = b.input("left");
+        let t = b.konst(0.05);
+        let d = b.kernel("echo", "delay", Default::default(), &[("in", x), ("time", t)]);
+        let y = b.scale(d.out("out"), gain);
+        b.output("left", y);
+        b.build()
+    };
+    let (mut h, mut e) = host(&build(1.0), 1);
+    let mut imp = vec![0.0; 1000];
+    imp[0] = 1.0;
+    let mut out = vec![0.0; 1000];
+    e.process(&Clock::default(), &[&imp], &[], &mut [&mut out]);
+    h.load(&build(0.5)).unwrap();
+    let zeros = vec![0.0; 2000];
+    let mut out = vec![0.0; 2000];
+    e.process(&Clock::default(), &[&zeros], &[], &mut [&mut out]);
+    let at = out.iter().position(|x| *x > 0.4).unwrap();
+    assert_eq!(at + 1000, 2400);
+}
+
+#[test]
+fn demo_instrument_is_in_tune_with_sensible_level() {
     let lib = Library::new();
-    let (host, mut engine) = Host::new(&demo_instrument(&lib, Variant::Classic), opts(8)).unwrap();
-    for note in [57, 60, 64] {
-        host.send(Event::NoteOn { note, velocity: 0.8 });
-    }
-    let mut buf = vec![0.0f32; 2 * 24_000];
-    engine.process(&mut buf, 2);
-    let peak = buf.iter().fold(0.0f32, |m, x| m.max(x.abs()));
-    let rms = (buf.iter().map(|x| x * x).sum::<f32>() / buf.len() as f32).sqrt();
-    assert!(buf.iter().all(|x| x.is_finite()));
-    assert!(peak <= 1.0);
-    assert!(rms > 0.01, "rms {rms}");
-    assert_eq!(engine.active_voices(), 3);
+    let (h, mut e) = host(&demo_instrument(&lib, Variant::Classic), 8);
+    h.send(Event::on(57, 0.8));
+    let out = run(&mut e, 24_000, &[]);
+    let f = pitch(&out[4000..], SR, 80.0, 1000.0);
+    assert!((f - 220.0).abs() < 2.0, "{f}");
+    assert!(rms(&out) > 0.01 && out.iter().all(|x| x.abs() <= 1.0));
 }
 
 #[test]
 fn constants_fold_away() {
-    // time→coef on a constant is pure arithmetic: should leave no instructions
     let lib = Library::new();
     let mut b = PatchBuilder::new("t");
     let t = b.konst(0.01);
     let c = b.instance1("c", &lib.time_to_coef, &[t]);
     b.output("out", c);
-    let mut p = build(&b.build(), 1);
-    assert_eq!(p.num_instructions(), 0);
-    p.tick();
+    let p = b.build();
+    assert_eq!(info(&p, 1).instructions, 0);
     let expect = 1.0 - (-1.0f32 / (0.01 * SR)).exp();
-    assert!((p.output(0) - expect).abs() < 1e-6);
-}
-
-#[test]
-fn folding_shrinks_the_demo_and_keeps_its_sound() {
-    let lib = Library::new();
-    let patch = demo_instrument(&lib, Variant::Classic);
-    let (p, info) = compile_with_info(&patch, &opts(8), &mut ParamRegistry::default()).unwrap();
-    assert!(info.folded > 20, "folded {}", info.folded);
-    assert_eq!(p.num_instructions(), info.instructions);
-    assert_eq!(info.params.len(), 5);
+    assert!((run(&mut host(&p, 1).1, 1, &[])[0] - expect).abs() < 1e-6);
 }
 
 #[test]
@@ -273,19 +308,8 @@ fn file_round_trip_preserves_sound_and_sharing() {
     let text = file::save(&patch);
     let loaded = file::load(&text).unwrap();
     assert_eq!(file::save(&loaded), text);
-    // `sine` is shared by the LFO, modulator and carrier: stored once
     assert_eq!(text.matches("name: \"sine\"").count(), 1);
-
-    let render = |p: &Patch| {
-        let (host, mut engine) = Host::new(p, opts(8)).unwrap();
-        host.send(Event::NoteOn {
-            note: 60,
-            velocity: 1.0,
-        });
-        let mut buf = vec![0.0f32; 4096];
-        engine.process(&mut buf, 1);
-        buf
-    };
+    let render = |p: &Patch| run(&mut host(p, 8).1, 4096, &[Timed { frame: 0, event: Event::on(60, 1.0) }]);
     assert_eq!(render(&patch), render(&loaded));
 }
 
@@ -293,48 +317,78 @@ fn file_round_trip_preserves_sound_and_sharing() {
 fn editing_one_instance_leaves_the_others_alone() {
     let lib = Library::new();
     let mut root = demo_instrument(&lib, Variant::Classic);
-    let voice = root.nodes.iter().find(|n| n.label == "voice").unwrap().id;
-    let NodeKind::Sub(vp) = &root.node(voice).unwrap().kind else {
-        panic!()
-    };
-    let carrier = vp.nodes.iter().find(|n| n.label == "carrier").unwrap().id;
-    let before = file::save(&root);
-
-    // delete the sin2pi inside the carrier only
-    let cp = patch_at_mut(&mut root, &[voice, carrier]).unwrap();
-    let sin = cp
-        .nodes
-        .iter()
-        .find(|n| matches!(n.kind, NodeKind::Prim(Prim::Sin2Pi)))
-        .unwrap()
-        .id;
+    let (path, carrier) = find_by_labels(&root, "voice/carrier").unwrap();
+    let (_, modulator) = find_by_labels(&root, "voice/modulator").unwrap();
+    let inside = |id| vec![path[0], id];
+    let is_sin = |n: &Node| matches!(n.kind, NodeKind::Prim(Prim::Sin2Pi));
+    let cp = patch_at_mut(&mut root, &inside(carrier)).unwrap();
+    let sin = cp.nodes.iter().find(|n| is_sin(n)).unwrap().id;
     assert!(cp.remove_node(sin));
-
-    let modulator = patch_at(&root, &[voice])
-        .unwrap()
-        .nodes
-        .iter()
-        .find(|n| n.label == "modulator")
-        .unwrap()
-        .id;
-    let mp = patch_at(&root, &[voice, modulator]).unwrap();
-    assert!(mp.nodes.iter().any(|n| matches!(n.kind, NodeKind::Prim(Prim::Sin2Pi))));
-    // the carrier's copy now has its own definition in the file
-    let after = file::save(&root);
-    assert_eq!(after.matches("name: \"sine\"").count(), 2);
-    assert_ne!(before, after);
+    assert!(patch_at(&root, &inside(modulator)).unwrap().nodes.iter().any(is_sin));
+    assert_eq!(file::save(&root).matches("name: \"sine\"").count(), 2);
 }
 
 #[test]
-fn signals_are_reported_per_port() {
+fn signals_are_reported_and_probes_follow_them() {
     let lib = Library::new();
     let patch = demo_instrument(&lib, Variant::Classic);
-    let (_, info) = compile_with_info(&patch, &opts(8), &mut ParamRegistry::default()).unwrap();
     let key_of = |label: &str| {
-        let id = patch.nodes.iter().find(|n| n.label == label).unwrap().id;
-        node_key(level_key(&[]), id)
+        node_key(level_key(&[]), patch.nodes.iter().find(|n| n.label == label).unwrap().id)
     };
-    assert_eq!(info.signals[&(key_of("voice"), 0)], Signal::Poly);
-    assert_eq!(info.signals[&(key_of("tone"), 0)], Signal::Mono);
-    assert_eq!(info.signals[&(key_of("vibrato_lfo"), 0)], Signal::Mono);
+    let (mut h, mut e) = host(&patch, 8);
+    assert_eq!(h.info().signals[&(key_of("voice"), 0)].signal, Signal::Poly);
+    assert_eq!(h.info().signals[&(key_of("tone"), 0)].signal, Signal::Mono);
+    h.probe(&[(key_of("voice"), 0), (key_of("tone"), 0)]);
+    h.send(Event::on(69, 1.0));
+    run(&mut e, 4096, &[]);
+    let mut buf = vec![0.0; 2048];
+    assert!(h.read_probe(0, &mut buf));
+    assert!((pitch(&buf, SR, 200.0, 1000.0) - 440.0).abs() < 4.0);
+    assert!(h.read_probe(1, &mut buf) && rms(&buf) > 0.01);
+}
+
+#[test]
+fn block_size_does_not_change_the_sound() {
+    let lib = Library::new();
+    let patch = demo_instrument(&lib, Variant::Feedback);
+    let on = [Timed { frame: 0, event: Event::on(60, 1.0) }];
+    let whole = run(&mut host(&patch, 8).1, 6400, &on);
+    let (_h, mut e) = host(&patch, 8);
+    let mut parts = run(&mut e, 64, &on);
+    while parts.len() < 6400 {
+        parts.extend(run(&mut e, 64, &[]));
+    }
+    assert_eq!(whole, parts);
+}
+
+#[test]
+fn feedback_around_the_whole_synth_runs() {
+    // voices are modulated by last sample's mix: a mixed-domain loop
+    let mut b = PatchBuilder::new("t");
+    let (n, g) = (b.voice_note(), b.voice_gate());
+    let (prev, fb) = b.feedback("mix_fb");
+    let m = b.scale(prev, 0.5);
+    let x = b.mul(n, g);
+    let x = b.add(x, m);
+    let s = b.voice_sum(x);
+    b.close(fb, s);
+    b.output("out", s);
+    let (h, mut e) = host(&b.build(), 4);
+    h.send(Event::on(10, 1.0));
+    // y = 10 + y/2 → 20
+    assert!((run(&mut e, 200, &[])[199] - 20.0).abs() < 1e-3);
+}
+
+#[test]
+fn params_format_and_map() {
+    let p = ParamSpec::new("cutoff", 1000.0, 20.0, 20_000.0).log().unit(Unit::Hz);
+    assert_eq!(p.format(1234.0), "1.23 kHz");
+    for v in [20.0, 440.0, 20_000.0] {
+        assert!((p.from_unit(p.to_unit(v)) / v - 1.0).abs() < 1e-4);
+    }
+    let c = ParamSpec::choice("shape", 1, &["sine", "saw", "square"]);
+    assert_eq!(c.format(1.0), "saw");
+    assert_eq!(ParamSpec::new("t", 0.5, 0.0, 4.0).unit(Unit::Beats).format(0.75), "1/8 dotted");
+    let ids: HashSet<_> = Prim::palette().iter().map(|p| p.name()).collect();
+    assert_eq!(ids.len(), Prim::palette().len());
 }

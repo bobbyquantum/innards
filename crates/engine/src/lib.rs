@@ -5,6 +5,7 @@
 //! on the audio thread by a [`Host`].
 
 pub mod builder;
+mod chip;
 pub mod compile;
 pub mod engine;
 pub mod file;
@@ -15,18 +16,24 @@ pub mod prim;
 pub mod program;
 pub mod voices;
 
-pub use builder::{PatchBuilder, Sig};
+pub use builder::{Chip, Feedback, PatchBuilder, Sig};
 pub use compile::{
-    CompileInfo, CompileOptions, MAX_VOICES, ParamInfo, ParamRegistry, Signal, compile,
-    compile_with_info, migration_map,
+    CompileInfo, CompileOptions, MAX_VOICES, PARAM_CAPACITY, ParamInfo, ParamRegistry, Signal, Tap,
+    compile, compile_with, migration_map,
 };
-pub use engine::{Engine, Event, EventSender, Host, ParamBank};
+pub use engine::{
+    Clock, Engine, Event, EventSender, Host, PROBE_LEN, PROBES, ParamBank, Timed, WATCH_LEN, WATCHES,
+};
 pub use flatten::flatten;
 pub use graph::{
-    Edge, Node, NodeId, NodeKind, Patch, Port, level_key, node_key, patch_at, patch_at_mut,
+    Edge, Meta, Node, NodeId, NodeKind, Patch, Port, Section, View, find_by_labels, level_key,
+    node_key, patch_at, patch_at_mut,
 };
-pub use prim::Prim;
+pub use innards_circuit as circuit;
+pub use innards_dsp as dsp;
+pub use prim::{Curve, ParamSpec, Prim, Unit};
 pub use program::Program;
+pub use voices::VoiceMode;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompileError(pub String);

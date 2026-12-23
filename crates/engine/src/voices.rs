@@ -1,101 +1,418 @@
-//! Voice allocation: turns note events into per-voice note/gate/velocity/
-//! trigger lanes. Lives on the audio thread, outside the patch graph.
+//! Voice allocation: turns note events into per-voice lanes. Lives on the
+//! audio thread, outside the patch graph.
+
+use innards_dsp::{BLOCK, Rng};
+use serde::{Deserialize, Serialize};
 
 use crate::compile::MAX_VOICES;
-use crate::program::Program;
+use crate::engine::Event;
+use crate::program::{Lanes, Program};
+
+/// Silence below this level lets a released voice go to sleep.
+const SILENCE: f32 = 1.5e-5;
+/// … after this long.
+const SILENT_SECONDS: f32 = 0.15;
+/// Fade when a voice is choked.
+const CHOKE_SECONDS: f32 = 0.004;
+/// Slide time when a slide note arrives and glide is off.
+const SLIDE_SECONDS: f32 = 0.06;
+const HELD: usize = 16;
+
+/// How an instrument spends its voices.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VoiceMode {
+    /// Notes that can sound at once. 1 = mono, last note wins, releasing it
+    /// returns to the previous held key.
+    pub voices: u8,
+    /// Voices stacked per note.
+    pub unison: u8,
+    /// Width of the stack in cents.
+    pub detune: f32,
+    /// Portamento time in seconds; 0 = off.
+    pub glide: f32,
+    /// Mono only: overlapping notes change pitch without retriggering.
+    pub legato: bool,
+}
+
+impl Default for VoiceMode {
+    fn default() -> Self {
+        Self { voices: 8, unison: 1, detune: 12.0, glide: 0.0, legato: false }
+    }
+}
+
+impl VoiceMode {
+    pub fn poly(voices: u8) -> Self {
+        Self { voices, ..Default::default() }
+    }
+    pub fn mono(glide: f32, legato: bool) -> Self {
+        Self { voices: 1, glide, legato, ..Default::default() }
+    }
+    pub fn unison(mut self, count: u8, detune: f32) -> Self {
+        self.unison = count;
+        self.detune = detune;
+        self
+    }
+    /// Lanes the program must be compiled for.
+    pub fn lanes(&self) -> usize {
+        (self.voices.max(1) as usize * self.unison.max(1) as usize).min(MAX_VOICES)
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Voice {
-    note: f32,
+    key: u8,
     gate: bool,
     velocity: f32,
     trigger: bool,
-    /// Clock value at last note-on (if gated) or note-off (if released).
+    /// Sounding (computed) at all.
+    active: bool,
+    pitch: f32,
+    target: f32,
+    /// Semitones per sample while gliding.
+    rate: f32,
+    detune: f32,
+    spread: f32,
+    random: f32,
+    syllable: f32,
+    /// Time of last note-on (if gated) or note-off (if released).
     stamp: u64,
+    silent: u32,
+    /// 1 = normal; falling = being choked.
+    fade: f32,
+    fading: bool,
 }
 
-#[derive(Debug)]
 pub struct VoiceAllocator {
     voices: [Voice; MAX_VOICES],
-    count: usize,
+    mode: VoiceMode,
+    sr: f32,
     clock: u64,
+    held: [u8; HELD],
+    held_len: usize,
+    last_pitch: Option<f32>,
+    bend: f32,
+    bend_target: f32,
+    pressure: f32,
+    pub(crate) mod_wheel: f32,
+    rng: Rng,
+    focus: usize,
 }
 
 impl VoiceAllocator {
-    pub fn new(count: usize) -> Self {
+    pub fn new(mode: VoiceMode, sr: f32) -> Self {
         Self {
             voices: [Voice::default(); MAX_VOICES],
-            count: count.clamp(1, MAX_VOICES),
+            mode,
+            sr,
             clock: 0,
+            held: [0; HELD],
+            held_len: 0,
+            last_pitch: None,
+            bend: 0.0,
+            bend_target: 0.0,
+            pressure: 0.0,
+            mod_wheel: 0.0,
+            rng: Rng::new(99),
+            focus: 0,
         }
     }
 
-    pub fn set_count(&mut self, count: usize) {
-        let count = count.clamp(1, MAX_VOICES);
-        for v in &mut self.voices[count..] {
-            v.gate = false;
+    pub fn set_mode(&mut self, mode: VoiceMode) {
+        if mode.lanes() < self.mode.lanes() {
+            for v in &mut self.voices[mode.lanes()..] {
+                *v = Voice::default();
+            }
         }
-        self.count = count;
+        self.mode = mode;
     }
 
-    pub fn note_on(&mut self, note: u8, velocity: f32) {
+    /// Silence everything at once and restart the random stream.
+    pub fn reset(&mut self) {
+        *self = Self { mod_wheel: self.mod_wheel, ..Self::new(self.mode, self.sr) };
+    }
+
+    pub fn active(&self) -> usize {
+        self.voices.iter().filter(|v| v.gate).count()
+    }
+    pub fn sounding(&self) -> usize {
+        self.voices.iter().filter(|v| v.active).count()
+    }
+    /// Lane of the most recently struck voice, for scopes.
+    pub fn focus(&self) -> usize {
+        self.focus
+    }
+
+    pub(crate) fn event(&mut self, ev: &Event, choke: Option<&[u8; 128]>) {
+        match *ev {
+            Event::NoteOn { key, velocity, syllable, slide } if velocity > 0.0 => {
+                self.note_on(key, velocity, syllable, slide, choke)
+            }
+            Event::NoteOn { key, .. } | Event::NoteOff { key } => self.note_off(key),
+            Event::AllNotesOff => {
+                self.held_len = 0;
+                self.clock += 1;
+                for v in &mut self.voices {
+                    v.gate = false;
+                    v.stamp = self.clock;
+                }
+            }
+            Event::Bend(st) => self.bend_target = st,
+            Event::ModWheel(x) => self.mod_wheel = x,
+            Event::Pressure(x) => self.pressure = x,
+        }
+    }
+
+    fn note_on(&mut self, key: u8, vel: f32, syllable: u32, slide: bool, choke: Option<&[u8; 128]>) {
         self.clock += 1;
-        let active = &mut self.voices[..self.count];
-        // Prefer the voice released longest ago; otherwise steal the oldest.
-        let idx = active
-            .iter()
-            .enumerate()
-            .filter(|(_, v)| !v.gate)
-            .min_by_key(|(_, v)| v.stamp)
-            .or_else(|| active.iter().enumerate().min_by_key(|(_, v)| v.stamp))
-            .map(|(i, _)| i)
-            .unwrap_or(0);
-        active[idx] = Voice {
-            note: note as f32,
-            gate: true,
-            velocity,
-            trigger: true,
-            stamp: self.clock,
+        let key = key.min(127);
+        if let Some(groups) = choke {
+            let g = groups[key as usize];
+            if g != 0 {
+                for v in self.voices.iter_mut().filter(|v| v.active) {
+                    if v.key != key && groups[v.key as usize] == g {
+                        v.gate = false;
+                        v.fading = true;
+                    }
+                }
+            }
+        }
+        let mono = self.mode.voices <= 1;
+        let overlapping = self.voices[0].gate;
+        self.hold(key);
+        let glide = if self.mode.glide > 0.0 {
+            self.mode.glide
+        } else if slide {
+            SLIDE_SECONDS
+        } else {
+            0.0
         };
+        let from = if glide > 0.0 { self.last_pitch } else { None };
+        self.last_pitch = Some(key as f32);
+
+        // A slide bends the voice that is already sounding.
+        if overlapping && ((mono && self.mode.legato) || slide) {
+            let latest = self.latest_gated();
+            for v in self.voices.iter_mut().filter(|v| v.gate && v.stamp == latest) {
+                v.key = key;
+                v.syllable = syllable as f32;
+                glide_to(v, key as f32, glide, self.sr);
+            }
+            return;
+        }
+
+        let unison = self.mode.unison.max(1) as usize;
+        let lanes = self.mode.lanes();
+        for u in 0..unison.min(lanes) {
+            let i = if mono { u } else { self.pick(lanes) };
+            let spread = if unison > 1 { u as f32 / (unison - 1) as f32 * 2.0 - 1.0 } else { 0.0 };
+            let was = self.voices[i];
+            let v = &mut self.voices[i];
+            *v = Voice {
+                key,
+                gate: true,
+                velocity: vel,
+                trigger: true,
+                active: true,
+                pitch: from.unwrap_or(key as f32),
+                target: key as f32,
+                rate: 0.0,
+                detune: spread * self.mode.detune * 0.005,
+                spread,
+                random: self.rng.bipolar(),
+                syllable: syllable as f32,
+                stamp: self.clock,
+                silent: 0,
+                fade: 1.0,
+                fading: false,
+            };
+            if mono && was.active && glide > 0.0 {
+                v.pitch = was.pitch;
+            }
+            glide_to(v, key as f32, glide, self.sr);
+            if u == 0 {
+                self.focus = i;
+            }
+        }
     }
 
-    pub fn note_off(&mut self, note: u8) {
+    fn latest_gated(&self) -> u64 {
+        self.voices.iter().filter(|v| v.gate).map(|v| v.stamp).max().unwrap_or(0)
+    }
+
+    /// Sleeping voice, else the one released longest ago, else the oldest.
+    /// Voices of the current note (same stamp) are taken last.
+    fn pick(&self, lanes: usize) -> usize {
+        let now = self.clock;
+        (0..lanes)
+            .min_by_key(|&i| {
+                let v = &self.voices[i];
+                let class = match (v.active, v.gate) {
+                    (false, _) => 0u8,
+                    (true, false) => 1,
+                    (true, true) if v.stamp != now => 2,
+                    _ => 3,
+                };
+                (class, if v.active { v.stamp } else { i as u64 })
+            })
+            .unwrap_or(0)
+    }
+
+    fn hold(&mut self, key: u8) {
+        self.unhold(key);
+        if self.held_len == HELD {
+            self.held.copy_within(1.., 0);
+            self.held_len -= 1;
+        }
+        self.held[self.held_len] = key;
+        self.held_len += 1;
+    }
+
+    fn unhold(&mut self, key: u8) {
+        if let Some(i) = self.held[..self.held_len].iter().position(|k| *k == key) {
+            self.held.copy_within(i + 1..self.held_len, i);
+            self.held_len -= 1;
+        }
+    }
+
+    fn note_off(&mut self, key: u8) {
         self.clock += 1;
-        for v in &mut self.voices[..self.count] {
-            if v.gate && v.note == note as f32 {
+        self.unhold(key);
+        if self.mode.voices <= 1 && self.held_len > 0 {
+            let prev = self.held[self.held_len - 1];
+            if self.voices[0].gate && self.voices[0].key == key {
+                self.last_pitch = Some(prev as f32);
+                for v in self.voices.iter_mut().filter(|v| v.gate) {
+                    v.key = prev;
+                    v.trigger = !self.mode.legato;
+                    glide_to(v, prev as f32, self.mode.glide, self.sr);
+                }
+            }
+            return;
+        }
+        for v in &mut self.voices {
+            if v.gate && v.key == key {
                 v.gate = false;
                 v.stamp = self.clock;
             }
         }
     }
 
-    pub fn all_notes_off(&mut self) {
-        for v in &mut self.voices {
-            v.gate = false;
+    /// Fill the program's voice registers for frames `from..to` with the
+    /// current state of every active voice.
+    pub(crate) fn fill(&mut self, p: &mut Program, from: usize, to: usize) {
+        if from >= to {
+            return;
         }
-    }
-
-    #[inline]
-    pub(crate) fn write(&self, program: &mut Program) {
-        for (lane, v) in self.voices[..self.count].iter().enumerate() {
-            program.write_voice(
-                lane,
-                v.note,
-                v.gate as u8 as f32,
-                v.velocity,
-                v.trigger as u8 as f32,
-            );
-        }
-    }
-
-    #[inline]
-    pub(crate) fn clear_triggers(&mut self) {
-        for v in &mut self.voices[..self.count] {
+        let lanes = self.mode.lanes().min(p.voices);
+        let r = p.voice_regs;
+        let bend_step = (self.bend_target - self.bend) * ((to - from) as f32 / (0.01 * self.sr)).min(1.0)
+            / (to - from) as f32;
+        for i in 0..lanes {
+            let v = &mut self.voices[i];
+            if !v.active {
+                continue;
+            }
+            // A voice that starts mid-block was silent before that.
+            let fresh = v.trigger && from > 0;
+            let mut put = |reg: Option<u32>, x: f32| {
+                if let Some(reg) = reg {
+                    p.reg_mut(reg + i as u32)[from..to].fill(x);
+                }
+            };
+            put(r.gate, v.gate as u8 as f32);
+            put(r.velocity, v.velocity);
+            put(r.trigger, 0.0);
+            put(r.random, v.random);
+            put(r.unison, v.spread);
+            put(r.pressure, self.pressure);
+            put(r.syllable, v.syllable);
+            if let Some(reg) = r.trigger
+                && v.trigger
+            {
+                p.reg_mut(reg + i as u32)[from] = 1.0;
+            }
+            if let Some(reg) = r.note {
+                let (mut pitch, mut bend) = (v.pitch, self.bend);
+                for x in &mut p.reg_mut(reg + i as u32)[from..to] {
+                    if v.rate != 0.0 {
+                        pitch += v.rate;
+                        if (v.rate > 0.0) == (pitch >= v.target) {
+                            pitch = v.target;
+                            v.rate = 0.0;
+                        }
+                    }
+                    bend += bend_step;
+                    *x = pitch + v.detune + bend;
+                }
+                v.pitch = pitch;
+            } else {
+                v.pitch = v.target;
+            }
+            if fresh && !p.lanes.list[..p.lanes.count].contains(&(i as u8)) {
+                for reg in [r.gate, r.trigger].into_iter().flatten() {
+                    p.reg_mut(reg + i as u32)[..from].fill(0.0);
+                }
+                for reg in [r.note, r.velocity, r.random, r.unison, r.pressure, r.syllable].into_iter().flatten() {
+                    let block = p.reg_mut(reg + i as u32);
+                    let x = block[from];
+                    block[..from].fill(x);
+                }
+                p.lanes.fade[i] = (1.0, 1.0);
+                p.lanes.list[p.lanes.count] = i as u8;
+                p.lanes.count += 1;
+            }
             v.trigger = false;
         }
+        self.bend += bend_step * (to - from) as f32;
     }
 
-    pub fn active(&self) -> usize {
-        self.voices[..self.count].iter().filter(|v| v.gate).count()
+    /// Tell the program which lanes to compute this block.
+    pub(crate) fn begin(&mut self, lanes: &mut Lanes, max: usize, n: usize) {
+        lanes.count = 0;
+        let step = n as f32 / (CHOKE_SECONDS * self.sr);
+        for (i, v) in self.voices.iter_mut().enumerate().take(max) {
+            if !v.active {
+                continue;
+            }
+            let g0 = v.fade;
+            if v.fading {
+                v.fade = (v.fade - step).max(0.0);
+            }
+            lanes.fade[i] = (g0, v.fade);
+            lanes.list[lanes.count] = i as u8;
+            lanes.count += 1;
+        }
+    }
+
+    /// Put voices that have rung out to sleep.
+    pub(crate) fn end(&mut self, lanes: &Lanes, n: usize) {
+        let limit = (SILENT_SECONDS * self.sr) as u32;
+        for &l in &lanes.list[..lanes.count] {
+            let v = &mut self.voices[l as usize];
+            if v.fading && v.fade <= 0.0 {
+                v.active = false;
+                continue;
+            }
+            if v.gate || lanes.peak[l as usize] > SILENCE {
+                v.silent = 0;
+            } else {
+                v.silent += n as u32;
+                v.active = v.silent < limit;
+            }
+        }
     }
 }
+
+fn glide_to(v: &mut Voice, target: f32, seconds: f32, sr: f32) {
+    v.target = target;
+    let samples = seconds * sr;
+    if samples < 1.0 || v.pitch == target {
+        v.pitch = target;
+        v.rate = 0.0;
+    } else {
+        v.rate = (target - v.pitch) / samples;
+    }
+}
+
+const _: () = assert!(MAX_VOICES <= u8::MAX as usize && BLOCK <= 1024);

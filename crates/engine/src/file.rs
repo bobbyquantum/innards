@@ -9,21 +9,23 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::graph::{Edge, Node, NodeId, NodeKind, Patch, Port};
+use crate::graph::{Edge, Meta, Node, NodeId, NodeKind, Patch, Port};
 use crate::prim::Prim;
 
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct PatchFile {
     pub version: u32,
     pub root: String,
     pub devices: BTreeMap<String, DeviceDef>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct DeviceDef {
     pub name: String,
+    #[serde(default)]
+    pub meta: Meta,
     pub inputs: Vec<String>,
     pub outputs: Vec<String>,
     pub nodes: Vec<NodeDef>,
@@ -31,7 +33,7 @@ pub struct DeviceDef {
     pub edges: Vec<((u64, usize), (u64, usize))>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct NodeDef {
     pub id: u64,
     pub label: String,
@@ -40,7 +42,7 @@ pub struct NodeDef {
     pub pos: Option<[f32; 2]>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum KindDef {
     Prim(Prim),
     Device(String),
@@ -49,26 +51,35 @@ pub enum KindDef {
 }
 
 pub fn save(root: &Arc<Patch>) -> String {
-    let mut s = Saver::default();
-    let root_key = s.visit(root);
+    let mut lib = LibraryWriter::default();
+    let root_key = lib.add(root);
     let file = PatchFile {
         version: FORMAT_VERSION,
         root: root_key,
-        devices: s.devices,
+        devices: lib.finish(),
     };
     ron::ser::to_string_pretty(&file, ron::ser::PrettyConfig::new().depth_limit(4))
         .expect("patch serialises")
 }
 
+/// Collects device definitions, storing shared ones once. Projects use one
+/// writer for all their devices.
 #[derive(Default)]
-struct Saver {
+pub struct LibraryWriter {
+    /// Keeps every visited patch alive so pointers stay unique.
+    seen: Vec<Arc<Patch>>,
     by_ptr: HashMap<*const Patch, String>,
     used: HashSet<String>,
     devices: BTreeMap<String, DeviceDef>,
 }
 
-impl Saver {
-    fn visit(&mut self, p: &Arc<Patch>) -> String {
+impl LibraryWriter {
+    pub fn finish(self) -> BTreeMap<String, DeviceDef> {
+        self.devices
+    }
+
+    /// Add a device (and everything inside it); returns its key.
+    pub fn add(&mut self, p: &Arc<Patch>) -> String {
         if let Some(k) = self.by_ptr.get(&Arc::as_ptr(p)) {
             return k.clone();
         }
@@ -80,6 +91,7 @@ impl Saver {
         }
         self.used.insert(key.clone());
         self.by_ptr.insert(Arc::as_ptr(p), key.clone());
+        self.seen.push(p.clone());
 
         let nodes = p
             .nodes
@@ -89,7 +101,7 @@ impl Saver {
                 label: n.label.clone(),
                 kind: match &n.kind {
                     NodeKind::Prim(pr) => KindDef::Prim(pr.clone()),
-                    NodeKind::Sub(c) => KindDef::Device(self.visit(c)),
+                    NodeKind::Sub(c) => KindDef::Device(self.add(c)),
                     NodeKind::Input(i) => KindDef::Input(*i),
                     NodeKind::Output(i) => KindDef::Output(*i),
                 },
@@ -105,6 +117,7 @@ impl Saver {
             key.clone(),
             DeviceDef {
                 name: p.name.clone(),
+                meta: p.meta.clone(),
                 inputs: p.inputs.clone(),
                 outputs: p.outputs.clone(),
                 nodes,
@@ -120,22 +133,26 @@ pub fn load(text: &str) -> Result<Arc<Patch>, String> {
     if file.version != FORMAT_VERSION {
         return Err(format!("unsupported patch format version {}", file.version));
     }
-    let mut l = Loader {
-        defs: &file.devices,
-        cache: HashMap::new(),
-        stack: Vec::new(),
-    };
-    l.get(&file.root)
+    LibraryReader::new(&file.devices).get(&file.root)
 }
 
-struct Loader<'a> {
+/// Rebuilds devices from stored definitions, sharing what was shared.
+pub struct LibraryReader<'a> {
     defs: &'a BTreeMap<String, DeviceDef>,
     cache: HashMap<String, Arc<Patch>>,
     stack: Vec<String>,
 }
 
-impl Loader<'_> {
-    fn get(&mut self, key: &str) -> Result<Arc<Patch>, String> {
+impl<'a> LibraryReader<'a> {
+    pub fn new(defs: &'a BTreeMap<String, DeviceDef>) -> Self {
+        Self {
+            defs,
+            cache: HashMap::new(),
+            stack: Vec::new(),
+        }
+    }
+
+    pub fn get(&mut self, key: &str) -> Result<Arc<Patch>, String> {
         if let Some(p) = self.cache.get(key) {
             return Ok(p.clone());
         }
@@ -164,6 +181,7 @@ impl Loader<'_> {
         self.stack.pop();
         let patch = Arc::new(Patch {
             name: def.name.clone(),
+            meta: def.meta.clone(),
             inputs: def.inputs.clone(),
             outputs: def.outputs.clone(),
             nodes,

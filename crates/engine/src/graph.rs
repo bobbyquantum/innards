@@ -5,7 +5,10 @@
 
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 use crate::prim::Prim;
+use crate::voices::VoiceMode;
 
 /// Stable identity of a node within its patch.
 ///
@@ -38,7 +41,7 @@ impl NodeKind {
 
     pub fn num_outputs(&self) -> usize {
         match self {
-            NodeKind::Prim(_) => 1,
+            NodeKind::Prim(p) => p.num_outputs(),
             NodeKind::Sub(p) => p.outputs.len(),
             NodeKind::Input(_) => 1,
             NodeKind::Output(_) => 0,
@@ -67,9 +70,79 @@ pub struct Edge {
     pub to: Port,
 }
 
+/// What a faceplate section shows above its knobs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum View {
+    #[default]
+    Knobs,
+    /// Four params: attack, decay, sustain, release.
+    Envelope,
+    /// Params: cutoff, resonance (then anything else).
+    Filter,
+    /// Oscilloscope of the node named by `source`.
+    Scope,
+    Spectrum,
+    /// EQ curve; `source` is the eq kernel.
+    Eq,
+    /// Gain reduction meter/curve; `source` is the dynamics kernel.
+    Reduction,
+    /// Pitch trace; `source` is a pitch kernel.
+    Pitch,
+    /// Waveform of the sample used by `source`.
+    Sample,
+    /// Drum pads for the zones of `source`.
+    Pads,
+    Grains,
+    /// Bars from the points of `source`.
+    Steps,
+    /// Band levels (vocoder).
+    Bands,
+    /// Schematic of the circuit `source`, live.
+    Circuit,
+    /// Decaying space, drawn from size/decay params.
+    Space,
+    /// Phoneme/mouth display of the singer.
+    Voice,
+    /// Large choice selector for the first param.
+    Selector,
+}
+
+/// A titled group of controls on a device's faceplate.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Section {
+    pub title: String,
+    #[serde(default)]
+    pub view: View,
+    /// Parameter names, in order.
+    #[serde(default)]
+    pub params: Vec<String>,
+    /// Node path below the device root, labels joined by `/`
+    /// (`"voice/osc"`), for views that look at a node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+/// Presentation and hints. Doesn't affect sound, except `voice` which is
+/// the voice mode a new instance starts with.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Meta {
+    /// `"synth"`, `"bass"`, `"keys"`, `"drums"`, `"sampler"`, `"voice"`,
+    /// `"circuit"` … or for effects `"eq"`, `"dynamics"`, `"space"` …
+    pub category: String,
+    /// One sentence: what it is good for.
+    pub blurb: String,
+    /// 0..1, see the design doc.
+    pub hue: f32,
+    pub sections: Vec<Section>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice: Option<VoiceMode>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Patch {
     pub name: String,
+    pub meta: Meta,
     pub inputs: Vec<String>,
     pub outputs: Vec<String>,
     pub nodes: Vec<Node>,
@@ -233,4 +306,24 @@ fn splitmix(mut x: u64) -> u64 {
 /// Combine a parent path key with a child node id.
 pub(crate) fn path_key(parent: u64, id: NodeId) -> u64 {
     splitmix(parent ^ splitmix(id.0))
+}
+
+/// Resolve a label path like `"voice/osc"` to the enclosing level's id path
+/// and the node itself.
+pub fn find_by_labels(root: &Patch, path: &str) -> Option<(Vec<NodeId>, NodeId)> {
+    let mut ids = Vec::new();
+    let mut cur = root;
+    let mut parts = path.split('/').peekable();
+    while let Some(label) = parts.next() {
+        let n = cur.nodes.iter().find(|n| n.label == label)?;
+        if parts.peek().is_none() {
+            return Some((ids, n.id));
+        }
+        match &n.kind {
+            NodeKind::Sub(p) => cur = p,
+            _ => return None,
+        }
+        ids.push(n.id);
+    }
+    None
 }

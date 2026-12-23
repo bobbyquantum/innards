@@ -3,17 +3,24 @@
 //! 1. flatten the hierarchy
 //! 2. drop anything that can't reach an output
 //! 3. infer each node's domain (mono / poly)
-//! 4. schedule: topological sort, with z⁻¹ as the only allowed cycle breaker
-//! 5. fold constants (anything computable from constants alone)
-//! 6. allocate registers and emit instructions
+//! 4. fold constants (anything computable from constants alone)
+//! 5. find feedback loops (strongly connected components); everything else
+//!    runs a block at a time
+//! 6. allocate registers, emit steps, build kernels
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+use innards_dsp::{BLOCK, KernelSpec, MAX_INPUTS, MAX_OUTPUTS, MakeCtx, SamplePool};
 
 use crate::CompileError;
-use crate::flatten::{FlatNode, flatten};
+use crate::chip;
+use crate::flatten::{Flat, FlatNode, FlatRef, flatten};
 use crate::graph::Patch;
-use crate::prim::Prim;
-use crate::program::{Commit, Instr, Op, Operand, Program, StateEntry, VoiceRegs};
+use crate::prim::{ParamSpec, Prim};
+use crate::program::{
+    GlobalRegs, KernelCall, KernelNode, Lanes, LoopBlock, LoopDelay, LoopKind, LoopOp, Op, Operand,
+    ParamBind, Program, StateEntry, Step, VoiceRegs,
+};
 
 pub const MAX_VOICES: usize = 32;
 pub const PARAM_CAPACITY: usize = 256;
@@ -21,7 +28,15 @@ pub const PARAM_CAPACITY: usize = 256;
 #[derive(Clone, Debug)]
 pub struct CompileOptions {
     pub sample_rate: f32,
+    /// Lanes for poly regions.
     pub voices: usize,
+    pub samples: SamplePool,
+}
+
+impl CompileOptions {
+    pub fn new(sample_rate: f32, voices: usize) -> Self {
+        Self { sample_rate, voices, samples: SamplePool::default() }
+    }
 }
 
 /// What kind of signal a port carries, for display.
@@ -37,28 +52,39 @@ pub enum Signal {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParamInfo {
-    pub name: String,
     pub slot: u32,
-    pub default: f32,
-    pub min: f32,
-    pub max: f32,
+    pub spec: ParamSpec,
+}
+
+/// Where a signal can be observed while running.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tap {
+    pub signal: Signal,
+    /// Register, if the signal exists at run time.
+    pub reg: Option<Operand>,
+    /// Value, if constant.
+    pub value: f32,
 }
 
 /// Facts about a compile that the editor shows.
 #[derive(Clone, Debug, Default)]
 pub struct CompileInfo {
     /// Keyed by (node key, output port) at every level of the hierarchy.
-    pub signals: HashMap<(u64, usize), Signal>,
+    pub signals: HashMap<(u64, usize), Tap>,
     pub params: Vec<ParamInfo>,
+    /// Kernel and circuit nodes: node key → index.
+    pub chips: HashMap<u64, u32>,
     pub instructions: usize,
     pub stateful: usize,
     pub primitives: usize,
     pub folded: usize,
+    pub loops: usize,
+    pub latency: usize,
 }
 
-/// Maps parameter names to stable slots in the shared [`crate::ParamBank`],
-/// so a knob keeps its value across recompiles.
-#[derive(Default, Debug)]
+/// Maps parameter names to stable slots in the device's
+/// [`crate::ParamBank`], so a knob keeps its value across recompiles.
+#[derive(Default, Debug, Clone)]
 pub struct ParamRegistry {
     by_name: HashMap<String, u32>,
     /// Slots created since last drained, with their defaults.
@@ -88,6 +114,10 @@ impl ParamRegistry {
     }
 }
 
+/// Chips already running in the previous program: key → (what, lanes).
+/// Matching ones aren't rebuilt; the swap moves them over.
+pub type Running = HashMap<u64, (Prim, usize)>;
+
 fn prim_op(p: &Prim) -> Option<Op> {
     Some(match p {
         Prim::Add => Op::Add,
@@ -98,63 +128,89 @@ fn prim_op(p: &Prim) -> Option<Op> {
         Prim::Max => Op::Max,
         Prim::Gt => Op::Gt,
         Prim::Select => Op::Select,
+        Prim::Mix => Op::Mix,
+        Prim::Clamp => Op::Clamp,
         Prim::Floor => Op::Floor,
         Prim::Wrap => Op::Wrap,
         Prim::Abs => Op::Abs,
+        Prim::Sqrt => Op::Sqrt,
         Prim::Sin2Pi => Op::Sin2Pi,
         Prim::Tanh => Op::Tanh,
         Prim::Exp2 => Op::Exp2,
+        Prim::Log2 => Op::Log2,
         _ => return None,
     })
 }
 
+fn is_chip(p: &Prim) -> bool {
+    matches!(p, Prim::Kernel(_) | Prim::Circuit { .. })
+}
+
+/// Compile without a previous program.
 pub fn compile(
     top: &Patch,
     opts: &CompileOptions,
     params: &mut ParamRegistry,
 ) -> Result<Program, CompileError> {
-    compile_with_info(top, opts, params).map(|(p, _)| p)
+    compile_with(top, opts, params, &Running::new()).map(|c| c.program)
 }
 
-pub fn compile_with_info(
+pub struct Compiled {
+    pub program: Program,
+    pub info: CompileInfo,
+    /// The chips of this program, for the next compile.
+    pub running: Running,
+}
+
+pub fn compile_with(
     top: &Patch,
     opts: &CompileOptions,
     params: &mut ParamRegistry,
-) -> Result<(Program, CompileInfo), CompileError> {
+    running: &Running,
+) -> Result<Compiled, CompileError> {
     let v = opts.voices;
     if v == 0 || v > MAX_VOICES {
         return Err(CompileError(format!("voices must be 1..={MAX_VOICES}")));
     }
     let flat = flatten(top)?;
     if flat.outputs.is_empty() {
-        return Err(CompileError("top-level patch has no outputs".into()));
+        return Err(CompileError("the device has no outputs".into()));
     }
-    let nodes = &flat.nodes;
-    let n = nodes.len();
+    for n in &flat.nodes {
+        if n.inputs.len() > MAX_INPUTS || n.prim.num_outputs() > MAX_OUTPUTS {
+            return Err(CompileError(format!("{}: too many ports", n.path)));
+        }
+    }
+    let live = liveness(&flat);
+    let poly = domains(&flat, &live)?;
+    let folded = fold(&flat, &live, opts.sample_rate);
+    let comps = components(&flat, &live, &folded)?;
+    Emitter::new(&flat, &live, &poly, &folded, opts).run(comps, params, running)
+}
 
-    // ---- liveness ------------------------------------------------------
-    let mut live = vec![false; n];
-    let mut stack: Vec<usize> = flat.outputs.iter().flatten().copied().collect();
+fn liveness(flat: &Flat) -> Vec<bool> {
+    let mut live = vec![false; flat.nodes.len()];
+    let mut stack: Vec<usize> = flat.outputs.iter().flatten().map(|r| r.node).collect();
     while let Some(i) = stack.pop() {
         if !live[i] {
             live[i] = true;
-            stack.extend(nodes[i].inputs.iter().flatten().copied());
+            stack.extend(flat.nodes[i].inputs.iter().flatten().map(|r| r.node));
         }
     }
-    let live_idx: Vec<usize> = (0..n).filter(|&i| live[i]).collect();
+    live
+}
 
-    // ---- domain inference ---------------------------------------------
-    // poly if it's a voice source, or any input is poly — except VoiceSum,
-    // which is always mono. Monotone, so iterate to a fixed point (needed
-    // because of feedback loops through z⁻¹).
-    let mut poly = vec![false; n];
+/// Poly if it's a voice source or any input is poly, except `VoiceSum`.
+/// Monotone, so iterate to a fixed point (feedback loops).
+fn domains(flat: &Flat, live: &[bool]) -> Result<Vec<bool>, CompileError> {
+    let nodes = &flat.nodes;
+    let mut poly = vec![false; nodes.len()];
     loop {
         let mut changed = false;
-        for &i in &live_idx {
-            let nd = &nodes[i];
+        for (i, nd) in nodes.iter().enumerate().filter(|(i, _)| live[*i]) {
             let p = nd.prim.is_poly_source()
                 || (!matches!(nd.prim, Prim::VoiceSum)
-                    && nd.inputs.iter().flatten().any(|&j| poly[j]));
+                    && nd.inputs.iter().flatten().any(|r| poly[r.node]));
             if p && !poly[i] {
                 poly[i] = true;
                 changed = true;
@@ -165,299 +221,621 @@ pub fn compile_with_info(
         }
     }
     for (k, o) in flat.outputs.iter().enumerate() {
-        if let Some(i) = o
-            && poly[*i]
+        if let Some(r) = o
+            && poly[r.node]
         {
             return Err(CompileError(format!(
                 "output {k} is polyphonic (fed by {}); sum the voices with a voice.sum first",
-                nodes[*i].path
+                nodes[r.node].path
             )));
         }
     }
-
-    // ---- scheduling ----------------------------------------------------
-    let is_delay = |i: usize| matches!(nodes[i].prim, Prim::Delay1);
-    let deps = |i: usize| -> Vec<usize> {
-        if is_delay(i) {
-            vec![] // reads last sample's state: no same-sample dependency
-        } else {
-            nodes[i].inputs.iter().flatten().copied().collect()
-        }
-    };
-    let mut indeg = vec![0usize; n];
-    let mut users: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for &i in &live_idx {
-        for j in deps(i) {
-            indeg[i] += 1;
-            users[j].push(i);
-        }
-    }
-    let mut ready: Vec<usize> = live_idx.iter().copied().filter(|&i| indeg[i] == 0).collect();
-    ready.reverse();
-    let mut order = Vec::with_capacity(live_idx.len());
-    while let Some(i) = ready.pop() {
-        order.push(i);
-        for &u in users[i].iter().rev() {
-            indeg[u] -= 1;
-            if indeg[u] == 0 {
-                ready.push(u);
-            }
-        }
-    }
-    if order.len() != live_idx.len() {
-        let stuck: Vec<&str> = live_idx
-            .iter()
-            .filter(|&&i| indeg[i] > 0)
-            .map(|&i| nodes[i].path.as_str())
-            .take(8)
-            .collect();
-        return Err(CompileError(format!(
-            "feedback loop without a z⁻¹ delay, involving: {}",
-            stuck.join(", ")
-        )));
-    }
-
-    // ---- constant folding ---------------------------------------------
-    let mut folded: Vec<Option<f32>> = vec![None; n];
-    for &i in &order {
-        let nd = &nodes[i];
-        folded[i] = match &nd.prim {
-            Prim::Const(x) => Some(*x),
-            Prim::SampleRate => Some(opts.sample_rate),
-            p if p.eval(0.0, 0.0, 0.0).is_some() => {
-                let mut vals = [0.0f32; 3];
-                let mut ok = true;
-                for (port, val) in vals.iter_mut().enumerate().take(p.arity()) {
-                    *val = match nd.inputs[port] {
-                        Some(j) => match folded[j] {
-                            Some(x) => x,
-                            None => {
-                                ok = false;
-                                break;
-                            }
-                        },
-                        None => p.input_default(port),
-                    };
-                }
-                if ok {
-                    p.eval(vals[0], vals[1], vals[2])
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        };
-    }
-
-    // ---- register allocation ------------------------------------------
-    let mut regs: Vec<f32> = Vec::new();
-    let alloc = |regs: &mut Vec<f32>, lanes: usize, init: f32| -> u32 {
-        let base = regs.len() as u32;
-        regs.extend(std::iter::repeat_n(init, lanes));
-        base
-    };
-    let mut consts: HashMap<u32, u32> = HashMap::new();
-    let mut konst = |regs: &mut Vec<f32>, val: f32| -> u32 {
-        *consts
-            .entry(val.to_bits())
-            .or_insert_with(|| alloc(regs, 1, val))
-    };
-
-    let lanes_of = |i: usize| if poly[i] { v } else { 1 };
-    let mut node_reg = vec![u32::MAX; n];
-    let mut voice_regs = VoiceRegs::default();
-    let mut param_bind = Vec::new();
-    let mut param_info: Vec<ParamInfo> = Vec::new();
-    for &i in &order {
-        if let Some(x) = folded[i] {
-            node_reg[i] = konst(&mut regs, x);
-            continue;
-        }
-        node_reg[i] = match &nodes[i].prim {
-            Prim::Param {
-                name,
-                default,
-                min,
-                max,
-            } => {
-                let slot = params.slot(name, *default)?;
-                let r = alloc(&mut regs, 1, *default);
-                param_bind.push((slot, r));
-                if !param_info.iter().any(|p| p.slot == slot) {
-                    param_info.push(ParamInfo {
-                        name: name.clone(),
-                        slot,
-                        default: *default,
-                        min: *min,
-                        max: *max,
-                    });
-                }
-                r
-            }
-            p @ (Prim::VoiceNote | Prim::VoiceGate | Prim::VoiceVelocity | Prim::VoiceTrigger) => {
-                let slot = match p {
-                    Prim::VoiceNote => &mut voice_regs.note,
-                    Prim::VoiceGate => &mut voice_regs.gate,
-                    Prim::VoiceVelocity => &mut voice_regs.velocity,
-                    _ => &mut voice_regs.trigger,
-                };
-                *slot.get_or_insert_with(|| alloc(&mut regs, v, 0.0))
-            }
-            _ => alloc(&mut regs, lanes_of(i), 0.0),
-        };
-    }
-
-    let operand = |regs: &mut Vec<f32>,
-                   konst: &mut dyn FnMut(&mut Vec<f32>, f32) -> u32,
-                   nd: &FlatNode,
-                   port: usize|
-     -> Operand {
-        match nd.inputs.get(port).copied().flatten() {
-            Some(j) => Operand {
-                base: node_reg[j],
-                stride: if poly[j] { 1 } else { 0 },
-            },
-            None => Operand {
-                base: konst(regs, nd.prim.input_default(port)),
-                stride: 0,
-            },
-        }
-    };
-
-    // ---- emit ----------------------------------------------------------
-    let mut instrs = Vec::new();
-    let mut listing = Vec::new();
-    let mut commits = Vec::new();
-    let mut state_layout = Vec::new();
-    let mut state_len = 0u32;
-    let dom = |i: usize| if poly[i] { "poly" } else { "mono" };
-
-    // Delay reads first: they depend only on last sample.
-    for &i in &order {
-        if !is_delay(i) {
-            continue;
-        }
-        let lanes = lanes_of(i) as u32;
-        let base = state_len;
-        state_len += lanes;
-        state_layout.push(StateEntry {
-            key: nodes[i].key,
-            base,
-            lanes,
-        });
-        let src = operand(&mut regs, &mut konst, &nodes[i], 0);
-        instrs.push(Instr {
-            op: Op::DelayRead { state: base },
-            dst: node_reg[i],
-            lanes,
-            a: src,
-            b: src,
-            c: src,
-        });
-        listing.push(format!("{} {}", dom(i), nodes[i].path));
-        commits.push(Commit {
-            state: base,
-            src,
-            lanes,
-        });
-    }
-
-    let mut folded_count = 0;
-    for &i in &order {
-        let nd = &nodes[i];
-        if folded[i].is_some() {
-            if prim_op(&nd.prim).is_some() || matches!(nd.prim, Prim::VoiceSum) {
-                folded_count += 1;
-            }
-            continue;
-        }
-        let (op, lanes) = match &nd.prim {
-            Prim::VoiceSum => {
-                let src_poly = nd.inputs[0].is_some_and(|j| poly[j]);
-                (
-                    Op::VoiceSum {
-                        lanes: if src_poly { v as u32 } else { 1 },
-                    },
-                    1,
-                )
-            }
-            p => match prim_op(p) {
-                Some(op) => (op, lanes_of(i) as u32),
-                None => continue, // sources and delays: no per-sample instruction
-            },
-        };
-        let a = operand(&mut regs, &mut konst, nd, 0);
-        let b = operand(&mut regs, &mut konst, nd, 1);
-        let c = operand(&mut regs, &mut konst, nd, 2);
-        instrs.push(Instr {
-            op,
-            dst: node_reg[i],
-            lanes,
-            a,
-            b,
-            c,
-        });
-        listing.push(format!("{} {}", dom(i), nd.path));
-    }
-
-    let outputs = flat
-        .outputs
-        .iter()
-        .map(|o| match o {
-            Some(i) => node_reg[*i],
-            None => konst(&mut regs, 0.0),
-        })
-        .collect();
-
-    let signals = flat
-        .sources
-        .iter()
-        .map(|(&k, &i)| {
-            let s = if !live[i] {
-                Signal::Unused
-            } else if folded[i].is_some() {
-                Signal::Const
-            } else if poly[i] {
-                Signal::Poly
-            } else {
-                Signal::Mono
-            };
-            (k, s)
-        })
-        .collect();
-    param_info.sort_by_key(|p| p.slot);
-    let info = CompileInfo {
-        signals,
-        params: param_info,
-        instructions: instrs.len(),
-        stateful: state_layout.len(),
-        primitives: n,
-        folded: folded_count,
-    };
-
-    let program = Program {
-        generation: 0,
-        voices: v,
-        regs,
-        state: vec![0.0; state_len as usize],
-        instrs,
-        commits,
-        params: param_bind,
-        voice_regs,
-        outputs,
-        state_layout,
-        migrate_from: u64::MAX,
-        migrate_map: Vec::new(),
-        listing,
-    };
-    Ok((program, info))
+    Ok(poly)
 }
 
-/// Work out which state carries over from `old` to `new`.
-pub fn migration_map(
-    old: &[StateEntry],
-    new: &[StateEntry],
-) -> Vec<(u32, u32)> {
+/// Values of everything computable from constants alone.
+fn fold(flat: &Flat, live: &[bool], sample_rate: f32) -> Vec<Option<f32>> {
+    let n = flat.nodes.len();
+    let mut out = vec![None; n];
+    let mut done = vec![false; n];
+    // Depth-first with an explicit stack; loops never fold because Delay1
+    // doesn't evaluate.
+    for root in (0..n).filter(|&i| live[i]) {
+        let mut stack = vec![(root, false)];
+        while let Some((i, ready)) = stack.pop() {
+            if done[i] {
+                continue;
+            }
+            let nd = &flat.nodes[i];
+            let foldable = nd.prim.eval(0.0, 0.0, 0.0).is_some();
+            if !ready && foldable {
+                stack.push((i, true));
+                done[i] = false;
+                let pending: Vec<usize> =
+                    nd.inputs.iter().flatten().map(|r| r.node).filter(|&j| !done[j]).collect();
+                // An unfinished input already on the stack means a loop
+                // without a delay; scheduling reports that.
+                if stack.len() < 4 * n + 8 {
+                    stack.extend(pending.into_iter().map(|j| (j, false)));
+                }
+                continue;
+            }
+            done[i] = true;
+            out[i] = match &nd.prim {
+                Prim::Const(x) => Some(*x),
+                Prim::SampleRate => Some(sample_rate),
+                p if foldable => {
+                    let mut x = [0.0f32; 3];
+                    let ok = nd.inputs.iter().enumerate().all(|(k, r)| {
+                        let val = match r {
+                            Some(r) => out[r.node],
+                            None => Some(p.input_default(k)),
+                        };
+                        x[k] = val.unwrap_or(0.0);
+                        val.is_some()
+                    });
+                    if ok { p.eval(x[0], x[1], x[2]) } else { None }
+                }
+                _ => None,
+            };
+        }
+    }
+    out
+}
+
+/// Strongly connected components in execution order (Tarjan, iterative).
+/// Members of a component are ordered with delays' inputs ignored.
+fn components(
+    flat: &Flat,
+    live: &[bool],
+    folded: &[Option<f32>],
+) -> Result<Vec<Vec<usize>>, CompileError> {
+    let nodes = &flat.nodes;
+    let n = nodes.len();
+    let deps: Vec<Vec<usize>> = (0..n)
+        .map(|i| {
+            if !live[i] || folded[i].is_some() {
+                return Vec::new();
+            }
+            nodes[i]
+                .inputs
+                .iter()
+                .flatten()
+                .map(|r| r.node)
+                .filter(|&j| folded[j].is_none())
+                .collect()
+        })
+        .collect();
+
+    let (mut index, mut low) = (vec![usize::MAX; n], vec![0usize; n]);
+    let mut on = vec![false; n];
+    let (mut stack, mut next) = (Vec::new(), 0);
+    let mut comps: Vec<Vec<usize>> = Vec::new();
+    for root in (0..n).filter(|&i| live[i] && folded[i].is_none()) {
+        if index[root] != usize::MAX {
+            continue;
+        }
+        let mut work = vec![(root, 0usize)];
+        while let Some(&mut (i, ref mut k)) = work.last_mut() {
+            if *k == 0 {
+                index[i] = next;
+                low[i] = next;
+                next += 1;
+                stack.push(i);
+                on[i] = true;
+            }
+            if let Some(&j) = deps[i].get(*k) {
+                *k += 1;
+                if index[j] == usize::MAX {
+                    work.push((j, 0));
+                } else if on[j] {
+                    low[i] = low[i].min(index[j]);
+                }
+                continue;
+            }
+            work.pop();
+            if let Some(&(p, _)) = work.last() {
+                low[p] = low[p].min(low[i]);
+            }
+            if low[i] == index[i] {
+                let mut c = Vec::new();
+                while let Some(j) = stack.pop() {
+                    on[j] = false;
+                    c.push(j);
+                    if j == i {
+                        break;
+                    }
+                }
+                comps.push(c);
+            }
+        }
+    }
+
+    // Order inside each loop; a cycle that avoids every z⁻¹ is an error.
+    for c in &mut comps {
+        let looped = c.len() > 1 || deps[c[0]].contains(&c[0]);
+        if !looped {
+            continue;
+        }
+        c.sort_unstable();
+        let inside: HashSet<usize> = c.iter().copied().collect();
+        let is_delay = |i: usize| matches!(nodes[i].prim, Prim::Delay1);
+        let mut order: Vec<usize> = c.iter().copied().filter(|&i| is_delay(i)).collect();
+        let mut placed: HashSet<usize> = order.iter().copied().collect();
+        let mut rest: Vec<usize> = c.iter().copied().filter(|&i| !is_delay(i)).collect();
+        while !rest.is_empty() {
+            let before = rest.len();
+            rest.retain(|&i| {
+                let ready = deps[i].iter().all(|j| !inside.contains(j) || placed.contains(j));
+                if ready {
+                    placed.insert(i);
+                    order.push(i);
+                }
+                !ready
+            });
+            if rest.len() == before {
+                let who: Vec<&str> = rest.iter().map(|&i| nodes[i].path.as_str()).take(6).collect();
+                return Err(CompileError(format!(
+                    "feedback loop without a z⁻¹ delay, involving: {}",
+                    who.join(", ")
+                )));
+            }
+        }
+        *c = order;
+    }
+    Ok(comps)
+}
+
+struct Emitter<'a> {
+    flat: &'a Flat,
+    live: &'a [bool],
+    poly: &'a [bool],
+    folded: &'a [Option<f32>],
+    opts: &'a CompileOptions,
+    nregs: u32,
+    /// (register, value) for constant registers.
+    inits: Vec<(u32, f32)>,
+    consts: HashMap<u32, u32>,
+    node_reg: Vec<u32>,
+    steps: Vec<Step>,
+    state_layout: Vec<StateEntry>,
+    state_len: u32,
+    chips: HashMap<u64, u32>,
+    kernels: Vec<KernelNode>,
+    running: Running,
+    max_slots: u32,
+    loops: usize,
+}
+
+impl<'a> Emitter<'a> {
+    fn new(
+        flat: &'a Flat,
+        live: &'a [bool],
+        poly: &'a [bool],
+        folded: &'a [Option<f32>],
+        opts: &'a CompileOptions,
+    ) -> Self {
+        Self {
+            flat,
+            live,
+            poly,
+            folded,
+            opts,
+            nregs: 0,
+            inits: Vec::new(),
+            consts: HashMap::new(),
+            node_reg: vec![u32::MAX; flat.nodes.len()],
+            steps: Vec::new(),
+            state_layout: Vec::new(),
+            state_len: 0,
+            chips: HashMap::new(),
+            kernels: Vec::new(),
+            running: Running::new(),
+            max_slots: 0,
+            loops: 0,
+        }
+    }
+
+    fn alloc(&mut self, n: usize) -> u32 {
+        let r = self.nregs;
+        self.nregs += n as u32;
+        r
+    }
+
+    fn konst(&mut self, x: f32) -> u32 {
+        if let Some(&r) = self.consts.get(&x.to_bits()) {
+            return r;
+        }
+        let r = self.alloc(1);
+        self.inits.push((r, x));
+        self.consts.insert(x.to_bits(), r);
+        r
+    }
+
+    fn lanes_of(&self, i: usize) -> usize {
+        if self.poly[i] { self.opts.voices } else { 1 }
+    }
+
+    fn operand_of(&self, r: FlatRef) -> Operand {
+        Operand {
+            base: self.node_reg[r.node] + (r.port * self.lanes_of(r.node)) as u32,
+            stride: self.poly[r.node] as u32,
+        }
+    }
+
+    fn operand(&mut self, nd: &FlatNode, port: usize) -> Operand {
+        match nd.inputs.get(port).copied().flatten() {
+            Some(r) if self.folded[r.node].is_none() => self.operand_of(r),
+            Some(r) => {
+                let x = self.folded[r.node].unwrap_or(0.0);
+                Operand { base: self.konst(x), stride: 0 }
+            }
+            None => Operand { base: self.konst(nd.prim.input_default(port)), stride: 0 },
+        }
+    }
+
+    fn run(
+        mut self,
+        comps: Vec<Vec<usize>>,
+        params: &mut ParamRegistry,
+        running: &Running,
+    ) -> Result<Compiled, CompileError> {
+        let v = self.opts.voices;
+        let flat = self.flat;
+        let mut voice_regs = VoiceRegs::default();
+        let mut globals = GlobalRegs::default();
+        let mut binds: Vec<ParamBind> = Vec::new();
+        let mut infos: Vec<ParamInfo> = Vec::new();
+
+        // Sources and registers first, so loops can refer to anything.
+        for i in comps.iter().flatten().copied() {
+            let nd = &flat.nodes[i];
+            self.node_reg[i] = match &nd.prim {
+                Prim::Param(spec) => {
+                    let slot = params.slot(&spec.name, spec.default)?;
+                    match binds.iter().find(|b| b.slot == slot) {
+                        Some(b) => b.reg,
+                        None => {
+                            let reg = self.alloc(1);
+                            binds.push(ParamBind { slot, reg, stepped: spec.is_stepped(), last: f32::NAN });
+                            infos.push(ParamInfo { slot, spec: spec.clone() });
+                            reg
+                        }
+                    }
+                }
+                Prim::AudioIn(k) => {
+                    let reg = self.alloc(1);
+                    globals.audio.push((*k as u32, reg));
+                    reg
+                }
+                Prim::Tempo => *globals.tempo.get_or_insert_with(|| self.alloc(1)),
+                Prim::Beat => *globals.beat.get_or_insert_with(|| self.alloc(1)),
+                Prim::Playing => *globals.playing.get_or_insert_with(|| self.alloc(1)),
+                Prim::ModWheel => *globals.mod_wheel.get_or_insert_with(|| self.alloc(1)),
+                Prim::VoiceNote => *voice_regs.note.get_or_insert_with(|| self.alloc(v)),
+                Prim::VoiceGate => *voice_regs.gate.get_or_insert_with(|| self.alloc(v)),
+                Prim::VoiceVelocity => *voice_regs.velocity.get_or_insert_with(|| self.alloc(v)),
+                Prim::VoiceTrigger => *voice_regs.trigger.get_or_insert_with(|| self.alloc(v)),
+                Prim::VoiceRandom => *voice_regs.random.get_or_insert_with(|| self.alloc(v)),
+                Prim::VoiceUnison => *voice_regs.unison.get_or_insert_with(|| self.alloc(v)),
+                Prim::VoicePressure => *voice_regs.pressure.get_or_insert_with(|| self.alloc(v)),
+                Prim::VoiceSyllable => *voice_regs.syllable.get_or_insert_with(|| self.alloc(v)),
+                p => {
+                    let n = self.lanes_of(i) * p.num_outputs();
+                    self.alloc(n)
+                }
+            };
+            if is_chip(&nd.prim) {
+                self.add_chip(i, running);
+            }
+        }
+
+        for c in &comps {
+            let i = c[0];
+            let self_loop = flat.nodes[i].inputs.iter().flatten().any(|r| r.node == i);
+            if c.len() > 1 || self_loop {
+                self.emit_loop(c);
+            } else {
+                self.emit_block(i);
+            }
+        }
+
+        let outputs: Vec<u32> = flat
+            .outputs
+            .iter()
+            .map(|o| match o {
+                Some(r) => match self.folded[r.node] {
+                    Some(x) => self.konst(x),
+                    None => self.operand_of(*r).base,
+                },
+                None => self.konst(0.0),
+            })
+            .collect();
+
+        let latency = self.latency(&comps);
+        let signals = flat.sources.iter().map(|(&k, &r)| (k, self.tap(r))).collect();
+        let choke = choke_table(flat, self.live);
+        infos.sort_by_key(|p| p.slot);
+
+        let mut regs = vec![0.0f32; self.nregs as usize * BLOCK];
+        for (r, x) in &self.inits {
+            regs[*r as usize * BLOCK..(*r as usize + 1) * BLOCK].fill(*x);
+        }
+        let program = Program {
+            generation: 0,
+            voices: v,
+            regs,
+            state: vec![0.0; self.state_len as usize],
+            scratch: vec![0.0; self.max_slots as usize * MAX_VOICES],
+            steps: self.steps,
+            kernels: self.kernels,
+            params: binds,
+            voice_regs,
+            globals,
+            outputs,
+            state_layout: self.state_layout,
+            latency,
+            choke,
+            lanes: Lanes::default(),
+            probing: false,
+            migrate_from: u64::MAX,
+            migrate_map: Vec::new(),
+            migrate_kernels: Vec::new(),
+        };
+        program.validate().map_err(|e| CompileError(format!("internal compiler error: {e}")))?;
+        let info = CompileInfo {
+            signals,
+            params: infos,
+            chips: self.chips,
+            instructions: program.num_instructions(),
+            stateful: program.state_layout.len() + program.kernels.len(),
+            primitives: flat.nodes.len(),
+            folded: (0..flat.nodes.len())
+                .filter(|&i| self.live[i] && self.folded[i].is_some())
+                .filter(|&i| prim_op(&flat.nodes[i].prim).is_some())
+                .count(),
+            loops: self.loops,
+            latency,
+        };
+        Ok(Compiled { program, info, running: self.running })
+    }
+
+    fn tap(&self, r: FlatRef) -> Tap {
+        let i = r.node;
+        if !self.live[i] {
+            return Tap { signal: Signal::Unused, reg: None, value: 0.0 };
+        }
+        if let Some(x) = self.folded[i] {
+            return Tap { signal: Signal::Const, reg: None, value: x };
+        }
+        Tap {
+            signal: if self.poly[i] { Signal::Poly } else { Signal::Mono },
+            reg: Some(self.operand_of(r)),
+            value: 0.0,
+        }
+    }
+
+    /// Build (or plan to take over) the native instances of a chip node.
+    fn add_chip(&mut self, i: usize, running: &Running) {
+        let nd = &self.flat.nodes[i];
+        let lanes = self.lanes_of(i);
+        let kept = match running.get(&nd.key) {
+            Some((p, n)) if *p == nd.prim => *n,
+            _ => 0,
+        };
+        let built = (0..lanes)
+            .map(|lane| {
+                if lane < kept {
+                    return None;
+                }
+                let ctx = MakeCtx {
+                    sample_rate: self.opts.sample_rate,
+                    lane,
+                    seed: nd.key,
+                    samples: &self.opts.samples,
+                };
+                Some(chip::make(&nd.prim, &ctx))
+            })
+            .collect();
+        self.chips.insert(nd.key, self.kernels.len() as u32);
+        self.running.insert(nd.key, (nd.prim.clone(), lanes));
+        self.kernels.push(KernelNode { key: nd.key, lanes: built });
+    }
+
+    fn emit_block(&mut self, i: usize) {
+        let flat = self.flat;
+        let nd = &flat.nodes[i];
+        let poly = self.poly[i];
+        let dst = self.node_reg[i];
+        let step = match &nd.prim {
+            Prim::Delay1 => {
+                let src = self.operand(nd, 0);
+                let state = self.add_state(i);
+                Step::Delay { state, poly, dst, src }
+            }
+            Prim::VoiceSum => {
+                let src = self.operand(nd, 0);
+                if src.stride == 1 {
+                    Step::Sum { dst, src }
+                } else {
+                    // Sum of a mono signal is itself.
+                    let zero = Operand { base: self.konst(0.0), stride: 0 };
+                    Step::Op { op: Op::Add, poly: false, dst, a: src, b: zero, c: zero }
+                }
+            }
+            p if is_chip(p) => {
+                let ins = (0..p.arity()).map(|k| self.operand(nd, k)).collect();
+                Step::Kernel(KernelCall {
+                    node: self.chips[&nd.key],
+                    poly,
+                    ins,
+                    outs: dst,
+                    nouts: p.num_outputs() as u32,
+                    lanes: self.lanes_of(i) as u32,
+                })
+            }
+            p => {
+                let Some(op) = prim_op(p) else { return };
+                let [a, b, c] = [0, 1, 2].map(|k| self.operand(nd, k));
+                Step::Op { op, poly, dst, a, b, c }
+            }
+        };
+        self.steps.push(step);
+    }
+
+    fn add_state(&mut self, i: usize) -> u32 {
+        let lanes = self.lanes_of(i) as u32;
+        let base = self.state_len;
+        self.state_len += lanes;
+        self.state_layout.push(StateEntry { key: self.flat.nodes[i].key, base, lanes });
+        base
+    }
+
+    fn emit_loop(&mut self, members: &[usize]) {
+        let flat = self.flat;
+        self.loops += 1;
+        let any_poly = members.iter().any(|&i| self.poly[i]);
+        let all_poly = members.iter().all(|&i| self.poly[i]);
+        let kind = match (any_poly, all_poly) {
+            (false, _) => LoopKind::Mono,
+            (_, true) => LoopKind::Poly,
+            _ => LoopKind::Mixed,
+        };
+        let mut b = LoopBlock {
+            kind,
+            slots: 0,
+            consts: Vec::new(),
+            loads: Vec::new(),
+            delays: Vec::new(),
+            ops: Vec::new(),
+            stores: Vec::new(),
+            views: Vec::new(),
+            chained: false,
+        };
+        let mut slot_of: HashMap<usize, u32> = HashMap::new();
+        for &i in members {
+            slot_of.insert(i, b.slots);
+            b.slots += flat.nodes[i].prim.num_outputs() as u32;
+        }
+        let mut externals: HashMap<FlatRef, u32> = HashMap::new();
+        let mut const_slots: HashMap<u32, u32> = HashMap::new();
+        let mut inputs: HashMap<usize, Vec<u32>> = HashMap::new();
+        for &i in members {
+            let nd = &flat.nodes[i];
+            let want = nd.prim.arity().max(3); // plain ops always read 3 slots
+            let slots = (0..want)
+                .map(|k| {
+                    let konst = match nd.inputs.get(k).copied().flatten() {
+                        Some(r) => match slot_of.get(&r.node) {
+                            Some(s) => return *s + r.port as u32,
+                            None => match self.folded[r.node] {
+                                Some(x) => x,
+                                None => {
+                                    return *externals.entry(r).or_insert_with(|| {
+                                        let s = b.slots;
+                                        b.slots += 1;
+                                        b.loads.push((s, self.operand_of(r)));
+                                        s
+                                    });
+                                }
+                            },
+                        },
+                        None => nd.prim.input_default(k),
+                    };
+                    *const_slots.entry(konst.to_bits()).or_insert_with(|| {
+                        let s = b.slots;
+                        b.slots += 1;
+                        b.consts.push((s, konst));
+                        s
+                    })
+                })
+                .collect();
+            inputs.insert(i, slots);
+        }
+        let delay_outs: HashSet<u32> = members
+            .iter()
+            .filter(|&&i| matches!(flat.nodes[i].prim, Prim::Delay1))
+            .map(|i| slot_of[i])
+            .collect();
+        for &i in members {
+            let nd = &flat.nodes[i];
+            let (dst, ins) = (slot_of[&i], &inputs[&i]);
+            match &nd.prim {
+                Prim::Delay1 => {
+                    let state = self.add_state(i);
+                    let tmp = b.slots;
+                    b.slots += 1;
+                    b.chained |= delay_outs.contains(&ins[0]);
+                    b.delays.push(LoopDelay { out: dst, input: ins[0], tmp, state, poly: self.poly[i] });
+                }
+                Prim::VoiceSum => b.ops.push(LoopOp::Sum { dst, src: ins[0] }),
+                p if is_chip(p) => b.ops.push(LoopOp::Kernel {
+                    node: self.chips[&nd.key],
+                    poly: self.poly[i],
+                    ins: ins[..p.arity()].to_vec(),
+                    dst,
+                    nouts: p.num_outputs() as u32,
+                }),
+                p => {
+                    if let Some(op) = prim_op(p) {
+                        b.ops.push(LoopOp::Op { op, dst, a: ins[0], b: ins[1], c: ins[2] });
+                    }
+                }
+            }
+        }
+        let inside: HashSet<usize> = members.iter().copied().collect();
+        let mut wanted: HashSet<FlatRef> = flat.outputs.iter().flatten().copied().collect();
+        for (i, nd) in flat.nodes.iter().enumerate() {
+            if self.live[i] && !inside.contains(&i) {
+                wanted.extend(nd.inputs.iter().flatten().copied());
+            }
+        }
+        for &i in members {
+            for port in 0..flat.nodes[i].prim.num_outputs() {
+                let r = FlatRef { node: i, port };
+                let store = (slot_of[&i] + port as u32, self.operand_of(r));
+                if wanted.contains(&r) { b.stores.push(store) } else { b.views.push(store) }
+            }
+        }
+        self.max_slots = self.max_slots.max(b.slots);
+        self.steps.push(Step::Loop(b));
+    }
+
+    /// Longest latency path from any source to an output.
+    fn latency(&self, comps: &[Vec<usize>]) -> usize {
+        let mut at = vec![0usize; self.flat.nodes.len()];
+        for c in comps {
+            for &i in c {
+                let nd = &self.flat.nodes[i];
+                let from = nd.inputs.iter().flatten().map(|r| at[r.node]).max().unwrap_or(0);
+                let own = self
+                    .chips
+                    .get(&nd.key)
+                    .map_or(0, |_| chip::latency(&nd.prim, self.opts));
+                at[i] = from + own;
+            }
+        }
+        self.flat.outputs.iter().flatten().map(|r| at[r.node]).max().unwrap_or(0)
+    }
+}
+
+/// Choke groups come from the zones of sampler kernels.
+fn choke_table(flat: &Flat, live: &[bool]) -> Option<Box<[u8; 128]>> {
+    let mut t = [0u8; 128];
+    for (nd, _) in flat.nodes.iter().zip(live).filter(|(_, l)| **l) {
+        if let Prim::Kernel(KernelSpec { config, .. }) = &nd.prim {
+            for z in config.zones.iter().filter(|z| z.choke != 0) {
+                for k in z.lo..=z.hi.min(127) {
+                    t[k as usize] = z.choke;
+                }
+            }
+        }
+    }
+    t.iter().any(|g| *g != 0).then(|| Box::new(t))
+}
+
+/// Work out which delay state carries over from `old` to `new`.
+pub fn migration_map(old: &[StateEntry], new: &[StateEntry]) -> Vec<(u32, u32)> {
     let old_by_key: HashMap<u64, &StateEntry> = old.iter().map(|e| (e.key, e)).collect();
     let mut map = Vec::new();
     for ne in new {

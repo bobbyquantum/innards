@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use crate::CompileError;
-use crate::graph::{NodeId, NodeKind, Patch, path_key};
+use crate::graph::{NodeId, NodeKind, Patch, hash_str, path_key};
 use crate::prim::Prim;
 
 const MAX_DEPTH: usize = 64;
@@ -18,21 +18,28 @@ pub struct FlatNode {
     pub path: String,
     pub prim: Prim,
     /// `None` = unconnected (reads the primitive's default).
-    pub inputs: Vec<Option<usize>>,
+    pub inputs: Vec<Option<FlatRef>>,
+}
+
+/// One output of a flat node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FlatRef {
+    pub node: usize,
+    pub port: usize,
 }
 
 #[derive(Clone, Debug)]
 pub struct Flat {
     pub nodes: Vec<FlatNode>,
-    pub outputs: Vec<Option<usize>>,
+    pub outputs: Vec<Option<FlatRef>>,
     /// For every output port at every level — keyed by (node key, port) —
     /// the primitive it ultimately carries. Lets the editor colour cables.
-    pub sources: HashMap<(u64, usize), usize>,
+    pub sources: HashMap<(u64, usize), FlatRef>,
 }
 
 #[derive(Clone, Copy, Debug)]
 enum SymRef {
-    Flat(usize),
+    Flat(FlatRef),
     /// A sub-patch input port, filled in when the parent wires it.
     Alias(usize),
     Unconnected,
@@ -50,9 +57,27 @@ pub fn flatten(top: &Patch) -> Result<Flat, CompileError> {
         aliases: Vec::new(),
         sources: Vec::new(),
     };
-    let outs = expand(&mut ctx, top, 0, "", &[], 0)?;
+    // The device's own audio inputs become source nodes.
+    let bindings: Vec<SymRef> = top
+        .inputs
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            ctx.nodes.push((
+                FlatNode {
+                    key: hash_str("audio in") ^ i as u64,
+                    path: format!("/{name}"),
+                    prim: Prim::AudioIn(i),
+                    inputs: Vec::new(),
+                },
+                Vec::new(),
+            ));
+            SymRef::Flat(FlatRef { node: i, port: 0 })
+        })
+        .collect();
+    let outs = expand(&mut ctx, top, 0, "", &bindings, 0)?;
 
-    let resolve = |aliases: &[SymRef], mut r: SymRef| -> Option<usize> {
+    let resolve = |aliases: &[SymRef], mut r: SymRef| -> Option<FlatRef> {
         // Follow alias chains (input wired straight to output, nested).
         for _ in 0..=aliases.len() {
             match r {
@@ -133,7 +158,10 @@ fn expand(
                     },
                     vec![SymRef::Unconnected; p.arity()],
                 ));
-                ctx.sources.push(((node_key, 0), SymRef::Flat(idx)));
+                for port in 0..p.num_outputs() {
+                    ctx.sources
+                        .push(((node_key, port), SymRef::Flat(FlatRef { node: idx, port })));
+                }
                 Slot::Prim(idx)
             }
             NodeKind::Sub(child) => {
@@ -184,7 +212,10 @@ fn expand(
         }
 
         let src = match (&from.kind, &slots[fi]) {
-            (NodeKind::Prim(_), Slot::Prim(idx)) => SymRef::Flat(*idx),
+            (NodeKind::Prim(_), Slot::Prim(idx)) => SymRef::Flat(FlatRef {
+                node: *idx,
+                port: e.from.port,
+            }),
             (NodeKind::Sub(_), Slot::Sub { outs, .. }) => outs[e.from.port],
             (NodeKind::Input(i), _) => bindings.get(*i).copied().unwrap_or(SymRef::Unconnected),
             _ => unreachable!(),

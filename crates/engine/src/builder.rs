@@ -6,8 +6,9 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::graph::{Edge, Node, NodeId, NodeKind, Patch, Port, hash_str};
-use crate::prim::Prim;
+use crate::graph::{Edge, Meta, Node, NodeId, NodeKind, Patch, Port, Section, View, hash_str};
+use crate::prim::{ParamSpec, Prim};
+use innards_dsp::{Config, KernelSpec};
 
 const NAMED_BIT: u64 = 1 << 63;
 
@@ -16,6 +17,29 @@ const NAMED_BIT: u64 = 1 << 63;
 pub struct Sig {
     pub node: NodeId,
     pub port: usize,
+}
+
+/// A placed native node; pick outputs by name.
+#[derive(Clone, Debug)]
+pub struct Chip {
+    node: NodeId,
+    what: String,
+    outs: Vec<String>,
+}
+
+impl Chip {
+    pub fn out(&self, name: &str) -> Sig {
+        let port = self
+            .outs
+            .iter()
+            .position(|n| n == name)
+            .unwrap_or_else(|| panic!("`{}` has no output `{name}`; it has {:?}", self.what, self.outs));
+        Sig { node: self.node, port }
+    }
+    /// The first output.
+    pub fn first(&self) -> Sig {
+        Sig { node: self.node, port: 0 }
+    }
 }
 
 /// An open feedback loop; close it with [`PatchBuilder::close`].
@@ -161,16 +185,90 @@ impl PatchBuilder {
         self.prim(Prim::Const(v), &[])
     }
     pub fn param(&mut self, name: &str, default: f32, min: f32, max: f32) -> Sig {
-        self.prim(
-            Prim::Param {
-                name: name.into(),
-                default,
-                min,
-                max,
-            },
-            &[],
-        )
+        self.knob(ParamSpec::new(name, default, min, max))
     }
+
+    /// A front-panel control with full presentation details. Asking for the
+    /// same name again returns the same node.
+    pub fn knob(&mut self, spec: ParamSpec) -> Sig {
+        let key = format!("param:{}", spec.name);
+        let id = NodeId(hash_str(&key) | NAMED_BIT);
+        if !self.used.contains(&id) {
+            let label = spec.name.clone();
+            self.add_node(id, label, NodeKind::Prim(Prim::Param(spec)));
+        }
+        Sig { node: id, port: 0 }
+    }
+
+    /// Add a named native node, wiring inputs by port name.
+    ///
+    /// ```ignore
+    /// let k = b.kernel("tone", "svf", Config::default(), &[("in", x), ("cutoff", fc)]);
+    /// let low = k.out("low");
+    /// ```
+    pub fn kernel(&mut self, key: &str, kind: &str, config: Config, inputs: &[(&str, Sig)]) -> Chip {
+        let spec = KernelSpec { kind: kind.into(), config };
+        assert!(spec.def().is_some(), "no kernel kind `{kind}`");
+        self.chip(key, Prim::Kernel(spec), inputs)
+    }
+
+    /// Add a named circuit node, wiring ports by part label.
+    pub fn circuit(
+        &mut self,
+        key: &str,
+        circuit: &Arc<innards_circuit::Circuit>,
+        oversample: u32,
+        inputs: &[(&str, Sig)],
+    ) -> Chip {
+        let prim = Prim::Circuit { circuit: circuit.clone(), oversample };
+        self.chip(key, prim, inputs)
+    }
+
+    fn chip(&mut self, key: &str, prim: Prim, inputs: &[(&str, Sig)]) -> Chip {
+        let id = self.named_id(key);
+        let (ins, outs) = (prim.input_names(), prim.output_names());
+        let what = prim.name();
+        self.add_node(id, key.to_string(), NodeKind::Prim(prim));
+        for (name, sig) in inputs {
+            let port = ins.iter().position(|n| n == name).unwrap_or_else(|| {
+                panic!("`{what}` ({key}) has no input `{name}`; it has {ins:?}")
+            });
+            self.connect(*sig, id, port);
+        }
+        Chip { node: id, what, outs }
+    }
+
+    /// Set the category, blurb and hue.
+    pub fn meta(&mut self, category: &str, blurb: &str, hue: f32) {
+        let m: &mut Meta = &mut self.patch.meta;
+        m.category = category.into();
+        m.blurb = blurb.into();
+        m.hue = hue;
+    }
+
+    /// Append a faceplate section.
+    pub fn section(&mut self, title: &str, view: View, params: &[&str], source: Option<&str>) {
+        self.patch.meta.sections.push(Section {
+            title: title.into(),
+            view,
+            params: params.iter().map(|s| s.to_string()).collect(),
+            source: source.map(String::from),
+        });
+    }
+
+    /// Voice mode new instances start with.
+    pub fn voice_mode(&mut self, mode: crate::voices::VoiceMode) {
+        self.patch.meta.voice = Some(mode);
+    }
+
+    /// Name a node, so faceplates and people can find it.
+    pub fn label(&mut self, sig: Sig, label: &str) -> Sig {
+        if let Some(n) = self.patch.node_mut(sig.node) {
+            n.label = label.into();
+        }
+        sig
+    }
+
     pub fn sample_rate(&mut self) -> Sig {
         self.prim(Prim::SampleRate, &[])
     }
@@ -221,6 +319,62 @@ impl PatchBuilder {
     }
     pub fn exp2(&mut self, x: Sig) -> Sig {
         self.prim(Prim::Exp2, &[x])
+    }
+    pub fn abs(&mut self, x: Sig) -> Sig {
+        self.prim(Prim::Abs, &[x])
+    }
+    pub fn floor(&mut self, x: Sig) -> Sig {
+        self.prim(Prim::Floor, &[x])
+    }
+    pub fn sqrt(&mut self, x: Sig) -> Sig {
+        self.prim(Prim::Sqrt, &[x])
+    }
+    pub fn log2(&mut self, x: Sig) -> Sig {
+        self.prim(Prim::Log2, &[x])
+    }
+    /// a·(1−t) + b·t
+    pub fn mix(&mut self, a: Sig, b: Sig, t: Sig) -> Sig {
+        self.prim(Prim::Mix, &[a, b, t])
+    }
+    pub fn clamp(&mut self, x: Sig, lo: Sig, hi: Sig) -> Sig {
+        self.prim(Prim::Clamp, &[x, lo, hi])
+    }
+    /// x + constant
+    pub fn offset(&mut self, x: Sig, k: f32) -> Sig {
+        let k = self.konst(k);
+        self.add(x, k)
+    }
+    /// x · constant
+    pub fn scale(&mut self, x: Sig, k: f32) -> Sig {
+        let k = self.konst(k);
+        self.mul(x, k)
+    }
+    /// Sum of several signals.
+    pub fn sum(&mut self, xs: &[Sig]) -> Sig {
+        let mut it = xs.iter().copied();
+        let first = it.next().expect("sum of nothing");
+        it.fold(first, |a, x| self.add(a, x))
+    }
+    pub fn tempo(&mut self) -> Sig {
+        self.prim(Prim::Tempo, &[])
+    }
+    pub fn beat(&mut self) -> Sig {
+        self.prim(Prim::Beat, &[])
+    }
+    pub fn mod_wheel(&mut self) -> Sig {
+        self.prim(Prim::ModWheel, &[])
+    }
+    pub fn voice_random(&mut self) -> Sig {
+        self.prim(Prim::VoiceRandom, &[])
+    }
+    pub fn voice_unison(&mut self) -> Sig {
+        self.prim(Prim::VoiceUnison, &[])
+    }
+    pub fn voice_pressure(&mut self) -> Sig {
+        self.prim(Prim::VoicePressure, &[])
+    }
+    pub fn voice_syllable(&mut self) -> Sig {
+        self.prim(Prim::VoiceSyllable, &[])
     }
     pub fn voice_sum(&mut self, x: Sig) -> Sig {
         self.prim(Prim::VoiceSum, &[x])
