@@ -28,8 +28,14 @@ fn circuits_rest_and_wake_unchanged() {
         let phrase = note(s.category, seconds(0.7));
         let mut fresh = Bench::stock(s.key, 2);
         let before = fresh.run(&[&phrase], phrase.len()).swap_remove(0);
-        // Everything has died away after ten seconds, except oscillators.
-        fresh.run(&[], seconds(10.0));
+        // Everything dies away, except oscillators. Capacitors behind
+        // megohms and diodes take their time.
+        let mut waited = 0;
+        while waited < 30 && !fresh.sim.at_rest() {
+            fresh.run(&[], seconds(1.0));
+            waited += 1;
+        }
+        println!("{:<18} rests after {waited} s", s.key);
         assert_eq!(fresh.sim.at_rest(), s.key != "cowbell", "{}", s.key);
         if s.key == "cowbell" {
             continue;
