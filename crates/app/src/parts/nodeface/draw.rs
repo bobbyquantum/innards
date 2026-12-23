@@ -313,7 +313,8 @@ fn number(ui: &mut Ui, n: &Node, r: Rect, st: &Style, out: &mut Option<Turned>) 
     let (w, edge) = rim(st);
     ui.p.plate(r, 4.0, theme::PLATE.alpha(0.96), w, edge);
     let mut v = *v0;
-    let area = r.inset_xy(6.0, 3.0);
+    // The ends of the plate are there to be grabbed.
+    let area = r.inset_xy(13.0, 2.0);
     // The range must not change under the pointer.
     let id = ui.id("free range");
     let range = *ui.state::<Option<f32>>(id).get_or_insert(*v0);
@@ -344,7 +345,8 @@ fn knob(ui: &mut Ui, n: &Node, r: Rect, live: &Live, st: &Style, out: &mut Optio
     let (w, edge) = rim(st);
     ui.p.plate(r, r.h * 0.5, theme::PLATE.alpha(0.96), w, edge);
     let dial = rect(r.x + 5.0, r.y + 5.0, r.h - 10.0, r.h - 10.0);
-    let area = rect(r.x + 3.0, r.y + 3.0, r.w - 14.0, r.h - 6.0);
+    // The dial turns; the rest of the pill is there to be grabbed.
+    let area = rect(r.x + 2.0, r.y + 2.0, dial.right() + 3.0 - r.x, r.h - 4.0);
     let mut v = live.knob;
     let entry = rect(dial.right() + 4.0, r.y + 6.0, r.right() - dial.right() - 20.0, r.h - 12.0);
     let (resp, typing) = Dial::new("knob")

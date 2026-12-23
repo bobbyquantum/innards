@@ -160,8 +160,9 @@ impl PatchView {
                     return;
                 }
                 let gone = here.edit(desk, l, "Delete", |p| {
+                    let gone = edges.into_iter().filter_map(|n| remove_port(p, n)).collect::<Vec<_>>();
                     p.remove_healing(&chosen);
-                    edges.into_iter().filter_map(|n| remove_port(p, n)).collect::<Vec<_>>()
+                    gone
                 });
                 // The cables outside follow the sockets that are left.
                 if let (Some(gone), Some((id, up))) = (gone, here.path.split_last()) {

@@ -196,7 +196,9 @@ impl Finder {
             for (i, e) in self.all.iter().enumerate().filter(|(_, e)| self.fits(e)) {
                 let name = fuzzy(&q, &e.name).map(|s| s.0 as f32 + 100.0 + if e.name.to_lowercase().starts_with(&q) { 200.0 } else { 0.0 });
                 let id = match &e.pick {
-                    Pick::Kind(NodeKind::Prim(p)) if p.name() == q => Some(400.0),
+                    // Its short name in full: exactly that.
+                    Pick::Kind(NodeKind::Prim(Prim::Kernel(k))) if k.kind == q => Some(1000.0),
+                    Pick::Kind(NodeKind::Prim(p)) if p.name() == q => Some(1000.0),
                     _ => None,
                 };
                 let group = e.group.to_lowercase().starts_with(&q).then_some(60.0);

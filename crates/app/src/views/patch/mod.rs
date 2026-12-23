@@ -221,9 +221,9 @@ impl PatchView {
         }
         if let Some(to) = desk.listening().filter(|t| t.device == here.device).cloned() {
             let name = patch_at(&here.root, &to.path).map_or(String::new(), |p| {
-                let label = p.node(to.port.node).map_or("", |n| n.label.as_str());
+                let label = p.node(to.port.node).map_or(String::new(), parts::nodeface::name_of);
                 let many = p.node(to.port.node).is_some_and(|n| n.kind.num_outputs() > 1);
-                if many { format!("{label} › {}", p.output_name(to.port)) } else { label.to_string() }
+                if many { format!("{label} › {}", p.output_name(to.port)) } else { label }
             });
             let text = format!("Listening to {name}");
             let w = ui.p.text_width(&text, &theme::strong()) + 74.0;
@@ -235,6 +235,11 @@ impl PatchView {
             if Button::icon(Icon::Close).ghost().tip("Stop listening", "Back to the device's own output.").show(ui, x).clicked {
                 todo.push(Do::StopListening);
             }
+        }
+        if here.patch().nodes.iter().all(|n| here.patch().is_boundary(n.id)) {
+            let line = |y: f32| rect(r.x, r.center().y + y, r.w, 20.0);
+            ui.p.text_in(line(-22.0), innards_ui::Align::Center, "Nothing in here yet", &theme::strong());
+            ui.p.text_in(line(2.0), innards_ui::Align::Center, "Double-click to add a part, then drag from socket to socket.", &theme::body().color(theme::BONE_DIM));
         }
         self.map(ui, r, here, l);
         self.problem_bar(ui, desk, r, here, todo);
@@ -317,7 +322,7 @@ impl PatchView {
         on(ui, c("Cut parts").shortcut("cmd+x").icon(Icon::Cut).enabled(some), Do::Cut_);
         on(ui, c("Paste parts").shortcut("cmd+v").icon(Icon::Paste).enabled(can_paste), Do::Paste);
         on(ui, c("Duplicate parts").shortcut("cmd+d").icon(Icon::Duplicate).enabled(some), Do::Duplicate);
-        let any = some || l.cable.is_some();
+        let any = !l.sel.is_empty() || l.cable.is_some();
         on(ui, c("Delete parts").shortcut("backspace").icon(Icon::Trash).enabled(any), Do::Delete);
         on(ui, c("Delete part").shortcut("delete").hidden().enabled(any), Do::Delete);
         if some {

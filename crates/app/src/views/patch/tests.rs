@@ -555,6 +555,7 @@ fn sockets_of_a_patch_come_and_go() {
     h.wait(100);
     assert_eq!(h.patch().inputs.last().unwrap(), "wobble");
     h.shot("inside");
+    assert_eq!(h.state().sel.len(), 1, "still selected");
     h.view.key("backspace");
     h.wait(100);
     assert_eq!(h.patch().inputs.len(), ins);

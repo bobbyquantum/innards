@@ -558,6 +558,7 @@ fn listening_inside_a_sub_patch_brings_its_signal_out() {
     assert_eq!(sound(&heard)[0], 0.25);
     let heard = listen_at(&p, &[sub], Port { node: n.node, port: 0 }, true).unwrap();
     compile(&heard, &CompileOptions::new(SR, 4), &mut ParamRegistry::default()).unwrap();
+}
 
 /// More notes than voices: the taken-over voice must not click, and every
 /// new note must sound.
