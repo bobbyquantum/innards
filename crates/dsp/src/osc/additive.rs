@@ -130,7 +130,7 @@ impl Additive {
                 let notch = 1.0 - depth * x * x;
                 let breathe = 1.0 + shimmer * 0.9 * sine(self.slow[c][j]);
                 // Silent before Nyquist, faded over the last few kHz.
-                let room = ((0.47 - f0 * self.ratio[c][j]) * 12.0).max(0.0).min(1.0);
+                let room = ((0.47 - f0 * self.ratio[c][j]) * 12.0).clamp(0.0, 1.0);
                 let whole = (count + 1.0 - h).max(0.0).min(1.0);
                 let a = exp2(self.log[c][j] * tilt) * whole * [odd, even][j % 2] * notch * breathe * room;
                 amp[c][j] = a;
