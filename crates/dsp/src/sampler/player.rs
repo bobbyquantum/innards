@@ -711,13 +711,40 @@ mod tests {
                     "fade {fade} reverse {reverse}: level {:.3}, junk {:.0} dB",
                     clean.0, clean.1
                 );
-                // An arbitrary splice of the sine isn't phase-true; the whole-cycle one is.
-                if !with_attack {
-                    assert!((clean.0 - 1.0).abs() < 0.02 && clean.1 < -70.0);
-                }
+                assert!((clean.0 - 1.0).abs() < 0.02 && clean.1 < -70.0);
                 assert!(max_step(x) < 0.06);
             }
         }
+    }
+
+    /// A loop whose ends are half a cycle apart: the crossfade has to hide it.
+    #[test]
+    fn crossfade_hides_a_bad_splice() {
+        let mut s = Sample::mono("l", SR, sine(480.0, 0.5, SR, 24_000));
+        s.loop_points = Some((12_000, 21_950));
+        let p = pool(vec![s]);
+        let cfg = Config {
+            sample: Some("l".into()),
+            ..Default::default()
+        };
+        let n = 60_000;
+        let step = |fade: f32| {
+            let ins: [(&str, &[f32]); 3] = [
+                ("trig", &trig(&[0], n)),
+                ("velocity", &[1.0]),
+                ("loop fade", &[fade]),
+            ];
+            let o = play("sampler", &cfg, &p, &ins, n);
+            // Bend, not slope: a kink at a zero crossing hides in the slope.
+            let x = &o[0][5000..];
+            x.windows(3)
+                .map(|w| (w[2] - 2.0 * w[1] + w[0]).abs())
+                .fold(0.0, f32::max)
+        };
+        let (hard, soft) = (step(0.0), step(0.02));
+        println!("sharpest bend: spliced {hard:.4}, crossfaded {soft:.4}");
+        // The sine itself bends by 0.002.
+        assert!(hard > 0.02 && soft < 0.003);
     }
 
     #[test]

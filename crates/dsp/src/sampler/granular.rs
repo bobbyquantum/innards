@@ -167,7 +167,7 @@ impl Granular {
     /// Length, frame rate and root note of the material.
     fn material(&self) -> Option<(f64, f32, f32)> {
         match (&self.live, &self.sample) {
-            (Some(l), _) => Some(((l.buf[0].len() as f64 - 256.0).max(1.0), self.sr, 60.0)),
+            (Some(_), _) => Some(((LIVE_SECONDS * self.sr) as f64, self.sr, 60.0)),
             (None, Some(s)) => Some((s.len() as f64, s.sample_rate, s.root)),
             _ => None,
         }

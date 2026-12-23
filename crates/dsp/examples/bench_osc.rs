@@ -37,7 +37,7 @@ fn cost(
     let blocks = SECONDS * SR as usize / BLOCK;
     let mut best = vec![f64::MAX; blocks];
     for _ in 0..10 {
-        for b in 0..blocks {
+        for (b, best) in best.iter_mut().enumerate() {
             // A note every half second, held for most of it.
             let phase = b % (SR as usize / 2 / BLOCK);
             for ((p, base), x) in def.inputs.iter().zip(&base).zip(&mut ins) {
@@ -56,7 +56,7 @@ fn cost(
             let mut or: Vec<&mut [f32]> = outs.iter_mut().map(|v| v.as_mut_slice()).collect();
             let t = Instant::now();
             k.process(&ir, &mut or);
-            best[b] = best[b].min(t.elapsed().as_secs_f64());
+            *best = best.min(t.elapsed().as_secs_f64());
             std::hint::black_box(&mut or);
         }
     }

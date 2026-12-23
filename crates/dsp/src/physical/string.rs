@@ -54,7 +54,7 @@ pub const DEF: KernelDef = KernelDef {
         ),
         port(
             "damping",
-            0.4,
+            0.5,
             0.0,
             1.0,
             "how much sooner the highs die: 0 steel, 1 felt",
@@ -231,7 +231,7 @@ impl PluckedString {
         // Highs are pinned at one frequency, so the brightness of the decay
         // is the same all over the keyboard.
         let high = (4000.0f32).max(5.0 * hz).min(0.42 * sr);
-        let ratio = 0.7 * (-5.2 * damping).exp();
+        let ratio = 0.7 * (-4.0 * damping).exp();
         let per_turn = |t60: f32| (-6.9078 / (t60 * hz)).exp();
         let g0 = per_turn(decay);
         let target = (per_turn(decay * ratio) / g0).clamp(0.02, 0.9999);
@@ -474,6 +474,9 @@ mod tests {
             .map(|v| v * v)
             .sum::<f32>()
             .sqrt();
+        let ring = db(rms(&x[14_000..]));
+        println!("ringing at {ring:.0} dB, ");
+        assert!(ring > -45.0);
         println!("vibrato hiss {:.0} dB", db(hiss));
         assert!(db(hiss) < -75.0);
     }
