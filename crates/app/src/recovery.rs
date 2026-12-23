@@ -6,17 +6,18 @@
 //! library, with a locked file in it. A folder that isn't locked was left
 //! behind by a program that is gone.
 
-use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::thread::JoinHandle;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use innards_content::factory;
 use innards_dsp::words::plain;
+use innards_host::fs::{self, File};
+use innards_host::time::{SystemTime, UNIX_EPOCH};
+use innards_host::work::{self, Worker};
 use innards_song::file::Stamp;
 use innards_song::{Project, file};
 
+use crate::early;
 use crate::tape::{self, Safe};
 use crate::take;
 
@@ -40,7 +41,7 @@ enum Order {
 pub struct Recovery {
     root: PathBuf,
     /// The thread starts with the first copy.
-    worker: Option<(Sender<Order>, JoinHandle<()>)>,
+    worker: Option<Worker<Order>>,
     trouble: (Sender<String>, Receiver<String>),
     complained: bool,
 }
@@ -67,27 +68,30 @@ impl Recovery {
 
     fn order(&mut self, o: Order) {
         let (root, trouble) = (self.root.clone(), self.trouble.0.clone());
-        let (orders, _) = self.worker.get_or_insert_with(|| {
-            let (tx, rx) = channel();
-            (tx, std::thread::spawn(move || work(&root, &rx, &trouble)))
+        let orders = self.worker.get_or_insert_with(|| {
+            let mut mine = None;
+            Worker::new(move |o| {
+                obey(&root, &mut mine, o, &trouble);
+                true
+            })
         });
-        let _ = orders.send(o);
+        orders.send(o);
     }
 
     /// The work is safe or not wanted any more.
     pub fn clear(&self) {
-        if let Some((orders, _)) = &self.worker {
-            let _ = orders.send(Order::Clear);
+        if let Some(orders) = &self.worker {
+            orders.send(Order::Clear);
         }
     }
 
     /// Wait until everything ordered so far is done.
     pub fn finish(&self) {
         let (tx, done) = channel();
-        if let Some((orders, _)) = &self.worker
-            && orders.send(Order::Tell(tx)).is_ok()
+        if let Some(orders) = &self.worker
+            && orders.send(Order::Tell(tx))
         {
-            let _ = done.recv();
+            let _ = work::wait(&done);
         }
     }
 
@@ -99,45 +103,42 @@ impl Recovery {
 
     /// What other programs left behind, oldest first.
     pub fn leftovers(&self) -> Vec<Leftover> {
-        let dirs = std::fs::read_dir(&self.root).into_iter().flatten().flatten().map(|e| e.path());
-        let mut dirs: Vec<PathBuf> = dirs.filter(|d| d.is_dir()).collect();
+        let dirs = fs::read_dir(&self.root).into_iter().flatten().flatten().map(|e| e.path());
+        let mut dirs: Vec<PathBuf> = dirs.filter(|d| fs::is_folder(d)).collect();
         dirs.sort();
         dirs.into_iter().filter_map(Leftover::at).collect()
     }
 }
 
-fn work(root: &Path, orders: &Receiver<Order>, trouble: &Sender<String>) {
-    let mut mine: Option<(PathBuf, File)> = None;
-    while let Ok(order) = orders.recv() {
-        match order {
-            Order::Keep(p, origin, stamp, recording) => {
-                let mut done = keep(root, &mut mine, &p, origin.as_deref(), stamp);
-                if let (false, Some((dir, _))) = (recording, &mine) {
-                    // It is in the project now. If there was no room for
-                    // that, there may be without it: for this copy, or for
-                    // whatever the person removes next.
-                    tape::forget(dir);
-                    if done.is_err() {
-                        done = keep(root, &mut mine, &p, origin.as_deref(), stamp);
-                    }
-                }
-                if let Err(e) = done {
-                    let _ = trouble.send(e);
+fn obey(root: &Path, mine: &mut Option<(PathBuf, File)>, order: Order, trouble: &Sender<String>) {
+    match order {
+        Order::Keep(p, origin, stamp, recording) => {
+            let mut done = keep(root, mine, &p, origin.as_deref(), stamp);
+            if let (false, Some((dir, _))) = (recording, &mine) {
+                // It is in the project now. If there was no room for
+                // that, there may be without it: for this copy, or for
+                // whatever the person removes next.
+                tape::forget(dir);
+                if done.is_err() {
+                    done = keep(root, mine, &p, origin.as_deref(), stamp);
                 }
             }
-            Order::Folder(tell) => {
-                if let Some((dir, _)) = &mine {
-                    let _ = tell.send(dir.clone());
-                }
+            if let Err(e) = done {
+                let _ = trouble.send(e);
             }
-            Order::Clear => {
-                if let Some((dir, _lock)) = mine.take() {
-                    let _ = std::fs::remove_dir_all(dir);
-                }
+        }
+        Order::Folder(tell) => {
+            if let Some((dir, _)) = &mine {
+                let _ = tell.send(dir.clone());
             }
-            Order::Tell(done) => {
-                let _ = done.send(());
+        }
+        Order::Clear => {
+            if let Some((dir, _lock)) = mine.take() {
+                let _ = fs::remove_dir_all(dir);
             }
+        }
+        Order::Tell(done) => {
+            let _ = done.send(());
         }
     }
 }
@@ -146,10 +147,10 @@ fn keep(root: &Path, mine: &mut Option<(PathBuf, File)>, p: &Project, origin: Op
     let text = |e: std::io::Error| plain(&e);
     // Somebody may have tidied up; another program that starts right now also
     // removes a folder that isn't locked yet.
-    if mine.as_ref().is_none_or(|(dir, _)| !dir.join(LOCK).exists()) {
+    if mine.as_ref().is_none_or(|(dir, _)| !fs::is_there(&dir.join(LOCK))) {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        let dir = root.join(format!("{now:020}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).map_err(text)?;
+        let dir = root.join(format!("{now:020}-{}", innards_host::process_id()));
+        fs::create_dir_all(&dir).map_err(text)?;
         let lock = File::create(dir.join(LOCK)).map_err(text)?;
         lock.try_lock().map_err(|e| text(e.into()))?;
         *mine = Some((dir, lock));
@@ -179,20 +180,31 @@ impl Leftover {
         if !free {
             return None;
         }
-        if !dir.join("project.ron").exists() {
+        if !fs::is_there(&dir.join("project.ron")) {
             // It never got as far as having something in it.
-            let _ = std::fs::remove_dir_all(&dir);
+            let _ = fs::remove_dir_all(&dir);
             return None;
         }
-        let origin = std::fs::read_to_string(dir.join(ORIGIN)).ok().filter(|o| !o.is_empty()).map(PathBuf::from);
-        let stamp = std::fs::read_to_string(dir.join(STAMP)).ok().and_then(|s| s.parse().ok()).map(Stamp);
+        let origin = fs::read_to_string(dir.join(ORIGIN)).ok().filter(|o| !o.is_empty()).map(PathBuf::from);
+        let stamp = fs::read_to_string(dir.join(STAMP)).ok().and_then(|s| s.parse().ok()).map(Stamp);
         let take = tape::is_in(&dir);
         Some(Self { dir, origin, stamp, take })
     }
 
     /// When the copy was made.
     pub fn age(&self) -> Option<std::time::Duration> {
-        std::fs::metadata(self.dir.join("project.ron")).ok()?.modified().ok()?.elapsed().ok()
+        fs::metadata(self.dir.join("project.ron")).ok()?.modified().ok()?.elapsed().ok()
+    }
+
+    /// Factory sounds that it plays.
+    pub fn sounds(&self) -> Vec<String> {
+        early::for_file(&self.dir)
+    }
+
+    /// All of it is about to be read.
+    pub fn want(&self) {
+        fs::want(&self.dir);
+        self.origin.iter().for_each(|o| fs::want(o));
     }
 
     pub fn load(&self) -> Result<Project, String> {
@@ -206,6 +218,6 @@ impl Leftover {
     }
 
     pub fn throw_away(&self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        let _ = fs::remove_dir_all(&self.dir);
     }
 }

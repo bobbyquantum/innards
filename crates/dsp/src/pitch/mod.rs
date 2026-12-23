@@ -1,5 +1,6 @@
 //! Pitch tracking, correction, shifting, harmonies.
 
+pub mod notes;
 mod psola;
 pub mod scale;
 mod offline;

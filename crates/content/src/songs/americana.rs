@@ -371,13 +371,7 @@ impl Verse {
                     (k, _) => (t + 0.2 + 0.3 * k as f64, t + 0.5 + 0.3 * k as f64),
                 };
                 let vel = if t.fract() == 0.0 { 0.78 } else { 0.68 };
-                // The dictionary doesn't know a ferry and would make it furry.
-                let text = match syllables[i] {
-                    _ if k > 0 => "-",
-                    "fer-" => "[F EH]",
-                    "ry" => "[R IY]",
-                    word => word,
-                };
+                let text = if k == 0 { syllables[i] } else { "-" };
                 self.notes.push(innards_song::Note::new(at + from, to - from, *key, vel).lyric(text));
             }
         }
@@ -685,7 +679,7 @@ fn build() -> Project {
     ] {
         s.mix(t, db, pan);
     }
-    s.tweak(lead, &[("growl", -0.35), ("effort", -0.15), ("room", 0.08)]);
+    s.tweak(lead, &[("growl", -0.35), ("effort", -0.15), ("room", 0.08), ("diction", 0.5), ("presence", 4.0)]);
     s.tweak(other, &[("effort", -0.2), ("breath", 0.15), ("room", 0.1)]);
     s.tweak(bass_t, &[("bottom", 5.0), ("definition", -3.0)]);
     for (t, knobs) in [

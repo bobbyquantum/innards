@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 innards-dsp.workspace = true
 innards-engine.workspace = true
+innards-host.workspace = true
 crossbeam-queue.workspace = true
 ron.workspace = true
 serde.workspace = true

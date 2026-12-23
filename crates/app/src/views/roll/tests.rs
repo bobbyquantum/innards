@@ -331,6 +331,57 @@ fn velocity_by_hand() {
 }
 
 #[test]
+fn any_knob_moves_under_the_notes() {
+    use innards_song::Target;
+    let mut b = bed(fixture::song(), "Line");
+    let id = b.clip;
+    let track = b.shell.desk.p.clip(id).unwrap().0.id;
+    let lanes = |b: &Bed| b.shell.desk.p.track(track).unwrap().automation.clone();
+    assert!(lanes(&b).is_empty());
+    // Found by its name.
+    b.click_on("Automate a knob").shoot("picker");
+    b.view.type_text("bend");
+    b.run(2).key("enter");
+    assert_eq!(b.view.find("Automate a knob").is_some() as usize + lanes(&b).len(), 1, "looking changes nothing");
+    let r = b.view.find("lane").unwrap();
+    let base = b.shell.desk.p.clip(id).unwrap().1.start;
+    let (x0, x1) = (b.at(0, 33).x, b.at(3840, 33).x);
+    // Draw by hand: one step back, in the time of the song.
+    b.mods(ALT).hold(vec2(x0 + 1.0, r.center().y), vec2(x1, r.y + 10.0)).shoot("bend");
+    assert!(lanes(&b).is_empty());
+    b.release().mods(Mods::NONE);
+    let l = lanes(&b)[0].clone();
+    assert_eq!(l.target, Target::Bend);
+    let last = l.points.iter().max_by(|a, b| a.value.total_cmp(&b.value)).unwrap().tick;
+    assert!((last - base - 3840).abs() <= STEP, "{last} {base}");
+    b.undo();
+    assert!(lanes(&b).is_empty());
+    // A point by click, moved, deleted.
+    let on = vec2(x1, r.center().y);
+    b.click(on);
+    let q = lanes(&b)[0].points.iter().find(|q| q.tick == base + 3840).cloned().expect("point");
+    b.drag(on, on - vec2(0.0, 20.0));
+    let moved = lanes(&b)[0].points.iter().find(|q| q.tick == base + 3840).cloned().expect("point");
+    assert!(moved.value > q.value + 0.5 && moved.value.fract() == 0.0, "{moved:?}");
+    let n = lanes(&b)[0].points.len();
+    b.shoot("point");
+    b.key("backspace");
+    assert_eq!(lanes(&b)[0].points.len(), n - 1);
+    assert!(!b.notes().is_empty());
+    // Esc drops a drag and changes nothing.
+    let was = lanes(&b);
+    b.mods(ALT).hold(vec2(x0, r.y + 12.0), vec2(x1, r.y + 12.0));
+    b.key("escape").release().mods(Mods::NONE);
+    assert_eq!(lanes(&b), was);
+    // Back to loudness; the lane stays a click away.
+    b.click_on("Velocity");
+    let head = b.view.find("lane").unwrap();
+    assert_eq!(head, r);
+    b.click_on("Pitch bend").click_on("Remove this automation");
+    assert!(lanes(&b).is_empty());
+}
+
+#[test]
 fn drums() {
     let mut b = bed(fixture::groove(), "Beat");
     b.shoot("drums");

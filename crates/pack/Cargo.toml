@@ -1,0 +1,14 @@
+[package]
+name = "innards-pack"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "`cargo web`: builds the page into dist/ and serves it"
+
+[dependencies]
+anyhow.workspace = true
+innards = { path = "../app" }
+innards-content.workspace = true
+innards-song.workspace = true
+# Has to be the version that the page is built with.
+wasm-bindgen-cli-support = "=0.2.130"

@@ -6,13 +6,14 @@
 //! tracks they hear, and [`crate::pool`] spreads the jobs over cores.
 
 use std::cell::UnsafeCell;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use crossbeam_queue::ArrayQueue;
 use innards_dsp::{BLOCK, Sample};
 use innards_dsp::math::{db_to_gain, hermite};
 use innards_engine::{Clock, Engine, Event, Timed};
+use innards_host::time::Instant;
 
 use crate::model::PPQ;
 use crate::pool::{Flush, Jobs, Pool};
@@ -181,6 +182,8 @@ pub(crate) struct Slot {
     /// `None` means: take the running engine from the previous rig.
     pub engine: Option<Box<Engine>>,
     pub bypass: bool,
+    /// Samples between the song and what is heard after this device.
+    pub late: usize,
     /// Job index of the side-chain source.
     pub side: Option<usize>,
     /// 1 = effect in, 0 = bypassed; glides.
@@ -194,11 +197,12 @@ pub(crate) struct Slot {
 }
 
 impl Slot {
-    pub fn new(id: u64, engine: Option<Box<Engine>>, bypass: bool, side: Option<usize>) -> Self {
+    pub fn new(id: u64, engine: Option<Box<Engine>>, bypass: bool, late: usize, side: Option<usize>) -> Self {
         Self {
             id,
             engine,
             bypass,
+            late,
             side,
             wet: if bypass { 0.0 } else { 1.0 },
             slept: false,
@@ -233,6 +237,8 @@ pub(crate) struct TrackRt {
     pub sources: Vec<Source>,
     /// `true` = pre-fader.
     pub sends: Vec<bool>,
+    /// Samples between the song and what the fader hears.
+    pub late: usize,
     score: usize,
     cur: Stereo,
     tmp: Stereo,
@@ -261,6 +267,7 @@ impl TrackRt {
         slots: Vec<Slot>,
         sources: Vec<Source>,
         sends: Vec<bool>,
+        late: usize,
     ) -> Self {
         Self {
             id,
@@ -268,6 +275,7 @@ impl TrackRt {
             has_instrument,
             slots,
             sources,
+            late,
             score: usize::MAX,
             cur: stereo(),
             tmp: stereo(),
@@ -365,17 +373,9 @@ impl Rig {
     }
 }
 
-/// The clock that costs are measured with by default. In a browser there is
-/// none to ask from here: everything seems to cost nothing.
-#[cfg(target_family = "wasm")]
-fn nanos() -> u64 {
-    0
-}
-
 /// The clock that costs are measured with by default.
-#[cfg(not(target_family = "wasm"))]
 fn nanos() -> u64 {
-    static START: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
+    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
     START.elapsed().as_nanos() as u64
 }
 
@@ -394,6 +394,15 @@ struct Slice {
     /// Where the metronome is, from and to: with the song, or ahead of it
     /// while counting in.
     beats: Option<(f64, f64)>,
+}
+
+impl Slice {
+    /// Where the song was when what now comes out `late` samples behind it
+    /// was played: automation belongs to what is heard.
+    fn heard(&self, late: usize, sr: f32) -> f64 {
+        let back = if self.playing { late as f64 / sr as f64 * self.bpm as f64 / 60.0 * PPQ as f64 } else { 0.0 };
+        self.tick.1 - back
+    }
 }
 
 /// How the song got to where a slice starts.
@@ -469,7 +478,7 @@ fn render_track<'t>(t: &mut TrackRt, other: &dyn Fn(usize) -> &'t TrackRt, r: &R
             }
         }
         let clock = Clock { bpm: s.bpm, beat: s.beat, playing: s.playing };
-        automate(t, score, s);
+        automate(t, score, s, r.sr);
         for i in 0..t.slots.len() {
             run_slot(t, i, other, &clock, s, range.clone(), r.sr);
         }
@@ -609,14 +618,18 @@ fn play_region(g: &Region, s: &Slice, out: &mut Stereo, sr: f32) {
     }
 }
 
-fn automate(t: &mut TrackRt, score: &TrackScore, s: &Slice) {
+fn automate(t: &mut TrackRt, score: &TrackScore, s: &Slice, sr: f32) {
     for c in &score.lanes {
         match c.dest {
             Dest::Param { device, slot } => {
-                if let Some(e) = t.slots.iter_mut().find(|d| d.id == device).and_then(|d| d.engine.as_mut()) {
-                    e.automate(slot, c.at(s.tick.1));
+                if let Some(d) = t.slots.iter_mut().find(|d| d.id == device) {
+                    let tick = s.heard(d.late, sr);
+                    if let Some(e) = d.engine.as_mut() {
+                        e.automate(slot, c.at(tick));
+                    }
                 }
             }
+            // Goes in where the notes do.
             Dest::Hand(hand) => {
                 let x = c.at(s.tick.1);
                 t.slots.iter_mut().filter_map(|d| d.engine.as_mut()).for_each(|e| e.automate_hand(hand, x));
@@ -703,8 +716,9 @@ fn strip(t: &mut TrackRt, score: &TrackScore, r: &Round) {
     let mut peak = [0.0f32; 2];
     for s in r.slices {
         let w = s.at..s.at + s.n;
-        let gain = gain_lane.map_or_else(|| load(&sh.gain), |c| fader(c.at(s.tick.1)));
-        let pan = pan_lane.map_or_else(|| load(&sh.pan), |c| c.at(s.tick.1));
+        let tick = s.heard(t.late, r.sr);
+        let gain = gain_lane.map_or_else(|| load(&sh.gain), |c| fader(c.at(tick)));
+        let pan = pan_lane.map_or_else(|| load(&sh.pan), |c| c.at(tick));
         store(&sh.gain_now, gain);
         store(&sh.pan_now, pan);
         let g = if audible { gain } else { 0.0 };
@@ -729,7 +743,7 @@ fn strip(t: &mut TrackRt, score: &TrackScore, r: &Round) {
             *now += st * s.n as f32;
         }
         for (j, pre) in t.sends.iter().enumerate() {
-            let level = lane(Dest::Send(j)).map_or_else(|| load(&sh.sends[j]), |c| fader(c.at(s.tick.1)));
+            let level = lane(Dest::Send(j)).map_or_else(|| load(&sh.sends[j]), |c| fader(c.at(tick)));
             // Post-fader sends follow the fader because they tap `out`;
             // muted tracks don't send at all.
             let goal = if audible { level } else { 0.0 };

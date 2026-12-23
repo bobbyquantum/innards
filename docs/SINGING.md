@@ -1,12 +1,14 @@
 # Writing songs for the singers
 
-Four devices sing the words written on notes:
+Five devices sing the words written on notes:
 
 * `singer`: one voice, finished like a record. `singer.live` is the same
   without look-ahead, for playing by hand.
 * `popvox`: hard-tuned pop lead with harmonies in key, a double and echo throws.
 * `choral` (shown as "Choir"): sings chords, with words or on a vowel.
 * `talkbox`: a synth that speaks.
+* `anatomy`: a singer taken apart. The same voice as `singer`, with every wire
+  between words, cords and throat open; see [below](#a-singer-in-pieces).
 
 Percentages in this guide are the share of words a speech recogniser wrote down
 correctly from sung test lines of 5–9 words, one syllable every 0.42 s. It is
@@ -140,3 +142,46 @@ The other devices on their own:
 * Peaks can pass 0 dBFS on very low notes: keep a limiter on the master.
 * Presence (2–5 kHz) is already lifted. If words sink into the band, first cut
   guitars and synths there by 2–4 dB.
+
+## From a recording
+
+"Sing this with a voice" (menu of an audio clip, sample editor, ⌘K) listens to
+someone singing or humming and makes a `singer` track right below:
+
+* the notes, in tune with the song however flat the person was; no lyrics yet,
+  so it sings on `vowel` until words are typed on them,
+* a lane **Pitch bend**: slides, vibrato and everything else between the notes,
+* a lane **dynamics**: how loud the voice was, less what the velocities do,
+* `own expression` at 0, so that the singer adds no vibrato and no slides of
+  its own. Turn it up and clear the bend lane for a trained voice instead.
+
+One voice alone works best. In a hall one note in four or five is wrong, and
+two syllables on the same pitch joined by an l, n or r often become one note.
+"Make notes from this" makes the notes alone, for any instrument.
+
+The singer reads the bend about 20 ms before it is heard; `sung.rs` draws the
+lane that much later. For louder and softer automate `dynamics`: it comes
+after the compressors, which would undo it.
+
+## A singer in pieces
+
+`anatomy` is built from three parts instead of the one called `singer`. Look
+inside, and every signal between them is a wire you can bend, cut or replace:
+
+| part | makes | from |
+|---|---|---|
+| `words` | where jaw, tongue, lips and palate go, how hard the cords press, breath, and the hiss of the consonants | notes and lyrics |
+| `cords` | the buzz of the vocal cords | note, loudness, press, breath |
+| `throat` | the voice | any sound, shaped by jaw, tongue, lips and nose |
+
+* All mouth signals run from 0 to 1: jaw closed to open, tongue back to front,
+  lips pursed to spread, nose closed to open.
+* `throat` takes any sound: a saw, a guitar, a drum loop. It talks if the mouth
+  is wired to `words`, and moves on its own with an LFO on `jaw` and `tongue`.
+* `focus` on the throat joins two resonances to one that whistles. Together
+  with a tongue that snaps to overtones (the group "find an overtone") that is
+  overtone singing: hold a low note and move `tongue` or the mod wheel.
+* Drag in the picture of the head to move tongue and jaw.
+* As clear as `singer` with the knobs in the middle (82 % and 83 %). `movement`
+  is clearest at 100 %: at 120 % it is 73 %, at 140 % 60 %. Speaking through the
+  synth instead of the cords (`reed`) is understood at 62 %.

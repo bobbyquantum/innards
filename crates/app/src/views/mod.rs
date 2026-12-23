@@ -100,11 +100,22 @@ impl Views {
     }
 
     pub fn files_dropped(&mut self, desk: &mut Desk, files: &[PathBuf], at: Vec2) {
-        if desk.depth().len() < 2 {
-            if let Some(f) = files.iter().find(|f| f.join("project.ron").exists()) {
-                // Asks first if there is unsaved work.
-                return desk.wishes.push(Wish::File(f.clone()));
+        let mut here = Vec::new();
+        for f in files {
+            match crate::handover::come_in(f) {
+                Ok(f) => here.push(f),
+                Err(e) => desk.complain(format!("Can't open {}: {e}", crate::desk::shown(f))),
             }
+        }
+        let files = &here[..];
+        let home = desk.depth().len() < 2;
+        let song = files.iter().find(|f| innards_host::fs::is_there(&f.join("project.ron")));
+        // Nobody drops a song on another one, except as a zip file on a page.
+        if let Some(f) = song.filter(|_| home || innards_host::WEB) {
+            // Asks first if there is unsaved work.
+            return desk.wishes.push(Wish::File(f.clone()));
+        }
+        if home {
             if desk.has_song() {
                 desk.go([]);
             } else {

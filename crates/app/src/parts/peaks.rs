@@ -136,7 +136,7 @@ impl PeakCache {
         }
         let (tx, rx) = channel();
         let (sample, waker) = (s.clone(), waker());
-        std::thread::spawn(move || {
+        innards_host::work::spawn(move || {
             let _ = tx.send(Peaks::new(&sample));
             waker.wake();
         });

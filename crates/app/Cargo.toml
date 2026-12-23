@@ -9,12 +9,15 @@ innards-content.workspace = true
 innards-devices.workspace = true
 innards-dsp.workspace = true
 innards-engine.workspace = true
+innards-host.workspace = true
 innards-song.workspace = true
 innards-ui.workspace = true
 anyhow.workspace = true
 crossbeam-queue.workspace = true
 serde.workspace = true
 ron.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
 cpal = "0.18.2"
 midir = "0.11.2"
 rfd = "0.15"
@@ -23,3 +26,10 @@ pollster = "1.0.3"
 [target.'cfg(target_os = "macos")'.dependencies]
 # To hear from the system what was plugged in; already there through midir.
 core-foundation = "0.10"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+# Songs arrive there as zip files.
+miniz_oxide = "0.8.9"
+
+[dev-dependencies]
+miniz_oxide = "0.8.9"

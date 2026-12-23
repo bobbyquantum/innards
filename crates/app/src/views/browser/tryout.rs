@@ -77,7 +77,15 @@ impl Tryout {
         };
         let (tx, _) = self.line.get_or_insert_with(channel);
         let (tx, waker, thing) = (tx.clone(), ui.waker(), thing.clone());
-        std::thread::spawn(move || {
+        let needs = || match (&pool, &thing) {
+            (None, Thing::Sample(name)) => crate::early::for_sound(name),
+            _ => Vec::new(),
+        };
+        if let Thing::File(path) = &thing {
+            innards_host::fs::want(path);
+        }
+        let needs = needs();
+        innards_host::work::spawn_after(|| needs, move || {
             let make = || match &thing {
                 Thing::Sample(name) => pool.or_else(|| factory::get(name)),
                 Thing::File(path) => load(path),

@@ -10,6 +10,7 @@ use super::ops::{Op, longest_blend};
 use super::subject::{Subject, Window};
 use super::{Found, SampleView, clock, facts, faint};
 use crate::desk::{Desk, Place};
+use crate::sung::Wanted;
 use crate::versions;
 
 /// Height of the controls under the waveform.
@@ -77,6 +78,15 @@ impl SampleView {
             self.prefs.spectrogram = !self.prefs.spectrogram;
         }
         r.take_right(12.0);
+        if self.prefs.pitch && !small {
+            let sing = Button::new("Sing this with a voice").framed();
+            let sing = sing.tip("Sing this with a voice", "A new track where a singer performs the same melody, just as it was sung.");
+            let at = r.take_right(sing.width(ui, h));
+            if sing.show(ui, at).clicked {
+                self.hear(desk, s, Wanted::Voice);
+            }
+            r.take_right(12.0);
+        }
         if let Some(w) = s.clip.as_ref().filter(|_| small) {
             self.ways_on(ui, desk, s, w.id, &mut r);
         }

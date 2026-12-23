@@ -463,7 +463,7 @@ fn build() -> Project {
     }
     // Five boxes that all like to talk around 1 kHz.
     let d = s.fx(MASTER, "eq", "");
-    s.set(d, &[("low freq", 120.0), ("low gain", 3.0), ("freq 2", 1050.0), ("gain 2", -3.5), ("q 2", 0.6), ("high freq", 6500.0), ("high gain", 6.0)]);
+    s.set(d, &[("low freq", 120.0), ("low gain", 3.0), ("freq 2", 1400.0), ("gain 2", -5.0), ("q 2", 0.5), ("high freq", 6500.0), ("high gain", 6.0)]);
     let d = s.fx(MASTER, "master", "Gentle finish");
     s.set(d, &[("loudness", 4.5), ("air", 2.0), ("ceiling", -1.2)]);
     s.finish()

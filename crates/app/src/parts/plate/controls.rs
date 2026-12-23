@@ -1,13 +1,14 @@
 //! Knobs, switches and lists of a faceplate, with automation and a menu.
 
 use innards_engine::{Curve, ParamSpec, Unit as Quantity};
-use innards_song::{NOTE_NAMES, Point, Target, proper_name};
+use innards_song::{NOTE_NAMES, Target, proper_name};
 use innards_ui::widgets::*;
 use innards_ui::{Align, Edit, Icon, Paint, Placement, Rect, Response, Sense, Ui, rect, theme, vec2};
 
 use super::Cx;
 use super::layout::{Control, Item, is_note, knob_size};
-use crate::desk::{Desk, Place};
+use crate::desk::Desk;
+use crate::parts::lanes;
 
 pub fn range(s: &ParamSpec) -> ValueRange {
     match s.curve {
@@ -79,10 +80,15 @@ pub fn show(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, item: &Item, r: Rect) {
     let i = item.param;
     let s = &cx.a.specs[i];
     let mut v = cx.values[i];
-    let tip = s.doc.as_str();
+    let target = Target::Param { device: cx.id, name: s.name.clone() };
+    let lane = desk.p.track(cx.track).and_then(|t| t.lane(&target));
+    let tip = format!("{} {}", s.doc, lanes::note(lane));
+    let tip = tip.trim();
+    let mut sign = vec2(r.right() - 6.0, r.y + 6.0);
     let (resp, edit) = match item.control {
         Control::Knob => {
             let d = knob_size(cx.full);
+            sign = vec2(r.center().x + d * 0.5 + 5.0, r.y + 4.0);
             clear(ui, vec2(r.center().x, r.y + d * 0.5), d * 0.8);
             let w = ui.p.text_width(&s.name, &theme::engraved()).max(40.0) + 10.0;
             pill(ui, Rect::from_center(vec2(r.center().x, r.y + d + 10.0), w, 15.0));
@@ -150,12 +156,9 @@ pub fn show(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, item: &Item, r: Rect) {
     };
     cx.turn(desk, i, v, edit);
     menu(ui, desk, cx, i, &resp, r);
-    if !matches!(item.control, Control::Knob)
-        && let Some(a) = &cx.lanes[i]
-    {
+    if cx.lanes[i].is_some() {
         // Something else is turning this.
-        let at = vec2(r.right() - 2.0, r.y + 6.0);
-        ui.p.with_glow(if a.now.is_some() { 1.0 } else { 0.0 }, |p| p.circle(at, 2.0, cx.hue.base));
+        lanes::mark(ui, desk, cx.track, &target, resp.id, sign);
     }
 }
 
@@ -169,8 +172,7 @@ pub fn menu(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, i: usize, resp: &Response
     let s = &cx.a.specs[i];
     let typing = resp.id.with("type a value");
     let target = Target::Param { device: cx.id, name: s.name.clone() };
-    let lane = desk.p.track(cx.track).and_then(|t| t.lane(&target)).map(|l| l.off);
-    let (mut entry, mut reset, mut automate, mut off, mut remove) = (false, false, false, false, false);
+    let (mut entry, mut reset, mut automation) = (false, false, None);
     let default = read(s, s.default);
     ui.context_menu(resp, |m| {
         m.heading(&s.name);
@@ -179,14 +181,8 @@ pub fn menu(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, i: usize, resp: &Response
         }
         reset = m.item_with(Icon::Undo, &format!("Back to {default}"), "");
         m.separator();
-        match lane {
-            None => automate = m.item_with(Icon::Automation, "Automate", ""),
-            Some(is_off) => {
-                automate = m.item_with(Icon::Automation, "Show automation", "");
-                off = m.check("Automation on", !is_off);
-                remove = m.item_with(Icon::Trash, "Remove automation", "");
-            }
-        }
+        let lane = desk.p.track(cx.track).and_then(|t| t.lane(&target));
+        automation = lanes::knob_rows(m, lane);
     });
     if entry {
         *ui.state::<String>(typing) = read(s, cx.values[i]).replace('−', "-");
@@ -197,30 +193,8 @@ pub fn menu(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, i: usize, resp: &Response
     if reset {
         cx.turn(desk, i, s.default, Edit::ONCE);
     }
-    if automate {
-        let (value, now) = (cx.values[i], desk.cursor);
-        desk.edit(&format!("Automate {}", s.name), |p| {
-            if let Some(t) = p.track_mut(cx.track) {
-                t.show_automation = true;
-                let lane = t.lane_mut(target.clone());
-                if lane.points.is_empty() {
-                    lane.insert(Point { tick: now, value, bend: 0.0, hold: false });
-                }
-            }
-        });
-        desk.go([] as [Place; 0]);
-    } else if off || remove {
-        let name = if remove { "Remove automation" } else { "Switch automation" };
-        desk.edit(name, |p| {
-            if let Some(t) = p.track_mut(cx.track) {
-                if remove {
-                    t.automation.retain(|l| l.target != target);
-                } else {
-                    let lane = t.lane_mut(target.clone());
-                    lane.off = !lane.off;
-                }
-            }
-        });
+    if let Some(act) = automation {
+        lanes::knob_act(desk, cx.track, &target, act);
     }
 }
 

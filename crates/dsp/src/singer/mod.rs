@@ -6,6 +6,7 @@
 //! each a number with [`intern`] and send that to the kernel's `syllable`
 //! port together with the note.
 
+mod cords;
 mod glottis;
 mod kernel;
 pub mod mouth;
@@ -14,14 +15,22 @@ pub mod phone;
 pub mod presets;
 mod score;
 #[cfg(test)]
+mod apart;
+#[cfg(test)]
 mod tests;
 pub mod table;
 pub mod text;
+mod throat;
 mod tract;
+mod words;
 
-pub use kernel::{DEFS, LOOK_AHEAD, phone_of};
+pub use kernel::{LOOK_AHEAD, phone_of};
 pub use offline::{sing, sing_with};
 pub use phone::Phone;
 pub use presets::{CHOIR, PRESETS, Preset, preset};
 pub use table::{get, intern};
 pub use text::{Syllable, assign, line, split_line, syllabify};
+
+/// The whole singer, and the same one in three pieces with wires in between,
+/// see [`mouth`].
+pub const DEFS: &[crate::kernel::KernelDef] = &[kernel::DEF, words::DEF, cords::DEF, throat::DEF];

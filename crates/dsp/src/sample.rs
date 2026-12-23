@@ -1,8 +1,11 @@
 //! Recorded or generated audio, immutable once shared.
 
+use std::io::{BufReader, BufWriter};
 use std::path::Path;
 
-use crate::words::plain_wav;
+use innards_host::fs::File;
+
+use crate::words::{plain, plain_wav};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sample {
@@ -84,7 +87,7 @@ impl Sample {
     }
 
     pub fn load_wav(path: &Path) -> Result<Sample, String> {
-        let mut r = hound::WavReader::open(path).map_err(plain_wav)?;
+        let mut r = hound::WavReader::new(BufReader::new(File::open(path).map_err(|e| plain(&e))?)).map_err(plain_wav)?;
         let spec = r.spec();
         let data: Vec<f32> = match spec.sample_format {
             hound::SampleFormat::Float => r
@@ -133,7 +136,7 @@ impl Sample {
             bits_per_sample: 32,
             sample_format: hound::SampleFormat::Float,
         };
-        let mut w = hound::WavWriter::create(path, spec).map_err(plain_wav)?;
+        let mut w = hound::WavWriter::new(BufWriter::new(File::create(path).map_err(|e| plain(&e))?), spec).map_err(plain_wav)?;
         for i in 0..self.len() {
             for c in &self.channels {
                 w.write_sample(c[i]).map_err(plain_wav)?;

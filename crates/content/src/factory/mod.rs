@@ -73,15 +73,19 @@ pub fn exists(name: &str) -> bool {
     recipes().any(|r| Some(r.name) == name.strip_prefix(FACTORY))
 }
 
-/// A factory sample by full name (`factory/…`), rendered once per run.
-pub fn get(name: &str) -> Option<Arc<Sample>> {
-    type Cell = Arc<OnceLock<Arc<Sample>>>;
+type Cell = Arc<OnceLock<Arc<Sample>>>;
+
+/// Where a factory sample is kept once somebody has made it.
+fn place(name: &str) -> Option<(&'static Recipe, Cell)> {
     static MADE: OnceLock<Mutex<HashMap<&'static str, Cell>>> = OnceLock::new();
     let r = recipes().find(|r| Some(r.name) == name.strip_prefix(FACTORY))?;
-    let cell = {
-        let mut m = MADE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-        m.entry(r.name).or_default().clone()
-    };
+    let mut m = MADE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    Some((r, m.entry(r.name).or_default().clone()))
+}
+
+/// A factory sample by full name (`factory/…`), rendered once per run.
+pub fn get(name: &str) -> Option<Arc<Sample>> {
+    let (r, cell) = place(name)?;
     // Rendered outside the map's lock, so several can be made at once.
     let s = cell.get_or_init(|| {
         let mut s = (r.make)();
@@ -89,6 +93,18 @@ pub fn get(name: &str) -> Option<Arc<Sample>> {
         Arc::new(s)
     });
     Some(s.clone())
+}
+
+/// The same, but only if it has been made already.
+pub fn at_hand(name: &str) -> Option<Arc<Sample>> {
+    place(name)?.1.get().cloned()
+}
+
+/// Another program has made this one, by the same recipe.
+pub fn put(s: Sample) {
+    if let Some((_, cell)) = place(&s.name) {
+        let _ = cell.set(Arc::new(s));
+    }
 }
 
 /// Add every factory sample the project mentions but doesn't have yet.

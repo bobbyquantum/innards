@@ -111,7 +111,7 @@ impl Backdrop {
         let (tx, rx) = channel();
         self.news = Some(rx);
         let waker = ui.waker();
-        std::thread::spawn(move || {
+        innards_host::work::spare(move || {
             let chain = capture::machine();
             let scene = Scene::of(&chain);
             let keys = scene.keys.clone();

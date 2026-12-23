@@ -1,2 +1,9 @@
 [build]
 jobs = 3
+
+[alias]
+web = "run -p innards-pack --"
+
+[target.wasm32-unknown-unknown]
+# Sound needs vectors: without them everything takes twice as long.
+rustflags = ["-C", "target-feature=+simd128"]

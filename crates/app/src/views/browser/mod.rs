@@ -14,6 +14,7 @@ use std::sync::Arc;
 use innards_content::factory;
 use innards_content::songs::{self, Song};
 use innards_dsp::Sample;
+use innards_host::fs;
 use innards_ui::theme::{self, Hue, NEUTRAL};
 use innards_ui::widgets::{Button, Chip, ListRow, ScrollArea, TextField, TextStatus, list};
 use innards_ui::{Align, Color, Icon, Key, Paint, Rect, Sense, Tip, Ui, rect, vec2};
@@ -83,21 +84,17 @@ struct Folder {
     files: Vec<PathBuf>,
 }
 
-fn user_home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
-}
-
 impl Default for Folder {
     fn default() -> Self {
-        Self { at: user_home().join("Music"), folders: Vec::new(), files: Vec::new() }
+        Self { at: innards_host::home().join("Music"), folders: Vec::new(), files: Vec::new() }
     }
 }
 
 impl Folder {
     fn read(&mut self) {
-        let all = std::fs::read_dir(&self.at).into_iter().flatten().flatten().map(|e| e.path());
+        let all = fs::read_dir(&self.at).into_iter().flatten().flatten().map(|e| e.path());
         let seen = |p: &PathBuf| !shelf::file_name(p).starts_with('.');
-        let (folders, files): (Vec<_>, Vec<_>) = all.filter(seen).partition(|p| p.is_dir());
+        let (folders, files): (Vec<_>, Vec<_>) = all.filter(seen).partition(|p| fs::is_folder(p));
         self.folders = folders;
         let wav = |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("wav"));
         self.files = files.into_iter().filter(wav).collect();
@@ -227,13 +224,13 @@ impl Browser {
     fn sections(&mut self, ui: &mut Ui, r: Rect) {
         ui.p.plate(r, theme::R_CONTROL, theme::FILM.alpha(0.6), ui.p.hair(), theme::EDGE);
         let st = theme::strong().size(11.5);
-        let names = Section::ALL.map(|s| ui.p.text_width(s.name(), &st));
+        let names: Vec<f32> = Section::SHOWN.iter().map(|s| ui.p.text_width(s.name(), &st)).collect();
         let spare = (r.w - 4.0 - names.iter().sum::<f32>()) / names.len() as f32;
         if spare < 7.0 {
             return self.section_icons(ui, r);
         }
         let mut x = r.x + 2.0;
-        for (s, w) in Section::ALL.into_iter().zip(names) {
+        for (&s, w) in Section::SHOWN.iter().zip(names) {
             let cell = rect(x, r.y + 2.0, w + spare, r.h - 4.0);
             x += cell.w;
             let on = self.filter.section == s;
@@ -263,12 +260,12 @@ impl Browser {
         let text = |ui: &mut Ui, s: Section| ui.p.text_width(s.name(), &theme::strong().size(12.0)) + 40.0;
         let small = 34.0;
         let wide = text(ui, self.filter.section);
-        let n = Section::ALL.len() as f32;
+        let n = Section::SHOWN.len() as f32;
         // What is left over goes to all of them.
         let spare = ((r.w - 4.0 - wide - small * (n - 1.0)) / n).max(0.0);
         let small = small.min((r.w - 4.0 - wide) / (n - 1.0));
         let mut x = r.x + 2.0;
-        for s in Section::ALL {
+        for &s in Section::SHOWN {
             let on = self.filter.section == s;
             let id = ui.id(("section", s));
             let open = ui.animate_bool(id.with("open"), on);
@@ -380,7 +377,7 @@ impl Browser {
             self.enter(p);
         }
         line.take_left(6.0);
-        let home = user_home();
+        let home = innards_host::home();
         for name in ["Downloads", "Desktop", "Music"] {
             let place = home.join(name);
             let chip = Chip::new(name).selected(self.folder.at == place);
@@ -511,7 +508,7 @@ impl Browser {
             if thing.mark().is_some() && m.item_with(Icon::Star, "Favourite on / off", "") {
                 act = Some(2);
             }
-            if matches!(thing, Thing::Own { .. } | Thing::File(_)) && m.item_with(Icon::Folder, "Show in Finder", "") {
+            if !innards_host::WEB && matches!(thing, Thing::Own { .. } | Thing::File(_)) && m.item_with(Icon::Folder, "Show in Finder", "") {
                 act = Some(3);
             }
         });

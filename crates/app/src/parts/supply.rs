@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use innards_content::factory;
+use innards_host::work::{self, Next};
 use innards_song::file::FACTORY;
 use innards_dsp::Sample;
 use innards_song::Project;
@@ -55,16 +56,21 @@ impl Supply {
         for d in p.all_tracks().flat_map(|t| t.devices()) {
             factory::mentioned(&d.patch, &mut names);
         }
+        names.reverse();
         names.retain(|n| n.starts_with(FACTORY) && p.samples.get(n).is_none() && self.asked.insert(n.clone()));
+        if innards_host::WEB {
+            while let Some(n) = names.pop() {
+                let tx = self.tx.clone();
+                let needs = crate::early::for_sound(&n);
+                work::spawn_after(|| needs, move || _ = tx.send((n.clone(), factory::get(&n))));
+            }
+        }
         if !names.is_empty() {
             let tx = self.tx.clone();
-            std::thread::spawn(move || {
-                for n in names {
-                    let s = factory::get(&n);
-                    if tx.send((n, s)).is_err() {
-                        return;
-                    }
-                }
+            work::repeat(move || {
+                let Some(n) = names.pop() else { return Next::Never };
+                let s = factory::get(&n);
+                if tx.send((n, s)).is_err() { Next::Never } else { Next::Now }
             });
         }
         new

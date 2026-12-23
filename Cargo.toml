@@ -1,6 +1,21 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/host",
+    "crates/circuit",
+    "crates/dsp",
+    "crates/engine",
+    "crates/devices",
+    "crates/song",
+    "crates/content",
+    "crates/ui",
+    "crates/app",
+    "crates/web",
+    "crates/pack",
+]
+# The page is for `cargo web`.
+default-members = [
+    "crates/host",
     "crates/circuit",
     "crates/dsp",
     "crates/engine",
@@ -16,6 +31,7 @@ version = "0.2.0"
 edition = "2024"
 
 [workspace.dependencies]
+innards-host = { path = "crates/host" }
 innards-circuit = { path = "crates/circuit" }
 innards-dsp = { path = "crates/dsp" }
 innards-engine = { path = "crates/engine" }
