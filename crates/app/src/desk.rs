@@ -97,6 +97,19 @@ enum Job {
     Export { result: Receiver<Result<PathBuf, String>>, progress: Arc<AtomicU32>, cancel: Arc<AtomicBool> },
 }
 
+/// Something that replaces the open song. The shell asks about unsaved
+/// changes first: push it to [`Desk::wishes`] instead of opening directly.
+#[derive(Clone)]
+pub enum Wish {
+    /// Build a new song, titled for the time that takes.
+    New(&'static str, fn() -> Project),
+    Demo(&'static songs::Song),
+    /// A project folder.
+    File(PathBuf),
+    /// Let the user find one.
+    Browse,
+}
+
 /// Message for the user, shown as a toast by the shell.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notice {
@@ -152,6 +165,7 @@ pub struct Desk {
 
     recording: Option<Take>,
     pub notices: Vec<Notice>,
+    pub wishes: Vec<Wish>,
     jobs: Vec<Job>,
     autosaved: (Instant, u64),
 }
@@ -219,6 +233,7 @@ impl Desk {
             now: 0.0,
             recording: None,
             notices: Vec::new(),
+            wishes: Vec::new(),
             jobs: Vec::new(),
             autosaved: (Instant::now(), 0),
         }
@@ -236,10 +251,15 @@ impl Desk {
         }
     }
 
+    /// With a person in front of it, not a test or a picture.
+    pub fn is_live(&self) -> bool {
+        !matches!(self.sound, Sound::Offline(_))
+    }
+
     pub fn output_name(&self) -> &str {
         match &self.sound {
             Sound::Live(s) => &s.device,
-            _ => "no output",
+            _ => "No output",
         }
     }
     pub fn midi_names(&self) -> &[String] {
@@ -718,6 +738,54 @@ impl Desk {
         self.aim_live();
     }
 
+    /// Add a device the user saved: like [`Self::add_stock`].
+    pub fn add_own(&mut self, s: &crate::library::Saved) {
+        let patch = match self.library.load_device(s) {
+            Ok(p) => p,
+            Err(e) => return self.complain(format!("Can't read {}: {e}", s.name)),
+        };
+        let effect = !patch.inputs.is_empty();
+        let hue = self.next_hue();
+        let track = self.sel.track.and_then(|t| self.p.track(t)).filter(|t| effect || t.kind == TrackKind::Instrument);
+        let track = track.map(|t| t.id);
+        let (track, device) = self.edit(&format!("Add {}", s.name), |p| {
+            let track = track.unwrap_or_else(|| {
+                if effect { MASTER } else { p.add_track(&s.name, TrackKind::Instrument, hue) }
+            });
+            (track, if effect { p.add_insert(track, &patch) } else { p.set_instrument(track, &patch) })
+        });
+        self.select_track(track);
+        self.sel.device = Some(device);
+        self.aim_live();
+    }
+
+    /// Put a sample on an audio track at the cursor: the selected one, or a
+    /// new one. Factory samples come from their recipes.
+    pub fn add_sample(&mut self, name: &str) {
+        let Some(s) = self.p.samples.get(name).cloned().or_else(|| factory::get(name)) else {
+            return self.complain(format!("There is no sample {name}"));
+        };
+        let (track, at, hue) = (self.sel.track, self.cursor, self.next_hue());
+        let (track, clip) = self.edit("Add audio", |p| crate::views::arrange::add_sample(p, track, at, name, &s, hue));
+        self.select_track(track);
+        self.sel.clips = [clip].into();
+    }
+
+    /// A clip or device plays this sample of the pool.
+    pub fn uses_sample(&self, name: &str) -> bool {
+        fn within(p: &Patch, name: &str) -> bool {
+            p.nodes.iter().any(|n| match &n.kind {
+                innards_engine::NodeKind::Prim(innards_engine::Prim::Kernel(k)) => {
+                    k.config.sample.as_deref() == Some(name) || k.config.zones.iter().any(|z| z.sample == name)
+                }
+                innards_engine::NodeKind::Sub(s) => within(s, name),
+                _ => false,
+            })
+        }
+        let in_clip = |c: &Arc<Clip>| matches!(&c.content, Content::Audio(a) if a.sample == name);
+        self.p.tracks.iter().any(|t| t.clips.iter().any(in_clip)) || self.p.devices().any(|d| within(&d.patch, name))
+    }
+
     /// A hue away from the last track's.
     pub fn next_hue(&self) -> f32 {
         let last = self.p.tracks.last().map_or(0.0, |t| t.hue);
@@ -756,6 +824,16 @@ impl Desk {
         let mut p = Project::new("Untitled", 120.0);
         p.key = Key { root: 9, scale: 2 };
         self.open(p, None);
+    }
+
+    /// Build a new song in the background, then show it.
+    pub fn open_new(&mut self, title: &str, build: fn() -> Project) {
+        self.open_later(title.into(), None, false, move || Ok(build()));
+    }
+
+    /// A song has been opened or made since the program started.
+    pub fn has_song(&self) -> bool {
+        self.history.revision > 0
     }
 
     /// Build a demo song in the background, then show it.

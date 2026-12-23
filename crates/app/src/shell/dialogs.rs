@@ -1,20 +1,23 @@
 //! Dialogs and file panels.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 
+use innards_song::Project;
 use innards_ui::theme;
-use innards_ui::widgets::{Button, Switch, progress};
-use innards_ui::{Align, Ui, Waker, vec2};
+use innards_ui::widgets::{Button, Segmented, Switch, progress};
+use innards_ui::{Align, Key, Rect, Ui, Waker, rect, vec2};
 
 use super::Shell;
-use crate::desk::Desk;
+use crate::desk::{Desk, Wish};
+use crate::parts::miniature::duration;
+use crate::parts::thumb;
 
 /// What to do once unsaved work is safe.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone)]
 pub enum Ask {
     New,
-    Open,
+    Open(Wish),
     Quit,
 }
 
@@ -35,6 +38,7 @@ struct Panel {
 pub struct Dialogs {
     pub export_open: bool,
     pub settings_open: bool,
+    pub sheet_open: bool,
     stems: bool,
     only_loop: bool,
     /// Waits for "save changes?".
@@ -62,7 +66,7 @@ fn wait_for(
 impl Dialogs {
     /// Do `ask`, but offer to save first if there are changes.
     pub fn guard(&mut self, desk: &Desk, ask: Ask) {
-        if desk.is_dirty() && desk.depth().len() > 1 {
+        if desk.is_dirty() {
             self.guarded = Some(ask);
         } else {
             self.ready = Some(ask);
@@ -139,34 +143,51 @@ impl Dialogs {
 impl Shell {
     pub(super) fn dialogs(&mut self, ui: &mut Ui) {
         self.dialogs.collect(&mut self.desk);
+        if let Some(w) = std::mem::take(&mut self.desk.wishes).pop() {
+            self.dialogs.guard(&self.desk, Ask::Open(w));
+        }
         if self.dialogs.after_save.is_some() && !self.desk.is_dirty() {
             self.dialogs.ready = self.dialogs.after_save.take();
         }
         match self.dialogs.ready.take() {
             Some(Ask::New) => self.desk.new_song(),
-            Some(Ask::Open) => self.dialogs.open(&self.desk, ui.waker()),
+            Some(Ask::Open(w)) => match w {
+                Wish::New(title, build) => self.desk.open_new(title, build),
+                Wish::Demo(song) => self.desk.open_demo(song, true),
+                Wish::File(path) => self.desk.open_file(&path),
+                Wish::Browse => self.dialogs.open(&self.desk, ui.waker()),
+            },
             Some(Ask::Quit) => ui.quit(),
             None => {}
         }
         self.unsaved(ui);
         self.export_dialog(ui);
         self.settings(ui);
+        self.sheet(ui);
         self.exporting(ui);
     }
 
     fn unsaved(&mut self, ui: &mut Ui) {
         let mut open = self.dialogs.guarded.is_some();
-        let choice = ui.modal("Keep your changes?", vec2(400.0, 164.0), &mut open, |ui, mut r| {
-            let text = format!("“{}” has changes that aren't saved.", self.desk.p.name);
+        let choice = ui.modal("Keep your changes?", vec2(440.0, 246.0), &mut open, |ui, mut r| {
             let mut buttons = r.take_bottom(30.0);
+            r.take_bottom(16.0);
+            film(ui, &self.desk.p, r.take_top(64.0), None);
+            r.take_top(10.0);
+            let name = &self.desk.p.name;
+            let text = match self.desk.path {
+                Some(_) => format!("“{name}” has changes that aren't saved. Without them it goes back to how it was."),
+                None => format!("“{name}” has never been saved. If you don't save it now, it is gone."),
+            };
             ui.p.paragraph(r, Align::Left, &text, &theme::body().color(theme::BONE_DIM));
-            let save = Button::new("Save").primary().show(ui, buttons.take_right(80.0)).clicked;
+            let enter = ui.key_pressed(Key::Enter);
+            let save = Button::new("Save").primary().show(ui, buttons.take_right(88.0)).clicked || enter;
             buttons.take_right(8.0);
-            let cancel = Button::new("Cancel").show(ui, buttons.take_right(84.0)).clicked;
+            let cancel = Button::new("Cancel").show(ui, buttons.take_right(88.0)).clicked;
             let discard = Button::new("Don't save").ghost().show(ui, buttons.take_left(104.0)).clicked;
             (save, cancel, discard)
         });
-        let Some((save, cancel, discard)) = choice else {
+        let Some((save, cancel, discard)) = choice.filter(|_| open) else {
             self.dialogs.guarded = None;
             return;
         };
@@ -184,15 +205,31 @@ impl Shell {
     fn export_dialog(&mut self, ui: &mut Ui) {
         let mut open = self.dialogs.export_open;
         let d = &mut self.dialogs;
-        let go = ui.modal("Export audio", vec2(400.0, 208.0), &mut open, |ui, mut r| {
+        let p = &self.desk.p;
+        let (from, to) = p.loop_range;
+        let can_loop = to > from;
+        let go = ui.modal("Export audio", vec2(460.0, 312.0), &mut open, |ui, mut r| {
+            d.only_loop &= can_loop;
             let mut buttons = r.take_bottom(30.0);
-            Switch::new("Only the loop range").show(ui, r.take_top(28.0), &mut d.only_loop);
-            r.take_top(4.0);
-            Switch::new("Also one file per track").show(ui, r.take_top(28.0), &mut d.stems);
-            r.take_top(8.0);
-            let st = theme::small();
-            ui.p.text_in(r.take_top(18.0), Align::Left, "WAV, 24 bit, faster than real time.", &st);
-            Button::new("Choose file…").primary().show(ui, buttons.take_right(122.0)).clicked
+            let part = d.only_loop.then_some((from, to));
+            film(ui, p, r.take_top(78.0), part);
+            r.take_top(12.0);
+            let mut which = d.only_loop as usize;
+            let choice = r.take_top(28.0);
+            ui.disabled(!can_loop, |ui| {
+                Segmented::new("part").show(ui, choice, &mut which, &["Whole song", "Loop range"]);
+            });
+            d.only_loop = which == 1;
+            r.take_top(10.0);
+            Switch::new("Also one file per track").tip("In a folder beside it, for mixing elsewhere.").show(ui, r.take_top(28.0), &mut d.stems);
+            r.take_top(6.0);
+            let map = p.tempo_map();
+            let (a, b) = part.unwrap_or((0, p.end()));
+            let seconds = map.seconds(b as f64) - map.seconds(a as f64);
+            let text = format!("{} of audio, WAV, 24 bit, {} kHz.", duration(seconds as f32), self.desk.studio.sample_rate() / 1000.0);
+            ui.p.text_in(r.take_top(18.0), Align::Left, &text, &theme::small().color(theme::BONE_DIM));
+            let enter = ui.key_pressed(Key::Enter);
+            Button::new("Choose file…").primary().show(ui, buttons.take_right(122.0)).clicked || enter
         });
         self.dialogs.export_open = open;
         if go == Some(true) {
@@ -203,24 +240,50 @@ impl Shell {
 
     fn settings(&mut self, ui: &mut Ui) {
         let mut open = self.dialogs.settings_open;
-        let desk = &mut self.desk;
-        ui.modal("Settings", vec2(460.0, 230.0), &mut open, |ui, mut r| {
-            let mut line = |ui: &mut Ui, label: &str, value: &str| {
-                let mut row = r.take_top(28.0);
-                ui.p.text_in(row.take_left(110.0), Align::Left, label, &theme::small());
-                let value = ui.p.ellipsize(value, &theme::body(), row.w);
-                ui.p.text_in(row, Align::Left, &value, &theme::body());
+        let (desk, keys, steps) = (&mut self.desk, &self.keys, &mut self.steps);
+        let mut sheet = false;
+        ui.modal("Settings", vec2(560.0, 488.0), &mut open, |ui, mut r| {
+            heading(ui, &mut r, "Sound");
+            let ms = |frames: usize| frames as f32 / desk.studio.sample_rate() * 1000.0;
+            line(ui, &mut r, "Output", &format!("{}, {} kHz", desk.output_name(), desk.studio.sample_rate() / 1000.0));
+            let delay = match desk.studio.latency() {
+                0 => "none".into(),
+                n => format!("{:.1} ms, so that all tracks stay in time", ms(n)),
             };
-            line(ui, "Sound output", &format!("{}, {} Hz", desk.output_name(), desk.studio.sample_rate()));
+            line(ui, &mut r, "Mix delay", &delay);
             let midi = desk.midi_names().join(", ");
-            line(ui, "MIDI inputs", if midi.is_empty() { "none connected" } else { &midi });
-            line(ui, "Songs folder", &desk.library.songs_dir().display().to_string());
-            r.take_top(12.0);
-            if Button::new("Look for devices again").show(ui, r.take_top(28.0).take_left(180.0)).clicked {
+            let mut row = r.take_top(28.0);
+            if Button::new("Look again").tip("Look for devices again", "After plugging something in.").show(ui, row.take_right(96.0)).clicked {
                 desk.reopen_audio();
             }
+            line(ui, &mut row, "MIDI inputs", if midi.is_empty() { "none connected" } else { &midi });
+            r.take_top(14.0);
+            heading(ui, &mut r, "Letter keys");
+            let mut row = r.take_top(20.0);
+            ui.p.text_in(row, Align::Left, "Turn them on with", &theme::small().color(theme::BONE_DIM));
+            row.take_left(104.0);
+            super::steps::key_cap(ui, row, "⇧⌘K");
+            r.take_top(6.0);
+            keys.picture(ui, r.take_top(126.0));
+            r.take_top(14.0);
+            heading(ui, &mut r, "Files");
+            let mut row = r.take_top(28.0);
+            let songs = desk.library.songs_dir();
+            if Button::new("Show").tip("Show in Finder", "").show(ui, row.take_right(96.0)).clicked {
+                // If that fails there is nothing useful to say.
+                let _ = std::process::Command::new("open").arg(&songs).spawn();
+            }
+            line(ui, &mut row, "Songs folder", &short_path(&songs));
+            let mut row = r.take_bottom(28.0);
+            sheet = Button::new("Keyboard shortcuts").tip_key("Keyboard shortcuts", "", "?").show(ui, row.take_left(150.0)).clicked;
+            row.take_left(8.0);
+            if Button::new("Show first steps again").ghost().show(ui, row.take_left(166.0)).clicked {
+                steps.again(&desk.library);
+                desk.notice("The first steps are back");
+            }
         });
-        self.dialogs.settings_open = open;
+        self.dialogs.settings_open = open && !sheet;
+        self.dialogs.sheet_open |= sheet;
     }
 
     fn exporting(&mut self, ui: &mut Ui) {
@@ -238,5 +301,47 @@ impl Shell {
                 self.desk.cancel_export();
             }
         });
+    }
+}
+
+/// With `~` for the home folder.
+fn short_path(p: &Path) -> String {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    match home.and_then(|h| p.strip_prefix(h).ok().map(Path::to_path_buf)) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => p.display().to_string(),
+    }
+}
+
+fn heading(ui: &mut Ui, r: &mut Rect, text: &str) {
+    let mut at = r.take_top(22.0);
+    let w = ui.p.text_in(at, Align::Left, text, &theme::engraved().color(theme::BONE_DIM));
+    at.take_left(w + 10.0);
+    let hair = ui.p.hair();
+    ui.p.hline(at.x, at.right(), at.center().y, hair, theme::EDGE);
+}
+
+fn line(ui: &mut Ui, r: &mut Rect, label: &str, value: &str) {
+    let mut row = r.take_top(28.0);
+    ui.p.text_in(row.take_left(104.0), Align::Left, label, &theme::small().color(theme::BONE_DIM));
+    let value = ui.p.ellipsize(value, &theme::body(), row.w - 10.0);
+    ui.p.text_in(row, Align::Left, &value, &theme::body());
+}
+
+/// The arrangement on a dark strip; only `part` of it is lit.
+fn film(ui: &mut Ui, p: &Project, r: Rect, part: Option<(i64, i64)>) {
+    let hair = ui.p.hair();
+    ui.p.plate(r, theme::R_CONTROL, theme::FILM.alpha(0.8), hair, theme::EDGE);
+    let inner = r.inset(6.0);
+    let end = p.end().max(1) as f32;
+    let dim = part.map_or(1.0, |_| 0.22);
+    ui.opacity(dim, |ui| thumb::song(ui, p, inner));
+    if let Some((a, b)) = part {
+        let (a, b) = (a as f32 / end * inner.w, (b as f32 / end * inner.w).min(inner.w));
+        let lit = rect(inner.x + a, r.y, (b - a).max(1.0), r.h);
+        ui.clip(lit, 0.0, |ui| thumb::song(ui, p, inner));
+        for x in [lit.x, lit.right()] {
+            ui.p.with_glow(0.6, |q| q.vline(x, r.y, r.bottom(), 1.0, theme::BONE));
+        }
     }
 }
