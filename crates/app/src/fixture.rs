@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use innards_circuit::stock;
-use innards_dsp::{Config, Sample};
+use innards_dsp::{Config, Sample, Zone};
 use innards_engine::{Node, Patch, PatchBuilder, View, VoiceMode, layout};
 use innards_song::*;
 
@@ -121,6 +121,91 @@ fn hats(bpm: f64) -> Sample {
     s
 }
 
+/// Eight drums made of a sine and noise, on the usual keys.
+const DRUMS: [(&str, u8, f32, f32, f32); 8] = [
+    // name, key, Hz, share of noise, decay in seconds
+    ("kick", 36, 55.0, 0.02, 0.16),
+    ("rim", 37, 820.0, 0.3, 0.02),
+    ("snare", 38, 190.0, 0.7, 0.09),
+    ("clap", 39, 900.0, 0.95, 0.07),
+    ("hat closed", 42, 6000.0, 0.9, 0.02),
+    ("tom low", 45, 110.0, 0.05, 0.2),
+    ("hat open", 46, 6000.0, 0.9, 0.15),
+    ("ride", 51, 4200.0, 0.6, 0.35),
+];
+
+/// A sampler with one drum per key.
+pub fn kit() -> Arc<Patch> {
+    let zone = |d: &(&str, u8, f32, f32, f32)| Zone {
+        sample: format!("kit/{}", d.0),
+        lo: d.1,
+        hi: d.1,
+        root: d.1 as f32,
+        one_shot: true,
+        ..Default::default()
+    };
+    let config = Config { zones: DRUMS.iter().map(zone).collect(), ..Default::default() };
+    let mut b = PatchBuilder::new("Kit");
+    b.meta("drums", "Eight plain drums.", 0.18);
+    b.voice_mode(VoiceMode::poly(12));
+    let (note, velocity, trig) = (b.voice_note(), b.voice_velocity(), b.voice_trigger());
+    let pads = b.kernel("pads", "sampler", config, &[("trig", trig), ("note", note), ("velocity", velocity)]);
+    let out = b.voice_sum(pads.first());
+    b.output("left", out);
+    b.output("right", out);
+    b.section("Pads", View::Pads, &[], Some("pads"));
+    tidy(b.build())
+}
+
+fn drum((name, _, hz, noisy, decay): (&str, u8, f32, f32, f32)) -> Sample {
+    let sr = 48_000.0;
+    let mut seed = 7u32;
+    let x = (0..(sr * decay * 7.0) as usize).map(|i| {
+        let t = i as f32 / sr;
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let noise = seed as f32 / u32::MAX as f32 * 2.0 - 1.0;
+        let tone = (std::f32::consts::TAU * hz * (t + 0.02 * (1.0 - (-t * 40.0).exp()))).sin();
+        (tone * (1.0 - noisy) + noise * noisy) * 0.7 * (-t / decay).exp()
+    });
+    Sample::mono(name, sr, x.collect())
+}
+
+/// [`song`] with a drum track: four bars that repeat.
+pub fn groove() -> Project {
+    let mut p = song();
+    for d in DRUMS {
+        p.samples.insert(format!("kit/{}", d.0), Arc::new(drum(d)));
+    }
+    let (kit, bar) = (kit(), p.bar());
+    let t = p.add_track("Drums", TrackKind::Instrument, 0.975);
+    p.set_instrument(t, &kit);
+    let mut notes = Vec::new();
+    for b in 0..2 {
+        let at = b as f64 * 4.0;
+        let mut hit = |beat: f64, key: u8, vel: f32| notes.push(Note::new(at + beat, 0.2, key, vel));
+        for k in [0.0, 1.75, 2.5].iter().chain(&[3.75][..b]) {
+            hit(*k, 36, if *k == 0.0 { 1.0 } else { 0.8 });
+        }
+        hit(1.0, 38, 0.95);
+        hit(3.0, 38, 0.95);
+        hit(2.25, 38, 0.25);
+        hit(3.0, 39, 0.5);
+        for i in (0..16).filter(|i| *i != 14) {
+            hit(i as f64 * 0.25, 42, [0.8, 0.3, 0.55, 0.35][i % 4]);
+        }
+        hit(3.5, 46, 0.7);
+        if b == 1 {
+            hit(3.25, 45, 0.6);
+            hit(3.5, 45, 0.75);
+        }
+    }
+    let id = p.add_notes(t, 0, bar * 8, "Beat", notes);
+    if let Some(c) = p.clip_mut(id) {
+        c.loop_len = Some(bar * 2);
+    }
+    p
+}
+
 /// Four tracks, eight bars.
 pub fn song() -> Project {
     let mut p = Project::new("Fixture", 112.0);
@@ -175,6 +260,16 @@ mod tests {
     use super::*;
     use crate::{Desk, Place, Shell};
     use innards_ui::Headless;
+
+    #[test]
+    fn the_drums_play() {
+        let mut p = groove();
+        p.tracks.retain(|t| t.name == "Drums");
+        let r = render(&p, &RenderOptions { range: Some((0, 960 * 8)), ..Default::default() }, |_| true);
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+        let peak = r.left.iter().fold(0.0_f32, |m, x| m.max(x.abs()));
+        assert!((0.1..1.5).contains(&peak), "{peak}");
+    }
 
     #[test]
     fn the_fixture_plays() {

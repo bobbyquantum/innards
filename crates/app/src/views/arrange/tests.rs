@@ -1,0 +1,987 @@
+//! The arrangement used by hand: a script of pointer and keys, then a look
+//! at what became of the song.
+
+use std::sync::Arc;
+
+use innards_dsp::Sample;
+use innards_song::*;
+use innards_ui::{App, Headless, Mods, MouseButton, Rect, Ui, Vec2, vec2};
+
+use super::Arrange;
+use crate::desk::{Desk, Dock, Place};
+use crate::fixture;
+use crate::parts::payload::{DevicePayload, SamplePayload};
+
+/// The arrangement alone in a window.
+struct Page {
+    desk: Desk,
+    view: Arrange,
+    /// Dragged from a source in the corner of the window, as the browser does.
+    sample: Option<String>,
+    device: Option<String>,
+}
+
+impl App for Page {
+    fn frame(&mut self, ui: &mut Ui) {
+        self.desk.tick(ui.dt());
+        let mut r = ui.window();
+        ui.p.film(r);
+        let shelf = r.take_top(20.0);
+        let id = ui.id("shelf");
+        if ui.interact(id, shelf, innards_ui::Sense::DRAG).drag_started {
+            if let Some(s) = self.sample.clone() {
+                ui.start_drag(SamplePayload(s), "sample", innards_ui::theme::NEUTRAL);
+            }
+            if let Some(d) = self.device.clone() {
+                ui.start_drag(DevicePayload { id: d, preset: None }, "device", innards_ui::theme::NEUTRAL);
+            }
+        }
+        ui.clip(r, 0.0, |ui| self.view.show(ui, &mut self.desk, r));
+    }
+}
+
+const CMD: Mods = Mods { cmd: true, ..Mods::NONE };
+const ALT: Mods = Mods { alt: true, ..Mods::NONE };
+const SHIFT: Mods = Mods { shift: true, ..Mods::NONE };
+
+struct Test {
+    page: Page,
+    h: Headless,
+}
+
+impl Test {
+    fn new(p: Project) -> Self {
+        let mut desk = Desk::offline();
+        desk.open(p, None);
+        let page = Page { desk, view: Arrange::default(), sample: None, device: None };
+        let mut t = Self { page, h: Headless::new(1200, 700, 1.0).expect("headless") };
+        t.go();
+        t
+    }
+    fn go(&mut self) {
+        self.h.settle(&mut self.page, 700);
+    }
+    fn p(&self) -> &Project {
+        &self.page.desk.p
+    }
+    fn clip(&self, track: usize, n: usize) -> Clip {
+        (*self.p().tracks[track].clips[n]).clone()
+    }
+    fn rect(&self, name: &str) -> Rect {
+        self.h.find(name).unwrap_or_else(|| panic!("no {name}"))
+    }
+    fn clip_rect(&self, id: u64) -> Rect {
+        self.rect(&format!("clip {id}"))
+    }
+    /// A place on a track's row.
+    fn at(&self, track: usize, bar: f64) -> Vec2 {
+        let v = &self.page.view;
+        let row = v.layout.row(self.p().tracks[track].id).expect("row");
+        vec2(v.time.pxf(bar * self.p().bar() as f64), row.main.center().y)
+    }
+    fn bars(&self, n: f64) -> f32 {
+        self.page.view.time.width((n * self.p().bar() as f64) as Tick)
+    }
+    fn drag(&mut self, a: Vec2, b: Vec2) {
+        self.h.drag(a, b);
+        self.go();
+        // Not the first half of a double-click.
+        self.h.wait(600);
+        self.go();
+    }
+    fn click(&mut self, a: Vec2) {
+        self.h.click(a).wait(600);
+        self.go();
+    }
+    fn with(&mut self, m: Mods, f: impl FnOnce(&mut Self)) {
+        self.h.mods(m);
+        f(self);
+        self.h.mods(Mods::NONE);
+        self.go();
+    }
+    fn key(&mut self, k: &str) {
+        self.h.key(k);
+        self.go();
+    }
+    /// The last step can be undone, and only that.
+    fn undoes_to(&mut self, before: &Project) {
+        self.page.desk.undo();
+        assert_eq!(shape(self.p()), shape(before));
+    }
+}
+
+/// Everything about a song that the arrangement changes.
+fn shape(p: &Project) -> String {
+    let tracks = p.all_tracks().map(|t| {
+        let clips: Vec<_> = t.clips.iter().map(|c| (c.id, c.start, c.len, c.offset, c.loop_len, c.transpose, c.muted)).collect();
+        format!("{} {} {:?} {:?} {:?} {}", t.id, t.name, clips, t.automation, t.strip, t.height)
+    });
+    let song = format!("{:?} {:?} {:?}", p.markers, p.loop_range, p.tempo.iter().map(|q| (q.tick, q.bpm)).collect::<Vec<_>>());
+    tracks.chain([song]).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn clips_move_snap_and_copy() {
+    let mut t = Test::new(fixture::song());
+    let bar = t.p().bar();
+    let c = t.clip(2, 0);
+    let before = t.p().clone();
+    let from = t.clip_rect(c.id).center();
+    t.drag(from, from + vec2(-t.bars(2.0) + 3.0, 0.0));
+    assert_eq!(t.clip(2, 0).start, bar * 2);
+    assert_eq!(t.page.desk.can_undo(), Some("Move clips"));
+    t.undoes_to(&before);
+    // Free of the grid.
+    t.h.settle(&mut t.page, 100);
+    t.h.move_to(from).press(MouseButton::Primary);
+    t.h.mods(CMD).move_to(from + vec2(-31.0, 0.0)).wait(32).release(MouseButton::Primary).mods(Mods::NONE);
+    t.go();
+    assert_ne!(t.clip(2, 0).start % (PPQ / 4), 0);
+    t.undoes_to(&before);
+    // To another instrument track; the audio track is skipped.
+    t.go();
+    let to = t.at(1, 0.0);
+    t.drag(from, vec2(from.x, to.y));
+    assert!(t.p().tracks[2].clips.is_empty());
+    assert!(t.p().tracks[1].clips.iter().any(|x| x.id == c.id));
+    // It replaced what was there.
+    assert_eq!(t.p().tracks[1].clips.len(), 2);
+    t.undoes_to(&before);
+    t.go();
+    t.with(ALT, |t| t.drag(from, from + vec2(-t.bars(4.0), 0.0)));
+    assert_eq!(t.p().tracks[2].clips.len(), 2);
+    assert_eq!(t.page.desk.sel.clips.len(), 1);
+    t.undoes_to(&before);
+}
+
+#[test]
+fn escape_forgets_a_gesture() {
+    let mut t = Test::new(fixture::song());
+    let before = shape(t.p());
+    let from = t.clip_rect(t.clip(2, 0).id).center();
+    t.h.drag_hold(from, from + vec2(-200.0, 0.0)).key("escape");
+    t.h.move_to(from + vec2(-240.0, 0.0)).wait(32).release(MouseButton::Primary);
+    t.go();
+    assert_eq!(shape(t.p()), before);
+    assert_eq!(t.page.desk.can_undo(), None);
+    // Then the selection, then nothing.
+    assert!(!t.page.desk.sel.clips.is_empty());
+    t.key("escape");
+    assert!(t.page.desk.sel.clips.is_empty());
+}
+
+#[test]
+fn a_clip_that_vanishes_ends_its_gesture() {
+    let mut t = Test::new(fixture::song());
+    let id = t.clip(2, 0).id;
+    let from = t.clip_rect(id).center();
+    t.h.drag_hold(from, from + vec2(-100.0, 0.0));
+    t.go();
+    let track = t.p().tracks[2].id;
+    t.page.desk.edit("gone", |p| p.remove_track(track));
+    t.h.move_to(from + vec2(-150.0, 0.0)).release(MouseButton::Primary);
+    t.go();
+    assert_eq!(t.page.desk.can_undo(), Some("gone"));
+}
+
+#[test]
+fn edges_resize_and_loop() {
+    let mut t = Test::new(fixture::song());
+    let bar = t.p().bar();
+    let c = t.clip(1, 0);
+    let before = t.p().clone();
+    let r = t.clip_rect(c.id);
+    t.drag(vec2(r.right() - 2.0, r.bottom() - 8.0), vec2(r.right() - 2.0 - t.bars(1.0), r.bottom() - 8.0));
+    assert_eq!((t.clip(1, 0).len, t.clip(1, 0).loop_len), (bar * 3, None));
+    t.undoes_to(&before);
+    t.go();
+    let r = t.clip_rect(c.id);
+    t.drag(vec2(r.x + 2.0, r.center().y), vec2(r.x + 2.0 + t.bars(1.0), r.center().y));
+    let id = c.id;
+    let left = t.p().clip(id).unwrap().1.clone();
+    assert_eq!((left.start, left.offset, left.len), (bar, bar, bar * 3));
+    t.undoes_to(&before);
+    // The upper corner repeats: over the clip that follows, which makes room.
+    t.go();
+    let r = t.clip_rect(c.id);
+    t.drag(vec2(r.right() - 2.0, r.y + 5.0), vec2(r.right() - 2.0 + t.bars(2.0), r.y + 5.0));
+    let long = t.p().clip(id).unwrap().1.clone();
+    assert_eq!((long.len, long.loop_len), (bar * 6, Some(bar * 4)));
+    let next = t.p().tracks[1].clips.iter().find(|x| x.id != id).unwrap().clone();
+    assert_eq!((next.start, next.offset), (bar * 6, bar * 2));
+    t.undoes_to(&before);
+}
+
+#[test]
+fn selecting_with_clicks_and_a_band() {
+    let mut t = Test::new(fixture::song());
+    let (a, b) = (t.clip(0, 0).id, t.clip(1, 0).id);
+    t.click(t.clip_rect(a).center());
+    assert_eq!(t.page.desk.sel.clips, [a].into());
+    assert_eq!(t.page.desk.dock, Dock::Clip);
+    t.with(SHIFT, |t| t.click(t.clip_rect(b).center()));
+    assert_eq!(t.page.desk.sel.clips, [a, b].into());
+    t.with(SHIFT, |t| t.click(t.clip_rect(a).center()));
+    assert_eq!(t.page.desk.sel.clips, [b].into());
+    // From the free half of the lead up over the chords.
+    let (from, to) = (t.at(2, 1.0), t.at(1, 2.0));
+    t.drag(from, to);
+    assert_eq!(t.page.desk.sel.clips, [b].into());
+    let bar = t.p().bar();
+    assert_eq!(t.page.desk.sel.range, Some((bar, bar * 2)));
+    assert_eq!(t.page.desk.can_undo(), None);
+    t.key("cmd+a");
+    assert_eq!(t.page.desk.sel.clips.len(), 5);
+    // A click on nothing lets go and sets the cursor.
+    let at = t.at(2, 3.0);
+    t.click(at);
+    assert!(t.page.desk.sel.clips.is_empty() && t.page.desk.sel.range.is_none());
+    assert_eq!(t.page.desk.cursor, bar * 3);
+}
+
+#[test]
+fn swept_time_can_be_deleted_and_inserted() {
+    let mut t = Test::new(fixture::song());
+    let bar = t.p().bar();
+    let before = t.p().clone();
+    let (from, to) = (t.at(2, 1.0), t.at(2, 3.0));
+    t.drag(from, to);
+    t.key("cmd+shift+backspace");
+    assert_eq!(t.p().markers[1].tick, bar * 2);
+    assert_eq!(t.p().end(), bar * 6);
+    t.undoes_to(&before);
+    t.go();
+    let (from, to) = (t.at(2, 1.0), t.at(2, 3.0));
+    t.drag(from, to);
+    t.key("cmd+alt+i");
+    assert_eq!(t.p().end(), bar * 10);
+    t.undoes_to(&before);
+}
+
+#[test]
+fn drawing_a_clip() {
+    let mut t = Test::new(fixture::song());
+    let bar = t.p().bar();
+    let before = t.p().clone();
+    // Double-click: one bar.
+    let at = t.at(2, 1.4);
+    t.h.double_click(at).wait(600);
+    t.go();
+    let c = t.p().tracks[2].clips.iter().find(|c| c.start == bar).expect("a new clip").clone();
+    assert_eq!(c.len, bar);
+    assert_eq!(t.page.desk.sel.clips, [c.id].into());
+    t.undoes_to(&before);
+    // Held and dragged: longer.
+    let at = t.at(2, 0.4);
+    t.h.click(at).press(MouseButton::Primary);
+    t.h.move_to(at + vec2(t.bars(2.6), 0.0)).wait(32).release(MouseButton::Primary).wait(600);
+    t.go();
+    assert_eq!(t.p().tracks[2].clips.iter().find(|c| c.start == 0).map(|c| c.len), Some(bar * 3));
+    t.undoes_to(&before);
+    // Below the tracks: with a new one.
+    let below = vec2(t.at(0, 2.2).x, t.page.view.layout.add.bottom() + 20.0);
+    t.h.double_click(below).wait(600);
+    t.go();
+    assert_eq!(t.p().tracks.len(), 5);
+    assert_eq!(t.p().tracks[4].clips[0].start, bar * 2);
+    t.undoes_to(&before);
+}
+
+#[test]
+fn cutting_in_two_and_joining() {
+    let mut t = Test::new(fixture::song());
+    let bar = t.p().bar();
+    let id = t.clip(0, 0).id;
+    let at = t.at(0, 2.0);
+    t.with(CMD, |t| t.click(at));
+    let starts = |t: &Test| {
+        let mut v: Vec<_> = t.p().tracks[0].clips.iter().map(|c| c.start / bar).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(starts(&t), [0, 2]);
+    // By key at the playhead, whatever is on the track.
+    t.key("escape");
+    t.page.desk.locate(bar * 5);
+    t.key("s");
+    assert_eq!(starts(&t), [0, 2, 5]);
+    t.key("cmd+a");
+    t.with(SHIFT, |t| {
+        for (track, n) in [(1, 0), (1, 1), (2, 0), (3, 0)] {
+            t.click(t.clip_rect(t.clip(track, n).id).center());
+        }
+    });
+    t.key("j");
+    assert_eq!(starts(&t), [0]);
+    assert_eq!(t.p().tracks[0].clips[0].id, id);
+    assert_eq!(t.clip(0, 0).len, bar * 8);
+}
+
+#[test]
+fn keys_work_on_the_selection() {
+    let mut t = Test::new(fixture::song());
+    let bar = t.p().bar();
+    let id = t.clip(2, 0).id;
+    t.click(t.clip_rect(id).center());
+    let before = t.p().clone();
+    t.key("shift+left");
+    t.key("shift+left");
+    assert_eq!(t.clip(2, 0).start, bar * 2);
+    t.undoes_to(&before);
+    t.h.wait(1000);
+    t.key("alt+up");
+    assert_eq!(t.clip(2, 0).transpose, 1);
+    t.key("0");
+    assert!(t.clip(2, 0).muted);
+    t.key("0");
+    t.key("cmd+d");
+    assert_eq!(t.clip(2, 1).start, bar * 8);
+    t.key("backspace");
+    assert_eq!(t.p().tracks[2].clips.len(), 1);
+    t.click(t.clip_rect(id).center());
+    t.key("cmd+x");
+    assert!(t.p().tracks[2].clips.is_empty());
+    t.key("z");
+    let at = t.at(2, 1.0);
+    t.click(at);
+    assert_eq!(t.page.desk.cursor, bar);
+    t.key("cmd+v");
+    t.key("cmd+v");
+    assert_eq!(t.p().tracks[2].clips.iter().map(|c| c.start / bar).collect::<Vec<_>>(), [1, 5]);
+    t.key("cmd+l");
+    assert_eq!(t.p().loop_range, (bar * 5, bar * 9));
+}
+
+#[test]
+fn double_click_dives_into_a_clip() {
+    let mut t = Test::new(fixture::song());
+    let id = t.clip(1, 0).id;
+    let at = t.clip_rect(id).center();
+    t.h.double_click(at);
+    t.go();
+    assert_eq!(*t.page.desk.place(), Place::Clip(id));
+    assert!(t.page.desk.dive_from.is_some());
+    assert_eq!(t.page.desk.can_undo(), None);
+}
+
+#[test]
+fn the_ruler() {
+    let mut t = Test::new(fixture::song());
+    let bar = t.p().bar();
+    let bars = t.rect("bars");
+    let x = |t: &Test, b: f64| t.at(0, b).x;
+    let low = bars.bottom() - 5.0;
+    t.click(vec2(x(&t, 3.0) + 2.0, low));
+    assert_eq!(t.page.desk.cursor, bar * 3);
+    let before = t.p().clone();
+    t.drag(vec2(x(&t, 1.0), low), vec2(x(&t, 3.0), low));
+    assert_eq!(t.p().loop_range, (bar, bar * 3));
+    t.undoes_to(&before);
+    t.go();
+    let high = bars.y + 4.0;
+    t.drag(vec2(x(&t, 8.0) - 2.0, high), vec2(x(&t, 6.0), high));
+    assert_eq!(t.p().loop_range, (0, bar * 6));
+    t.drag(vec2(x(&t, 3.0), high), vec2(x(&t, 4.0), high));
+    assert_eq!(t.p().loop_range, (bar, bar * 7));
+    // Markers.
+    let m = t.rect("marker Chorus").center();
+    t.drag(m, m + vec2(-t.bars(1.0), 0.0));
+    assert_eq!(t.p().markers[1].tick, bar * 3);
+    let m = t.rect("marker Chorus").center();
+    t.h.double_click(m);
+    t.go();
+    t.h.type_text("Refrain").key("enter");
+    t.go();
+    assert_eq!(t.p().markers[1].name, "Refrain");
+    let lane = t.rect("markers");
+    let new = vec2(x(&t, 6.0) + 2.0, lane.center().y);
+    t.h.double_click(new);
+    t.go();
+    t.h.type_text("End").key("enter");
+    t.go();
+    assert_eq!(t.p().markers[2], Marker { tick: bar * 6, name: "End".into() });
+    let m = t.rect("marker End").center();
+    t.h.right_click(m);
+    t.go();
+    t.h.click_on("Delete marker");
+    t.go();
+    assert_eq!(t.p().markers.len(), 2);
+}
+
+#[test]
+fn tempo_changes() {
+    let mut t = Test::new(fixture::song());
+    let bar = t.p().bar();
+    let bars = t.rect("bars");
+    let at = vec2(t.at(0, 4.0).x + 1.0, bars.bottom() - 5.0);
+    t.h.right_click(at);
+    t.go();
+    t.h.click_on("Add tempo change here");
+    t.go();
+    assert_eq!(t.p().tempo.len(), 2);
+    let lane = t.rect("tempo");
+    let grip = vec2(t.at(0, 4.0).x, lane.center().y);
+    t.drag(grip, grip + vec2(t.bars(1.0), 0.0));
+    assert_eq!(t.p().tempo[1].tick, bar * 5);
+    let number = grip + vec2(t.bars(1.0) + 20.0, 0.0);
+    t.drag(number, number + vec2(0.0, -30.0));
+    assert!(t.p().tempo[1].bpm > 112.0);
+}
+
+#[test]
+fn track_heads() {
+    let mut t = Test::new(fixture::song());
+    let before = t.p().clone();
+    t.h.click_on("mute Bass");
+    t.go();
+    assert!(t.p().tracks[0].strip.mute);
+    t.h.click_on("solo Chords");
+    t.go();
+    assert!(t.p().tracks[1].strip.solo);
+    t.page.desk.undo();
+    t.undoes_to(&before);
+    t.go();
+    let v = t.rect("volume Bass").center();
+    t.drag(v, v + vec2(-40.0, 0.0));
+    assert!(t.p().tracks[0].strip.gain_db < -1.0);
+    t.undoes_to(&before);
+    t.go();
+    // Rename in place.
+    let name = t.rect("head Bass");
+    t.h.double_click(vec2(name.x + 50.0, name.y + 16.0));
+    t.go();
+    t.h.type_text("Low").key("enter");
+    t.go();
+    assert_eq!(t.p().tracks[0].name, "Low");
+    t.undoes_to(&before);
+    t.go();
+    // Clicking away keeps what was typed.
+    t.h.wait(600).double_click(vec2(name.x + 50.0, name.y + 16.0));
+    t.go();
+    t.h.type_text("Deep");
+    t.go();
+    let away = t.at(2, 1.0);
+    t.click(away);
+    assert_eq!(t.p().tracks[0].name, "Deep");
+    t.undoes_to(&before);
+    // Reorder and height.
+    t.go();
+    let (a, b) = (t.rect("head Bass"), t.rect("head Lead"));
+    t.drag(vec2(a.x + 60.0, a.y + 16.0), vec2(a.x + 60.0, b.bottom() - 10.0));
+    let names: Vec<_> = t.p().tracks.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["Chords", "Lead", "Bass", "Hats"]);
+    t.undoes_to(&before);
+    t.h.settle(&mut t.page, 1000);
+    let a = t.rect("head Bass");
+    t.drag(vec2(a.x + 60.0, a.bottom() - 1.0), vec2(a.x + 60.0, a.bottom() + 49.0));
+    let h = t.rect("head Bass").h;
+    assert!((h - a.h - 50.0).abs() < 2.0, "{h} {}", a.h);
+    t.undoes_to(&before);
+}
+
+#[test]
+fn track_menu() {
+    let mut t = Test::new(fixture::song());
+    let head = t.rect("head Chords");
+    t.h.right_click(vec2(head.x + 70.0, head.y + 14.0));
+    t.go();
+    t.h.click_on("Duplicate");
+    t.go();
+    assert_eq!(t.p().tracks.len(), 5);
+    assert_eq!(t.p().tracks[2].name, "Chords");
+    assert_eq!(t.page.desk.sel.track, Some(t.p().tracks[2].id));
+    t.key("cmd+backspace");
+    assert_eq!(t.p().tracks.len(), 4);
+    assert!(t.page.desk.sel.track.is_some());
+}
+
+#[test]
+fn automation_by_hand() {
+    let mut p = fixture::song();
+    let id = p.tracks[2].id;
+    p.track_mut(id).unwrap().show_automation = true;
+    p.track_mut(id).unwrap().lane_mut(Target::Gain);
+    let mut t = Test::new(p);
+    let lane = |t: &Test| t.p().tracks[2].automation[0].clone();
+    let r = t.page.view.layout.row(id).unwrap().lanes[0];
+    let x = |t: &Test, b: f64| t.at(0, b).x;
+    let before = t.p().clone();
+    // Double-click on nothing, then a click on the line.
+    let p1 = vec2(x(&t, 1.0), r.bottom() - 14.0);
+    t.h.double_click(p1).wait(700);
+    t.go();
+    assert_eq!(lane(&t).points.len(), 1);
+    assert_eq!(lane(&t).points[0].tick, t.p().bar());
+    t.undoes_to(&before);
+    t.go();
+    t.h.double_click(p1).wait(700);
+    t.go();
+    let p2 = vec2(x(&t, 3.0), p1.y);
+    t.click(p2);
+    assert_eq!(lane(&t).points.len(), 2);
+    // Move the second up, bend the line between.
+    let up = vec2(p2.x, r.y + 14.0);
+    t.drag(p2, up);
+    assert!(lane(&t).points[1].value > lane(&t).points[0].value + 10.0);
+    let mid = vec2((p1.x + p2.x) * 0.5, (p1.y + up.y) * 0.5);
+    t.drag(mid, mid + vec2(0.0, 12.0));
+    assert!(lane(&t).points[0].bend > 0.1, "{:?}", lane(&t).points);
+    // Both at once with a box, then as a group.
+    t.drag(vec2(x(&t, 0.5), r.y + 3.0), vec2(x(&t, 3.5), r.bottom() - 4.0));
+    assert_eq!(t.page.view.chosen.ticks.len(), 2);
+    let old = lane(&t);
+    t.drag(up, up + vec2(t.bars(1.0), 0.0));
+    assert_eq!(lane(&t).points[0].tick, old.points[0].tick + t.p().bar());
+    t.key("backspace");
+    assert!(lane(&t).points.is_empty());
+    assert_eq!(t.p().tracks[2].clips.len(), 1);
+    // By hand.
+    t.with(ALT, |t| t.drag(vec2(x(t, 1.0), r.y + 10.0), vec2(x(t, 3.0), r.bottom() - 10.0)));
+    let n = lane(&t).points.len();
+    assert!((2..6).contains(&n), "{n}");
+    // Double-click on a point deletes it.
+    let q = lane(&t).points[0];
+    let spec = innards_song::score::gain_spec();
+    let y = super::lanes::y_of(super::lanes::area(r), spec.to_unit(q.value));
+    let at = vec2(x(&t, 1.0), y);
+    t.h.wait(1000).double_click(at);
+    t.go();
+    assert_eq!(lane(&t).points.len(), n - 1);
+}
+
+#[test]
+fn a_flat_line_can_be_pulled() {
+    let mut p = fixture::song();
+    let id = p.tracks[0].id;
+    p.track_mut(id).unwrap().show_automation = true;
+    p.track_mut(id).unwrap().lane_mut(Target::Pan);
+    let mut t = Test::new(p);
+    let before = t.p().clone();
+    let r = t.page.view.layout.row(id).unwrap().lanes[0];
+    let from = vec2(t.at(0, 2.0).x, r.center().y);
+    t.drag(from, from + vec2(0.0, -15.0));
+    let l = &t.p().tracks[0].automation[0];
+    assert!(l.points.len() == 1 && l.points[0].value > 0.2);
+    t.undoes_to(&before);
+}
+
+#[test]
+fn getting_around() {
+    let mut t = Test::new(dense());
+    let v = |t: &Test| (t.page.view.axis, t.page.view.scroll, t.page.view.zoom);
+    let at = t.at(3, 2.0);
+    let (a, ..) = v(&t);
+    t.h.move_to(at).scroll(-120.0, 0.0);
+    t.go();
+    assert!(v(&t).0.start > a.start);
+    let under = t.page.view.time.tick(at.x);
+    t.h.mods(CMD).scroll(0.0, 60.0).wait(16).mods(Mods::NONE);
+    t.go();
+    assert!(v(&t).0.scale > a.scale * 1.2);
+    assert!((t.page.view.time.tick(at.x) - under).abs() < 30.0);
+    t.h.pinch(1.2);
+    t.go();
+    let (.., zoom) = v(&t);
+    t.h.mods(ALT).scroll(0.0, 60.0).wait(16).mods(Mods::NONE);
+    t.go();
+    assert!(v(&t).2 > zoom);
+    t.h.scroll(0.0, -200.0);
+    t.go();
+    assert!(v(&t).1 > 0.0);
+    t.key("z");
+    let (axis, scroll, _) = v(&t);
+    assert!(axis.start == 0.0 && scroll == 0.0);
+    // Again goes back.
+    t.key("z");
+    assert!(v(&t).0.start > 0.0);
+    // The frame in the overview.
+    let o = t.rect("overview");
+    t.h.click(vec2(o.right() - 60.0, o.center().y));
+    t.go();
+    assert!(v(&t).0.start > axis.start);
+}
+
+#[test]
+fn the_view_follows_the_playhead() {
+    let mut t = Test::new(dense());
+    t.h.pinch(1.0);
+    t.page.view.axis.scale = 60.0;
+    t.page.desk.locate(PPQ * 14);
+    t.page.desk.toggle_play();
+    let mut seen = 0;
+    for _ in 0..400 {
+        t.page.desk.run(1.0 / 60.0);
+        t.h.frame(&mut t.page);
+        let x = t.page.view.time.pxf(t.page.desk.now());
+        seen += (x >= t.page.view.time.x && x <= t.page.view.time.right()) as u32;
+    }
+    assert!(seen >= 398, "{seen}");
+    assert!(t.page.view.axis.start > 1.0);
+}
+
+#[test]
+fn dropping_things() {
+    let mut p = fixture::song();
+    p.samples.insert("kit/tick", Arc::new(Sample::mono("tick", 48_000.0, vec![0.3; 48_000])));
+    let mut t = Test::new(p);
+    let bar = t.p().bar();
+    let before = t.p().clone();
+    t.page.sample = Some("kit/tick".into());
+    // Over an audio track: there.
+    let to = t.at(3, 2.0);
+    t.drag(vec2(20.0, 10.0), to);
+    let c = t.p().tracks[3].clips.iter().find(|c| c.name == "tick").expect("dropped").clone();
+    assert_eq!(c.start, bar * 2);
+    assert_eq!(t.p().tracks.len(), 4);
+    t.undoes_to(&before);
+    // Over an instrument: a new track.
+    let to = t.at(0, 1.0);
+    t.drag(vec2(20.0, 10.0), to);
+    assert_eq!((t.p().tracks.len(), t.p().tracks[4].clips[0].start), (5, bar));
+    t.undoes_to(&before);
+    let (track, tick) = t.page.view.at(&t.page.desk, to).expect("on the stage");
+    assert_eq!((track, tick), (Some(before.tracks[0].id), bar));
+    // An instrument from the browser, if there are any yet.
+    let Some(d) = innards_devices::devices().find(|d| !d.is_effect()) else { return };
+    t.page.sample = None;
+    t.page.device = Some(d.id.into());
+    let below = vec2(t.at(0, 2.0).x, t.page.view.layout.add.center().y);
+    t.drag(vec2(20.0, 10.0), below);
+    assert_eq!(t.p().tracks.len(), 5);
+}
+
+#[test]
+fn files_become_clips() {
+    let dir = std::env::temp_dir().join(format!("innards-arrange-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let files = ["one.wav", "two.wav"].map(|n| dir.join(n));
+    for f in &files {
+        Sample::mono("x", 48_000.0, vec![0.3; 48_000]).save_wav(f).unwrap();
+    }
+    let mut t = Test::new(fixture::song());
+    let before = t.p().clone();
+    let hats = before.tracks[3].id;
+    let one = t.page.desk.import(&files[0], Some(hats), 0).expect("read");
+    let end = t.p().clip(one).unwrap().1.end();
+    let two = t.page.desk.import(&files[1], Some(hats), end).expect("read");
+    assert_eq!(t.p().clip(one).unwrap().1.end(), t.p().clip(two).unwrap().1.start);
+    t.page.desk.undo();
+    t.undoes_to(&before);
+    // Onto an instrument: a track of its own, still one step to undo.
+    t.page.desk.import(&files[0], Some(before.tracks[0].id), 0);
+    assert_eq!((t.p().tracks.len(), t.p().tracks[4].name.as_str()), (5, "one"));
+    t.undoes_to(&before);
+    assert!(t.page.desk.import(&dir.join("none.wav"), None, 0).is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_empty_song_invites() {
+    let mut t = Test::new(Project::new("Untitled", 120.0));
+    assert!(t.h.find("Add an instrument").is_some());
+    let r = t.page.view.layout.lanes;
+    t.h.double_click(vec2(r.x + 40.0, r.y + 30.0)).wait(600);
+    t.go();
+    assert_eq!(t.p().tracks.len(), 1);
+    assert_eq!(t.p().tracks[0].clips.len(), 1);
+}
+
+#[test]
+fn the_grid() {
+    let mut t = Test::new(fixture::song());
+    t.key("g");
+    assert!(!t.page.desk.grid.on);
+    t.h.click_on("grid");
+    t.go();
+    t.h.click_on("1/8 triplet");
+    t.go();
+    assert_eq!((t.page.desk.grid.step, t.page.desk.grid.on), (PPQ / 3, true));
+    t.h.click_on("grid");
+    t.go();
+    t.h.click_on("Adaptive");
+    t.go();
+    assert!(t.page.view.adaptive);
+}
+
+// ---- a full-grown song ---------------------------------------------------------
+
+/// 24 tracks and three buses over 72 bars, with drums, long recordings,
+/// automation, markers and tempo changes.
+fn dense() -> Project {
+    let mut p = Project::new("Night bus", 124.0);
+    let bar = p.bar();
+    let synth = fixture::synth();
+    let mut drums = (*synth).clone();
+    drums.meta.category = "drums".into();
+    let drums = Arc::new(drums);
+    let mut seed = 7u64;
+    let mut dice = move |n: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) % n
+    };
+    let hue = |i: usize| innards_ui::theme::TRACK_HUES[i % 12];
+    let parts = [(0, "Intro"), (8, "Verse"), (24, "Chorus"), (32, "Verse 2"), (48, "Bridge"), (56, "Chorus 2"), (68, "Outro")];
+    p.markers = parts.iter().map(|(b, n)| Marker { tick: bar * b, name: n.to_string() }).collect();
+    p.tempo.push(TempoPoint { tick: bar * 48, bpm: 118.0 });
+    p.tempo.push(TempoPoint { tick: bar * 56, bpm: 126.0 });
+
+    let names = [
+        "Kick", "Snare", "Kit", "Percussion", "Sub", "Bass", "Bass growl", "Rhodes", "Piano", "Pad low", "Pad high", "Strings", "Arp", "Arp 2",
+        "Pluck", "Lead", "Counter", "Bells", "Vocal", "Vocal double", "Choir", "Guitar", "Field recording", "Risers",
+    ];
+    let scale = [0, 2, 3, 5, 7, 8, 10];
+    let voice = |i: usize, s: &str| Arc::new(voice(i as u32, s));
+    for (i, name) in names.iter().enumerate() {
+        let audio = i >= 18;
+        let id = p.add_track(name, if audio { TrackKind::Audio } else { TrackKind::Instrument }, hue(i));
+        if audio {
+            let sample = format!("takes/{name}");
+            p.samples.insert(&sample, voice(i, name));
+            let mut at = bar * (8 + dice(4) as Tick * 2);
+            while at < bar * 68 {
+                let len = bar * [2, 4, 4, 8][dice(4) as usize];
+                let clip = p.fresh_id();
+                let content = Content::Audio(AudioClip {
+                    sample: sample.clone(),
+                    start: dice(20) as f64,
+                    fade_in: [0.003, 0.4, 1.5][dice(3) as usize],
+                    fade_out: [0.01, 0.8][dice(2) as usize],
+                    gain_db: -(dice(6) as f32),
+                    ..Default::default()
+                });
+                let c = Clip { id: clip, start: at, len, name: format!("{name} {}", 1 + dice(5)), content, muted: dice(9) == 0, ..Default::default() };
+                p.track_mut(id).unwrap().clips.push(Arc::new(c));
+                at += len + bar * [0, 0, 2, 4][dice(4) as usize];
+            }
+            continue;
+        }
+        p.set_instrument(id, if i < 4 { &drums } else { &synth });
+        let base = [36, 38, 36, 42, 28, 33, 33, 52, 57, 45, 64, 55, 60, 67, 62, 69, 64, 76][i];
+        let mut at = bar * [0, 8, 0, 4, 8, 8, 24, 0, 16, 0, 24, 24, 8, 32, 16, 24, 32, 48][i];
+        while at < bar * 70 {
+            let len = [4, 8, 8][dice(3) as usize];
+            let own = [1, 2, 4][dice(3) as usize];
+            let mut notes = Vec::new();
+            for step in 0..own * 16 {
+                let s = step as f64 * 0.25;
+                let vel = 0.45 + dice(50) as f32 * 0.01;
+                match i {
+                    0 if step % 4 == 0 => notes.push(Note::new(s, 0.2, 36, 0.95)),
+                    1 if step % 8 == 4 => notes.push(Note::new(s, 0.2, 38, 0.9)),
+                    2 => {
+                        if step % 2 == 0 {
+                            notes.push(Note::new(s, 0.1, 42, vel));
+                        }
+                        if step % 8 == 4 || dice(9) == 0 {
+                            notes.push(Note::new(s, 0.1, 39, vel));
+                        }
+                        if dice(11) == 0 {
+                            notes.push(Note::new(s, 0.4, 46, vel));
+                        }
+                    }
+                    3 if dice(3) == 0 => notes.push(Note::new(s, 0.1, 60 + dice(5) as u8, vel)),
+                    4..=6 if step % 2 == 0 && dice(4) > 0 => {
+                        notes.push(Note::new(s, 0.45, base + scale[(step / 16 * 3 % 5) as usize] + if dice(5) == 0 { 12 } else { 0 }, vel));
+                    }
+                    7..=11 if step % 16 == 0 => {
+                        let root = (step / 16 * 3) % 7;
+                        for k in [0, 2, 4, 6] {
+                            let d = root + k;
+                            notes.push(Note::new(s, if i < 9 { 1.5 } else { 3.9 }, base + scale[(d % 7) as usize] + 12 * (d / 7) as u8, 0.6));
+                        }
+                    }
+                    12..=14 => notes.push(Note::new(s, 0.2, base + scale[(step * 2 % 7) as usize] + 12 * (step / 3 % 2) as u8, vel)),
+                    15.. if step % 3 == 0 && dice(3) > 0 => {
+                        notes.push(Note::new(s, 0.25 * (1 + dice(4)) as f64, base + scale[dice(7) as usize], vel));
+                    }
+                    _ => {}
+                }
+            }
+            let c = p.add_notes(id, at, bar * len, &format!("{name} {}", (b'a' + dice(4) as u8) as char), notes);
+            let c = p.clip_mut(c).unwrap();
+            c.loop_len = (own < len).then_some(bar * own);
+            c.muted = dice(14) == 0;
+            at += bar * (len + [0, 0, 0, 8][dice(4) as usize]);
+        }
+    }
+    for (i, name) in ["Drums", "Room", "Echo"].iter().enumerate() {
+        let b = p.add_track(name, TrackKind::Bus, hue(i * 4 + 1));
+        if i == 0 {
+            for t in 0..4 {
+                let id = p.tracks[t].id;
+                p.track_mut(id).unwrap().output = Some(b);
+            }
+        }
+    }
+    for (t, db) in [(4, -3.0), (7, -6.5), (12, -9.0), (18, -2.0)] {
+        let id = p.tracks[t].id;
+        p.track_mut(id).unwrap().strip.gain_db = db;
+        p.track_mut(id).unwrap().strip.pan = if t % 2 == 0 { -0.3 } else { 0.4 };
+    }
+    let bass = p.tracks[5].id;
+    let d = p.tracks[5].instrument.as_ref().unwrap().id;
+    let t = p.track_mut(bass).unwrap();
+    t.show_automation = true;
+    let l = t.lane_mut(Target::Param { device: d, name: "cutoff".into() });
+    for (b, v, bend) in [(8.0, 300.0, 0.4), (24.0, 6000.0, 0.0), (32.0, 5000.0, -0.6), (36.0, 700.0, 0.0), (48.0, 500.0, 0.7), (56.0, 9000.0, 0.0)] {
+        l.points.push(Point { bend, ..Point::new(b * 4.0, v) });
+    }
+    p.loop_range = (bar * 24, bar * 32);
+    p
+}
+
+/// Something like a voice: phrases of humming with pauses.
+fn voice(seed: u32, name: &str) -> Sample {
+    let rate = 8000.0;
+    let mut noise = seed.wrapping_mul(2_654_435_761) | 1;
+    let mut level = 0.0f32;
+    let mut goal = 0.0;
+    let x = (0..(rate as usize * 50)).map(|i| {
+        noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let r = noise as f32 / u32::MAX as f32;
+        if i % 1700 == 0 {
+            goal = if r < 0.3 { 0.0 } else { r * 0.85 };
+        }
+        level += (goal - level) * 0.0025;
+        let t = i as f32 / rate;
+        level * ((t * 210.0 * std::f32::consts::TAU).sin() * 0.6 + (r - 0.5) * 0.7) * (0.8 + 0.2 * (t * 5.0).sin())
+    });
+    Sample::mono(name, rate, x.collect())
+}
+
+/// Pictures for looking at: `INNARDS_SHOTS=folder cargo test -p innards
+/// pictures -- --ignored`.
+#[test]
+#[ignore]
+fn pictures() {
+    let Ok(dir) = std::env::var("INNARDS_SHOTS") else { return };
+    let dir = std::path::PathBuf::from(dir);
+    let look = |name: &str, p: Project, (w, h): (u32, u32), f: &mut dyn FnMut(&mut Test)| {
+        let mut t = Test::new(p);
+        t.h = Headless::new(w, h, 2.0).expect("headless");
+        t.page.view = Arrange::default();
+        t.go();
+        f(&mut t);
+        t.h.frame(&mut t.page);
+        t.h.screenshot(&dir.join(format!("{name}.png"))).expect("picture");
+    };
+    let play = |t: &mut Test, bar: f64, seconds: f32| {
+        t.page.desk.locate((bar * t.p().bar() as f64) as Tick);
+        t.page.desk.toggle_play();
+        for _ in 0..(seconds * 60.0) as usize {
+            t.page.desk.run(1.0 / 60.0);
+            t.h.frame(&mut t.page);
+        }
+    };
+    look("dense", dense(), (1440, 900), &mut |t| play(t, 25.0, 2.5));
+    look("dense-large", dense(), (1920, 1080), &mut |t| play(t, 57.0, 2.5));
+    look("dense-small", dense(), (1100, 700), &mut |t| t.key("z"));
+    look("close", dense(), (1440, 900), &mut |t| {
+        t.page.view.axis.scale = 46.0;
+        t.page.view.zoom = 1.3;
+        play(t, 24.5, 2.5);
+    });
+    look("audio", dense(), (1440, 900), &mut |t| {
+        t.page.view.axis.scale = 30.0;
+        t.page.view.zoom = 1.2;
+        t.page.view.scroll = 9000.0;
+        play(t, 34.0, 2.0);
+    });
+    look("move", fixture::song(), (1100, 700), &mut |t| {
+        let from = t.clip_rect(t.clip(2, 0).id).center();
+        t.h.drag_hold(from, from + vec2(-t.bars(2.0), -t.page.view.layout.rows[0].main.h));
+    });
+    look("band", dense(), (1440, 900), &mut |t| {
+        let (a, b) = (t.at(4, 3.0), t.at(8, 20.0));
+        t.h.drag_hold(a, b);
+    });
+    look("draw", fixture::song(), (1100, 700), &mut |t| {
+        let at = t.at(2, 1.2);
+        let to = at + vec2(t.bars(1.6), 0.0);
+        t.h.click(at).press(MouseButton::Primary).move_to(to);
+    });
+    look("scissors", fixture::song(), (1100, 700), &mut |t| {
+        let at = t.at(0, 2.02);
+        t.h.move_to(at).mods(CMD).wait(300);
+    });
+    look("empty", Project::new("Untitled", 120.0), (1100, 700), &mut |_| {});
+    look("reorder", fixture::song(), (1100, 700), &mut |t| {
+        let (a, b) = (t.rect("head Bass"), t.rect("head Lead"));
+        t.h.drag_hold(vec2(a.x + 60.0, a.y + 16.0), vec2(a.x + 60.0, b.bottom() - 10.0)).wait(80);
+    });
+    look("points", fixture::song(), (1100, 700), &mut |t| {
+        let a = t.p().tracks[2].id;
+        t.page.desk.edit("x", |p| {
+            let t = p.track_mut(a).unwrap();
+            t.show_automation = true;
+            t.lane_mut(Target::Gain).points = vec![Point::new(4.0, -30.0), Point::new(16.0, 0.0)];
+        });
+        t.go();
+        let r = t.page.view.layout.row(a).unwrap().lanes[0];
+        let from = vec2(t.at(0, 4.0).x, super::lanes::y_of(super::lanes::area(r), innards_song::score::gain_spec().to_unit(0.0)));
+        t.h.drag_hold(from, from + vec2(t.bars(1.0), 14.0));
+    });
+    look("sample", fixture::song(), (1100, 700), &mut |t| {
+        t.page.desk.p.samples.insert("kit/loop", Arc::new(voice(3, "loop").clone()));
+        t.page.sample = Some("kit/loop".into());
+        let to = vec2(t.at(3, 1.0).x, t.page.view.layout.add.center().y);
+        t.h.drag_hold(vec2(20.0, 10.0), to);
+    });
+    look("colour", fixture::song(), (1100, 700), &mut |t| {
+        let head = t.rect("head Chords");
+        t.h.right_click(vec2(head.x + 70.0, head.y + 14.0));
+        t.go();
+        t.h.click_on("Colour…");
+        t.go();
+    });
+    look("menu", dense(), (1440, 900), &mut |t| {
+        let at = t.at(7, 10.3);
+        t.h.right_click(at).wait(400);
+    });
+    look("automation", fixture::song(), (1100, 700), &mut |t| {
+        let (a, b) = (t.p().tracks[0].id, t.p().tracks[2].id);
+        let d = t.p().tracks[0].instrument.as_ref().unwrap().id;
+        t.page.desk.edit("x", |p| {
+            let t = p.track_mut(a).unwrap();
+            t.show_automation = true;
+            t.lane_mut(Target::Param { device: d, name: "cutoff".into() }).points =
+                vec![Point::new(0.0, 200.0), Point { bend: 0.5, ..Point::new(8.0, 900.0) }, Point::new(16.0, 9000.0), Point { hold: true, ..Point::new(24.0, 2000.0) }, Point::new(28.0, 400.0)];
+            t.lane_mut(Target::Pan).points = vec![Point::new(4.0, -0.7), Point::new(12.0, 0.6), Point::new(20.0, 0.0)];
+            p.track_mut(b).unwrap().show_automation = true;
+        });
+        t.go();
+        let r = t.page.view.layout.row(a).unwrap().lanes[0];
+        let x = t.at(0, 4.0).x;
+        t.h.drag_hold(vec2(t.at(0, 1.5).x, r.y + 3.0), vec2(t.at(0, 5.0).x, r.bottom() - 3.0)).release(MouseButton::Primary).wait(600);
+        t.go();
+        play(t, 2.0, 1.0);
+        t.h.move_to(vec2(x, r.center().y));
+    });
+}
+
+/// CPU time of a frame of the arrangement alone, playing the big song.
+#[test]
+#[ignore]
+fn how_long_a_frame_takes() {
+    for (what, scale) in [("whole song", 0.0), ("close", 40.0)] {
+        let mut t = Test::new(dense());
+        t.h = Headless::new(1920, 1080, 2.0).expect("headless");
+        t.go();
+        if scale > 0.0 {
+            t.page.view.axis.scale = scale;
+        }
+        t.page.desk.locate(PPQ * 4 * 25);
+        t.page.desk.toggle_play();
+        let mut times = Vec::new();
+        for i in 0..240 {
+            t.page.desk.run(1.0 / 60.0);
+            let since = std::time::Instant::now();
+            t.h.frame(&mut t.page);
+            if i > 60 {
+                times.push(since.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+        times.sort_by(f64::total_cmp);
+        println!("{what}: median {:.2} ms, best {:.2}, 95% {:.2}", times[times.len() / 2], times[0], times[times.len() * 95 / 100]);
+    }
+}

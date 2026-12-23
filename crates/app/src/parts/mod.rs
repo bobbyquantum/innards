@@ -5,6 +5,7 @@ pub mod ear;
 pub mod hand;
 pub mod looks;
 pub mod payload;
+pub mod peaks;
 pub mod plate;
 pub mod thumb;
 

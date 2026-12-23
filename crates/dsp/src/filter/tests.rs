@@ -382,3 +382,24 @@ fn small_filters() {
     let mix: Vec<f32> = y[0].iter().zip(&x).map(|(a, b)| a + b).collect();
     assert!(peak(&mix[12_000..]) < 1e-3);
 }
+
+#[test]
+fn filters_sleep_in_silence_and_wake_up_unchanged() {
+    // A burst, a second of silence (long enough to fall asleep), a burst.
+    let burst = sine(220.0, 0.5, SR, 9600);
+    let mut x = burst.clone();
+    x.resize(57_600, 0.0);
+    x.extend(&burst);
+    let tones = [("cutoff", 900.0), ("resonance", 0.6)];
+    for (kind, p) in [("ladder", &tones[..]), ("acid", &tones), ("formant", &[("vowel", 1.3)]), ("comb", &[("freq", 311.0)])] {
+        let y = &through(kind, &mode(0), p, &x, SR)[0];
+        assert!(y[50_000..57_600].iter().all(|v| *v == 0.0), "{kind} never slept");
+        let d = (0..9600).map(|i| (y[i] - y[57_600 + i]).abs()).fold(0.0, f32::max);
+        assert!(d < 1e-3, "{kind} woke up different by {d}");
+    }
+    // Singing on its own must still work from silence.
+    for kind in ["ladder", "acid"] {
+        let y = &through(kind, &mode(0), &[("cutoff", 900.0), ("resonance", 1.0)], &vec![0.0; 96_000], SR)[0];
+        assert!(rms(&y[80_000..]) > 0.01, "{kind} is asleep at full resonance");
+    }
+}

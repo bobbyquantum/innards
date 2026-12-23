@@ -21,7 +21,7 @@ const DIVE_SECONDS: f64 = 0.34;
 
 pub struct Shell {
     pub desk: Desk,
-    views: Views,
+    pub(crate) views: Views,
     ear: Ear,
     keys: keys::Keys,
     dialogs: dialogs::Dialogs,
@@ -164,7 +164,7 @@ impl Shell {
         if b.show(ui, close).clicked {
             self.dock_open = false;
         }
-        ui.clip(head.union(r), 0.0, |ui| self.views.dock(ui, &mut self.desk, r, head));
+        ui.clip(r.union(head), 0.0, |ui| self.views.dock(ui, &mut self.desk, r, head));
     }
 
     fn rail(&mut self, ui: &mut Ui, r: Rect) {

@@ -1,99 +1,120 @@
 //! The vocal tract: a cascade of formant resonators with nasal poles and
 //! zeros for everything voiced or breathed, and a parallel branch for noise
 //! made at a constriction.
+//!
+//! A real tract has an endless series of resonances. Leave out all but the
+//! first few, as formant synthesisers do, and the highs come out tens of
+//! decibels too weak (the "higher-pole correction"). So this one starts from
+//! a complete neutral tube, resonances at ½, 1½, 2½ … spacings right up to
+//! Nyquist, which has a flat envelope. Then five pole-zero sections each
+//! take one of its low resonances out and put a formant of speech in.
 
 use std::f32::consts::PI;
 
 /// Formants that move with speech.
 pub const FORMANTS: usize = 5;
-/// Resonators in the cascade. The rest are the tube's higher resonances, all
-/// the way to Nyquist: together with the images that sampling adds they make
-/// up the endless series a real tube has. (With only a few formants the
-/// highs would be missing tens of decibels, the "higher-pole correction".)
+/// Most resonances in the neutral tube.
 const STAGES: usize = 44;
-/// Spacing of the higher resonances of an average man.
+/// Their spacing for an average man.
 pub const SPACING: f32 = 1000.0;
 
-/// The cascade, as rotating two-pole resonators without zeros and with unity
-/// gain at DC. They are stable however fast they move. Each stage reads the
-/// output its neighbour had one sample ago, so that all of them can be
-/// computed at once; the half millisecond of delay doesn't matter.
-///
-/// Sound goes from the highest resonance down to F1, so that kinks in the
-/// movement of a formant don't get the treble boost of the upper ones. That
-/// boost, 100 dB and more before F1–F5 take it away again, is why this is
-/// in double precision.
-struct Cascade {
-    used: usize,
-    cos: [f64; STAGES],
-    sin: [f64; STAGES],
-    gain: [f64; STAGES],
-    /// Change of all three per sample. Steps instead of ramps would add
-    /// images of the voice around multiples of the control rate.
-    ramp: [[f64; FORMANTS]; 3],
-    u: [f64; STAGES],
-    v: [f64; STAGES],
+/// Losses of the neutral tube's resonances: growing, uneven, as in a throat.
+fn neutral_bw(k: usize) -> f32 {
+    let k = k as f32;
+    100.0 + 55.0 * k + 25.0 * (k * 2.4).sin()
 }
 
-/// Coefficients (cos, sin, gain) of one resonance.
+/// Coefficients (cos, sin, gain) of a rotating two-pole resonance: its pole
+/// is at the given frequency and bandwidth, its gain at DC is 1.
 fn rotation(hz: f32, bw: f32, sr: f32) -> [f64; 3] {
     let r = (-std::f64::consts::PI * (bw / sr) as f64).exp();
     let (s, c) = (std::f64::consts::TAU * (hz / sr) as f64).sin_cos();
     [r * c, r * s, (1.0 - 2.0 * r * c + r * r) / (r * s)]
 }
 
-impl Cascade {
+/// The neutral tube, all-pole. Each stage reads the output its neighbour had
+/// one sample ago, so that all of them can be computed at once; the half
+/// millisecond of delay doesn't matter. In double precision, because single
+/// stages boost and cut the treble by up to 60 dB.
+struct Neutral {
+    used: usize,
+    cos: [f64; STAGES],
+    sin: [f64; STAGES],
+    gain: [f64; STAGES],
+    u: [f64; STAGES],
+    v: [f64; STAGES],
+    /// Two real poles at Nyquist, see `resize`.
+    edge_pole: f32,
+    edge: [f32; 2],
+}
+
+impl Neutral {
     fn new() -> Self {
         Self {
-            used: FORMANTS,
+            used: 1,
             cos: [0.0; STAGES],
             sin: [0.0; STAGES],
             gain: [0.0; STAGES],
-            ramp: [[0.0; FORMANTS]; 3],
             u: [0.0; STAGES],
             v: [0.0; STAGES],
+            edge_pole: 0.0,
+            edge: [0.0; 2],
         }
     }
     fn clear(&mut self) {
         (self.u, self.v) = ([0.0; STAGES], [0.0; STAGES]);
+        self.edge = [0.0; 2];
     }
-    fn set(&mut self, i: usize, hz: f32, bw: f32, sr: f32) {
-        [self.cos[i], self.sin[i], self.gain[i]] = rotation(hz, bw, sr);
-    }
-    /// Get there in `n` samples.
-    fn glide(&mut self, i: usize, hz: f32, bw: f32, sr: f32, n: f32) {
-        let to = rotation(hz, bw, sr);
-        let now = [self.cos[i], self.sin[i], self.gain[i]];
-        (0..3).for_each(|k| self.ramp[k][i] = (to[k] - now[k]) / n as f64);
-    }
-    /// Use `used` stages from now on.
-    fn count(&mut self, used: usize) {
-        self.used = used;
+
+    /// The one resonance that is about to cross Nyquist fades out as a pair
+    /// of real poles, so that the size can change without steps in the treble.
+    fn resize(&mut self, size: f32, sr: f32) {
+        let ny = 0.5 * sr;
+        let step = SPACING * size;
+        let at = |k: usize| (k as f32 + 0.5) * step;
+        let count = (0..STAGES).take_while(|k| at(*k) < ny - 0.15 * step).count().max(FORMANTS);
+        let beyond = ((at(count) - ny) / step + 0.15).clamp(0.0, 1.0);
+        self.edge_pole = (1.0 - beyond) * (-PI * neutral_bw(count) / sr).exp();
+        let moved = self.used != count;
+        for i in 0..count {
+            // Alternately from the bottom and the top, which cut and boost
+            // the extreme highs, to stay near level all along the way.
+            let k = if i % 2 == 0 { i / 2 } else { count - 1 - i / 2 };
+            [self.cos[i], self.sin[i], self.gain[i]] = rotation(at(k), neutral_bw(k), sr);
+            if moved {
+                // Stages change places: start them where the slow part of
+                // the signal would have them.
+                self.u[i] = self.v[i] * (1.0 - self.cos[i]) / self.sin[i];
+            }
+        }
+        self.used = count;
         for a in [&mut self.u, &mut self.v, &mut self.gain, &mut self.cos, &mut self.sin] {
-            a[used..].fill(0.0);
+            a[count..].fill(0.0);
         }
     }
+
     #[inline]
-    fn tick(&mut self, x: f32, damp_first: f32) -> f32 {
+    fn tick(&mut self, x: f32) -> f32 {
+        let p = self.edge_pole;
+        self.edge[0] = (1.0 + p) * x - p * self.edge[0];
+        self.edge[1] = (1.0 + p) * self.edge[0] - p * self.edge[1];
         // Whole groups of four, so that this vectorises.
         let n = self.used.next_multiple_of(4).min(STAGES);
         let mut input = [0.0; STAGES];
-        input[..n - 1].copy_from_slice(&self.v[1..n]);
-        input[self.used - 1] = x as f64;
-        self.u[0] *= damp_first as f64;
-        self.v[0] *= damp_first as f64;
+        input[0] = self.edge[1] as f64;
+        input[1..n].copy_from_slice(&self.v[..n - 1]);
         for i in 0..n {
             let (u, v) = (self.u[i], self.v[i]);
             self.u[i] = self.cos[i] * u - self.sin[i] * v + self.gain[i] * input[i];
             self.v[i] = self.sin[i] * u + self.cos[i] * v;
         }
-        for i in 0..FORMANTS {
-            self.cos[i] += self.ramp[0][i];
-            self.sin[i] += self.ramp[1][i];
-            self.gain[i] += self.ramp[2][i];
-        }
-        self.v[0] as f32
+        self.v[self.used - 1] as f32
     }
+}
+
+/// Filter state that no sound could have brought about.
+fn blown(x: f32) -> bool {
+    x.is_nan() || x > 1e6
 }
 
 /// Two-pole state-variable filter (trapezoidal), which stays well-behaved
@@ -136,7 +157,7 @@ impl Svf {
         (self.s1, self.s2) = (0.0, 0.0);
     }
     fn broken(&self) -> bool {
-        !(self.s1.abs() + self.s2.abs() < 1e6)
+        blown(self.s1.abs() + self.s2.abs())
     }
     fn flush(&mut self) {
         if self.s1.abs() + self.s2.abs() < 1e-15 {
@@ -145,22 +166,35 @@ impl Svf {
     }
 }
 
-/// A resonance paired with an antiresonance, unity gain at DC. Moves by
-/// ramping its coefficients, for the same reason as the cascade.
+/// A resonance paired with an antiresonance, unity gain at DC. It glides by
+/// ramping its coefficients every sample: steps at control rate would add
+/// images of the voice around multiples of 6 kHz.
 #[derive(Clone, Copy, Default)]
 struct PoleZero {
-    /// a1, a2, a3, k of the filter, then band and high gain.
+    /// a1, a2, a3, k of a state-variable filter, then band and high gain.
     c: [f32; 6],
     ramp: [f32; 6],
     s: [f32; 2],
 }
 
+/// Frequency and damping of the bilinear prototype whose digital pole (or
+/// zero) sits exactly where [`rotation`] would put it.
+fn prototype([hz, bw]: [f32; 2], sr: f32) -> (f32, f32) {
+    let r = (-PI * bw / sr).exp();
+    let c = 2.0 * r * (2.0 * PI * hz / sr).cos();
+    let d = 1.0 + c + r * r;
+    let g = ((1.0 - c + r * r) / d).sqrt();
+    (g, 2.0 * (1.0 - r * r) / d / g)
+}
+
 impl PoleZero {
+    /// Pole and zero as Hz and bandwidth, reached in `n` samples.
     fn glide(&mut self, pole: [f32; 2], zero: [f32; 2], sr: f32, n: f32) {
-        let mut f = Svf::default();
-        f.set(pole[0], pole[1], sr);
-        let r = pole[0] / zero[0];
-        let to = [f.a1, f.a2, f.a3, f.k, zero[1] * pole[0] / (zero[0] * zero[0]), r * r];
+        let (g, k) = prototype(pole, sr);
+        let (gz, kz) = prototype(zero, sr);
+        let a1 = 1.0 / (1.0 + g * (g + k));
+        let r = g / gz;
+        let to = [a1, g * a1, g * g * a1, k, kz * r, r * r];
         if self.c[0] == 0.0 {
             self.c = to;
         }
@@ -175,6 +209,10 @@ impl PoleZero {
         let v2 = self.s[1] + a2 * self.s[0] + a3 * v3;
         self.s = [2.0 * v1 - self.s[0], 2.0 * v2 - self.s[1]];
         high * (x - k * v1 - v2) + band * v1 + v2
+    }
+    fn damp(&mut self, k: f32) {
+        self.s[0] *= k;
+        self.s[1] *= k;
     }
     fn size(&self) -> f32 {
         self.s[0].abs() + self.s[1].abs()
@@ -198,12 +236,10 @@ pub struct Shape {
 
 pub struct Tract {
     sr: f32,
-    /// Size the fixed resonances were computed for.
+    /// Size the neutral tube was computed for.
     size: f32,
-    tube: Cascade,
-    /// Two real poles at the very top, see `resize`.
-    edge_pole: f32,
-    edge: [f32; 2],
+    tube: Neutral,
+    formants: [PoleZero; FORMANTS],
     leak: f32,
     nose: PoleZero,
     mouth: PoleZero,
@@ -220,9 +256,8 @@ impl Tract {
         Self {
             sr,
             size: 0.0,
-            tube: Cascade::new(),
-            edge_pole: 0.0,
-            edge: [0.0; 2],
+            tube: Neutral::new(),
+            formants: [PoleZero::default(); FORMANTS],
             // While the glottis is open the first formant loses energy into
             // the trachea: up to 60 Hz more bandwidth.
             leak: PI * 60.0 / sr,
@@ -237,27 +272,25 @@ impl Tract {
 
     pub fn clear(&mut self) {
         self.tube.clear();
-        self.edge = [0.0; 2];
         self.noise.iter_mut().for_each(Svf::clear);
-        self.nose.s = [0.0; 2];
-        self.mouth.s = [0.0; 2];
+        self.sections().for_each(|p| p.s = [0.0; 2]);
         self.flat.clear();
+    }
+
+    fn sections(&mut self) -> impl Iterator<Item = &mut PoleZero> {
+        self.formants.iter_mut().chain([&mut self.nose, &mut self.mouth])
     }
 
     /// Take on a new shape over the next `n` samples.
     pub fn set(&mut self, s: &Shape, n: f32) {
         let sr = self.sr;
-        let fresh = self.size == 0.0;
-        for i in 0..FORMANTS {
-            let hz = s.freq[i].min(0.47 * sr);
-            if fresh {
-                self.tube.set(i, hz, s.bw[i], sr);
-            } else {
-                self.tube.glide(i, hz, s.bw[i], sr, n);
-            }
-        }
         if (s.size - self.size).abs() > 1e-3 {
-            self.resize(s.size);
+            self.size = s.size;
+            self.tube.resize(s.size, sr);
+        }
+        for (i, f) in self.formants.iter_mut().enumerate() {
+            let old = [(i as f32 + 0.5) * SPACING * self.size, neutral_bw(i)];
+            f.glide([s.freq[i].min(0.47 * sr), s.bw[i]], old, sr, n);
         }
         // Coupling the nose in: a pole near 270 Hz and a zero that moves up
         // away from it.
@@ -273,46 +306,15 @@ impl Tract {
         self.flat_gain = s.flat;
     }
 
-    /// Place the higher resonances at 5½, 6½, 7½ … spacings, up to Nyquist.
-    /// The one that is about to cross Nyquist fades out as a pair of real
-    /// poles, so that the size can change without steps in the treble.
-    fn resize(&mut self, size: f32) {
-        self.size = size;
-        let ny = 0.5 * self.sr;
-        let step = (SPACING * size).max(ny / (STAGES as f32 - 0.5));
-        let at = |k: usize| (k as f32 + FORMANTS as f32 + 0.5) * SPACING * size.max(step / SPACING);
-        let room = STAGES - FORMANTS;
-        let count = (0..room).take_while(|k| at(*k) < ny - 0.15 * step).count().max(FORMANTS);
-        // Uneven losses, as in a real throat.
-        let bw = |k: usize| 380.0 + 40.0 * k as f32 + 90.0 * (k as f32 * 2.4).sin();
-        let beyond = ((at(count) - ny) / step + 0.15).clamp(0.0, 1.0);
-        self.edge_pole = (1.0 - beyond) * (-PI * bw(count) / self.sr).exp();
-        let t = &mut self.tube;
-        let moved = t.used != count + FORMANTS;
-        for j in 0..count {
-            let i = FORMANTS + j;
-            // Alternately from the top and the bottom of the range, which
-            // boost and cut the extreme highs, to stay within f64's reach.
-            let k = if j % 2 == 0 { j / 2 } else { count - 1 - j / 2 };
-            t.set(i, at(k).min(0.499 * self.sr), bw(k), self.sr);
-            if moved {
-                // New stages start where the slow part of the signal would
-                // have them.
-                t.u[i] = t.v[i] * (1.0 - t.cos[i]) / t.sin[i];
-            }
-        }
-        t.count(count + FORMANTS);
-    }
-
     /// Periodic keep-alive: recover from garbage, flush denormals.
     pub fn check(&mut self) {
         let sum: f64 = self.tube.u.iter().chain(&self.tube.v).map(|x| x.abs()).sum();
-        let mut bad = !(sum < 1e12);
+        let mut bad = blown(sum as f32);
         if sum < 1e-12 {
             self.tube.clear();
         }
-        for p in [&mut self.nose, &mut self.mouth] {
-            bad |= !(p.size() < 1e6);
+        for p in self.sections() {
+            bad |= blown(p.size());
             if p.size() < 1e-15 {
                 p.s = [0.0; 2];
             }
@@ -330,10 +332,11 @@ impl Tract {
     /// glottis is open right now (0..1).
     #[inline]
     pub fn voice(&mut self, x: f32, open: f32) -> f32 {
-        let p = self.edge_pole;
-        self.edge[0] = (1.0 + p) * x - p * self.edge[0];
-        self.edge[1] = (1.0 + p) * self.edge[0] - p * self.edge[1];
-        let y = self.tube.tick(self.edge[1], 1.0 - self.leak * open);
+        let mut y = self.tube.tick(x);
+        self.formants[0].damp(1.0 - self.leak * open);
+        for f in &mut self.formants {
+            y = f.tick(y);
+        }
         self.mouth.tick(self.nose.tick(y))
     }
 
@@ -466,9 +469,9 @@ mod tests {
                 let ir: Vec<f32> = (0..8192).map(|i| t.voice((i == 0) as u8 as f32, 0.0)).collect();
                 let low = gain_db(&ir, 40.0, sr);
                 assert!(low.abs() < 0.3, "sr {sr} size {size}: {low:.2} dB at 40 Hz");
-                let highs: Vec<f64> = (6..15).map(|k| gain_db(&ir, k as f32 * 1000.0 * size, sr)).collect();
+                let highs: Vec<f64> = (5..15).map(|k| gain_db(&ir, k as f32 * 1000.0 * size, sr)).collect();
                 let mean = highs.iter().sum::<f64>() / highs.len() as f64;
-                assert!(mean.abs() < 7.0, "sr {sr} size {size}: {mean:.1} dB");
+                assert!(mean.abs() < 5.0, "sr {sr} size {size}: {mean:.1} dB");
             }
         }
     }

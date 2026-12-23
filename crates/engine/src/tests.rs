@@ -491,7 +491,7 @@ fn circuits_run_as_nodes_and_survive_component_changes() {
     let (mut h, mut e) = Host::new(&build(c.clone()), CompileOptions::new(SR, 1), VoiceMode::poly(1)).unwrap();
     assert!(h.latency() > 0);
     let input = innards_dsp::testkit::sine(110.0, 0.2, SR, 9600);
-    let mut run = |e: &mut Engine| {
+    let run = |e: &mut Engine| {
         let mut out = vec![0.0; 9600];
         e.process(&Clock::default(), &[&input], &[], &mut [&mut out]);
         out
@@ -514,4 +514,32 @@ fn circuits_run_as_nodes_and_survive_component_changes() {
     run(&mut e);
     let mut v = [0.0; WATCH_LEN];
     assert!(h.read_watch(0, &mut v) > 4);
+}
+
+/// More notes than voices: the taken-over voice must not click, and every
+/// new note must sound.
+#[test]
+fn stealing_a_voice_does_not_click() {
+    let mut b = PatchBuilder::new("t");
+    let n = b.voice_note();
+    let hz = b.offset(n, -69.0);
+    let hz = b.scale(hz, 1.0 / 12.0);
+    let hz = b.exp2(hz);
+    let hz = b.scale(hz, 440.0);
+    let s = b.kernel("osc", "osc", Default::default(), &[("hz", hz)]).out("sine");
+    let sum = b.voice_sum(s);
+    b.output("out", sum);
+    let (_h, mut e) = Host::new(&b.build(), CompileOptions::new(SR, 2), VoiceMode::poly(2)).unwrap();
+    let on = |frame, key| Timed { frame, event: Event::on(key, 1.0) };
+    let mut play = |ev: &[Timed]| {
+        let mut out = vec![0.0; 4800];
+        e.process(&Clock::default(), &[], ev, &mut [&mut out]);
+        out
+    };
+    play(&[on(0, 57), on(0, 45)]);
+    let x = play(&[on(1000, 52), on(2003, 50), on(3001, 62)]);
+    // Steepest a pair of sines at these pitches gets, fades included.
+    let steep = x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+    assert!(steep < 0.14, "{steep}");
+    assert!(rms(&x[4000..]) > 0.5);
 }
