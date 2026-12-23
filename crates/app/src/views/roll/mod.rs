@@ -24,10 +24,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use innards_song::{Content, Event, Note, PPQ, Tick};
-use innards_ui::widgets::{Axis, splitter};
-use innards_ui::{Id, Key, Rect, Ui, theme};
+use innards_ui::widgets::{Axis, Button, splitter};
+use innards_ui::{Icon, Id, Key, Rect, Ui, rect, theme};
 
-use crate::desk::Desk;
+use crate::desk::{Desk, Place};
 use crate::notes::{Phrase, Pick, harmony};
 use scene::{Geo, Rows, Scene};
 
@@ -179,7 +179,10 @@ impl Roll {
             return;
         };
         self.keep_up(desk, &s);
-        self.find_keyboard(ui, r, head);
+        // Whoever works in a clip doesn't want to lose it to the playhead.
+        if self.find_keyboard(ui, r, head) && desk.sel.clips.is_empty() {
+            desk.sel.clips = [clip].into();
+        }
         let kit = self.sounds.entry(clip).or_default().look(&s.track, &s.notes);
         let own = match (kit, s.sings()) {
             (true, _) => Face::Drums,
@@ -220,6 +223,7 @@ impl Roll {
             let geo = self.geometry(&s, place, &plan, face, desk.grid.step);
             self.draw(ui, desk, &s, &geo, &plan, face);
             self.syllable(ui, desk, &s, &geo);
+            self.elsewhere(ui, desk, &s, &geo, head.is_some());
             self.keys(ui, desk, &s, &geo, &plan, place);
             self.geo = Some(geo);
         });
@@ -369,18 +373,47 @@ impl Roll {
         desk.strike(s.track.id, on, seconds);
     }
 
+    /// The editor stays with the clip one works on. When the song has moved on
+    /// to another one of the track, that is a click away.
+    fn elsewhere(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Scene, geo: &Geo, docked: bool) {
+        let now = desk.now() as Tick;
+        let on = |c: &innards_song::Clip| c.start <= now && now < c.end();
+        if !desk.playing() || desk.is_recording() || on(&s.clip) || self.hold.is_some() {
+            return;
+        }
+        let Some(c) = s.track.clips.iter().find(|c| on(c) && c.notes().is_some()) else { return };
+        let text = format!("Playing: {}", c.name);
+        let b = Button::new(&text).id("elsewhere").with_icon(Icon::Play).hue(s.hue);
+        let b = b.tip("Go along", "Shows the clip that plays now. The editor stays with a clip once you click into it.");
+        let (w, g) = (b.width(ui, 24.0).min(geo.grid.w * 0.6), geo.grid);
+        let r = rect(g.right() - w - 12.0, g.y + 10.0, w, 24.0);
+        ui.p.fill(r.inset(-2.0), theme::R_CONTROL + 2.0, theme::FILM.alpha(0.85));
+        if b.show(ui, r).clicked {
+            if docked {
+                // With no clip chosen the dock follows the song.
+                desk.sel.clips.clear();
+            } else {
+                desk.go([Place::Clip(c.id)]);
+            }
+        }
+    }
+
     // ---- keys and focus -----------------------------------------------------------------
 
-    /// In the dock, keys belong to the view that was clicked last.
-    fn find_keyboard(&mut self, ui: &mut Ui, r: Rect, head: Option<Rect>) {
+    /// In the dock, keys belong to the view that was clicked last. Returns
+    /// whether the dock's editor was clicked just now.
+    fn find_keyboard(&mut self, ui: &mut Ui, r: Rect, head: Option<Rect>) -> bool {
+        let mut touched = false;
         let down = ui.pointer_down();
         if head.is_none() {
             self.keyboard = true;
         } else if down && !self.was_down && !ui.any_popup_open() {
             let inside = |p| r.contains(p) || head.is_some_and(|h| h.contains(p));
             self.keyboard = ui.pointer().is_some_and(inside);
+            touched = ui.pointer().is_some_and(|p| r.contains(p));
         }
         self.was_down = down;
+        touched
     }
 
     fn escape(&mut self, ui: &mut Ui, desk: &mut Desk) {

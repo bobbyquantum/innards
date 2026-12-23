@@ -3,7 +3,7 @@
 use innards_song::{Note, PPQ, Tick};
 use innards_ui::theme::{self, Hue};
 use innards_ui::widgets::{is_black, playhead};
-use innards_ui::{Align, Color, Paint, Painter, Rect, Stroke, Ui, Vec2, rect, vec2};
+use innards_ui::{Align, Color, Paint, Painter, Rect, Stroke, TextStyle, Ui, Vec2, rect, vec2};
 
 use super::gesture::Act;
 use super::scene::{Geo, Rows, Scene};
@@ -83,6 +83,13 @@ impl Roll {
                     }
                 }
             }
+            // What is being recorded on this track, as it is played.
+            for n in desk.being_played().filter(|t| t.0 == s.track.id).map_or(&[][..], |t| t.1) {
+                let here = Note { start: n.start - s.base(), ..n.clone() };
+                if let Some(r) = geo.note(&here, 0).filter(|r| r.intersects(g)) {
+                    bar(p, r, s.hue, &here, Mark { lit: light(now, &here, 0).max(0.2), ..Default::default() }, geo.rows.drums());
+                }
+            }
             if let Some(r) = hot.and_then(|h| geo.note(&s.notes[h.note], h.shift)) {
                 p.stroke(r.inset(-0.5), 3.0, 1.0, theme::BONE.alpha(0.75));
             }
@@ -110,7 +117,7 @@ impl Roll {
         if face == Face::Words {
             self.draw_words(ui, s, geo);
         }
-        if s.notes.is_empty() && self.hold.is_none() && hover.is_empty() {
+        if s.notes.is_empty() && !desk.is_recording() && self.hold.is_none() && hover.is_empty() {
             self.empty(ui, geo, face);
         }
     }
@@ -163,13 +170,16 @@ impl Roll {
             return;
         }
         let words = face == Face::Words;
-        let st = if words { theme::strong().size((r.h - 3.0).clamp(10.0, 13.0)) } else { theme::number().size(10.0) };
+        let st = if words { word_style(r.h) } else { theme::number().size(10.0) };
         let dark = n.vel > 0.35 && !n.muted;
         let st = st.color(if dark { s.hue.ink } else { s.hue.bright });
         let inner = rect(r.x + 5.0, r.y, r.w - 8.0, r.h);
         if !n.lyric.is_empty() {
             let shown = if n.lyric == "-" { "–" } else { &n.lyric };
-            p.text_in(inner, Align::Left, shown, &st);
+            // A word that doesn't fit stands above its note instead.
+            if !words || fits(p, r, shown, &st) {
+                p.text_in(inner, Align::Left, shown, &st);
+            }
         } else if !words && r.w > 27.0 {
             p.text_in(inner, Align::Left, &s.key.note_name(n.key), &st);
         }
@@ -179,19 +189,37 @@ impl Roll {
     fn draw_words(&mut self, ui: &mut Ui, s: &Scene, geo: &Geo) {
         let phones = self.words.phones(&s.notes);
         let g = geo.grid;
+        let strong = word_style(geo.row_h());
         ui.clip(g, 0.0, |ui| {
-            for (n, said) in s.notes.iter().zip(phones) {
+            // Syllables follow each other closely: nothing is written over
+            // what stands there already.
+            let mut taken: Vec<Rect> = Vec::new();
+            let mut order: Vec<usize> = (0..s.notes.len()).collect();
+            order.sort_by_key(|i| s.notes[*i].start);
+            for (n, said) in order.into_iter().map(|i| (&s.notes[i], &phones[i])) {
                 let Some(r) = geo.note(n, 0).filter(|r| r.intersects(g)) else { continue };
                 if n.lyric.is_empty() {
                     ui.p.text(r.x + 5.0, r.y - 4.0, "·", &theme::small());
                     continue;
                 }
-                let st = theme::strong().size(12.0).color(s.hue.bright);
-                if r.h < 11.0 || ui.p.text_width(&n.lyric, &st) + 10.0 > r.w {
-                    ui.p.text(r.x + 1.0, r.y - 4.0, &n.lyric, &st);
+                let mut free = |r: Rect| {
+                    let free = !taken.iter().rev().take(6).any(|t| t.intersects(r));
+                    if free {
+                        taken.push(r);
+                    }
+                    free
+                };
+                if r.h < 11.0 || !fits(&mut ui.p, r, &n.lyric, &strong) {
+                    let st = theme::strong().size(12.0).color(s.hue.bright);
+                    let w = ui.p.text_width(&n.lyric, &st) + 4.0;
+                    let lines = [r.y - 4.0, r.y - 17.0];
+                    if let Some(y) = lines.into_iter().find(|y| free(rect(r.x, y - 10.0, w, 12.0))) {
+                        ui.p.text(r.x + 1.0, y, &n.lyric, &st);
+                    }
                 }
                 let st = theme::number().size(10.0).color(s.hue.base.alpha(0.62));
-                if n.lyric != "-" && ui.p.text_width(said, &st) < r.w + 24.0 {
+                let w = ui.p.text_width(said, &st);
+                if n.lyric != "-" && w < r.w + 24.0 && free(rect(r.x + 3.0, r.bottom() + 2.0, w + 5.0, 10.0)) {
                     ui.p.text(r.x + 5.0, r.bottom() + 11.0, said, &st);
                 }
             }
@@ -239,6 +267,14 @@ impl Roll {
         ui.p.fill(line.centered(w, 28.0), 14.0, theme::FILM.alpha(0.75));
         ui.p.text_in(line, Align::Center, text, &st);
     }
+}
+
+fn word_style(row_h: f32) -> TextStyle {
+    theme::strong().size((row_h - 3.0).clamp(10.0, 13.0))
+}
+
+fn fits(p: &mut Painter, note: Rect, word: &str, st: &TextStyle) -> bool {
+    p.text_width(word, st) <= note.w - 7.0
 }
 
 /// Rows: the scale's tones are lighter, its root carries a line of light.
