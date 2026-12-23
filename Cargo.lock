@@ -1274,6 +1274,7 @@ version = "0.2.0"
 dependencies = [
  "hound",
  "innards-circuit",
+ "innards-host",
  "serde",
 ]
 
@@ -1289,6 +1290,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "innards-host"
+version = "0.2.0"
+dependencies = [
+ "web-time",
+]
+
+[[package]]
 name = "innards-song"
 version = "0.2.0"
 dependencies = [
@@ -1296,6 +1304,7 @@ dependencies = [
  "hound",
  "innards-dsp",
  "innards-engine",
+ "innards-host",
  "ron",
  "serde",
 ]

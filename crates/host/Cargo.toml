@@ -1,0 +1,8 @@
+[package]
+name = "innards-host"
+version.workspace = true
+edition.workspace = true
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+# std has no clock there. winit needs it anyway.
+web-time = "1.1.0"
