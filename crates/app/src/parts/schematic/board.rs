@@ -47,6 +47,9 @@ pub struct Board {
     /// The tidied circuit: `branches` match its wires.
     pub circuit: Circuit,
     pub nets: Netlist,
+    /// Which net of the circuit as given each net here is, and how many it
+    /// had: tidying may number them differently.
+    pub source: (Vec<usize>, usize),
     /// First terminal of each part in flat lists of terminals.
     pub offsets: Vec<usize>,
     pub branches: Vec<Branch>,
@@ -55,6 +58,8 @@ pub struct Board {
     pub junctions: Vec<(Vec2, usize)>,
     pub loose: Vec<Vec2>,
     pub labels: Vec<Option<Label>>,
+    /// Size of the lettering, 1 = normal.
+    pub text: f32,
     /// Everything drawn, lettering included.
     pub bounds: Rect,
 }
@@ -86,17 +91,24 @@ pub fn grip(part: &Part) -> Rect {
 
 impl Board {
     pub fn new(circuit: &Circuit, p: &mut Painter) -> Board {
+        let given = nets(circuit);
         let circuit = tidy(circuit);
         let nets = nets(&circuit);
+        let mut source = vec![0; nets.count];
+        for (new, old) in nets.terminals.iter().flatten().zip(given.terminals.iter().flatten()) {
+            source[*new] = *old;
+        }
         let offsets = nets.terminal_offsets();
         let (mut branches, joints) = wires(&circuit, &nets);
         let grounds = spread(&circuit, &offsets, &mut branches, &joints);
         let (junctions, loose) = dots(&circuit, &nets, &joints);
         let mut b = Board {
             labels: Vec::new(),
+            text: 1.0,
             bounds: Rect::default(),
             circuit,
             nets,
+            source: (source, given.count),
             offsets,
             branches,
             grounds,
@@ -106,6 +118,14 @@ impl Board {
         b.labels = letter(&b, p);
         b.bounds = b.extent();
         b
+    }
+
+    /// Set the lettering larger, to stay legible from afar.
+    pub fn letter(&mut self, size: f32, p: &mut Painter) {
+        if self.text != size {
+            self.text = size;
+            self.labels = letter(self, p);
+        }
     }
 
     fn extent(&self) -> Rect {
@@ -298,11 +318,11 @@ fn dots(c: &Circuit, nets: &Netlist, joints: &[Joint]) -> (Vec<(Vec2, usize)>, V
     (junctions, loose)
 }
 
-pub fn name_style() -> TextStyle {
-    theme::small().size(8.5)
+pub fn name_style(size: f32) -> TextStyle {
+    theme::small().size(8.5 * size)
 }
-pub fn value_style() -> TextStyle {
-    theme::number().size(9.0)
+pub fn value_style(size: f32) -> TextStyle {
+    theme::number().size(9.0 * size)
 }
 
 /// Find a place for the lettering of every part where it covers nothing.
@@ -345,7 +365,7 @@ fn letter(b: &Board, p: &mut Painter) -> Vec<Option<Label>> {
             2.0 * segments.iter().map(area).sum::<f32>() + own + others + 3.0 * done.iter().map(area).sum::<f32>()
         };
         let mut best: Option<(f32, Label)> = None;
-        for (rank, l) in candidates(part, &bodies[i], &name, &value, p).into_iter().enumerate() {
+        for (rank, l) in candidates(part, &bodies[i], &name, &value, b.text, p).into_iter().enumerate() {
             let c = cost(&l) + rank as f32 * 2.5;
             if best.as_ref().is_none_or(|b| c < b.0) {
                 best = Some((c, l));
@@ -379,39 +399,38 @@ fn wording(part: &Part) -> (String, String) {
     (part.label.clone(), value)
 }
 
-fn candidates(part: &Part, b: &Rect, name: &str, value: &str, p: &mut Painter) -> Vec<Label> {
-    let (ns, vs) = (name_style(), value_style());
+fn candidates(part: &Part, b: &Rect, name: &str, value: &str, size: f32, p: &mut Painter) -> Vec<Label> {
+    let (ns, vs) = (name_style(size), value_style(size));
     let nw = if name.is_empty() { 0.0 } else { p.text_width(name, &ns) + 0.5 };
     let vw = if value.is_empty() { 0.0 } else { p.text_width(value, &vs) + 0.5 };
-    const H: f32 = 10.5;
-    const GAP: f32 = 4.0;
+    let (height, space) = (10.5 * size, 4.0 * size);
     let single = nw == 0.0 || vw == 0.0;
     let one_line = |x: f32, y: f32| {
-        let gap = if single { 0.0 } else { GAP };
-        let r = rect(x, y, nw + gap + vw, H);
-        let name_at = rect(x, y, nw, H);
-        let value_at = rect(x + nw + gap, y, vw, H);
+        let gap = if single { 0.0 } else { space };
+        let r = rect(x, y, nw + gap + vw, height);
+        let name_at = rect(x, y, nw, height);
+        let value_at = rect(x + nw + gap, y, vw, height);
         Label { rect: r, name: name.into(), name_at, value: value.into(), value_at, align: Align::Left }
     };
     let two_lines = |x: f32, y: f32, align: Align| {
         let w = nw.max(vw);
-        let r = rect(x, y, w, 2.0 * H);
+        let r = rect(x, y, w, 2.0 * height);
         let inner = |own: f32, y: f32| match align {
-            Align::Left => rect(x, y, own, H),
-            Align::Center => rect(x + (w - own) / 2.0, y, own, H),
-            Align::Right => rect(x + w - own, y, own, H),
+            Align::Left => rect(x, y, own, height),
+            Align::Center => rect(x + (w - own) / 2.0, y, own, height),
+            Align::Right => rect(x + w - own, y, own, height),
         };
-        let (name_at, value_at) = (inner(nw, y), inner(vw, y + H));
+        let (name_at, value_at) = (inner(nw, y), inner(vw, y + height));
         Label { rect: r, name: name.into(), name_at, value: value.into(), value_at, align }
     };
-    let total = nw + vw + if single { 0.0 } else { GAP };
+    let total = nw + vw + if single { 0.0 } else { space };
     let widest = nw.max(vw);
     let c = b.center();
-    let (above, below) = (b.y - H - 1.5, b.bottom() + 1.5);
+    let (above, below) = (b.y - height - 1.5, b.bottom() + 1.5);
     let (right, left) = (b.right() + 4.0, b.x - 4.0);
     let side = |align: Align, dy: f32| {
         let x = if align == Align::Left { right } else { left - if single { total } else { widest } };
-        if single { one_line(x, c.y - H / 2.0 + dy) } else { two_lines(x, c.y - H + dy, align) }
+        if single { one_line(x, c.y - height / 2.0 + dy) } else { two_lines(x, c.y - height + dy, align) }
     };
     let (l, r) = (side(Align::Right, 0.0), side(Align::Left, 0.0));
     let (t, u) = (one_line(c.x - total / 2.0, above), one_line(c.x - total / 2.0, below));
@@ -431,12 +450,12 @@ fn candidates(part: &Part, b: &Rect, name: &str, value: &str, p: &mut Painter) -
     if wide || !upright || matches!(part.kind, PartKind::Pot { .. } if part.rot % 2 == 0) {
         v.extend([t, u, r, l]);
         if !single {
-            v.push(two_lines(c.x - widest / 2.0, above - H, Align::Center));
+            v.push(two_lines(c.x - widest / 2.0, above - height, Align::Center));
             v.push(two_lines(c.x - widest / 2.0, below, Align::Center));
         }
     } else {
         v.extend([r, l]);
-        for dy in [-14.0, 14.0, -24.0, 24.0] {
+        for dy in [-14.0, 14.0, -24.0, 24.0, -36.0, 36.0] {
             v.extend([side(Align::Left, dy), side(Align::Right, dy)]);
         }
         v.extend([t, u]);
@@ -448,7 +467,7 @@ fn candidates(part: &Part, b: &Rect, name: &str, value: &str, p: &mut Painter) -
             v.push(l);
         }
     }
-    for lift in [H, 2.0 * H] {
+    for lift in [height, 2.0 * height, 3.0 * height] {
         v.extend([one_line(c.x - total / 2.0, above - lift), one_line(c.x - total / 2.0, below + lift)]);
     }
     v

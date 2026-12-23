@@ -346,12 +346,15 @@ fn bipolar(q: &mut Pen, up: f32) {
     let ink = q.ink;
     q.case((0.15, 0.0), 1.5);
     // The stream past the base: as wide as it is strong.
-    let stream = [(1.0, -1.15), (-0.2, -0.32), (-0.2, 0.32), (1.0, 1.15)];
+    let stream = [(0.86, -1.05), (-0.3, -0.45), (-0.3, 0.45), (0.86, 1.05)];
     let v = q.pts(&stream);
     let c = ink.pins[1].0;
-    let w = GRID * (0.1 + 0.75 * ink.light);
-    q.halo((0.1, 0.0), 1.45, c, 0.35 * ink.light);
-    q.p.with_additive(|p| p.bezier(v[0], v[1], v[2], v[3], (w, c.alpha(0.5 * ink.light))));
+    q.halo((0.1, 0.0), 1.45, c, 0.4 * ink.light);
+    // Soft at the edges: thin streams within wide ones.
+    for k in [1.0, 0.66, 0.33] {
+        let stroke = Stroke::new(GRID * k * (0.1 + 0.6 * ink.light), c.alpha(0.2 * ink.light)).butt();
+        q.p.with_additive(|p| p.bezier(v[0], v[1], v[2], v[3], stroke));
+    }
     q.lead(0, &[(-2.0, 0.0), (-0.45, 0.0)]);
     let (cg, bone) = (ink.pins[0].1, ink.bone);
     let bar = q.pts(&[(-0.45, -0.85), (-0.45, 0.85)]);

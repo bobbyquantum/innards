@@ -210,6 +210,12 @@ impl Desk {
         }
     }
 
+    /// Time stands still between calls of [`Self::run`]: background work
+    /// may be waited for, so that pictures and tests don't depend on luck.
+    pub fn is_offline(&self) -> bool {
+        matches!(self.sound, Sound::Offline(_))
+    }
+
     pub fn output_name(&self) -> &str {
         match &self.sound {
             Sound::Live(s) => &s.device,

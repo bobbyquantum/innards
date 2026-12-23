@@ -47,21 +47,25 @@ impl Moment {
     /// Average the raw telemetry of a running circuit (`Host::read_watch`;
     /// layout in `innards_engine::chip`) into this one.
     pub fn follow(&mut self, b: &Board, raw: &[f32], dt: f32) {
-        let (nets, parts, pins) = (b.nets.count, b.circuit.parts.len(), b.terminals());
+        let (nets, parts, pins) = (b.source.1, b.circuit.parts.len(), b.terminals());
         if raw.len() < 2 * nets + parts + pins {
             return;
         }
-        let (volts, rest) = raw.split_at(nets);
-        let (peaks, rest) = rest[parts..].split_at(nets);
-        let amps = &rest[..pins];
-        if self.volts.len() != nets || self.amps.len() != pins {
-            (self.volts, self.amps) = (volts.to_vec(), amps.to_vec());
+        let from = |start: usize| b.source.0.iter().map(move |n| raw[start + n]);
+        let amps = &raw[2 * nets + parts..][..pins];
+        if self.volts.len() != b.nets.count || self.amps.len() != pins {
+            (self.volts, self.amps) = (from(0).collect(), amps.to_vec());
         }
         let k = 1.0 - (-dt / 0.08).exp();
-        let ease = |to: &[f32], x: &mut [f32]| x.iter_mut().zip(to).for_each(|(x, t)| *x += (t - *x) * k);
-        ease(volts, &mut self.volts);
-        ease(amps, &mut self.amps);
-        self.swing = peaks.iter().zip(&self.volts).map(|(p, v)| (p - v.abs()).max(0.0)).collect();
+        self.volts.iter_mut().zip(from(0)).for_each(|(x, t)| *x += (t - *x) * k);
+        self.amps.iter_mut().zip(amps).for_each(|(x, t)| *x += (t - *x) * k);
+        self.swing = from(nets + parts).zip(&self.volts).map(|(p, v)| (p - v.abs()).max(0.0)).collect();
+    }
+
+    /// The largest voltage anywhere.
+    pub fn top(&self) -> f32 {
+        let swing = self.swing.iter().copied().chain(std::iter::repeat(0.0));
+        self.volts.iter().zip(swing).fold(0.3, |m, (v, s)| m.max(v.abs() + s))
     }
 
     pub fn fits(&self, b: &Board) -> bool {
@@ -89,13 +93,15 @@ pub struct Motion {
     pub heat: Vec<f32>,
     /// The largest voltage around: the end of the colour scale.
     pub scale: f32,
+    /// Where the scale should end, if known; else it follows the peaks.
+    pub limit: Option<f32>,
     /// The fastest charge, pixels per second.
     pub fastest: f32,
 }
 
-/// Pixels per second for a current: ten microamps creep, ten milliamps run.
+/// Pixels per second for a current: a microamp creeps, ten milliamps run.
 fn speed(amps: f32) -> f32 {
-    amps.signum() * 15.0 * (1.0 + amps.abs() / 3e-6).log10()
+    amps.signum() * 14.0 * (1.0 + amps.abs() / 3e-7).log10()
 }
 
 fn sum(mix: &[(usize, f32)], amps: &[f32]) -> f32 {
@@ -132,12 +138,7 @@ impl Motion {
             let watts = if sources { 0.0 } else { m.power(b, i).max(0.0) };
             *h += (warmth(watts) - *h) * k;
         }
-        let supply = b.circuit.parts.iter().map(|p| match p.kind {
-            PartKind::Rail(v) | PartKind::Battery(v) => v.abs() as f32,
-            _ => 0.0,
-        });
-        let seen = m.volts.iter().enumerate().map(|(i, v)| v.abs() + m.swing.get(i).copied().unwrap_or(0.0));
-        let top = supply.chain(seen).fold(0.3, f32::max);
+        let top = self.limit.unwrap_or_else(|| m.top());
         self.scale = if top > self.scale { top } else { self.scale + (top - self.scale) * (1.0 - (-dt / 1.5).exp()) };
     }
 
@@ -164,7 +165,7 @@ pub fn negative() -> Hue {
 
 /// Colour and glow of a voltage on a scale that ends at `scale` volts.
 pub fn volt_color(v: f32, scale: f32) -> (Color, f32) {
-    let m = (v.abs() / scale.max(1e-6)).min(1.0).powf(0.55);
+    let m = (v.abs() / scale.max(1e-6)).min(1.0).powf(0.42);
     let hue = if v >= 0.0 { positive() } else { negative() };
     let rest = theme::BONE_FAINT.mix(theme::BONE_DIM, 0.35);
     let c = if m < 0.6 { rest.mix(hue.base, m / 0.6) } else { hue.base.mix(hue.bright, (m - 0.6) * 0.9) };
@@ -256,7 +257,7 @@ pub fn paint(p: &mut Painter, b: &Board, now: Option<(&Moment, &Motion)>, s: &St
     if s.detail == Detail::Full && zoom > 0.55 {
         for (i, l) in b.labels.iter().enumerate() {
             if let Some(l) = l.as_ref().filter(|_| s.hide_label != Some(i)) {
-                p.with_opacity((s.part_alpha)(i), |p| lettering(p, l));
+                p.with_opacity((s.part_alpha)(i), |p| lettering(p, l, b.text));
             }
         }
     }
@@ -286,12 +287,12 @@ fn activity(k: &PartKind, b: &Board, m: &Moment, i: usize, scale: f32) -> (f32, 
 
 /// Moving dots along a path; `phase` is how far they have come.
 fn charges(p: &mut Painter, path: &[Vec2], phase: f32, amps: f32, c: Color) {
-    let strength = (1.0 + amps.abs() / 1e-6).log10();
-    let alpha = ((strength - 0.15) * 0.6).clamp(0.0, 1.0);
+    let strength = (1.0 + amps.abs() / 1e-7).log10();
+    let alpha = ((strength - 0.2) * 0.42).clamp(0.0, 1.0);
     if alpha <= 0.02 {
         return;
     }
-    let r = 0.85 + 0.22 * strength;
+    let r = 0.7 + 0.2 * strength;
     let c = c.mix(Color::WHITE, 0.72).alpha(alpha);
     let mut next = phase;
     p.with_glow(0.55 * alpha, |p| {
@@ -306,9 +307,9 @@ fn charges(p: &mut Painter, path: &[Vec2], phase: f32, amps: f32, c: Color) {
     });
 }
 
-fn lettering(p: &mut Painter, l: &board::Label) {
-    p.text_in(l.name_at.inset_xy(-1.0, 0.0), Align::Center, &l.name, &board::name_style());
-    p.text_in(l.value_at.inset_xy(-1.0, 0.0), Align::Center, &l.value, &board::value_style());
+fn lettering(p: &mut Painter, l: &board::Label, size: f32) {
+    p.text_in(l.name_at.inset_xy(-1.0, 0.0), Align::Center, &l.name, &board::name_style(size));
+    p.text_in(l.value_at.inset_xy(-1.0, 0.0), Align::Center, &l.value, &board::value_style(size));
 }
 
 /// A fingerprint that changes when the drawing does.
@@ -388,5 +389,42 @@ mod tests {
         });
         let mut h = Headless::new(800, 800, 1.0).expect("headless");
         assert!(h.frame(&mut app).settle(&mut app, 1000));
+    }
+
+    /// Pictures of every stock circuit at work, to look at:
+    /// `SHEETS=dir cargo test -p innards sheets -- --ignored`.
+    #[test]
+    #[ignore]
+    fn sheets() {
+        let Ok(dir) = std::env::var("SHEETS") else { return };
+        let all = stock::all();
+        for (page, four) in all.chunks(4).enumerate() {
+            let mut h = Headless::new(1440, 900, 2.0).expect("headless");
+            let live: Vec<Vec<f32>> = four.iter().map(|s| telemetry(&s.circuit)).collect();
+            let mut app = View(|ui: &mut Ui| {
+                let w = ui.window();
+                ui.p.film(w);
+                for (i, s) in four.iter().enumerate() {
+                    let mut r = w.grid(2, 2, 8.0, i).inset(14.0);
+                    ui.p.text_in(r.take_top(20.0), Align::Left, s.title, &theme::strong());
+                    ui.scope(i, |ui| draw(ui, &s.circuit, r, Some(&live[i]), Detail::Full));
+                }
+            });
+            h.frame(&mut app).wait(1500).frame(&mut app);
+            h.screenshot(std::path::Path::new(&format!("{dir}/sheet-{page}.png"))).expect("written");
+        }
+    }
+
+    fn telemetry(c: &Circuit) -> Vec<f32> {
+        let mut sim = innards_circuit::CircuitSim::new(c, 48e3, 2).expect("solvable");
+        let ports = c.inputs();
+        let x: Vec<Vec<f32>> = ports
+            .iter()
+            .map(|p| (0..9600).map(|i| if p.min < 0.0 { 0.4 * (i as f32 * 0.02).sin() } else { p.default }).collect())
+            .collect();
+        let x: Vec<&[f32]> = x.iter().map(|v| v.as_slice()).collect();
+        let mut out = vec![vec![0.0; 9600]; c.outputs().len()];
+        sim.process(&x, &mut out.iter_mut().map(|v| v.as_mut_slice()).collect::<Vec<_>>());
+        [sim.net_voltages(), sim.part_currents(), sim.net_peaks(), sim.terminal_currents()].concat()
     }
 }
