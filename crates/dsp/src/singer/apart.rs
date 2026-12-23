@@ -52,7 +52,9 @@ impl Kernel for Apart {
             &[note, voice, press, breath, i[inp::AIR], i[inp::GROWL], i[inp::DRIFT]],
             &mut [&mut buzz[..n], &mut open[..n]],
         );
-        let mouth = [&buzz[..n], &open[..n], note, jaw, tongue, lips, nose, shut, hiss, i[inp::GENDER], i[inp::RING], i[inp::BRIGHT]];
+        let still = [0.0; BLOCK];
+        let still = &still[..n];
+        let mouth = [&buzz[..n], &open[..n], note, jaw, tongue, lips, nose, shut, hiss, i[inp::GENDER], i[inp::RING], i[inp::BRIGHT], still];
         self.throat.process(&mouth, &mut o[..1]);
         o[1].copy_from_slice(note);
     }
@@ -175,4 +177,21 @@ fn hz_of(note: f32) -> f32 {
 
 fn tone_db(x: &[f32], hz: f32) -> f32 {
     db(tone(x, hz, SR))
+}
+
+/// Overtone singing: a steady low note, and one of its overtones as a
+/// melody above it.
+#[test]
+fn an_overtone_can_be_whistled() {
+    use super::mouth::{MAN, position};
+    let f = hz_of(45.0);
+    for h in [8, 10, 12] {
+        let [_, tongue, _] = position([8.0, (f * h as f32).log2(), 11.0], MAN);
+        let sung = |focus| hum(&[("note", 45.0), ("jaw", 0.2), ("tongue", tongue), ("focus", focus), ("press", 0.8), ("unrest", 0.0), ("airy", 0.0)]);
+        let x = sung(1.0);
+        let level = |k: i32| tone_db(&x, f * k as f32);
+        let above = level(h) - level(h - 1).max(level(h + 1));
+        println!("overtone {h}: {above:.1} dB above its neighbours, {:.1} dB against the lowest", level(h) - level(1));
+        assert!(above > 10.0, "{h}: {above}");
+    }
 }
