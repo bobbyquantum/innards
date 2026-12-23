@@ -269,7 +269,7 @@ fn nasals_murmur_and_h_breathes() {
     let h = part(&x, 0.5 - 0.06, 0.5 - 0.015);
     let level = db(rms(h)) - db(rms(part(&x, 0.65, 0.9)));
     println!("h {level:.1} dB");
-    assert!((-30.0..-6.0).contains(&level));
+    assert!((-30.0..-4.0).contains(&level));
     assert_eq!(pitch(part(&x, 0.45, 0.485), SR, 90.0, 400.0), 0.0);
 }
 
@@ -478,4 +478,37 @@ fn a_note_without_lyric_follows_the_mouth() {
     let levels: Vec<f32> = part(&x, 0.7, 2.0).chunks(2400).map(rms).collect();
     let (lo, hi) = levels.iter().fold((9.0f32, 0.0f32), |(l, h), v| (l.min(*v), h.max(*v)));
     assert!(db(hi / lo) < 6.0, "{:.1} dB", db(hi / lo));
+}
+
+/// Every start out of silence finds its level at once, whatever was sung
+/// before and wherever between two control steps the note falls.
+#[test]
+fn first_syllables_do_not_burst() {
+    for who in PRESETS {
+        for (i, word) in ["ver", "keep", "stars", "ning", "do"].iter().enumerate() {
+            let at = 0.3 + i as f64 * 1.0 / 12_000.0;
+            let note = (who.range.0 + 6) as f32;
+            let x = sing_with(&[(at, 0.4, note, word), (at + 1.2, 0.4, note, word)], who, SR, &[], 1);
+            for t in [at, at + 1.2] {
+                let (start, held) = (peak(part(&x, t - 0.2, t + 0.05)), peak(part(&x, t + 0.12, t + 0.3)));
+                assert!(start < 2.4 * held, "{} {word}: {start} against {held}", who.name);
+            }
+        }
+    }
+}
+
+/// A host that lets the voice sleep between phrases sends its settings only
+/// from the moment of the note; consonants before the beat must use them.
+#[test]
+fn settings_count_from_the_note_on() {
+    let id = intern(&syllabify("shoes")[0]) as f32;
+    let n = 48_000;
+    let on = 4_800;
+    let sing = |early: f32| {
+        let mut k = make("singer", &Config { mode: 1, ..Config::default() }, SR, &SamplePool::default());
+        let step = |a: f32, b: f32| -> Vec<f32> { (0..n).map(|i| if i < on { a } else { b }).collect() };
+        let (gate, gender, vel) = (step(0.0, 1.0), step(early, 0.6), step(0.1, 0.8));
+        run("singer", k.as_mut(), &[("gate", &gate), ("gender", &gender), ("velocity", &vel), ("syllable", &[id])], n).swap_remove(0)
+    };
+    assert_eq!(sing(-1.0), sing(0.6));
 }

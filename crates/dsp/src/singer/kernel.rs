@@ -207,6 +207,8 @@ struct Singer {
     lead: usize,
     ring: Vec<Ctl>,
     tick: i64,
+    /// When the first note after a silence was struck.
+    phrase: i64,
     was_gated: bool,
     rose: bool,
     fell: bool,
@@ -250,6 +252,8 @@ struct Singer {
     swell: f32,
     /// Seconds since the last sound was let go.
     quiet: f32,
+    /// Starts out of silence in this step.
+    sets_in: bool,
 
     glottis: &'static Glottis,
     tone: Tone,
@@ -316,6 +320,7 @@ impl Singer {
             lead: if look > 0 { (0.045 / dt) as usize } else { 0 },
             ring,
             tick: 0,
+            phrase: 0,
             was_gated: false,
             rose: false,
             fell: false,
@@ -361,6 +366,7 @@ impl Singer {
             lag: 0.0,
             swell: 1.0,
             quiet: 0.0,
+            sets_in: true,
             glottis: Glottis::shared(),
             tone: Tone::default(),
             phase: 0.0,
@@ -428,9 +434,8 @@ impl Singer {
     fn control(&mut self, input: Ctl) {
         self.tick += 1;
         let n = self.ring.len();
-        let slot = (self.tick as usize) % n;
         let was = self.ring[(self.tick as usize - 1) % n];
-        self.ring[slot] = input;
+        self.ring[self.tick as usize % n] = input;
         // Singers in a choir are never together to the millisecond.
         let loose = (input[inp::DRIFT] - 0.5).max(0.0) * 0.07;
         let late = loose * (0.6 * self.lag + 0.4 * self.rng.unit());
@@ -448,6 +453,9 @@ impl Singer {
             vel: input[inp::VEL],
         };
         if self.rose || changed {
+            if self.stage == Stage::Silent && self.queue.n == 0 {
+                self.phrase = self.tick;
+            }
             self.queue.push(e);
         }
         if self.fell {
@@ -456,8 +464,14 @@ impl Singer {
         (self.rose, self.fell) = (false, false);
 
         // The oldest entry is the present, `lead` entries later the pitch.
-        let now = self.ring[(slot + 1) % n];
-        let soon = self.ring[(slot + 1 + self.lead.min(n - 1)) % n][inp::NOTE];
+        // What the inputs did before a phrase is of no interest: a host may
+        // have let this voice sleep, or used it for something else.
+        let seen = |ticks_ago: usize| {
+            let at = (self.tick - ticks_ago as i64).max(self.phrase).max(0);
+            &self.ring[at as usize % n]
+        };
+        let now = *seen(self.look);
+        let soon = seen(self.look - self.lead.min(self.look))[inp::NOTE];
         self.schedule(&now);
         self.advance();
         self.shape_mouth(now[inp::MOUTH]);
@@ -591,6 +605,7 @@ impl Singer {
             self.pitch_speed = 0.0;
             self.vib_age = 0.0;
             self.vib_fade = 0.0;
+            self.sets_in = true;
         } else {
             self.vib_age = self.vib_age.min(0.5 * c[inp::VIB_DELAY]);
         }
@@ -690,7 +705,8 @@ impl Singer {
 
         // Effort: loud singing is pressed and bright, soft singing breathy.
         let effort = (0.55 * self.vel + 0.75 * c[inp::TENSION] - 0.1).clamp(0.0, 1.0);
-        self.effort += smooth_coef(0.03, 1.0 / dt) * (effort - self.effort);
+        let k = if self.sets_in { 1.0 } else { smooth_coef(0.03, 1.0 / dt) };
+        self.effort += k * (effort - self.effort);
 
         // Pitch: a damped spring gives natural slides and overshoot.
         let note = if self.tick < self.pinned.1 { self.pinned.0 } else { soon };
@@ -728,12 +744,15 @@ impl Singer {
         self.shimmer = 0.05 * drift + 0.12 * c[inp::GROWL];
         self.growl = c[inp::GROWL];
 
-        // Formants move slowly enough for every other step.
-        if self.tick & 1 == 0 {
+        // Formants move slowly enough for every other step, but a voice that
+        // sets in needs its own at once.
+        let even = self.tick & 1 == 0;
+        if even || self.sets_in {
             let shape = self.shape(c, hz);
-            self.tract.set(&shape, 2.0 * n);
+            self.tract.set(&shape, if even { 2.0 * n } else { n });
             self.formants = shape.freq;
             self.even_out(&shape, c, hz);
+            self.sets_in = false;
         }
 
         // Held notes bloom a little, then settle.
@@ -804,7 +823,7 @@ impl Singer {
     /// follow it with a gain, so that no vowel or note sticks out.
     fn even_out(&mut self, s: &Shape, c: &Ctl, hz: f32) {
         self.level_wait = self.level_wait.wrapping_sub(1);
-        if self.level_wait.is_multiple_of(8) {
+        if self.sets_in || self.level_wait.is_multiple_of(8) {
             let g = c[inp::GENDER] + 0.5;
             let l0 = log2(hz);
             let mut f = s.freq;
@@ -825,7 +844,7 @@ impl Singer {
             }
             // Not all the way: some difference between vowels is natural.
             let want = -0.5 * 0.88 * log2(e);
-            let k = if self.stage == Stage::Onset && self.tracks.silent() { 1.0 } else { 16.0 * self.dt / 0.05 };
+            let k = if self.sets_in || (self.stage == Stage::Onset && self.tracks.silent()) { 1.0 } else { 16.0 * self.dt / 0.05 };
             self.level += k.min(1.0) * (want - self.level);
         }
     }
