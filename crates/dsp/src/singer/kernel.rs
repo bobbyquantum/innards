@@ -1,0 +1,860 @@
+//! The `singer` kernel: reads notes and syllable numbers, decides when each
+//! sound starts, and runs glottis and vocal tract.
+//!
+//! Timing. Singers put the *vowel* on the beat, so consonants belong before
+//! the note. Live (mode 0) that is impossible: onsets are kept short and
+//! start with the note. With look-ahead (mode 1) the kernel delays itself by
+//! [`LOOK_AHEAD`], reports it as latency, and uses the time to sing codas and
+//! onsets ahead of the beat like a person would.
+
+use crate::kernel::{BLOCK, Kernel, KernelDef, MakeCtx, Rng, port};
+use crate::math::{clean, db_to_gain, exp2, log2, note_to_hz, sin2pi, smooth_coef};
+
+use super::glottis::{Glottis, LEVELS, Tone};
+use super::phone::Phone;
+use super::score::{Plan, Tracks, held, par::*};
+use super::table;
+use super::text::Syllable;
+use super::tract::{FORMANTS, Rate, Shape, Tract, tube_gain};
+
+/// Seconds of latency in mode 1.
+pub const LOOK_AHEAD: f32 = 0.24;
+
+pub const DEFS: &[KernelDef] = &[KernelDef {
+    kind: "singer",
+    title: "Singer",
+    group: "voice",
+    doc: "A synthetic singer: English syllables on notes. `syllable` takes a number from the lyric table \
+          (0 = \"ah\"). Mode 0 plays live; mode 1 looks 0.24 s ahead (compensated latency) so that vowels \
+          land exactly on the beat, with consonants before it. Hold the gate and re-trigger for legato.",
+    inputs: &[
+        port("note", 60.0, 36.0, 84.0, "MIDI note, may glide"),
+        port("gate", 0.0, 0.0, 1.0, "sing while high; the last consonants follow its end"),
+        port("trig", 0.0, 0.0, 1.0, "starts a syllable; while the gate is high, legato"),
+        port("velocity", 0.8, 0.0, 1.0, "loudness, and with it effort"),
+        port("syllable", 0.0, 0.0, 8191.0, "number of the syllable in the lyric table"),
+        port("breath", 0.2, 0.0, 1.0, "air in the voice: 0 clear, 1 almost a whisper"),
+        port("vibrato", 0.3, 0.0, 2.0, "vibrato depth in semitones"),
+        port("vibrato rate", 5.6, 0.1, 9.0, "Hz"),
+        port("vibrato delay", 0.35, 0.0, 2.0, "seconds of straight tone before vibrato grows"),
+        port("tension", 0.45, 0.0, 1.0, "effort of the voice: 0 soft and round, 1 pressed belting"),
+        port("gender", 0.0, -1.0, 1.0, "size of the singer: −1 bass, −0.5 man, 0.5 woman, 1 child"),
+        port("brightness", 0.0, -1.0, 1.0, "tilt of the highs"),
+        port("growl", 0.0, 0.0, 1.0, "rasp: irregular, rough voice"),
+        port("consonants", 1.0, 0.5, 2.0, "speed of consonants"),
+        port("drift", 0.35, 0.0, 1.0, "human imprecision: wandering pitch, level and voice size; 0 is a machine"),
+        port("ring", 0.3, 0.0, 1.0, "singer's formant: gathers F3–F5 so the voice carries over a band"),
+        port("scoop", 0.35, 0.0, 1.0, "slides into notes, overshoot on jumps; 0 for hard-tuned vocals"),
+    ],
+    outputs: &["out", "pitch"],
+    telemetry: "0 phone index, 1 sung MIDI note, 2–6 F1–F5 in Hz, 7 voicing, 8 breath noise, 9 hiss, \
+                10 stage (0 silent, 1 onset, 2 vowel, 3 ending)",
+    make: |c, cfg| Box::new(Singer::new(c, cfg.mode == 1)),
+}];
+
+/// Input order of the port table.
+mod inp {
+    pub const NOTE: usize = 0;
+    pub const GATE: usize = 1;
+    pub const TRIG: usize = 2;
+    pub const VEL: usize = 3;
+    pub const SYLLABLE: usize = 4;
+    pub const AIR: usize = 5;
+    pub const VIB: usize = 6;
+    pub const VIB_RATE: usize = 7;
+    pub const VIB_DELAY: usize = 8;
+    pub const TENSION: usize = 9;
+    pub const GENDER: usize = 10;
+    pub const BRIGHT: usize = 11;
+    pub const GROWL: usize = 12;
+    pub const SPEED: usize = 13;
+    pub const DRIFT: usize = 14;
+    pub const RING: usize = 15;
+    pub const SCOOP: usize = 16;
+    pub const COUNT: usize = 17;
+}
+
+/// Input values at one control tick.
+type Ctl = [f32; inp::COUNT];
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum What {
+    On,
+    Off,
+}
+
+#[derive(Clone, Copy)]
+struct Event {
+    /// Control tick at which it takes effect.
+    at: i64,
+    what: What,
+    syllable: &'static Syllable,
+    note: f32,
+    vel: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Stage {
+    Silent,
+    Onset,
+    Vowel,
+    Coda,
+}
+
+/// Pending notes; more than fit in the look-ahead are dropped.
+struct Queue {
+    e: [Event; 32],
+    n: usize,
+}
+
+impl Queue {
+    fn push(&mut self, e: Event) {
+        if self.n < self.e.len() {
+            self.e[self.n] = e;
+            self.n += 1;
+        }
+    }
+    fn pop(&mut self) {
+        if self.n > 0 {
+            self.e.copy_within(1..self.n, 0);
+            self.n -= 1;
+        }
+    }
+    fn get(&self, i: usize) -> Option<Event> {
+        self.e[..self.n].get(i).copied()
+    }
+}
+
+/// Slowly wandering value: smoothed noise with about unit size.
+#[derive(Clone, Copy, Default)]
+struct Wander {
+    a: f32,
+    b: f32,
+}
+
+impl Wander {
+    fn step(&mut self, rng: &mut Rng, hz: f32, dt: f32) -> f32 {
+        let k = (std::f32::consts::TAU * hz * dt).min(1.0);
+        self.a += k * (rng.bipolar() / k.sqrt() - self.a);
+        self.b += k * (self.a - self.b);
+        self.b * 1.7
+    }
+}
+
+/// Values ramped linearly between control ticks.
+#[derive(Clone, Copy, Default)]
+struct Ramp {
+    now: f32,
+    inc: f32,
+}
+
+impl Ramp {
+    fn to(&mut self, v: f32, n: f32) {
+        self.inc = (v - self.now) / n;
+    }
+    #[inline]
+    fn next(&mut self) -> f32 {
+        self.now += self.inc;
+        self.now
+    }
+}
+
+/// Most host samples in one control tick (at 192 kHz and beyond).
+const MOST: usize = 64;
+
+struct Singer {
+    seed: u64,
+    host_sr: f32,
+    /// Internal rate.
+    sr: f32,
+    /// Host samples per control tick, internal samples, and seconds.
+    every: usize,
+    inner: usize,
+    dt: f32,
+    /// This tick's sound, and how much of it has been handed out.
+    ready: [[f32; MOST]; 2],
+    used: usize,
+    rate: Rate,
+    look: usize,
+    lead: usize,
+    ring: Vec<Ctl>,
+    tick: i64,
+    was_gated: bool,
+    rose: bool,
+    fell: bool,
+
+    queue: Queue,
+    plan: Plan,
+    next: Plan,
+    /// Cached length of what must be sung before the first queued note.
+    need: Option<f32>,
+    at: usize,
+    left: f32,
+    stage: Stage,
+    syl: &'static Syllable,
+    vowel_since: i64,
+    vel: f32,
+    /// Sing this instead of the note port until the given tick.
+    pinned: (f32, i64),
+
+    tracks: Tracks,
+    rng: Rng,
+    size: f32,
+    pitch: f32,
+    pitch_speed: f32,
+    vib_phase: f32,
+    vib_age: f32,
+    vib_fade: f32,
+    wander: [Wander; 4],
+    level: f32,
+    level_wait: usize,
+    held: super::score::Target,
+    effort: f32,
+    sung: f32,
+    formants: [f32; FORMANTS],
+
+    glottis: &'static Glottis,
+    tone: Tone,
+    phase: f32,
+    odd: bool,
+    cycle_amp: f32,
+    cycle_rate: f32,
+    jitter: f32,
+    shimmer: f32,
+    growl: f32,
+    inc: Ramp,
+    note_out: Ramp,
+    voice: Ramp,
+    air: Ramp,
+    breath: Ramp,
+    hiss: Ramp,
+    shut: Ramp,
+    low: [f32; 2],
+    low_k: f32,
+    air_low: f32,
+    air_k: f32,
+    noise_gain: f32,
+    tract: Tract,
+    shelf: f32,
+    shelf_k: f32,
+    shelf_gain: Ramp,
+    dc: [f32; 2],
+    dc_k: f32,
+}
+
+impl Singer {
+    fn new(c: &MakeCtx, ahead: bool) -> Self {
+        let sr = c.sample_rate.clamp(8000.0, 384_000.0);
+        let dt = Self::every(sr) as f32 / sr;
+        let look = if ahead { (LOOK_AHEAD / dt).round() as usize } else { 0 };
+        let seed = c.seed ^ (c.lane as u64 + 1).wrapping_mul(0x51_7cc1_b727_220a);
+        Self::build(seed, sr, vec![[0.0; inp::COUNT]; look + 1])
+    }
+
+    /// Samples per control step, about 6000 steps a second.
+    fn every(sr: f32) -> usize {
+        4 * ((sr / 24_000.0).round() as usize).max(1)
+    }
+
+    /// Does not allocate: `ring` has one entry per look-ahead step plus one.
+    fn build(seed: u64, host_sr: f32, ring: Vec<Ctl>) -> Self {
+        let every = Self::every(host_sr);
+        let dt = every as f32 / host_sr;
+        let look = ring.len() - 1;
+        let rate = Rate::new(host_sr);
+        let inner = every * rate.per4 / 4;
+        let sr = inner as f32 / dt;
+        let mut s = Self {
+            seed,
+            host_sr,
+            sr,
+            every,
+            inner,
+            dt,
+            ready: [[0.0; MOST]; 2],
+            used: every,
+            rate,
+            look,
+            lead: if look > 0 { (0.045 / dt) as usize } else { 0 },
+            ring,
+            tick: 0,
+            was_gated: false,
+            rose: false,
+            fell: false,
+            queue: Queue {
+                e: [Event {
+                    at: 0,
+                    what: What::Off,
+                    syllable: table::get(0),
+                    note: 60.0,
+                    vel: 0.0,
+                }; 32],
+                n: 0,
+            },
+            plan: Plan::new(),
+            next: Plan::new(),
+            need: None,
+            at: 0,
+            left: 0.0,
+            stage: Stage::Silent,
+            syl: table::get(0),
+            vowel_since: 0,
+            vel: 0.8,
+            pinned: (60.0, 0),
+            tracks: Tracks::new(),
+            rng: Rng::new(seed),
+            size: 0.0,
+            pitch: 60.0,
+            pitch_speed: 0.0,
+            vib_phase: 0.0,
+            vib_age: 0.0,
+            vib_fade: 0.0,
+            wander: [Wander::default(); 4],
+            level: 0.0,
+            level_wait: 0,
+            held: held(table::get(0)),
+            effort: 0.5,
+            sung: 60.0,
+            formants: [0.0; FORMANTS],
+            glottis: Glottis::shared(),
+            tone: Tone::default(),
+            phase: 0.0,
+            odd: false,
+            cycle_amp: 1.0,
+            cycle_rate: 1.0,
+            jitter: 0.0,
+            shimmer: 0.0,
+            growl: 0.0,
+            inc: Ramp::default(),
+            note_out: Ramp {
+                now: 60.0,
+                inc: 0.0,
+            },
+            voice: Ramp::default(),
+            air: Ramp::default(),
+            breath: Ramp::default(),
+            hiss: Ramp::default(),
+            shut: Ramp::default(),
+            low: [0.0; 2],
+            low_k: smooth_coef(1.0 / (std::f32::consts::TAU * 330.0), sr),
+            air_low: 0.0,
+            air_k: smooth_coef(1.0 / (std::f32::consts::TAU * 900.0), sr),
+            // Same noise power per Hz at every internal rate.
+            noise_gain: (sr / 48_000.0).sqrt(),
+            tract: Tract::new(sr),
+            shelf: 0.0,
+            shelf_k: smooth_coef(1.0 / (std::f32::consts::TAU * 3200.0), sr),
+            shelf_gain: Ramp::default(),
+            dc: [0.0; 2],
+            dc_k: 1.0 - smooth_coef(1.0 / (std::f32::consts::TAU * 45.0), sr),
+        };
+        s.restart();
+        s
+    }
+
+    /// State that depends on the random seed.
+    fn restart(&mut self) {
+        self.rng = Rng::new(self.seed);
+        self.size = self.rng.bipolar();
+        self.vib_phase = self.rng.unit();
+        self.phase = self.rng.unit();
+        for r in &mut self.ring {
+            *r = [0.0; inp::COUNT];
+            for (v, p) in r.iter_mut().zip(DEFS[0].inputs) {
+                *v = p.default;
+            }
+        }
+    }
+
+    /// Collect gate and trigger edges between control ticks.
+    fn listen(&mut self, gate: f32, trig: f32) {
+        let g = gate > 0.5;
+        if g && (trig > 0.5 || !self.was_gated) {
+            self.rose = true;
+            self.fell = false;
+        }
+        if !g && self.was_gated {
+            self.fell = true;
+        }
+        self.was_gated = g;
+    }
+
+    fn control(&mut self, input: Ctl) {
+        self.tick += 1;
+        let n = self.ring.len();
+        let slot = (self.tick as usize) % n;
+        let was = self.ring[(self.tick as usize - 1) % n];
+        self.ring[slot] = input;
+        let at = self.tick + self.look as i64;
+        let syllable = table::get(input[inp::SYLLABLE] as u32);
+        // A new lyric under a held note counts as a new note.
+        let changed = self.was_gated && input[inp::SYLLABLE] != was[inp::SYLLABLE] && self.tick > 1;
+        let e = Event {
+            at,
+            what: What::On,
+            syllable,
+            note: input[inp::NOTE],
+            vel: input[inp::VEL],
+        };
+        if self.rose || changed {
+            self.queue.push(e);
+        }
+        if self.fell {
+            self.queue.push(Event { what: What::Off, ..e });
+        }
+        (self.rose, self.fell) = (false, false);
+
+        // The oldest entry is the present, `lead` entries later the pitch.
+        let now = self.ring[(slot + 1) % n];
+        let soon = self.ring[(slot + 1 + self.lead.min(n - 1)) % n][inp::NOTE];
+        self.schedule(&now);
+        self.advance();
+        self.tracks.step(self.dt);
+        self.sing(&now, soon);
+    }
+
+    /// Decide whether it is time to begin the next queued event.
+    fn schedule(&mut self, c: &Ctl) {
+        for _ in 0..4 {
+            let Some(e) = self.queue.get(0) else {
+                return;
+            };
+            let done = match e.what {
+                What::Off => self.try_off(e, c),
+                What::On => self.try_on(e, c),
+            };
+            if !done {
+                return;
+            }
+            self.queue.pop();
+            self.need = None;
+        }
+    }
+
+    fn secs(&self, ticks: i64) -> f32 {
+        ticks as f32 * self.dt
+    }
+
+    /// Earliest moment the current vowel may end, given when it should.
+    fn fair(&self, due: i64) -> f32 {
+        // A vowel gets at least a third of its note.
+        self.secs(self.vowel_since - self.tick) + 0.35 * self.secs(due - self.vowel_since).max(0.06)
+    }
+
+    fn try_off(&mut self, e: Event, c: &Ctl) -> bool {
+        match self.stage {
+            Stage::Silent | Stage::Coda => return self.tick >= e.at,
+            Stage::Onset => return false,
+            Stage::Vowel => {}
+        }
+        let speed = c[inp::SPEED];
+        let after = self.queue.get(1).filter(|n| n.what == What::On);
+        let own = *self.need.get_or_insert_with(|| {
+            self.next.clear();
+            self.next.coda(self.syl, None);
+            self.next.lead() / speed
+        });
+        let mut wait = self.secs(e.at - self.tick);
+        if self.look > 0 {
+            wait -= (0.55 * own).min(0.13);
+            if let Some(next) = after {
+                self.next.clear();
+                self.next.onset(next.syllable, None);
+                wait = wait.min(self.secs(next.at - self.tick) - self.next.lead() / speed - own);
+            }
+        }
+        if wait.max(self.fair(e.at)) > 0.0 {
+            return false;
+        }
+        self.plan.clear();
+        self.plan.coda(self.syl, None);
+        self.plan.stretch(1.0 / speed);
+        self.begin(Stage::Coda);
+        true
+    }
+
+    fn try_on(&mut self, e: Event, c: &Ctl) -> bool {
+        let wait = self.secs(e.at - self.tick);
+        let sounding = matches!(self.stage, Stage::Vowel | Stage::Onset);
+        if e.syllable.tie && sounding && e.syllable.vowel == self.syl.vowel {
+            if wait > 0.0 {
+                return false;
+            }
+            self.syl = e.syllable;
+            self.vel = e.vel;
+            self.vowel_since = self.tick;
+            return true;
+        }
+        // Finish what is being said first; `advance` hurries meanwhile.
+        if self.stage == Stage::Onset || (self.stage == Stage::Coda && self.at < self.plan.tail) {
+            return false;
+        }
+        let legato = self.stage == Stage::Vowel;
+        if self.need.is_none() {
+            self.compose(&e, legato);
+            self.need = Some(self.next.lead() / c[inp::SPEED]);
+        }
+        let need = self.need.unwrap_or(0.0);
+        let mut start = wait - need;
+        if legato {
+            start = start.max(self.fair(e.at));
+        }
+        if start > 0.0 {
+            return false;
+        }
+        self.compose(&e, legato);
+        std::mem::swap(&mut self.plan, &mut self.next);
+        let k = if self.look > 0 {
+            (wait / need.max(1e-3)).clamp(0.45, 1.0)
+        } else {
+            // Live, the vowel is late by the length of the consonants.
+            (0.15 / need.max(1e-3)).clamp(0.45, 0.8)
+        };
+        self.plan.stretch(k / c[inp::SPEED]);
+        if self.stage == Stage::Silent || self.tracks.silent() {
+            self.pitch = e.note - 1.1 * c[inp::SCOOP];
+            self.pitch_speed = 0.0;
+            self.vib_age = 0.0;
+            self.vib_fade = 0.0;
+        } else {
+            self.vib_age = self.vib_age.min(0.5 * c[inp::VIB_DELAY]);
+        }
+        if !legato {
+            self.pinned = (e.note, e.at);
+        }
+        self.syl = e.syllable;
+        self.held = held(e.syllable);
+        self.vel = e.vel;
+        self.begin(Stage::Onset);
+        true
+    }
+
+    /// Put what must be sung to get to a new note into `next`.
+    fn compose(&mut self, e: &Event, legato: bool) {
+        self.next.clear();
+        let mut prev = None;
+        if legato {
+            let first = e.syllable.onset.first().copied().unwrap_or(e.syllable.vowel);
+            self.next.coda(self.syl, Some(first));
+            prev = self.syl.coda.last().copied().or(Some(self.syl.vowel));
+        }
+        self.next.onset(e.syllable, prev);
+    }
+
+    fn begin(&mut self, stage: Stage) {
+        self.stage = stage;
+        self.at = 0;
+        if let Some(s) = self.plan.get(0) {
+            self.left = s.dur;
+            self.tracks.aim(s);
+        }
+        self.arrive();
+    }
+
+    /// Notice when the vowel or the end is reached.
+    fn arrive(&mut self) {
+        if self.stage == Stage::Onset && self.plan.hold.is_some_and(|h| self.at >= h) {
+            self.stage = Stage::Vowel;
+            self.vowel_since = self.tick;
+        }
+        if self.stage == Stage::Coda && self.at >= self.plan.len() {
+            self.stage = Stage::Silent;
+        }
+    }
+
+    fn advance(&mut self) {
+        if self.stage == Stage::Silent {
+            return;
+        }
+        // Someone is waiting for this to finish.
+        let late = self.queue.get(0).is_some_and(|e| e.at <= self.tick);
+        let hurry = if late && self.stage != Stage::Vowel { 1.7 } else { 1.0 };
+        self.left -= self.dt * hurry;
+        while self.left <= 0.0 && self.stage != Stage::Silent {
+            self.at += 1;
+            if let Some(s) = self.plan.get(self.at) {
+                self.left += s.dur;
+                self.tracks.aim(s);
+            }
+            self.arrive();
+        }
+    }
+
+    /// Everything that changes slowly: pitch, voice quality, formants.
+    fn sing(&mut self, c: &Ctl, soon: f32) {
+        let dt = self.dt;
+        let drift = c[inp::DRIFT];
+        let hum: [f32; 4] = {
+            let rng = &mut self.rng;
+            let hz = [1.1, 5.0, 0.7, 0.25];
+            std::array::from_fn(|i| self.wander[i].step(rng, hz[i], dt))
+        };
+        let t = &self.tracks;
+        let av = t.get(VOICE).max(0.0);
+
+        // Effort: loud singing is pressed and bright, soft singing breathy.
+        let effort = (0.55 * self.vel + 0.75 * c[inp::TENSION] - 0.1).clamp(0.0, 1.0);
+        self.effort += smooth_coef(0.03, 1.0 / dt) * (effort - self.effort);
+
+        // Pitch: a damped spring gives natural slides and overshoot.
+        let note = if self.tick < self.pinned.1 { self.pinned.0 } else { soon };
+        let scoop = c[inp::SCOOP];
+        let w = 38.0 * exp2(2.2 * (1.0 - scoop));
+        let damp = 1.0 - 0.42 * scoop;
+        let a = w * w * (note - self.pitch) - 2.0 * damp * w * self.pitch_speed;
+        self.pitch_speed += a * dt;
+        self.pitch += self.pitch_speed * dt;
+
+        // Vibrato grows after a while, with a rate that is never quite even.
+        if self.stage != Stage::Silent {
+            self.vib_age += dt;
+        }
+        let open = self.vib_age > c[inp::VIB_DELAY];
+        self.vib_fade += smooth_coef(0.22, 1.0 / dt) * (open as u8 as f32 - self.vib_fade);
+        self.vib_phase += c[inp::VIB_RATE] * (1.0 + 0.08 * drift * hum[2]) * dt;
+        self.vib_phase -= self.vib_phase.floor();
+        let vib = c[inp::VIB] * self.vib_fade * sin2pi(self.vib_phase) * (1.0 + 0.25 * drift * hum[3]);
+
+        // Constrictions load the glottis and pull the pitch down a little.
+        let dip = -0.35 * t.get(SHUT) - 0.12 * (t.get(HISS) > 0.05) as u8 as f32;
+        let human = drift * (0.16 * hum[0] + 0.05 * hum[1]);
+        self.sung = (self.pitch + vib + human + dip * (0.3 + 0.7 * scoop)).clamp(0.0, 125.0);
+        let hz = note_to_hz(self.sung);
+        let n = self.inner as f32;
+        self.inc.to(hz / self.sr, n);
+        self.note_out.to(self.sung, self.every as f32);
+
+        // Voice quality.
+        let breath = c[inp::AIR];
+        use super::phone::tune;
+        let rd = tune("rd", 2.15) - 1.65 * self.effort + 0.75 * breath + t.get(RD) * 0.8 + 0.08 * drift * hum[1];
+        self.tone = Glottis::tone(rd, hz, self.sr);
+        self.jitter = 0.004 * drift + 0.035 * c[inp::GROWL];
+        self.shimmer = 0.05 * drift + 0.12 * c[inp::GROWL];
+        self.growl = c[inp::GROWL];
+
+        let shape = self.shape(c, hz);
+        self.tract.set(&shape, n);
+        self.formants = shape.freq;
+        self.even_out(&shape, c, hz);
+
+        let loud = 0.10 + 0.90 * self.vel.powf(1.4);
+        let t = &self.tracks;
+        let gain = 0.115 * loud * exp2(self.level) * db_to_gain(0.9 * drift * hum[3]);
+        // Pushing air costs a little voice.
+        self.voice.to(av * gain * (1.0 - 0.35 * breath), n);
+        self.breath.to(av * gain * (tune("bfloor", 0.012) + 0.75 * breath * breath + 0.1 * breath) * 0.55, n);
+        self.air.to(t.get(BREATH).max(0.0) * gain * 1.0, n);
+        self.hiss.to(t.get(HISS).max(0.0) * 0.5 * (0.35 + 0.65 * loud), n);
+        self.shut.to(t.get(SHUT).clamp(0.0, 1.0), n);
+        let bright = tune("bright", 0.0) + c[inp::BRIGHT] * 9.0 + 3.0 * (self.effort - 0.5);
+        self.shelf_gain.to(db_to_gain(bright) - 1.0, n);
+        if self.tick % 64 == 0 {
+            self.tract.check();
+        }
+    }
+
+    /// Formants of this moment for this singer.
+    fn shape(&self, c: &Ctl, hz: f32) -> Shape {
+        let t = &self.tracks;
+        let g = c[inp::GENDER] + 0.5 + 0.22 * c[inp::DRIFT] * self.size;
+        let l0 = log2(hz);
+        // Formant tuning: sopranos open the mouth so that F1 stays above the
+        // sung pitch.
+        let above = |x: f32, floor: f32, width: f32| floor + width * log2(1.0 + exp2((x - floor) / width));
+        let f1 = above(t.get(F1) + g * t.get(R1), l0, 0.10);
+        let f2 = above(t.get(F2) + g * t.get(R2), f1 + 0.42, 0.08);
+        let f3 = above(t.get(F3) + g * t.get(R3), f2 + 0.18, 0.05);
+        let size = exp2(0.225 * g);
+        // Singer's formant: F3, F4 and F5 move together (mostly low voices).
+        let ring = c[inp::RING] * super::phone::tune("ring", 0.75) * t.get(VOICE).clamp(0.0, 1.0);
+        let center = 2850.0 * exp2(0.17 * g);
+        let third = exp2(f3);
+        let fourth = (3400.0 * size).max(third + 350.0);
+        let fifth = (4350.0 * size).max(fourth + 500.0);
+        let f3 = third + ring * 0.5 * (center - 260.0 - third).max(0.0);
+        let f4 = (fourth + ring * (center + 180.0 - fourth)).max(f3 + 250.0);
+        let f5 = fifth + ring * 0.8 * (center + 700.0 - fifth);
+        let wide = 1.0 + 0.12 * g;
+        let freq = [exp2(f1), exp2(f2), f3, f4, f5];
+        let bw = [t.get(B1), t.get(B2), t.get(B3), 190.0, 260.0].map(|b| b * wide);
+        Shape {
+            freq,
+            bw,
+            size,
+            nasal: t.get(NASAL),
+            zero: [t.get(ZERO), t.get(DEPTH)],
+            noise: [
+                [t.get(N1) * (1.0 + 0.13 * g), t.get(N1 + 1), t.get(N1 + 2)],
+                [t.get(N2) * (1.0 + 0.13 * g), t.get(N2 + 1), t.get(N2 + 2)],
+            ],
+            flat: t.get(FLAT),
+        }
+    }
+
+    /// Estimate how loud the held vowel would come out at this pitch and
+    /// follow it with a gain, so that no vowel or note sticks out.
+    fn even_out(&mut self, s: &Shape, c: &Ctl, hz: f32) {
+        self.level_wait = self.level_wait.wrapping_sub(1);
+        if self.level_wait.is_multiple_of(16) {
+            let g = c[inp::GENDER] + 0.5;
+            let l0 = log2(hz);
+            let mut f = s.freq;
+            for i in 0..3 {
+                f[i] = exp2(self.held[F1 + i] + g * self.held[R1 + i]);
+            }
+            f[0] = f[0].max(exp2(l0 + 0.08));
+            f[1] = f[1].max(f[0] * 1.35);
+            let bw = [self.held[B1], self.held[B2], self.held[B3], s.bw[3], s.bw[4]];
+            let src = self.glottis.levels(self.tone);
+            let mut e = 1e-6;
+            for h in 1..=LEVELS.min((4500.0 / hz) as usize).max(1) {
+                let x = h as f32 * hz;
+                // Roughly how the ear weighs it.
+                let ear = x * x / (x * x + 2.2e4) * (1.0 + 1.2 * x * x / (x * x + 2.2e6));
+                let a = src[h - 1];
+                e += a * a * ear * tube_gain(x, &f, &bw, s.size);
+            }
+            // Not all the way: some difference between vowels is natural.
+            let want = -0.5 * 0.88 * log2(e);
+            let k = if self.stage == Stage::Onset && self.tracks.silent() { 1.0 } else { 16.0 * self.dt / 0.05 };
+            self.level += k.min(1.0) * (want - self.level);
+        }
+    }
+
+    #[inline]
+    fn new_cycle(&mut self) {
+        self.odd = !self.odd;
+        let sub = if self.odd { self.growl * (0.42 + 0.2 * self.rng.bipolar()) } else { 0.0 };
+        self.cycle_amp = (1.0 + self.shimmer * self.rng.bipolar() - sub).max(0.0);
+        self.cycle_rate = 1.0 + self.jitter * self.rng.bipolar();
+    }
+
+    /// One control tick of sound into `ready`.
+    fn render(&mut self) {
+        let mut raw = [0.0; MOST];
+        for o in &mut raw[..self.inner] {
+            self.phase += self.inc.next() * self.cycle_rate;
+            if self.phase >= 1.0 {
+                self.phase -= self.phase.floor();
+                self.new_cycle();
+            }
+            let (e, open) = self.glottis.read(self.tone, self.phase);
+
+            // Voice, through closed lips if need be.
+            let voice = self.voice.next();
+            let v = e * voice * self.cycle_amp;
+            self.low[0] += self.low_k * (v - self.low[0]);
+            self.low[1] += self.low_k * (self.low[0] - self.low[1]);
+            let shut = self.shut.next();
+            let v = v + shut * (self.low[1] - v);
+
+            // Breath noise comes in puffs, one per glottal cycle.
+            let n = self.rng.bipolar() * self.noise_gain;
+            self.air_low += self.air_k * (n - self.air_low);
+            let high = n - 0.8 * self.air_low;
+            let puff = 0.15 + 1.1 * open * open;
+            let air = high * (self.breath.next() * puff * (1.0 - shut) + self.air.next());
+
+            let y = self.tract.voice(v + air, open);
+            let hiss = self.hiss.next();
+            // Voiced fricatives buzz: their noise is gated by the glottis.
+            let buzz = (voice * 14.0).min(1.0);
+            let z = if hiss > 1e-6 {
+                let n = self.rng.bipolar() * self.noise_gain;
+                self.tract.hiss(n * hiss * (1.0 - 0.75 * buzz * (1.0 - open)))
+            } else {
+                self.tract.hiss(0.0)
+            };
+
+            self.shelf += self.shelf_k * (y - self.shelf);
+            let y = y + (y - self.shelf) * self.shelf_gain.next() + z;
+            // DC and rumble blocker.
+            let hp = y - self.dc[0] + self.dc_k * self.dc[1];
+            self.dc = [y, clean(hp)];
+            *o = self.dc[1];
+        }
+        let [sound, pitch] = &mut self.ready;
+        self.rate.convert(&raw[..self.inner], &mut sound[..self.every]);
+        for p in &mut pitch[..self.every] {
+            *p = self.note_out.next();
+        }
+    }
+}
+
+/// Inputs as the kernel uses them: finite and within working range.
+fn sane(inputs: &[&[f32]], at: usize) -> Ctl {
+    std::array::from_fn(|k| {
+        let p = &DEFS[0].inputs[k];
+        let v = inputs.get(k).map_or(p.default, |x| x[at]);
+        let v = if v.is_finite() { v } else { p.default };
+        match k {
+            inp::NOTE => v.clamp(12.0, 120.0),
+            // A little beyond the knob range is fine for modulation.
+            inp::GENDER => v.clamp(-1.5, 1.6),
+            inp::BRIGHT => v.clamp(-2.0, 2.0),
+            _ => v.clamp(p.min, p.max),
+        }
+    })
+}
+
+impl Kernel for Singer {
+    fn process(&mut self, inputs: &[&[f32]], outputs: &mut [&mut [f32]]) {
+        let [out, pitch] = outputs else {
+            return;
+        };
+        let n = out.len();
+        let edge = |k: usize, i: usize| {
+            let v = inputs.get(k).map_or(0.0, |x| x[i]);
+            if v.is_finite() { v } else { 0.0 }
+        };
+        debug_assert!(n <= BLOCK);
+        for i in 0..n {
+            self.listen(edge(inp::GATE, i), edge(inp::TRIG, i));
+            if self.used >= self.every {
+                self.control(sane(inputs, i));
+                self.render();
+                self.used = 0;
+            }
+            out[i] = self.ready[0][self.used];
+            pitch[i] = self.ready[1][self.used];
+            self.used += 1;
+        }
+    }
+
+    fn reset(&mut self) {
+        let ring = std::mem::take(&mut self.ring);
+        *self = Self::build(self.seed, self.host_sr, ring);
+    }
+
+    fn latency(&self) -> usize {
+        self.look * self.every
+    }
+
+    fn telemetry(&self, out: &mut [f32]) -> usize {
+        let phone = self.plan.get(self.at).map_or(self.syl.vowel, |s| s.phone);
+        let f = &self.formants;
+        let t = &self.tracks;
+        let v = [
+            phone as u8 as f32,
+            self.sung,
+            f[0],
+            f[1],
+            f[2],
+            f[3],
+            f[4],
+            t.get(VOICE),
+            t.get(BREATH),
+            t.get(HISS),
+            self.stage as u8 as f32,
+        ];
+        let n = v.len().min(out.len());
+        out[..n].copy_from_slice(&v[..n]);
+        n
+    }
+}
+
+/// The phone a telemetry value stands for.
+pub fn phone_of(telemetry: f32) -> Phone {
+    Phone::from_index(telemetry as usize)
+}
