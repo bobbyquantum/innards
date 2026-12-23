@@ -298,7 +298,7 @@ impl Pic<'_> {
         self.p.vline(r.x + 2.0, r.y + 6.0, r.bottom() - 6.0, 1.5, posts);
         self.p.vline(r.right() - 2.0, r.y + 6.0, r.bottom() - 6.0, 1.5, posts);
         let t = self.live.telemetry;
-        let wave: Vec<f32> = if t.len() > 8 { t.to_vec() } else { self.sounding(0).map_or(vec![], |s| s[s.len() - 400..].to_vec()) };
+        let wave: Vec<f32> = if t.len() > 8 { t.to_vec() } else { self.sounding(0).map_or(vec![], |s| s[s.len().saturating_sub(400)..].to_vec()) };
         let (mid, k) = (r.center().y, r.h * 0.42);
         let line: Vec<Vec2> = if wave.len() < 2 {
             vec![vec2(r.x + 2.0, mid), vec2(r.right() - 2.0, mid)]
