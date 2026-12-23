@@ -24,7 +24,7 @@ use innards_host::work::{self, Next};
 use innards_engine::{Event, Fragment, NodeId, Patch, Port, Signal, listen_at, node_key, patch_at, patch_at_mut};
 use innards_song::file::{Refused, Stamp};
 use innards_song::*;
-use innards_ui::Rect;
+use innards_ui::{Rect, Vec2};
 
 use crate::audio::{self, Microphone, Midi, News, Speakers};
 use crate::early;
@@ -211,6 +211,11 @@ pub struct Desk {
     pub grid: Grid,
     pub clipboard: Clipboard,
     pub follow: bool,
+    /// Where tools for all views are: a press there leaves the keys with the
+    /// view that has them.
+    pub aside: Option<Rect>,
+    /// The dock has the whole stage, and so all the keys: on phones.
+    pub dock_alone: bool,
     pub metronome: bool,
     /// Bars of metronome before a recording starts, 0 to 2.
     count_in: u8,
@@ -341,6 +346,8 @@ impl Desk {
             grid: Grid { step: PPQ / 4, on: true },
             clipboard: Clipboard::default(),
             follow: true,
+            aside: None,
+            dock_alone: false,
             metronome: false,
             count_in: 0,
             cursor: 0,
@@ -811,6 +818,11 @@ impl Desk {
             self.depth.truncate(n + 1);
             self.moves += 1;
         }
+    }
+
+    /// The pointer is on tools that belong to no view.
+    pub fn is_aside(&self, at: Option<Vec2>) -> bool {
+        at.zip(self.aside).is_some_and(|(p, r)| r.contains(p))
     }
 
     /// Jump: home, song, then the given places.

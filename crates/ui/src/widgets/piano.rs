@@ -19,7 +19,7 @@ pub fn note_name(note: u8) -> String {
     format!("{}{}", NAMES[note as usize % 12], note as i32 / 12 - 1)
 }
 
-/// A key played with the mouse.
+/// A key played with the mouse or a finger.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum KeyPlay {
     /// Note and velocity 0..1 (harder towards the front of the key).
@@ -123,33 +123,36 @@ impl<'a> Piano<'a> {
         draw: impl Fn(&mut Painter, u8, Rect, f32, bool, Hue),
     ) -> PianoResponse {
         let id = self.id.resolve(ui);
-        let response = ui.interact(id, r, Sense::CLICK | Sense::DRAG_NOW);
+        let response = ui.interact(id, r, Sense::CLICK | Sense::DRAG_NOW | Sense::FINGERS);
         let at = response.pointer;
         // Black keys lie on top.
-        let over = |black: bool| {
-            keys.iter()
-                .find(|(n, k)| is_black(*n) == black && k.contains(at))
-                .copied()
+        let find = |at: crate::Vec2| {
+            let over = |black: bool| keys.iter().find(|(n, k)| is_black(*n) == black && k.contains(at)).copied();
+            over(true).or(over(false))
         };
         let inside = r.contains(at) && (response.hovered || response.held);
-        let hovered = if inside {
-            over(true).or(over(false))
-        } else {
-            None
-        };
+        let hovered = if inside { find(at) } else { None };
+        // The mouse and every finger hold one key each.
+        let mouse = hovered.filter(|_| response.held).map(|k| (k, at));
+        let fingers = ui.fingers_on(id);
+        let want = fingers.iter().filter_map(|f| Some((find(f.1)?, f.1))).chain(mouse);
         let mut played = Vec::new();
-        let down = *ui.state::<Option<u8>>(id);
-        let want = hovered.filter(|_| response.held);
-        if down != want.map(|w| w.0) {
-            if let Some(n) = down {
-                played.push(KeyPlay::Off(n));
+        let mut down = std::mem::take(ui.state::<Vec<u8>>(id));
+        let mut held = Vec::new();
+        for ((n, k), at) in want {
+            if held.contains(&n) {
+                continue;
             }
-            if let Some((n, k)) = want {
+            if !down.contains(&n) {
                 let v = 0.3 + 0.7 * depth(at, k).clamp(0.0, 1.0);
                 played.push(KeyPlay::On(n, v));
             }
-            *ui.state::<Option<u8>>(id) = want.map(|w| w.0);
+            held.push(n);
         }
+        down.retain(|n| !held.contains(n));
+        // Keys that are left go first, as when one finger slides on.
+        played.splice(0..0, down.into_iter().map(KeyPlay::Off));
+        *ui.state::<Vec<u8>>(id) = held;
         for black in [false, true] {
             for (n, k) in keys.iter().filter(|(n, _)| is_black(*n) == black) {
                 let level = self.held.iter().find(|h| h.0 == *n).map_or(0.0, |h| h.1);

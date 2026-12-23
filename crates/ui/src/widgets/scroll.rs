@@ -92,7 +92,12 @@ impl ScrollArea {
     /// returns the content's real size.
     pub fn show(self, ui: &mut Ui, r: Rect, f: impl FnOnce(&mut Ui, Rect) -> Vec2) -> Response {
         let id = self.id.resolve(ui);
-        let resp = ui.interact(id, r, Sense::SCROLL);
+        let sense = match (self.horizontal, self.vertical) {
+            (true, false) => Sense::SIDEWAYS,
+            (false, true) => Sense::UPRIGHT,
+            _ => Sense::SCROLL,
+        };
+        let resp = ui.interact(id, r, sense);
         let mut s = *ui.state::<Scroll>(id);
         let axis = vec2(self.horizontal as u8 as f32, self.vertical as u8 as f32);
         let limit = |s: &Scroll| {
@@ -102,7 +107,7 @@ impl ScrollArea {
         let mut max = limit(&s);
         let at_end = s.target.y >= max.y - 1.0;
         let mut d = ui.scroll_on(id);
-        if !self.vertical && d.x == 0.0 {
+        if !self.vertical && d.x == 0.0 && !ui.is_touch() {
             // A plain wheel scrolls horizontal strips too.
             d.x = d.y;
         }
@@ -165,7 +170,8 @@ fn bar(ui: &mut Ui, area: &Response, r: Rect, s: &mut Scroll, horizontal: bool) 
     } else {
         rect(r.right() - 11.0, r.y + at, 11.0, len)
     };
-    let resp = ui.interact(id, zone, Sense::DRAG_NOW);
+    // Fingers move the content itself.
+    let resp = ui.interact(id, zone, if ui.is_touch() { Sense::HOVER } else { Sense::DRAG_NOW });
     if resp.dragging {
         let k = (content - view) / (track - len).max(1.0);
         if horizontal {
@@ -184,7 +190,7 @@ fn bar(ui: &mut Ui, area: &Response, r: Rect, s: &mut Scroll, horizontal: bool) 
     if recent {
         ui.request_redraw_after((s.active_until - now) as f32 + 0.01);
     }
-    let busy = resp.hovered || resp.held;
+    let busy = (resp.hovered || resp.held) && !ui.is_touch();
     let show = ui.animate_bool(id.with("show"), recent || busy);
     let fat = ui.animate_bool(id.with("fat"), busy);
     // Always a trace of it, so that one sees there is more.
@@ -199,7 +205,7 @@ fn bar(ui: &mut Ui, area: &Response, r: Rect, s: &mut Scroll, horizontal: bool) 
 }
 
 /// A scrolling list of `n` rows of equal height; `f` is called only for the
-/// visible ones.
+/// visible ones. For fingers they are made higher.
 pub fn list(
     ui: &mut Ui,
     area: ScrollArea,
@@ -208,6 +214,9 @@ pub fn list(
     row_h: f32,
     mut f: impl FnMut(&mut Ui, usize, Rect),
 ) -> Response {
+    let (asked, row_h) = (row_h, ui.row_height(row_h));
+    let k = row_h / asked;
+    let area = ScrollArea { to: area.to.map(|t| Rect { y: t.y * k, h: t.h * k, ..t }), ..area };
     area.show(ui, r, |ui, c| {
         let vis = ui.p.clip_bounds();
         let first = ((vis.y - c.y) / row_h).floor().max(0.0) as usize;

@@ -81,6 +81,20 @@ other's files.
 **Text** is drawn by the browser with the fonts that are installed. Apple's
 fonts can't be passed on, so other systems show their own.
 
+**Fingers** (`page/touch.js`) are passed on as they are; what they mean is
+decided in `crates/ui`, see [APP.md](APP.md#fingers). A screen counts as made for
+fingers if its main pointer is coarse. What the page does itself:
+
+* The keyboard on the screen only comes up while the browser still knows that a
+  finger asked for it. So after a tap a picture is drawn within the event.
+* The keyboard covers the page instead of making it smaller; the picture moves
+  up until what is typed can be seen.
+* Keyboards on glass send whole words, late, and change them. `words()` types
+  them at once and takes back what changes.
+* The canvas keeps clear of notches and round corners (`env(safe-area-inset-…)`).
+  There is no browser zoom and no pull-to-refresh. Swipes from the edge belong
+  to the system.
+
 ## Online
 
 `crates/web/online/cloudflare.config.ts` says where the page lives:

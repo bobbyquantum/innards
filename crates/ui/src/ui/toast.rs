@@ -148,18 +148,16 @@ fn draw(ui: &mut Ui, id: Id, t: &Toast, win: Rect, bottom: f32) -> (bool, f32) {
     };
     let text = theme::body();
     let action = theme::strong().color(theme::BONE);
-    let mut lines = ui.p.wrap(&t.text, &text, 480.0);
+    let aw = t.action.as_ref().map_or(0.0, |(l, _)| ui.p.text_width(l, &action) + 28.0);
+    let most = (win.w - 70.0 - aw).clamp(160.0, 480.0);
+    let mut lines = ui.p.wrap(&ui.hands(&t.text), &text, most);
     if lines.len() > 5 {
         let rest = lines.split_off(4).join(" ");
         lines.push(rest);
     }
-    let tw = lines.iter().map(|l| ui.p.text_width(l, &text)).fold(0.0, f32::max).min(480.0);
+    let tw = lines.iter().map(|l| ui.p.text_width(l, &text)).fold(0.0, f32::max).min(most);
     let lh = ui.p.line_height(&text);
     let h = 36.0 + lh * (lines.len() - 1) as f32;
-    let aw = t
-        .action
-        .as_ref()
-        .map_or(0.0, |(l, _)| ui.p.text_width(l, &action) + 28.0);
     let w = 40.0 + tw + 14.0 + aw;
     let r = rect((win.w - w) * 0.5, bottom - h, w, h);
     let resp = ui.interact(id, r, Sense::CLICK);

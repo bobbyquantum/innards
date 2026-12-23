@@ -77,6 +77,9 @@ impl Roll {
                     bar(p, r, s.hue, n, Mark { picked: on, lit, ghost: false, lost: !heard }, geo.rows.drums());
                     if !geo.rows.drums() {
                         self.label(p, r, s, n, face);
+                        if on && geo.slack > 0.0 && r.w > 14.0 {
+                            crate::parts::pull_tab(p, vec2(r.right(), r.center().y), r.h);
+                        }
                     } else if geo.row_h() > 22.0 && r.w > 34.0 && on {
                         let st = theme::number().size(10.0).color(s.hue.ink);
                         p.text_in(r, Align::Center, &format!("{:.0}", n.vel * 100.0), &st);
@@ -260,12 +263,18 @@ impl Roll {
             _ if self.prefs.pencil => "Drag to draw a note, as long as you like.",
             _ => "Double-click to add a note, or press B and draw.",
         };
+        let text = &ui.hands(text);
         let r = geo.grid;
-        let line = rect(r.x, r.center().y - 10.0, r.w, 20.0);
         let st = theme::body().color(theme::BONE_DIM);
-        let w = ui.p.text_width(text, &st) + 28.0;
-        ui.p.fill(line.centered(w, 28.0), 14.0, theme::FILM.alpha(0.75));
-        ui.p.text_in(line, Align::Center, text, &st);
+        // On phones it takes more than one line.
+        let lines = ui.p.wrap(text, &st, r.w - 28.0);
+        let w = lines.iter().map(|l| ui.p.text_width(l, &st)).fold(0.0, f32::max) + 28.0;
+        let h = lines.len() as f32 * 20.0;
+        let mut at = r.centered(r.w, h);
+        ui.p.fill(r.centered(w, h + 8.0), 14.0, theme::FILM.alpha(0.75));
+        for l in &lines {
+            ui.p.text_in(at.take_top(20.0), Align::Center, l, &st);
+        }
     }
 }
 

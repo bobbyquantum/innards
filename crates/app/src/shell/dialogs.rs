@@ -371,7 +371,7 @@ impl Shell {
         };
         let w = ui.window();
         let cards = self.desk.exporting().is_some() as u8 + self.bouncer.is_on() as u8;
-        let up = 66.0 * cards as f32;
+        let up = self.under + 66.0 * cards as f32;
         let r = rect(w.right() - 316.0, w.bottom() - 62.0 - up, 300.0, 46.0);
         ui.overlay(innards_ui::layer::POPUP, |ui| {
             ui.p.frosted(r, theme::R_PLATE, theme::PLATE.alpha(0.86), theme::EDGE);
@@ -426,7 +426,9 @@ impl Shell {
         let mut open = self.dialogs.settings_open;
         let (desk, keys, steps) = (&mut self.desk, &self.keys, &mut self.steps);
         let (mut sheet, mut again) = (false, false);
-        ui.modal("Settings", vec2(560.0, 488.0), &mut open, |ui, mut r| {
+        // Nobody has letter keys on a phone.
+        let letters = self.shape == super::small::Shape::Full;
+        ui.modal("Settings", vec2(560.0, if letters { 488.0 } else { 300.0 }), &mut open, |ui, mut r| {
             again = ui.command(Command::new("Close settings").shortcut("cmd+,").hidden());
             heading(ui, &mut r, "Sound");
             let ms = |frames: usize| frames as f32 / desk.studio.sample_rate() * 1000.0;
@@ -445,14 +447,16 @@ impl Shell {
                 line(ui, &mut row, "MIDI inputs", if midi.is_empty() { "none connected" } else { &midi });
             }
             r.take_top(14.0);
-            heading(ui, &mut r, "Letter keys");
-            let mut row = r.take_top(20.0);
-            ui.p.text_in(row, Align::Left, "Turn them on with", &theme::small().color(theme::BONE_DIM));
-            row.take_left(104.0);
-            super::steps::key_cap(ui, row, "⇧⌘K");
-            r.take_top(6.0);
-            keys.picture(ui, r.take_top(126.0), &desk.p.key);
-            r.take_top(14.0);
+            if letters {
+                heading(ui, &mut r, "Letter keys");
+                let mut row = r.take_top(20.0);
+                ui.p.text_in(row, Align::Left, "Turn them on with", &theme::small().color(theme::BONE_DIM));
+                row.take_left(104.0);
+                super::steps::key_cap(ui, row, "⇧⌘K");
+                r.take_top(6.0);
+                keys.picture(ui, r.take_top(126.0), &desk.p.key);
+                r.take_top(14.0);
+            }
             heading(ui, &mut r, "Files");
             let mut row = r.take_top(28.0);
             let songs = desk.library.songs_dir();
@@ -472,7 +476,8 @@ impl Shell {
                 line(ui, &mut row, "Songs folder", &short_path(&songs));
             }
             let mut row = r.take_bottom(28.0);
-            sheet = Button::new("Keyboard shortcuts").tip_key("Keyboard shortcuts", "", "?").show(ui, row.take_left(150.0)).clicked;
+            let name = if ui.is_touch() { "What fingers do" } else { "Keyboard shortcuts" };
+            sheet = Button::new(name).tip_key("Keyboard shortcuts", "", "?").show(ui, row.take_left(150.0)).clicked;
             row.take_left(8.0);
             if Button::new("Show first steps again").ghost().show(ui, row.take_left(166.0)).clicked {
                 steps.again(&desk.library);
@@ -486,7 +491,7 @@ impl Shell {
     fn hearing(&mut self, ui: &mut Ui) {
         let Some(name) = self.desk.hearing() else { return };
         let w = ui.window();
-        let up = if self.desk.exporting().is_some() { 66.0 } else { 0.0 } + if self.desk.saving().is_some() { 54.0 } else { 0.0 };
+        let up = self.under + if self.desk.exporting().is_some() { 66.0 } else { 0.0 } + if self.desk.saving().is_some() { 54.0 } else { 0.0 };
         let r = rect(w.right() - 316.0, w.bottom() - 74.0 - up, 300.0, 58.0);
         ui.overlay(innards_ui::layer::POPUP, |ui| {
             ui.p.frosted(r, theme::R_PLATE, theme::PLATE.alpha(0.86), theme::EDGE);
@@ -504,7 +509,7 @@ impl Shell {
     fn exporting(&mut self, ui: &mut Ui) {
         let Some(done) = self.desk.exporting() else { return };
         let w = ui.window();
-        let r = innards_ui::rect(w.right() - 316.0, w.bottom() - 74.0, 300.0, 58.0);
+        let r = innards_ui::rect(w.right() - 316.0, w.bottom() - 74.0 - self.under, 300.0, 58.0);
         ui.overlay(innards_ui::layer::POPUP, |ui| {
             ui.p.frosted(r, theme::R_PLATE, theme::PLATE.alpha(0.86), theme::EDGE);
             let mut inner = r.inset(12.0);

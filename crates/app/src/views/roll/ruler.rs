@@ -19,7 +19,7 @@ impl Roll {
         ui.name("ruler", r);
         self.pan(ui, id, &resp, geo, place, false);
         let (a, b) = s.window();
-        let near = |t: Tick| (geo.px(t) - resp.pointer.x).abs() < GRIP;
+        let near = |t: Tick| (geo.px(t) - resp.pointer.x).abs() < GRIP + geo.slack;
         let top = resp.pointer.y < r.y + r.h * 0.42;
         let grip = match s.period() {
             Some(l) if near(l) && (top || !near(b)) => Some(Act::LoopEnd),

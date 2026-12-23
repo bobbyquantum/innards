@@ -104,6 +104,8 @@ struct Geo {
     x: Axis,
     /// In the dock: no map and no controls.
     small: bool,
+    /// How much further than a mouse the pointer reaches: more for fingers.
+    slack: f32,
 }
 
 impl Geo {
@@ -184,7 +186,7 @@ impl SampleView {
         let small = r.h < 340.0 || r.w < 640.0;
         self.arrive(&s);
         self.outline(ui, &s.sample, desk.is_offline());
-        self.find_keyboard(ui, r, small);
+        self.find_keyboard(ui, desk, r, small);
         if self.keyboard {
             self.escape(ui, desk);
             self.commands(ui, desk, &s);
@@ -198,7 +200,7 @@ impl SampleView {
         let ruler = r.take_top(18.0);
         let marks = r.take_top(32.0);
         let look = self.look(ui, &s, r, small);
-        let geo = Geo { wave: r, marks, ruler, map, gutter, x: look.x, small };
+        let geo = Geo { wave: r, marks, ruler, map, gutter, x: look.x, small, slack: crate::views::arrange::time_slack(ui) };
         self.geo = Some(geo);
 
         self.strip(ui, desk, &s, strip, small);
@@ -402,13 +404,13 @@ impl SampleView {
     }
 
     /// In the dock, keys belong to the view that was clicked last.
-    fn find_keyboard(&mut self, ui: &mut Ui, r: Rect, small: bool) {
+    fn find_keyboard(&mut self, ui: &mut Ui, desk: &Desk, r: Rect, small: bool) {
         let down = ui.pointer_down();
-        if !small {
+        if !small || desk.dock_alone {
             self.keyboard = true;
         } else if !self.was_small {
             self.keyboard = false;
-        } else if down && !self.was_down && !ui.any_popup_open() {
+        } else if down && !self.was_down && !ui.any_popup_open() && !desk.is_aside(ui.pointer()) {
             self.keyboard = ui.pointer().is_some_and(|p| r.contains(p));
         }
         (self.was_down, self.was_small) = (down, small);

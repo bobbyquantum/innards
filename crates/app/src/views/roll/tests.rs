@@ -744,3 +744,31 @@ fn cost() {
         println!("{name}: {:.2} ms, worst {:.2} ms", times[60], times[119]);
     }
 }
+
+#[test]
+fn fingers_scroll_over_notes_and_move_them_after_a_rest() {
+    let mut b = bed(fixture::song(), "Pads");
+    let n = b.notes()[0].clone();
+    let before = b.notes();
+    let p = b.at(n.start + n.len / 2, n.key);
+    let first = b.roll().geo.clone().expect("drawn").x.start;
+    b.view.swipe(p, p - vec2(90.0, 0.0), false);
+    b.run(40);
+    assert_eq!(b.notes(), before);
+    assert!(b.roll().geo.clone().expect("drawn").x.start > first, "it has scrolled");
+
+    let p = b.at(n.start + n.len / 2, n.key);
+    let up = b.at(n.start + n.len / 2, n.key + 2);
+    b.view.swipe(p, up, true);
+    b.run(40);
+    assert!(b.has(n.start, n.key + 2).is_some() && b.has(n.start, n.key).is_none(), "{:?}", b.notes()[0]);
+
+    // It is chosen now: its end follows at once.
+    let end = b.at(n.start + n.len, n.key + 2) + vec2(4.0, 0.0);
+    let g = b.roll().geo.clone().expect("drawn");
+    let by = g.px(4 * STEP) - g.px(0);
+    b.view.swipe(end, end + vec2(by, 0.0), false);
+    b.run(40);
+    let now = b.has(n.start, n.key + 2).expect("still there");
+    assert!((now.len - n.len - 4 * STEP).abs() <= STEP, "{} from {}", now.len, n.len);
+}

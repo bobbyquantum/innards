@@ -421,10 +421,13 @@ impl Rack {
             dive(ui, desk, Place::Track(track), r);
         }
         x.take_right(8.0);
-        ui.p.icon(track_icon(t), vec2(x.x + 7.0, x.center().y), 13.0, hue.base);
-        x.take_left(20.0);
-        let w = ui.p.text_in(x, Align::Left, &t.name, &theme::strong());
-        x.take_left(w + 14.0);
+        // On phones the name is beside this already.
+        if !desk.dock_alone {
+            ui.p.icon(track_icon(t), vec2(x.x + 7.0, x.center().y), 13.0, hue.base);
+            x.take_left(20.0);
+            let w = ui.p.text_in(x, Align::Left, &t.name, &theme::strong());
+            x.take_left(w + 14.0);
+        }
         // Dots for the devices: a map of the chain when it is longer than
         // the window, and a short way to change its order.
         let chips = x;

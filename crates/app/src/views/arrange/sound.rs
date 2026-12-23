@@ -51,8 +51,8 @@ impl Handles {
         Some(Self { fade_in: vec2(left, y), fade_out: vec2(right, y), level: (b > a).then(|| vec2((a + b) * 0.5, y)) })
     }
 
-    pub fn zone(&self, at: Vec2) -> Option<Zone> {
-        let near = |h: Vec2| at.distance(h) < 7.5;
+    pub fn zone(&self, at: Vec2, slack: f32) -> Option<Zone> {
+        let near = |h: Vec2| at.distance(h) < 7.5 + slack;
         if near(self.fade_in) {
             return Some(Zone::FadeIn);
         }
@@ -60,7 +60,7 @@ impl Handles {
             return Some(Zone::FadeOut);
         }
         let h = self.level?;
-        ((at.x - h.x).abs() < 14.0 && (at.y - h.y).abs() < 6.0).then_some(Zone::Level)
+        ((at.x - h.x).abs() < 14.0 + slack * 0.5 && (at.y - h.y).abs() < 6.0 + slack).then_some(Zone::Level)
     }
 
     fn at(&self, z: Zone) -> Option<Vec2> {

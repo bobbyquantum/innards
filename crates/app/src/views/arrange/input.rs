@@ -124,12 +124,13 @@ impl Arrange {
             return grab.map_or(Hit::Nothing, |grab| Hit::Lane { track: t.id, lane, grab });
         }
         let body = row.body();
-        let on = |c: &&Arc<Clip>| {
+        let near = |c: &&Arc<Clip>, by: f32| {
             let r = clips::place(c, time, body);
-            at.x >= r.x - 1.0 && at.x < r.right() + 1.0
+            at.x >= r.x - by && at.x < r.right() + by
         };
+        let on = |c: &&Arc<Clip>| near(c, 1.0);
         // The selected one of two neighbours is easier to grab.
-        let mine = t.clips.iter().filter(|c| selected.contains(&c.id)).find(on);
+        let mine = t.clips.iter().filter(|c| selected.contains(&c.id)).find(|c| near(c, 1.0 + time.slack));
         // Where two sounds cross, both have an end that can be pulled.
         let ends = |c: &&Arc<Clip>| {
             let r = clips::place(c, time, body);
@@ -140,10 +141,33 @@ impl Arrange {
         match mine.or_else(|| t.clips.iter().rev().find(on)) {
             Some(c) => {
                 let r = clips::place(c, time, body);
-                let handles = clips::handles(c, &p.tempo_map(), time, r);
-                Hit::Clip { track: t.id, id: c.id, zone: clips::zone(r, at.x, at.y, handles.as_ref()) }
+                // Fingers only find the handles of what is chosen, which shows
+                // them.
+                let zone = if time.slack == 0.0 || selected.contains(&c.id) {
+                    let handles = clips::handles(c, &p.tempo_map(), time, r);
+                    clips::zone(r, at.x, at.y, handles.as_ref(), time.slack)
+                } else {
+                    Zone::Body
+                };
+                Hit::Clip { track: t.id, id: c.id, zone }
             }
             None => Hit::Empty(Some(t.id)),
+        }
+    }
+
+    /// The pointer is on a handle of something chosen, which a finger pulls
+    /// without resting on it first.
+    pub(super) fn on_handle(&self, ui: &Ui, desk: &Desk, lay: &Layout) -> bool {
+        let Some(at) = ui.pointer().filter(|_| ui.is_touch()) else { return false };
+        match self.hit(desk, lay, &self.time, at) {
+            Hit::Clip { zone, .. } => zone != Zone::Body,
+            Hit::Block { track, lane, from, end } => end && Self::spot(&desk.p, track, lane, from).is_some_and(|s| self.blocks.contains(&s)),
+            Hit::Lane { track, lane, grab: Grab::Point(i) } => {
+                let of = desk.p.track(track).and_then(|t| t.automation.get(lane)?.points.get(i));
+                (self.chosen.track, self.chosen.lane) == (track, lane) && of.is_some_and(|q| self.chosen.ticks.contains(&q.tick))
+            }
+            Hit::Lane { grab: Grab::Edge { .. }, .. } => true,
+            _ => false,
         }
     }
 

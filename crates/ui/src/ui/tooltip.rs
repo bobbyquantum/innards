@@ -79,7 +79,7 @@ impl Tooltips {
 impl Ui {
     /// Explain a widget when the pointer rests on it.
     pub fn tooltip(&mut self, resp: &Response, tip: impl FnOnce() -> Tip) {
-        if !resp.hovered || resp.held {
+        if !resp.hovered || resp.held || self.fingers.is_scrolling() {
             return;
         }
         let now = self.time();
@@ -103,7 +103,12 @@ impl Ui {
             self.request_redraw_after(rest as f32);
         } else {
             let anchor = self.p.to_window().apply_rect(resp.rect);
-            self.tooltip.shown = Some((tip(), anchor));
+            let mut tip = tip();
+            if self.is_touch() {
+                tip.text = self.hands(&tip.text).into_owned();
+                tip.shortcut.clear();
+            }
+            self.tooltip.shown = Some((tip, anchor));
         }
     }
 
@@ -140,8 +145,10 @@ fn draw(ui: &mut Ui, tip: &Tip, anchor: Rect) {
     let (w, h) = (inner + 2.0 * PAD, 16.0 + body_h + 2.0 * 7.0);
     let win = ui.window().inset(6.0);
     let below = anchor.bottom() + 8.0;
-    let y = if below + h > win.bottom() {
-        anchor.y - 8.0 - h
+    // Not under the hand.
+    let above = anchor.y - 8.0 - h;
+    let y = if below + h > win.bottom() || (ui.is_touch() && above >= win.y) {
+        above
     } else {
         below
     };

@@ -655,16 +655,16 @@ pub fn place(b: &Block, time: &Time, r: Rect) -> Rect {
 
 /// The block whose header is at a place, and whether it is its right edge.
 pub fn header_at(t: &Track, l: &Lane, bar: Tick, time: &Time, r: Rect, at: Vec2) -> Option<(Block, bool)> {
-    if at.y > r.y + 1.0 + HEADER || l.points.len() < 2 {
+    if at.y > r.y + 1.0 + HEADER + time.slack * 0.5 || l.points.len() < 2 {
         return None;
     }
     let all = blocks(l, &spec(t, &l.target)?, bar);
     let b = all.into_iter().rev().find(|b| {
         let r = place(b, time, r);
-        at.x >= r.x - 1.0 && at.x < r.x + r.w.max(8.0)
+        at.x >= r.x - 1.0 && at.x < r.x + (r.w + time.slack * 0.5).max(8.0 + time.slack)
     })?;
     let r = place(&b, time, r);
-    Some((b, at.x > r.right() - (r.w * 0.25).min(7.0)))
+    Some((b, at.x > r.right() - (r.w * 0.25).min(7.0 + time.slack)))
 }
 
 /// Blocks that stand out.
@@ -696,6 +696,9 @@ pub fn draw(ui: &mut Ui, l: &Lane, spec: &ParamSpec, r: Rect, look: &Look) {
             _ => (ui.p.hair(), hue.dim.alpha(0.7 * on)),
         };
         ui.p.stroke(r, theme::R_CONTROL, width, edge);
+        if picked && ui.is_touch() && r.w > 18.0 {
+            crate::parts::pull_tab(&mut ui.p, innards_ui::vec2(r.right(), head.center().y), r.h);
+        }
         // The name stays in view while any of the block is.
         let x = r.x.max(time.x) + 5.0;
         let room = rect(x, head.y, head.right() - 4.0 - x, head.h);

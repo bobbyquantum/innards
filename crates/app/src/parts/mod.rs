@@ -246,6 +246,12 @@ pub fn category_icon(category: &str) -> Icon {
     }
 }
 
+/// On an end of something chosen that a finger can pull.
+pub fn pull_tab(p: &mut innards_ui::Painter, at: innards_ui::Vec2, height: f32) {
+    let r = Rect::from_center(at, 5.0, (height * 0.45).clamp(8.0, 24.0));
+    p.plate(r, 2.5, theme::BONE, 1.0, theme::FILM);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

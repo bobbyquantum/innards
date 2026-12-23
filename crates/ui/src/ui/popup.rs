@@ -163,6 +163,8 @@ impl Ui {
     ) -> Option<R> {
         let depth = self.popups.stack.iter().position(|o| o.id == id)?;
         let anchor = self.popups.stack[depth].anchor;
+        let room = self.window().inset(MARGIN);
+        let size = vec2(size.x.min(room.w), size.y.min(room.h));
         let (r, from) = place(anchor, size, placement, self.window());
         self.popups.stack[depth].bounds = r;
         self.popups.stack[depth].touched = true;
@@ -195,10 +197,11 @@ impl Ui {
     ) -> Option<R> {
         let depth = self.popups.stack.iter().position(|o| o.id == id)?;
         let w = self.window();
-        let size = vec2(size.x.min(w.w - 32.0), size.y.min(w.h - 32.0));
+        let margin = if w.w < 500.0 || w.h < 480.0 { 2.0 * MARGIN } else { 32.0 };
+        let size = vec2(size.x.min(w.w - margin), size.y.min(w.h - margin));
         let mut r = w.centered(size.x, size.y);
         if let Some(y) = from_top {
-            r.y = y.min(w.h - size.y - 16.0).max(16.0);
+            r.y = y.min(w.h - size.y - margin * 0.5).max(margin * 0.5);
         }
         self.popups.stack[depth].bounds = r;
         self.popups.stack[depth].touched = true;
@@ -230,10 +233,12 @@ pub(crate) fn popup_plate(ui: &mut Ui, r: Rect) {
     );
 }
 
+/// Between popups and the edge of the window.
+const MARGIN: f32 = 8.0;
+
 /// Position in the window and the direction it comes from.
 fn place(anchor: Rect, size: Vec2, placement: Placement, window: Rect) -> (Rect, Vec2) {
     const GAP: f32 = 6.0;
-    const MARGIN: f32 = 8.0;
     let area = window.inset(MARGIN);
     let below = anchor.bottom() + GAP;
     let above = anchor.y - GAP - size.y;
