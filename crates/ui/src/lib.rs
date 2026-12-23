@@ -22,3 +22,8 @@ pub use ui::{
     Command, Cursor, Edit, Event, Id, Key, KeyEvent, Mods, MouseButton, Placement, Response, Sense,
     Shortcut, Spring, Tip, Toast, ToastKind, Ui, Waker,
 };
+
+/// Compiles the examples of the guide.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;

@@ -837,6 +837,11 @@ impl Offscreen {
         })
     }
 
+    /// How long the GPU worked on the last frame, in milliseconds.
+    pub fn gpu_time_ms(&self) -> Option<f32> {
+        self.renderer.gpu_time_ms()
+    }
+
     /// Draw a frame without reading it back.
     pub fn draw(&mut self, p: &mut Painter, size: (u32, u32)) {
         if self.texture.as_ref().is_none_or(|(_, s)| *s != size) {

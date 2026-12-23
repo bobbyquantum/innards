@@ -240,6 +240,17 @@ impl Headless {
         let px = |v: f32| (v * self.scale).round() as u32;
         (px(self.size.x), px(self.size.y))
     }
+    /// Draw the last frame on the GPU without looking at it, and wait for it.
+    /// Returns the GPU's time in milliseconds, if it can tell.
+    pub fn render(&mut self) -> Result<Option<f32>> {
+        let size = self.pixel_size();
+        let gpu = match &mut self.gpu {
+            Some(g) => g,
+            None => self.gpu.insert(Offscreen::new()?),
+        };
+        gpu.draw(&mut self.driver.ui.p, size);
+        Ok(gpu.gpu_time_ms())
+    }
     /// RGBA pixels of the last frame.
     pub fn pixels(&mut self) -> Result<Vec<u8>> {
         let size = self.pixel_size();
@@ -268,10 +279,6 @@ impl Headless {
     /// The context, e.g. to look at the cursor or clipboard.
     pub fn ui(&mut self) -> &mut Ui {
         &mut self.driver.ui
-    }
-    /// The GPU state, once a screenshot was taken.
-    pub fn gpu(&mut self) -> Option<&mut Offscreen> {
-        self.gpu.as_mut()
     }
     pub fn cursor(&self) -> crate::ui::Cursor {
         self.driver.ui.out.cursor

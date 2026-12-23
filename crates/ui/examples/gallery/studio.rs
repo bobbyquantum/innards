@@ -214,9 +214,9 @@ fn export(ui: &mut Ui, s: &mut State) {
 }
 
 fn song_thumb(ui: &mut Ui, r: Rect) {
-    for i in 0..5 {
-        let row = r.inset(2.0).row(i, 5, 1.5);
-        let h = theme::track_hue(TRACKS[i].hue);
+    for (i, t) in TRACKS.iter().enumerate() {
+        let row = r.inset(2.0).row(i, TRACKS.len(), 1.5);
+        let h = theme::track_hue(t.hue);
         let mut n = Noise::new(i as u32 + 3);
         let mut x = 0.0;
         while x < 1.0 {
