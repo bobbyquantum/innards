@@ -119,7 +119,7 @@ pub enum Across {
     Same,
     /// This many tracks further down among those that can hold them.
     By(i32),
-    /// Onto a new track like the one they come from.
+    /// Onto new tracks, each like the one they come from.
     New,
 }
 
@@ -133,29 +133,38 @@ pub fn shift(p: &mut Project, ids: &BTreeSet<u64>, by: Tick, across: Across, cop
             c.id = p.fresh_id();
         }
     }
-    let new = match (across, moved.first()) {
-        (Across::New, Some((t, _))) => twin_track(p, *t),
-        _ => None,
-    };
+    let mut new = HashMap::new();
+    if across == Across::New {
+        for (t, _) in &moved {
+            new.entry(*t).or_insert_with(|| twin_track(p, *t).unwrap_or(*t));
+        }
+    }
     let done: BTreeSet<u64> = moved.iter().map(|c| c.1.id).collect();
+    let rows: BTreeSet<u64> = moved.iter().map(|c| c.0).collect();
     for (track, mut c) in moved {
         c.start += by;
         let to = match across {
             Across::Same => track,
-            Across::By(n) => neighbour(p, track, n),
-            Across::New => new.unwrap_or(track),
+            Across::By(n) => neighbour(p, track, n, &rows),
+            Across::New => new.get(&track).copied().unwrap_or(track),
         };
         put(p, to, c, &done);
     }
     done
 }
 
-/// The track `n` further among those of the same kind; stops at the ends.
-fn neighbour(p: &Project, track: u64, n: i32) -> u64 {
+/// The track `n` further among those of the same kind. All of `with` stop as
+/// soon as one of them is at the end, so that they don't end up on top of
+/// each other.
+fn neighbour(p: &Project, track: u64, n: i32, with: &BTreeSet<u64>) -> u64 {
     let Some(kind) = p.track(track).map(|t| t.kind) else { return track };
     let like: Vec<u64> = p.tracks.iter().filter(|t| t.kind == kind).map(|t| t.id).collect();
-    let i = like.iter().position(|t| *t == track).unwrap_or(0) as i32;
-    like.get((i + n).clamp(0, like.len() as i32 - 1) as usize).copied().unwrap_or(track)
+    let index = |id: u64| like.iter().position(|t| *t == id).map(|i| i as i32);
+    let i = index(track).unwrap_or(0);
+    let all = || with.iter().filter_map(|t| index(*t)).chain([i]);
+    let (first, last) = (all().min().unwrap_or(i), all().max().unwrap_or(i));
+    let n = n.clamp(-first, like.len() as i32 - 1 - last);
+    like.get((i + n) as usize).copied().unwrap_or(track)
 }
 
 /// An empty track with the same sound, below the last one.
@@ -191,8 +200,9 @@ pub fn paste(p: &mut Project, held: &[(u64, Clip)], at: Tick, onto: Option<u64>)
         let mut c = c.clone();
         c.id = p.fresh_id();
         c.start += at;
+        // Several may end up on one track, if theirs are gone.
+        put(p, to, c.clone(), &BTreeSet::new());
         done.insert(c.id);
-        put(p, to, c, &done);
     }
     done
 }
@@ -286,12 +296,20 @@ fn continues(a: &Clip, b: &Clip) -> bool {
     }
 }
 
-/// Move the left (`left`) or right edge of clips by `by` ticks.
+/// Move the left (`left`) or right edge of clips by `by` ticks. They cover
+/// other clips, but not each other.
 pub fn resize(p: &mut Project, ids: &BTreeSet<u64>, left: bool, by: Tick) {
     let map = p.tempo_map();
-    for (track, c) in clips(p, ids) {
+    let all = clips(p, ids);
+    for (track, c) in all.iter().cloned() {
         let mut c = c;
         let room = sound_room(p, &c, &map);
+        let others = || all.iter().filter(|(t, o)| *t == track && o.id != c.id).map(|o| &o.1);
+        let by = if left {
+            by.max(others().map(|o| o.end() - c.start).filter(|d| *d <= 0).max().unwrap_or(Tick::MIN))
+        } else {
+            by.min(others().map(|o| o.start - c.end()).filter(|d| *d >= 0).min().unwrap_or(Tick::MAX))
+        };
         if left {
             let least = room.map_or(-c.start, |r| r.0.max(-c.start));
             let by = by.clamp(least.min(0), c.len - LEAST.min(c.len));
@@ -305,9 +323,8 @@ pub fn resize(p: &mut Project, ids: &BTreeSet<u64>, left: bool, by: Tick) {
             let most = room.map_or(Tick::MAX, |r| r.1.max(0));
             c.len = (c.len + by.min(most)).max(LEAST.min(c.len));
         }
-        let mine: BTreeSet<u64> = ids.clone();
         remove(p, &[c.id].into());
-        put(p, track, c, &mine);
+        put(p, track, c, ids);
     }
 }
 
@@ -534,6 +551,39 @@ mod tests {
         }
         v.sort();
         v
+    }
+
+    #[test]
+    fn clips_moved_or_stretched_together_do_not_land_on_each_other() {
+        let mut p = Project::new("t", 120.0);
+        let t: Vec<u64> = (0..3).map(|_| p.add_track("a", TrackKind::Instrument, 0.0)).collect();
+        let audio = p.add_track("b", TrackKind::Audio, 0.0);
+        let ids: BTreeSet<u64> = t[..2].iter().map(|t| p.add_notes(*t, 0, 4 * PPQ, "", vec![])).collect();
+        let rows = |p: &Project| p.tracks.iter().map(|t| t.clips.len()).collect::<Vec<_>>();
+        shift(&mut p, &ids, 0, Across::By(5), false);
+        assert_eq!(rows(&p), [0, 1, 1, 0]);
+        shift(&mut p, &ids, 0, Across::By(-5), false);
+        assert_eq!(rows(&p), [1, 1, 0, 0]);
+        // Onto new tracks: each kind on one of its own.
+        let id = p.fresh_id();
+        let content = Content::Audio(AudioClip::default());
+        put(&mut p, audio, Clip { id, content, ..Default::default() }, &BTreeSet::new());
+        let all = ids.iter().copied().chain([id]).collect();
+        shift(&mut p, &all, 0, Across::New, false);
+        assert_eq!(rows(&p), [0, 0, 0, 0, 1, 1, 1]);
+        assert!(p.tracks.iter().all(|t| t.clips.iter().all(|c| fits(c, t.kind))));
+
+        let (mut p, _, c) = song();
+        let right = split(&mut p, &[c].into(), 8 * PPQ);
+        let both = right.iter().copied().chain([c]).collect();
+        let edges = |p: &Project| p.tracks[0].clips.iter().map(|c| (c.start / PPQ, c.end() / PPQ)).collect::<Vec<_>>();
+        resize(&mut p, &both, false, 2 * PPQ);
+        assert_eq!(edges(&p), [(0, 8), (8, 18)]);
+        resize(&mut p, &both, true, -2 * PPQ);
+        assert_eq!(edges(&p), [(0, 8), (8, 18)]);
+        // Shorter works for all.
+        resize(&mut p, &both, false, -2 * PPQ);
+        assert_eq!(edges(&p), [(0, 6), (8, 16)]);
     }
 
     #[test]

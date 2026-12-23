@@ -235,8 +235,15 @@ impl Desk {
 
     /// For tests and screenshots: silent, driven by [`Self::run`].
     pub fn offline() -> Self {
+        Self::offline_at(Library::at(&std::env::temp_dir().join("innards-offline")))
+    }
+
+    /// The same with a library of its own.
+    pub fn offline_at(library: Library) -> Self {
         let (studio, audio) = Studio::new(48_000.0, 2);
-        Self::with(studio, Sound::Offline(audio), Library::at(&std::env::temp_dir().join("innards-offline")))
+        let mut d = Self::with(studio, Sound::Offline(audio), library);
+        d.leftovers = d.recovery.leftovers();
+        d
     }
 
     fn with(studio: Studio, sound: Sound, library: Library) -> Self {
@@ -1169,6 +1176,11 @@ impl Desk {
         self.recovery.keep(&self.p, self.path.as_deref());
     }
 
+    /// Wait until the copy is on the disk.
+    pub fn finish_copy(&self) {
+        self.recovery.finish();
+    }
+
     fn recovery_trouble(&mut self) -> Option<String> {
         self.recovery.trouble()
     }
@@ -1270,6 +1282,10 @@ pub fn id_of(x: &impl std::hash::Hash) -> u64 {
 }
 
 #[cfg(test)]
+#[path = "torture.rs"]
+mod torture;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1293,6 +1309,182 @@ mod tests {
         d.redo();
         assert_eq!(d.p.track(t).unwrap().strip.gain_db, -9.0);
         assert!(d.is_dirty());
+    }
+
+    /// A folder of its own for a test.
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("innards-desk-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    /// The desk of a program that starts after the last one died. Its lock
+    /// goes with its threads, which takes a moment here.
+    fn restart(library: &Path) -> Desk {
+        for _ in 0..200 {
+            let d = Desk::offline_at(Library::at(library));
+            if !d.leftovers.is_empty() {
+                return d;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("nothing was kept");
+    }
+
+    #[test]
+    fn work_survives_a_crash() {
+        let dir = folder("crash");
+        for saved in [None, Some(dir.join("songs/Mine.innards"))] {
+            let mut d = Desk::offline_at(Library::at(&dir));
+            d.open(crate::fixture::song(), None);
+            if let Some(at) = &saved {
+                d.save(at);
+                assert!(!d.is_dirty());
+            }
+            let sound = Sample::mono("x", 48_000.0, vec![0.25; 480]);
+            d.edit("Record audio", |p| p.samples.insert("take 1", take::named(sound, "take 1")));
+            let t = d.sel.track.or(d.p.tracks.first().map(|t| t.id)).unwrap();
+            d.edit("Clip", |p| {
+                let s = p.samples.get("take 1").cloned().unwrap();
+                crate::views::arrange::add_sample(p, Some(t), 0, "take 1", &s, 0.0)
+            });
+            d.autosave_now();
+            // Work goes on; the newest copy counts.
+            d.rename("Later");
+            d.autosave_now();
+            d.recovery.finish();
+            // While it runs, its copy is nobody else's business.
+            assert!(Desk::offline_at(Library::at(&dir)).leftovers.is_empty());
+            let was = file::to_text(&d.p).unwrap();
+            drop(d);
+
+            let mut d = restart(&dir);
+            let l = d.leftovers.pop().unwrap();
+            assert_eq!(l.origin, saved);
+            d.recover(l);
+            d.finish_jobs();
+            assert_eq!(file::to_text(&d.p).unwrap(), was);
+            assert_eq!(d.p.samples.get("take 1").unwrap().left()[7], 0.25);
+            assert!(d.is_dirty() && d.path == saved && d.p.missing.is_empty(), "{:?}", d.p.missing);
+            // It's still safe if the program dies again right now ...
+            drop(d);
+            let mut d = restart(&dir);
+            assert_eq!(d.leftovers.len(), 1);
+            let l = d.leftovers.pop().unwrap();
+            d.recover(l);
+            d.finish_jobs();
+            // ... and gone when it's over.
+            d.farewell();
+            drop(d);
+            assert!(Desk::offline_at(Library::at(&dir)).leftovers.is_empty());
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn no_copy_is_no_secret() {
+        let dir = folder("full");
+        std::fs::create_dir_all(&dir).unwrap();
+        // A file where the folder should be.
+        std::fs::write(dir.join("recovery"), "").unwrap();
+        let mut d = Desk::offline_at(Library::at(&dir));
+        d.rename("x");
+        for _ in 0..2 {
+            d.autosave_now();
+            d.recovery.finish();
+            d.tick(0.01);
+        }
+        assert_eq!(d.notices.iter().filter(|n| n.bad).count(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn recording_starts_where_the_music_is() {
+        let mut d = Desk::offline();
+        d.open(crate::fixture::song(), None);
+        let t = d.p.tracks[0].id;
+        d.edit("Clear", |p| {
+            p.loop_on = false;
+            p.track_mut(t).map(|t| t.clips.clear())
+        });
+        d.select_track(t);
+        d.toggle_play();
+        d.run(5.0);
+        d.tick(0.01);
+        // Second bar or later at 112 bpm, while the cursor is at the start.
+        d.record();
+        let keys = d.studio.live_sender();
+        d.run(0.5);
+        let at = d.studio.position() as Tick;
+        keys.send(Event::on(60, 0.8));
+        d.run(0.5);
+        keys.send(Event::off(60));
+        d.run(0.1);
+        d.stop_recording();
+        let c = d.p.track(t).unwrap().clips[0].clone();
+        assert!(c.start > 0 && c.start % d.p.bar() == 0, "{}", c.start);
+        let n = c.notes().unwrap()[0].clone();
+        assert!((c.start + n.start - at).abs() < PPQ / 8, "{} for {at}", c.start + n.start);
+    }
+
+    #[test]
+    fn a_take_outlives_its_track() {
+        let mut d = Desk::offline();
+        d.open(crate::fixture::song(), None);
+        let t = d.p.tracks[0].id;
+        d.select_track(t);
+        d.record();
+        d.studio.live_sender().send(Event::on(60, 0.8));
+        d.run(0.5);
+        d.tick(0.01);
+        d.edit("Delete track", |p| p.remove_track(t));
+        d.stop_recording();
+        let last = d.p.tracks.last().unwrap();
+        assert_eq!((last.name.as_str(), last.clips.len()), ("Recorded", 1));
+    }
+
+    #[test]
+    fn opening_waits_for_nobody_to_have_worked_meanwhile() {
+        let mut d = Desk::offline();
+        d.new_song();
+        d.open_later("Slow".into(), None, false, || Ok(crate::fixture::song()));
+        d.rename("Edited");
+        d.finish_jobs();
+        assert_eq!(d.p.name, "Edited");
+        assert!(d.notices.iter().any(|n| n.bad));
+    }
+
+    #[test]
+    fn a_song_that_lost_a_sound_says_so() {
+        let dir = folder("lost");
+        let at = dir.join("Lost v1.2");
+        let mut d = Desk::offline_at(Library::at(&dir));
+        d.open(crate::fixture::song(), None);
+        d.save(&at);
+        std::fs::remove_dir_all(at.join("samples")).unwrap();
+        d.open_file(&at);
+        assert_eq!(d.opening(), Some("Lost v1.2"));
+        d.finish_jobs();
+        assert!(d.notices.iter().any(|n| n.bad && n.text.contains("hats")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn without_an_output_everything_but_the_sound_works() {
+        let mut d = Desk::offline();
+        let (s, a) = Studio::new(48_000.0, 0);
+        (d.studio, d.sound) = (s, Sound::Mute(a));
+        d.open(crate::fixture::song(), None);
+        let dev = d.p.tracks[0].instrument.as_ref().unwrap().id;
+        for i in 0..40 {
+            d.edit("Rewire", |p| {
+                p.device_mut(dev).map(|d| d.patch = Arc::new(Patch { name: format!("v{i}"), ..(*d.patch).clone() }))
+            });
+            d.searched = 0.0;
+            d.tick(0.01);
+        }
+        assert_eq!(d.studio.error(dev), None);
+        assert!(!d.studio.behind());
     }
 
     #[test]

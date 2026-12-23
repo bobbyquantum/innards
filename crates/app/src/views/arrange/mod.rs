@@ -15,7 +15,7 @@ mod input;
 mod lanes;
 mod layout;
 mod light;
-mod ops;
+pub(crate) mod ops;
 mod ruler;
 #[cfg(test)]
 mod tests;

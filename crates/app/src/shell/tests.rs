@@ -1,6 +1,6 @@
 //! The frame, start screen and browser, used the way a person would.
 
-use innards_ui::{Headless, Rect, Vec2};
+use innards_ui::{App, Headless, Rect, Vec2};
 
 use super::Shell;
 use crate::desk::{Desk, Place};
@@ -92,6 +92,84 @@ fn unsaved_work_is_asked_about_before_another_song_opens() {
     h.click_on("Don't save").frame(&mut shell);
     arrive(&mut shell, &mut h);
     assert_ne!(shell.desk.p.name, "Mine");
+}
+
+#[test]
+fn closing_asks_about_unsaved_work() {
+    let (mut nothing, _) = home("close", 0);
+    assert!(nothing.close_requested());
+    let (mut shell, mut h) = song("close-song");
+    shell.desk.rename("Mine");
+    assert!(!shell.close_requested());
+    h.frame(&mut shell).wait(300).frame(&mut shell);
+    h.key("escape").wait(300).frame(&mut shell).frame(&mut shell);
+    assert!(!h.quit_requested());
+    // The same by key.
+    h.key("cmd+q").frame(&mut shell).wait(300).frame(&mut shell);
+    assert!(!h.quit_requested());
+    h.click_on("Don't save").frame(&mut shell).frame(&mut shell);
+    assert!(h.quit_requested());
+}
+
+#[test]
+fn a_failed_save_does_not_quit_later() {
+    let (mut shell, mut h) = song("failed");
+    let dir = std::env::temp_dir().join(format!("innards-failed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp");
+    // A file is in the way of the song's folder.
+    std::fs::write(dir.join("song"), "").expect("temp");
+    shell.desk.path = Some(dir.join("song"));
+    shell.desk.rename("Mine");
+    assert!(!shell.close_requested());
+    h.frame(&mut shell).wait(300).frame(&mut shell);
+    h.click_on("Save").frame(&mut shell).wait(300).frame(&mut shell).frame(&mut shell);
+    assert!(shell.desk.is_dirty() && !h.quit_requested());
+    std::fs::remove_file(dir.join("song")).expect("temp");
+    h.key("cmd+s").frame(&mut shell).wait(300).frame(&mut shell).frame(&mut shell);
+    assert!(!shell.desk.is_dirty() && !h.quit_requested());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn dropping_files_at_home_loses_nothing() {
+    let (mut shell, mut h) = song("drop");
+    shell.desk.rename("Mine");
+    let dir = std::env::temp_dir().join(format!("innards-drop-{}", std::process::id()));
+    innards_song::file::save(&fixture::groove(), &dir.join("other")).expect("temp");
+    shell.desk.surface_to(0);
+    h.wait(600).frame(&mut shell);
+    shell.files_dropped(&[dir.join("other")], innards_ui::vec2(700.0, 400.0));
+    h.frame(&mut shell).wait(300).frame(&mut shell);
+    assert!(h.ui().any_popup_open());
+    h.key("escape").wait(300).frame(&mut shell).wait(300).frame(&mut shell);
+    assert_eq!((shell.desk.opening(), shell.desk.p.name.as_str()), (None, "Mine"));
+    let wav = std::fs::read_dir(dir.join("other/samples")).expect("samples").flatten().next().expect("one").path();
+    let clips = |s: &Shell| s.desk.p.tracks.iter().map(|t| t.clips.len()).sum::<usize>();
+    let n = clips(&shell);
+    shell.files_dropped(&[wav], innards_ui::vec2(700.0, 400.0));
+    assert_eq!(shell.desk.p.name, "Mine");
+    assert_eq!(clips(&shell), n + 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn unsaved_work_of_a_crashed_run_is_offered() {
+    let lib = library("crashed", 0);
+    let mut before = Desk::offline_at(lib.clone());
+    before.open(fixture::song(), None);
+    before.rename("Almost lost");
+    before.autosave_now();
+    before.finish_copy();
+    drop(before);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let mut shell = Shell::new(Desk::offline_at(lib));
+    let mut h = Headless::new(1440, 900, 1.0).expect("headless");
+    h.wait(300).frame(&mut shell).wait(300).frame(&mut shell);
+    h.click_on("Get it back").frame(&mut shell);
+    arrive(&mut shell, &mut h);
+    assert_eq!(shell.desk.p.name, "Almost lost");
+    assert!(shell.desk.is_dirty());
 }
 
 /// A shell with the fixture song open.
