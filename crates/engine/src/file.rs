@@ -132,9 +132,9 @@ impl LibraryWriter {
 }
 
 pub fn load(text: &str) -> Result<Arc<Patch>, String> {
-    let file: PatchFile = ron::from_str(text).map_err(|e| format!("parse error: {e}"))?;
+    let file: PatchFile = ron::from_str(text).map_err(|e| format!("its file is damaged in line {}", e.span.start.line))?;
     if file.version != FORMAT_VERSION {
-        return Err(format!("unsupported patch format version {}", file.version));
+        return Err("it was made with another version of innards".into());
     }
     LibraryReader::new(&file.devices).get(&file.root)
 }
