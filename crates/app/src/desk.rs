@@ -1836,6 +1836,75 @@ mod tests {
         assert!((c.start + n.start - at).abs() < PPQ / 8, "{} for {at}", c.start + n.start);
     }
 
+    /// Counted in or not, in a loop or not, across changes of tempo, from the
+    /// middle, joining in while it plays, with and without the metronome.
+    #[test]
+    fn notes_land_where_the_song_was_whatever_is_going_on() {
+        let mut x = 12345u64;
+        let mut dice = |n: u64| {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (x >> 33) % n
+        };
+        for round in 0..20 {
+            let dir = folder(&format!("land-{round}"));
+            let mut d = Desk::offline_at(Library::at(&dir));
+            d.open(crate::fixture::song(), None);
+            let t = d.p.tracks[0].id;
+            let bar = d.p.bar();
+            let from = dice(4) as Tick * bar + dice(3) as Tick * PPQ;
+            d.edit("Set up", |p| {
+                p.track_mut(t).map(|t| t.clips.clear());
+                p.loop_on = dice(2) == 0;
+                p.loop_range = (dice(3) as Tick * bar, (3 + dice(2) as Tick) * bar);
+                for _ in 0..dice(4) {
+                    let tick = (1 + dice(20) as Tick) * PPQ;
+                    p.tempo.retain(|x| x.tick != tick);
+                    p.tempo.push(TempoPoint { tick, bpm: 60.0 + dice(140) as f64 });
+                }
+                p.tempo.sort_by_key(|x| x.tick);
+            });
+            d.select_track(t);
+            d.count_in = dice(3) as u8;
+            d.metronome = dice(2) == 0;
+            d.locate(from);
+            if dice(3) == 0 {
+                d.toggle_play();
+                d.run(0.1 + dice(20) as f32 * 0.1);
+                d.tick(0.01);
+            }
+            let what = format!("round {round}: from {from}, loop {:?}, count {}", take::loop_of(&d.p), d.count_in);
+            d.record();
+            while d.counting().is_some() || !d.playing() {
+                d.run(0.02);
+                d.tick(0.01);
+            }
+            let mut played = Vec::new();
+            for key in 60..60 + 1 + dice(4) as u8 {
+                d.run(0.05 + dice(12) as f32 * 0.1);
+                d.tick(0.01);
+                played.push((key, d.studio.position()));
+                d.studio.live_sender().send(Event::on(key, 0.8));
+                d.run(0.06);
+                d.studio.live_sender().send(Event::off(key));
+            }
+            d.run(0.05);
+            d.stop_recording();
+            d.run(0.02);
+            assert!(!d.playing() && !d.is_recording(), "{what}");
+            let clips = &d.p.track(t).unwrap().clips;
+            assert_eq!(clips.len(), 1, "{what}");
+            assert!(clips[0].start % bar == 0 && clips[0].len % bar == 0, "{what}: {} {}", clips[0].start, clips[0].len);
+            let mut got: Vec<_> = clips[0].notes().unwrap().iter().map(|n| (n.key, (clips[0].start + n.start) as f64)).collect();
+            got.sort_by_key(|n| n.0);
+            assert_eq!(got.len(), played.len(), "{what}");
+            for (a, b) in got.iter().zip(&played) {
+                // A buffer is 10 ms.
+                assert!(a.0 == b.0 && (a.1 - b.1).abs() < 90.0, "{what}: {a:?} was played at {b:?}");
+            }
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
     #[test]
     fn a_take_over_a_clip_keeps_its_notes() {
         let mut d = Desk::offline();
