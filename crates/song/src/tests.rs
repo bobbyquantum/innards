@@ -329,6 +329,24 @@ fn audio_clips_play_from_the_pool() {
 }
 
 #[test]
+fn looped_audio_fades_only_at_the_ends_of_the_clip() {
+    let mut p = Project::new("t", 120.0);
+    let a = p.add_track("a", TrackKind::Audio, 0.0);
+    p.samples.insert("one", Arc::new(Sample::mono("one", SR, vec![1.0; 48_000])));
+    let id = p.fresh_id();
+    let audio = AudioClip { sample: "one".into(), fade_in: 0.1, fade_out: 0.1, ..Default::default() };
+    let content = Content::Audio(audio);
+    let c = Clip { id, start: 0, len: 4 * PPQ, loop_len: Some(PPQ), content, ..Default::default() };
+    p.track_mut(a).unwrap().clips.push(Arc::new(c));
+    let r = bounce(&p);
+    assert!(near(r.left[2400], 0.5), "fades in: {}", r.left[2400]);
+    assert!(near(r.left[4 * BEAT - 2400], 0.5), "fades out: {}", r.left[4 * BEAT - 2400]);
+    for seam in 1..4 {
+        assert!(near(r.left[seam * BEAT - 200], 1.0) && near(r.left[seam * BEAT + 200], 1.0), "repeat {seam}");
+    }
+}
+
+#[test]
 fn projects_survive_saving() {
     let (mut p, t) = song(vec![Note::new(0.0, 1.0, 60, 1.0).lyric("la"), Note::new(1.0, 1.0, 62, 0.5).slide()]);
     let shared = gain_fx();
