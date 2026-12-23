@@ -25,6 +25,8 @@ pub struct Product {
 
 /// Names on the shelf begin with a capital.
 fn capital(s: &str) -> String {
+    // The dot is for ids.
+    let s = s.replace('.', " ");
     let mut c = s.chars();
     c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
 }

@@ -248,6 +248,10 @@ impl Browser {
             }
             ui.focus_ring(&resp, cell, theme::R_CONTROL);
             let key = resp.focused && (ui.key_pressed(Key::Enter) || ui.key_pressed(Key::Space));
+            if resp.clicked {
+                // The arrows go on in the list.
+                ui.set_focus(self.list_id());
+            }
             if resp.clicked || key {
                 self.go_to(s);
             }

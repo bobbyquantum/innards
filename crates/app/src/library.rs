@@ -149,7 +149,7 @@ mod tests {
         let mut d = Device::new(5, b.build());
         d.set("bite", 0.7);
         let s = lib.save_device(&d, "My / thing").unwrap();
-        assert_eq!(lib.devices(), [s.clone()]);
+        assert_eq!(lib.devices(), std::slice::from_ref(&s));
         let back = Device::new(6, lib.load_device(&s).unwrap());
         assert_eq!((back.name.as_str(), back.param("bite")), ("My - thing", Some(0.7)));
         assert_eq!(d.patch.name, "thing");

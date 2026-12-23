@@ -75,7 +75,7 @@ impl Miniature {
                         s.wave = p.samples.get(&a.sample).map_or(Vec::new(), |sample| {
                             let from = map.seconds(c.start as f64);
                             let looped = c.loop_len.map(|l| map.seconds((c.start + l) as f64) - from);
-                            peaks(&sample, columns, |t| {
+                            peaks(sample, columns, |t| {
                                 let at = map.seconds(c.start as f64 + t * c.len as f64) - from;
                                 let at = looped.filter(|l| *l > 0.0).map_or(at, |l| at % l);
                                 a.start + at * a.rate

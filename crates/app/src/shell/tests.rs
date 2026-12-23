@@ -205,4 +205,10 @@ fn cost_of_frames() {
     time(&mut shell, &mut h, "song, playing");
     shell.browser_open = true;
     time(&mut shell, &mut h, "song and browser");
+    h.click_on("Samples");
+    time(&mut shell, &mut h, "song and browser, samples");
+    h.click_on("browser search").frame(&mut shell).type_text("a");
+    time(&mut shell, &mut h, "song and browser, searching");
+    h.key("escape").frame(&mut shell).key("escape").frame(&mut shell).key("cmd+k");
+    time(&mut shell, &mut h, "song and palette");
 }

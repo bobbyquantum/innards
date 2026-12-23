@@ -28,6 +28,7 @@ innards shot PLACE OUT.png [options]
   --stand-ins N                      N made-up demo songs on the start screen
   --recent N                         and N made-up recent songs
   --pointer X,Y                      where the pointer is
+  --browser-width N                  220 to 520
   --first-steps                      with the notes for beginners
   --do ACTION                        click:NAME, double:NAME, right:NAME, hover:NAME,
                                      key:cmd+k, type:TEXT or drag:NAME>X,Y (stays
@@ -41,6 +42,7 @@ struct Options {
     seconds: f32,
     dock: String,
     browser: bool,
+    browser_w: f32,
     track: Option<String>,
     stand_ins: usize,
     recent: usize,
@@ -61,6 +63,7 @@ pub fn command(args: &[String]) -> Result<()> {
         seconds: 1.5,
         dock: "devices".into(),
         browser: false,
+        browser_w: 300.0,
         track: None,
         stand_ins: 0,
         recent: 0,
@@ -91,6 +94,7 @@ pub fn command(args: &[String]) -> Result<()> {
                 let (x, y) = v.split_once(',').context("a pointer is X,Y")?;
                 o.pointer = Some((x.parse()?, y.parse()?));
             }
+            "--browser-width" => o.browser_w = value()?.parse()?,
             "--track" => o.track = Some(value()?),
             _ => bail!("unknown option {a}"),
         }
@@ -98,6 +102,7 @@ pub fn command(args: &[String]) -> Result<()> {
     let mut shell = Shell::new(open(&args[0], &o)?);
     shell.dock_open = o.dock != "none";
     shell.browser_open = o.browser;
+    shell.browser_w = o.browser_w;
     if o.first_steps {
         shell.steps.again(&shell.desk.library);
     }

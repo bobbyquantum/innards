@@ -220,7 +220,7 @@ fn demo<const N: u64>() -> Project {
             let len = [4, 8, 8, 16][roll(4) as usize];
             let n = (len as f64 * 4.0 / step) as u64;
             let note = |k: u64, up: u64| Note::new(k as f64 * step, step * 0.9, base + up as u8, 0.4 + 0.05 * up as f32);
-            let notes = (0..n).filter_map(|k| (roll(4) > 0).then(|| note(k, roll(12)))).collect();
+            let notes = (0..n).filter_map(|k| if roll(4) > 0 { Some(note(k, roll(12))) } else { None }).collect();
             p.add_notes(t, at * bar, len * bar, "Bit", notes);
             at += len + [0, 0, 8][roll(3) as usize];
         }

@@ -2,7 +2,7 @@
 //! that a search finds. Made only when something about it changes.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use innards_content::factory;
 use innards_content::songs::Song;
@@ -256,7 +256,7 @@ impl Filter {
             add(Section::Samples, n, "", pool_sample(n));
         }
         for r in factory::recipes() {
-            add(Section::Samples, r.name, &r.tags.join(" "), sample(r));
+            add(Section::Samples, r.name, &r.tags.join(" "), found_sample(r));
         }
         for f in s.files {
             add(Section::Files, &file_name(f), "", file(f));
@@ -310,8 +310,21 @@ fn own(s: &Saved) -> Row {
 fn sample(r: &factory::Recipe) -> Row {
     let thing = Thing::Sample(format!("{}{}", innards_song::file::FACTORY, r.name));
     let text = r.name.rsplit('/').next().unwrap_or(r.name).to_string();
-    let detail = r.tags.first().map_or(String::new(), |t| t.to_string());
+    // What the heading doesn't say already.
+    let new = r.tags.iter().find(|t| !r.name.contains(t.trim_end_matches('s')));
+    let detail = new.map_or(String::new(), |t| t.to_string());
     Row::Thing { thing, text, detail, depth: 0, expanded: None, hue: None }
+}
+
+/// Outside of its group: says which one it is from.
+fn found_sample(r: &factory::Recipe) -> Row {
+    match sample(r) {
+        Row::Thing { thing, text, depth, expanded, hue, .. } => {
+            let detail = r.name.rsplit_once('/').map_or(String::new(), |g| g.0.replace('/', ", "));
+            Row::Thing { thing, text, detail, depth, expanded, hue }
+        }
+        other => other,
+    }
 }
 
 fn pool_sample(name: &str) -> Row {
@@ -328,8 +341,8 @@ pub fn file_name(p: &std::path::Path) -> String {
     p.file_name().map_or(String::new(), |s| s.to_string_lossy().into())
 }
 
-fn file(p: &PathBuf) -> Row {
-    let thing = Thing::File(p.clone());
+fn file(p: &Path) -> Row {
+    let thing = Thing::File(p.to_path_buf());
     let text = p.file_stem().map_or(String::new(), |s| s.to_string_lossy().into());
     Row::Thing { thing, text, detail: String::new(), depth: 0, expanded: None, hue: None }
 }
@@ -339,7 +352,7 @@ fn files(s: &Stock, out: &mut Vec<Row>) {
         let thing = Thing::Folder(p.clone());
         Row::Thing { thing, text: file_name(p), detail: String::new(), depth: 0, expanded: None, hue: None }
     }));
-    out.extend(s.files.iter().map(file));
+    out.extend(s.files.iter().map(|p| file(p)));
     if s.files.is_empty() {
         out.push(Row::Note("No WAV files in this folder.".into()));
     }

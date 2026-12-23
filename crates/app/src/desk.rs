@@ -236,7 +236,7 @@ impl Desk {
     pub fn output_name(&self) -> &str {
         match &self.sound {
             Sound::Live(s) => &s.device,
-            _ => "no output",
+            _ => "No output",
         }
     }
     pub fn midi_names(&self) -> &[String] {

@@ -299,7 +299,7 @@ impl Shell {
         r.take_right(12.0);
         let m = self.desk.level(MASTER);
         let channels = [0, 1].map(|c| Level { peak: m.peak[c], rms: m.rms[c] });
-        let w = if r.w > 900.0 { 110.0 } else { 64.0 };
+        let w = if r.w > 900.0 { 110.0 } else { 46.0 };
         Meter::new("master").graded().horizontal().show(ui, r.take_right(w).centered(w, 10.0), &channels);
         r.take_right(12.0);
         if r.w > 1050.0 {

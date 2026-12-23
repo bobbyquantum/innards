@@ -33,7 +33,7 @@ pub struct Shell {
     pub dock_open: bool,
     dock_h: f32,
     pub browser_open: bool,
-    browser_w: f32,
+    pub browser_w: f32,
     travel: Travel,
     pub steps: steps::Steps,
     /// Times of the taps that set the tempo.
