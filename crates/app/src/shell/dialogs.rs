@@ -565,7 +565,7 @@ fn quality(ui: &mut Ui, mut row: Rect, library: &crate::library::Library) {
     let now = Quality::wanted(library);
     let mut which = Quality::ALL.iter().position(|q| q.0 == now).unwrap_or(0);
     Segmented::new("quality").show(ui, row.take_left(270.0), &mut which, &Quality::ALL.map(|q| q.1));
-    ui.p.text_in(row.inset_xy(12.0, 0.0), Align::Left, "Light is a third less work", &theme::small().color(theme::BONE_DIM));
+    ui.p.text_in(row.inset_xy(12.0, 0.0), Align::Left, "Light is less work", &theme::small().color(theme::BONE_DIM));
     if Quality::ALL[which].0 != now {
         Quality::ALL[which].0.want(library);
     }

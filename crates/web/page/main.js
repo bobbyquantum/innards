@@ -95,6 +95,7 @@ class Program {
   // For tests: how long things took, in ms.
   times = { frames: [], slowest: 0, drawing: 0, working: 0 };
   pace = new Pace();
+  worked = 0; // when work was last done
 
   async open(program, crew, demos) {
     this.sound = new Sound(innards, { silent: options.has('silent'), slow, lead: crew.lead });
@@ -159,7 +160,9 @@ class Program {
       const { maker } = this.sound;
       const more = maker.pump();
       const { full } = maker;
-      const busy = full < 0.5 || this.work(full > 0.9 ? 8 : 3, full > 0.9);
+      // A little work goes on in any case: it may be what opens a lighter song.
+      const later = full < 0.5 && performance.now() - this.worked < 100;
+      const busy = later || this.work(full > 0.9 ? 8 : 3, full > 0.9);
       this.store.fetch().then((some) => some && this.go());
       if (this.studio.is_woken()) this.soon();
       if (more || (busy && full >= 0.5)) this.go();
@@ -170,7 +173,8 @@ class Program {
     const start = performance.now();
     const busy = innards.work_on(ms, all);
     burn(start, slow);
-    this.times.working += performance.now() - start;
+    this.worked = performance.now();
+    this.times.working += this.worked - start;
     return busy;
   }
 

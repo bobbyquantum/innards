@@ -20,7 +20,7 @@ export class Sound {
   // `quality`: 0 = as the device can, 1 = full, 2 = light.
   choose(quality) {
     this.quality = quality;
-    this.weak ??= localStorage.getItem('weak') === 'yes' || speed(this.api, this.slow) > WEAK;
+    this.weak ??= sessionStorage.getItem('weak') === 'yes' || speed(this.api, this.slow) > WEAK;
     const light = quality === 2 || (quality === 0 && this.weak);
     const sampleRate = light ? LIGHT : undefined;
     this.context = new AudioContext({ latencyHint: this.weak ? 'balanced' : 'interactive', sampleRate });
@@ -55,10 +55,10 @@ export class Sound {
     this.node.connect(context.destination);
   }
 
-  // This device can't do more than the light quality, today and next time.
+  // This device can't do more than the light quality for now.
   admit() {
     this.weak = true;
-    localStorage.setItem('weak', 'yes');
+    sessionStorage.setItem('weak', 'yes');
   }
 
   async close() {
@@ -72,15 +72,16 @@ export class Sound {
   }
 }
 
-// How many times slower than the reference this device is.
+// How many times slower than the reference this device is. The browser makes
+// the arithmetic faster while it runs, and other programs only ever make it look
+// slower: so what seems weak gets more tries.
 function speed(api, slow) {
   let best = Infinity;
-  const end = performance.now() + 40;
-  // The browser makes it faster while it runs.
-  while (performance.now() < end) {
+  const end = performance.now() + 150;
+  while (best > WEAK && performance.now() < end) {
     const start = performance.now();
     for (let k = 0; k < 4; k++) api.exercise();
-    best = Math.min(best, (performance.now() - start) / 4);
+    best = Math.min(best, ((performance.now() - start) / 4 / REFERENCE) * slow);
   }
-  return (best * slow) / REFERENCE;
+  return best;
 }
