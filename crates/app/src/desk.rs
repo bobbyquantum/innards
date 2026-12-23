@@ -149,6 +149,11 @@ pub struct Desk {
     /// Where on the window the next dive starts (see `parts::dive`).
     pub dive_from: Option<Rect>,
     levels: HashMap<u64, Meter>,
+    /// Live events (MIDI, letter keys) of this frame.
+    pub heard: Vec<Event>,
+    /// Velocity of each key held down live.
+    pub held: [f32; 128],
+    auditions: Vec<Audition>,
     /// Smoothed playhead.
     now: f64,
 
@@ -157,6 +162,13 @@ pub struct Desk {
     pub wishes: Vec<Wish>,
     jobs: Vec<Job>,
     autosaved: (Instant, u64),
+}
+
+/// A note played by the interface, with the seconds it still has.
+struct Audition {
+    track: u64,
+    key: u8,
+    left: f32,
 }
 
 struct Take {
@@ -207,6 +219,9 @@ impl Desk {
             moves: 0,
             dive_from: None,
             levels: HashMap::new(),
+            heard: Vec::new(),
+            held: [0.0; 128],
+            auditions: Vec::new(),
             now: 0.0,
             recording: None,
             notices: Vec::new(),
@@ -250,6 +265,8 @@ impl Desk {
             self.levels.insert(t.id, self.studio.meter(t.id));
         }
         self.follow_clock(dt);
+        self.listen();
+        self.end_auditions(dt);
         if let Some(t) = &mut self.recording {
             t.notes.extend(self.studio.recorded());
             if let Some(m) = &mut t.mic {
@@ -280,6 +297,57 @@ impl Desk {
         let ahead = map.tick(map.seconds(self.now) + dt as f64);
         let off = real - ahead;
         self.now = if self.playing() && off.abs() < PPQ as f64 / 5.0 { ahead + off * 0.15 } else { real };
+    }
+
+    /// Take in what is played live.
+    fn listen(&mut self) {
+        self.heard = self.studio.heard();
+        for e in &self.heard {
+            match e {
+                Event::NoteOn { key, velocity, .. } => self.held[*key as usize & 127] = *velocity,
+                Event::NoteOff { key } => self.held[*key as usize & 127] = 0.0,
+                Event::AllNotesOff => self.held = [0.0; 128],
+                _ => {}
+            }
+        }
+    }
+
+    /// Play a note on a track for `seconds`, to hear what is being edited.
+    /// Its end always comes, even if whoever asked for it is gone.
+    pub fn strike(&mut self, track: u64, note: Event, seconds: f32) {
+        let Event::NoteOn { key, .. } = note else { return };
+        self.let_go(track, key);
+        self.studio.live(track, note);
+        self.auditions.push(Audition { track, key, left: seconds });
+    }
+
+    /// Keep a note begun with [`Self::strike`] for at least `seconds` more:
+    /// call it every frame while a button is held.
+    pub fn sustain(&mut self, track: u64, key: u8, seconds: f32) {
+        for a in self.auditions.iter_mut().filter(|a| a.track == track && a.key == key) {
+            a.left = a.left.max(seconds);
+        }
+    }
+
+    pub fn let_go(&mut self, track: u64, key: u8) {
+        if let Some(i) = self.auditions.iter().position(|a| a.track == track && a.key == key) {
+            self.auditions.swap_remove(i);
+            self.studio.live(track, Event::off(key));
+        }
+    }
+
+    /// Keys sounding on a track through [`Self::strike`].
+    pub fn auditions(&self, track: u64) -> impl Iterator<Item = u8> {
+        self.auditions.iter().filter(move |a| a.track == track).map(|a| a.key)
+    }
+
+    fn end_auditions(&mut self, dt: f32) {
+        for a in &mut self.auditions {
+            a.left -= dt;
+        }
+        while let Some(a) = self.auditions.iter().find(|a| a.left <= 0.0) {
+            self.let_go(a.track, a.key);
+        }
     }
 
     /// Reconnect to the (new) default output and look for MIDI devices.
@@ -957,6 +1025,21 @@ mod tests {
         d.redo();
         assert_eq!(d.p.track(t).unwrap().strip.gain_db, -9.0);
         assert!(d.is_dirty());
+    }
+
+    #[test]
+    fn auditions_always_end() {
+        let mut d = Desk::offline();
+        d.strike(7, Event::on(60, 0.8), 0.1);
+        d.strike(7, Event::on(60, 0.8), 0.1);
+        d.strike(7, Event::on(64, 0.8), 0.1);
+        d.tick(0.06);
+        d.sustain(7, 64, 0.1);
+        assert_eq!(d.auditions(7).count(), 2);
+        d.tick(0.06);
+        assert_eq!(d.auditions(7).collect::<Vec<_>>(), [64]);
+        d.tick(0.06);
+        assert_eq!(d.auditions(7).count(), 0);
     }
 
     #[test]

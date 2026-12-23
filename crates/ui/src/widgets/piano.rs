@@ -11,12 +11,12 @@ pub fn is_black(note: u8) -> bool {
     matches!(note % 12, 1 | 3 | 6 | 8 | 10)
 }
 
-/// `60` → `"C3"` (60 = C3 as on most hardware; C4 in some software).
+/// `60` → `"C4"`, as everywhere in the studio.
 pub fn note_name(note: u8) -> String {
     const NAMES: [&str; 12] = [
         "C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B",
     ];
-    format!("{}{}", NAMES[note as usize % 12], note as i32 / 12 - 2)
+    format!("{}{}", NAMES[note as usize % 12], note as i32 / 12 - 1)
 }
 
 /// A key played with the mouse.
@@ -251,9 +251,9 @@ mod tests {
 
     #[test]
     fn names() {
-        assert_eq!(note_name(60), "C3");
-        assert_eq!(note_name(61), "C♯3");
-        assert_eq!(note_name(0), "C-2");
+        assert_eq!(note_name(60), "C4");
+        assert_eq!(note_name(61), "C♯4");
+        assert_eq!(note_name(0), "C-1");
         assert!(is_black(61) && !is_black(64));
     }
 }
