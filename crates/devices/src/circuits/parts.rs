@@ -44,6 +44,11 @@ pub trait Soldering {
     fn band(&mut self, key: &str, mode: u32, x: Sig, wires: Wires) -> Sig;
     /// x · 10^(dB / 20)
     fn gain_db(&mut self, x: Sig, db: Sig) -> Sig;
+    /// The same, set by a knob.
+    fn gain_knob(&mut self, x: Sig, knob: ParamSpec) -> Sig;
+    fn gain_both(&mut self, x: Stereo, knob: ParamSpec) -> Stereo;
+    /// `low` at 0, `high` at 10, equal ratios in between.
+    fn sweep_dial(&mut self, dial: Sig, low: f32, high: f32) -> Sig;
 }
 
 impl Soldering for PatchBuilder {
@@ -84,6 +89,18 @@ impl Soldering for PatchBuilder {
         let f = factor(self, db);
         self.mul(x, f)
     }
+    fn gain_knob(&mut self, x: Sig, knob: ParamSpec) -> Sig {
+        let k = self.knob(knob);
+        self.gain_db(x, k)
+    }
+    fn gain_both(&mut self, x: Stereo, knob: ParamSpec) -> Stereo {
+        let k = self.knob(knob);
+        self.level("volume", x, k)
+    }
+    fn sweep_dial(&mut self, dial: Sig, low: f32, high: f32) -> Sig {
+        let t = self.scale(dial, 0.1);
+        self.sweep(t, low, high)
+    }
 }
 
 // ---- the loudspeaker ------------------------------------------------------
@@ -105,10 +122,10 @@ struct Speaker {
 }
 
 const GUITAR: [Speaker; 4] = [
-    Speaker { name: "open 1×12", low: 92.0, thump: (135.0, 3.0), hollow: (520.0, -2.5), bark: (2100.0, 3.0), bite: (3300.0, 4.0), top: 5000.0 },
-    Speaker { name: "open 2×12", low: 80.0, thump: (118.0, 3.0), hollow: (450.0, -3.5), bark: (2500.0, 3.5), bite: (3900.0, 4.5), top: 5700.0 },
-    Speaker { name: "closed 4×12", low: 68.0, thump: (105.0, 4.5), hollow: (400.0, -4.0), bark: (1900.0, 3.0), bite: (3000.0, 5.0), top: 4700.0 },
-    Speaker { name: "open 4×10", low: 72.0, thump: (100.0, 2.0), hollow: (650.0, -2.0), bark: (2900.0, 3.0), bite: (4400.0, 4.5), top: 6300.0 },
+    Speaker { name: "open 1×12", low: 92.0, thump: (150.0, 2.5), hollow: (600.0, -1.0), bark: (1700.0, 2.0), bite: (3000.0, 2.0), top: 4600.0 },
+    Speaker { name: "open 2×12", low: 80.0, thump: (125.0, 3.0), hollow: (480.0, -2.0), bark: (2200.0, 1.5), bite: (3500.0, 2.5), top: 5000.0 },
+    Speaker { name: "closed 4×12", low: 72.0, thump: (112.0, 4.5), hollow: (420.0, -2.5), bark: (1700.0, 1.5), bite: (2800.0, 2.0), top: 4400.0 },
+    Speaker { name: "open 4×10", low: 78.0, thump: (105.0, 2.0), hollow: (700.0, -1.5), bark: (2600.0, 1.5), bite: (4200.0, 3.0), top: 5700.0 },
 ];
 
 const BASS: [Speaker; 3] = [
@@ -202,8 +219,8 @@ fn microphone() -> Arc<Patch> {
     let mut b = PatchBuilder::new("microphone");
     let x = b.input("in");
     let at = b.knob(dial("mic", 5.0, "Moves the microphone from the dark edge of the cone (0) to its bright centre (10)."));
-    let bright = b.curve(at, &[(0.0, -9.0), (5.0, 0.0), (10.0, 5.0)]);
-    let warm = b.curve(at, &[(0.0, 2.5), (5.0, 0.0), (10.0, -2.0)]);
+    let bright = b.curve(at, &[(0.0, -11.0), (5.0, -2.5), (10.0, 4.0)]);
+    let warm = b.curve(at, &[(0.0, 3.0), (5.0, 1.0), (10.0, -1.5)]);
     let y = b.band("brightness", 2, x, wires! { "freq": 2300.0, "gain": bright, "q": 0.6 });
     let y = b.band("closeness", 1, y, wires! { "freq": 220.0, "gain": warm, "q": 0.6 });
     b.output("out", y);

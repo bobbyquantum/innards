@@ -6,9 +6,8 @@ use std::time::{Duration, Instant};
 
 use innards_circuit::CircuitSim;
 use innards_dsp::measure::loudness;
-use innards_dsp::testkit::{make, run, tone};
-use innards_dsp::{Config, SamplePool};
-use innards_engine::{Clock, CompileOptions, Engine, Event, Host, Timed, VoiceMode};
+use innards_dsp::testkit::tone;
+use innards_engine::{Clock, CompileOptions, Engine, Event, Host, Timed};
 
 use crate::{DeviceDef, Preset};
 
@@ -35,7 +34,7 @@ impl Rig {
     }
     pub fn with(d: &DeviceDef, preset: &Preset, knobs: &[(&str, f32)]) -> Self {
         let p = crate::patch(d.id).expect(d.id);
-        let mode = preset.voice.or(p.meta.voice).unwrap_or(VoiceMode::default());
+        let mode = preset.voice.or(p.meta.voice).unwrap_or_default();
         let (host, engine) = Host::new(&p, CompileOptions::new(SR, 1), mode).expect(d.id);
         let mut rig = Self::from(host, engine);
         for (k, v) in preset.params.iter().map(|(k, v)| (*k, *v)).chain(knobs.iter().copied()) {
@@ -117,46 +116,20 @@ pub fn pluck(at: f32, note: f32, length: f32) -> Pluck {
     Pluck { at, note, length, velocity: 0.8, muted: false }
 }
 
-/// Picked steel strings over a magnetic pickup, dry: chords peak around
-/// −6 dBFS, single notes around −12.
+/// The stock electric guitar with its strings straight into a cable. Muted
+/// notes lay the palm on the bridge with the mod wheel, as in a song.
 pub fn guitar(seconds: f32, plucks: &[Pluck]) -> Vec<f32> {
-    let pool = SamplePool::default();
-    let n = frames(seconds);
-    let mut out = vec![0.0; n];
+    let d = crate::find("strum").expect("a guitar");
+    let mut rig = Rig::with(d, &d.preset("ready for the amp").expect("its preset"), &[]);
+    let mut notes = Vec::new();
     for p in plucks {
-        let hz = 440.0 * ((p.note - 69.0) / 12.0).exp2();
-        let from = frames(p.at);
-        let len = frames(p.length + 0.3).min(n - from);
-        let mut trig = vec![0.0; len];
-        trig[0] = 1.0;
-        let gate: Vec<f32> = (0..len).map(|i| (i < frames(p.length)) as u8 as f32).collect();
-        let (decay, damping) = if p.muted { (0.35, 0.8) } else { (6.0, 0.35) };
-        let mut k = make("string", &Config::default(), SR, &pool);
-        let y = run(
-            "string",
-            k.as_mut(),
-            &[
-                ("hz", &[hz]),
-                ("trig", &trig),
-                ("gate", &gate),
-                ("velocity", &[p.velocity]),
-                ("position", &[0.1]),
-                ("hardness", &[0.8]),
-                ("decay", &[decay]),
-                ("damping", &[damping]),
-                ("body", &[0.0]),
-            ],
-            len,
-        )
-        .swap_remove(0);
-        for (o, x) in out[from..].iter_mut().zip(y) {
-            *o += x;
-        }
+        let key = p.note as u8;
+        notes.push(((p.at - 0.002).max(0.0), Event::ModWheel(if p.muted { 0.7 } else { 0.0 })));
+        notes.push((p.at, Event::on(key, p.velocity)));
+        notes.push((p.at + p.length, Event::off(key)));
     }
-    // The coil rings at 3.5 kHz and is deaf beyond.
-    let mut k = make("eqband", &Config { mode: 4, ..Default::default() }, SR, &pool);
-    let y = run("eqband", k.as_mut(), &[("in", &out), ("freq", &[3800.0]), ("q", &[1.3])], n).swap_remove(0);
-    y.iter().map(|v| 0.17 * v).collect()
+    notes.sort_by(|a, b| a.0.total_cmp(&b.0));
+    rig.notes(seconds, &notes)
 }
 
 /// Root, fifth and octave, struck together.
@@ -176,6 +149,29 @@ pub fn riff() -> Vec<f32> {
     p.extend(power_chord(1.8, 43.0, 0.9));
     p.extend((0..6).map(|i| pluck(2.8 + 0.2 * i as f32, [52.0, 55.0, 57.0, 59.0, 62.0, 64.0][i], 0.2)));
     guitar(4.2, &p)
+}
+
+/// The stock bass, two bars of eighths.
+pub fn bass_line() -> Vec<f32> {
+    let line = [28, 28, 40, 28, 31, 33, 28, 35, 28, 28, 40, 38, 36, 33, 31, 28];
+    let mut rig = Rig::new("upright", &[]);
+    let notes: Vec<_> = line
+        .iter()
+        .enumerate()
+        .flat_map(|(i, k)| [(i as f32 * 0.25, Event::on(*k, 0.8)), (i as f32 * 0.25 + 0.22, Event::off(*k))])
+        .collect();
+    rig.notes(4.2, &notes)
+}
+
+/// Something to put through a device, by name.
+pub fn source(name: &str) -> Vec<f32> {
+    match name {
+        "bass" => bass_line(),
+        "mutes" => guitar(1.6, &chugs(8, 40.0)),
+        "chord" => guitar(1.5, &power_chord(0.0, 40.0, 1.4)),
+        "drums" => Rig::new("thump", &[]).notes(4.0, &(0..16).map(|i| (i as f32 * 0.25, Event::on([36, 42, 38, 42][i % 4], 0.8))).collect::<Vec<_>>()),
+        _ => riff(),
+    }
 }
 
 // ---- instruments ---------------------------------------------------------
