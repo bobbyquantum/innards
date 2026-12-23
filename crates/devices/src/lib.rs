@@ -21,6 +21,7 @@ use innards_engine::{Patch, VoiceMode};
 
 pub mod acoustic;
 pub mod check;
+pub mod circuits;
 pub mod drums;
 pub mod effects;
 pub mod keys;
@@ -66,6 +67,7 @@ const FAMILIES: &[&[DeviceDef]] = &[
     drums::MACHINES,
     samplers::DEVICES,
     effects::DEVICES,
+    circuits::DEVICES,
 ];
 
 pub fn devices() -> impl Iterator<Item = &'static DeviceDef> {
