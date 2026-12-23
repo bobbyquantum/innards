@@ -4,7 +4,7 @@
 //! middle and straight leads are added, so the drawing code reads like the
 //! schematic. Grid: x to the right, y down.
 
-use crate::model::{Circuit, Part, PartKind, Pt, Taper, Wire};
+use crate::model::{Circuit, DiodeKind, Part, PartKind, Pt, Taper, Wire};
 
 pub struct Draw(Circuit);
 
@@ -106,6 +106,41 @@ impl Draw {
             let w = p.terminal_points()[1];
             [(w[0] - p.at[0]).signum(), (w[1] - p.at[1]).signum()] == side
         });
+    }
+
+    /// A pot used as a variable resistor between `a` and `b` that gets
+    /// *smaller* as it is turned up. The wiper points in direction `side` and
+    /// is tied to `b`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn falling_with(
+        &mut self,
+        label: &str,
+        ohms: f64,
+        taper: Taper,
+        set: f64,
+        a: Pt,
+        b: Pt,
+        side: Pt,
+    ) {
+        self.pot(label, ohms, taper, set, a, b, side);
+        let mid = [(a[0] + b[0]).div_euclid(2), (a[1] + b[1]).div_euclid(2)];
+        let along = [(b[0] - a[0]).signum() * 3, (b[1] - a[1]).signum() * 3];
+        let wiper = [mid[0] + 2 * side[0], mid[1] + 2 * side[1]];
+        self.wire(&[
+            wiper,
+            [wiper[0] + along[0], wiper[1] + along[1]],
+            [mid[0] + along[0], mid[1] + along[1]],
+        ]);
+    }
+
+    /// [`falling_with`](Draw::falling_with) the reverse-log taper, which is how
+    /// real circuits make a cutoff control feel even.
+    pub fn falling(&mut self, label: &str, ohms: f64, set: f64, a: Pt, b: Pt, side: Pt) {
+        self.falling_with(label, ohms, Taper::ReverseLog, set, a, b, side);
+    }
+
+    pub fn diode(&mut self, label: &str, kind: DiodeKind, anode: Pt, cathode: Pt) {
+        self.between(label, PartKind::Diode(kind), anode, cathode);
     }
 
     /// Ground symbol hanging from `p`.

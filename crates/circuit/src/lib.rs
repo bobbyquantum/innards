@@ -14,6 +14,6 @@ pub mod solver;
 pub mod stock;
 
 pub use mna::pot_ohms;
-pub use model::{Circuit, Part, PartKind, PortInfo, Wire};
+pub use model::{Circuit, Part, PartKind, PortInfo, Pt, Wire};
 pub use net::{Netlist, Warning, nets};
 pub use solver::{CircuitSim, NewtonStats};

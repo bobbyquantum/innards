@@ -7,7 +7,7 @@
 //! rank-one correction of the matrix per track segment, cheap enough to do
 //! on every sample.
 
-use crate::mna::{Key, Reduced, Shaft, System, Term};
+use crate::mna::{Key, Shaft, System, Term};
 use crate::model::Circuit;
 use crate::net::{self, Netlist};
 use crate::oversample::Halfband;
@@ -191,8 +191,8 @@ impl CircuitSim {
                 seg_ref[seg] = 4.0 / p.shaft.ohms;
             }
         }
-        let Reduced { z, x } = sys.reduce(h, BETA, &seg_ref)?;
-        core.load(&sys, &z, h, BETA, &seg_ref);
+        let reduced = sys.reduce(h, BETA, &seg_ref)?;
+        core.load(&sys, &reduced, h, BETA, &seg_ref);
         core.settle_tilts();
         core.stats = NewtonStats::default();
 
@@ -236,7 +236,7 @@ impl CircuitSim {
             last_good: dc.clone(),
             dc,
             recent_recoveries: 0,
-            x,
+            x: reduced.x,
             nodes: sys.nodes,
             probe_wait: 0,
             push: vec![0.0; sys.cols()],
@@ -583,7 +583,7 @@ fn settle(core: &mut Core, sys: &System, segs: &[f64]) -> Result<(), String> {
     let mut h = 1e-7;
     while h < 1e6 {
         let reduced = sys.reduce(h, 0.0, segs)?;
-        core.load(sys, &reduced.z, h, 0.0, segs);
+        core.load(sys, &reduced, h, 0.0, segs);
         for _ in 0..3 {
             core.step();
             core.v1.copy_from_slice(&core.v);
