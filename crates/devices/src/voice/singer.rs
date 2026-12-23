@@ -90,11 +90,30 @@ fn take(timing: Timing) -> Arc<Patch> {
     t.lean(&mut b, "drift", k, 0.6);
     t.lean(&mut b, "drift", looser, 1.0);
 
-    let throat = parts::throat(&mut b, timing, &t, cents, vec![]);
+    let throat = parts::throat(&mut b, timing, &t, cents, 0.0, vec![]);
     b.output("voice", throat.out("out"));
     finish(b)
 }
 
+#[rustfmt::skip]
 fn presets() -> Vec<Preset> {
-    vec![]
+    let p = Preset::new;
+    vec![
+        p("milo, clear lead", &["tenor", "lead", "clear"], &[("voice", voice("Milo")), ("presence", 3.0), ("double", 0.12)]),
+        p("ada, by the lamp", &["alto", "soft", "close"], &[("voice", voice("Ada")), ("presence", 4.5), ("body", -1.5), ("air", 3.5), ("room", 0.08)]),
+        p("wren, first light", &["soprano", "airy", "pop"], &[("voice", voice("Wren")), ("presence", 4.0), ("air", 4.0), ("double", 0.2), ("room", 0.12), ("room size", 0.5)]),
+        p("bram, cellar door", &["bass", "deep", "warm"], &[("voice", voice("Bram")), ("body", -1.0), ("presence", 4.0), ("room", 0.12)]),
+        p("sprite, paper boat", &["child", "small", "bright"], &[("voice", voice("Sprite")), ("presence", 2.5), ("vibrato", 0.5), ("room", 0.12)]),
+        p("rook, gravel road", &["rough", "rock", "lead"], &[("voice", voice("Rook")), ("compress", 0.7), ("presence", 1.0), ("double", 0.15)]),
+        p("juno, top of the bill", &["alto", "belt", "lead"], &[("voice", voice("Juno")), ("compress", 0.65), ("presence", 0.5), ("double", 0.12), ("room", 0.14), ("room size", 0.5)]),
+        p("cradle song", &["soft", "lullaby", "close"], &[("voice", voice("Ada")), ("effort", -0.5), ("breath", 0.25), ("vibrato", 0.6), ("slide", 0.2), ("touch", 0.3), ("compress", 0.7), ("presence", 4.0), ("air", 4.5), ("body", 1.0), ("room", 0.05)]),
+        p("radio pop lead", &["pop", "lead", "dense"], &[("voice", voice("Juno")), ("looseness", -0.4), ("slide", -0.3), ("vibrato", 0.6), ("compress", 0.8), ("body", -3.0), ("presence", 2.0), ("air", 5.0), ("double", 0.4), ("de-ess", 0.7)]),
+        p("stadium shout", &["rock", "shout", "rough"], &[("voice", voice("Rook")), ("effort", 0.6), ("growl", 0.35), ("slide", 0.35), ("vibrato", 0.7), ("compress", 0.8), ("double", 0.35), ("room", 0.2), ("room size", 0.6)]),
+        p("almost a whisper", &["whisper", "breath", "close"], &[("voice", voice("Wren")), ("breath", 0.75), ("effort", -0.5), ("vibrato", 0.3), ("compress", 0.85), ("presence", 3.0), ("air", 3.0), ("room", 0.04), ("de-ess", 0.6), ("level", 2.0)]),
+        p("chapel boy", &["choirboy", "pure", "church"], &[("voice", voice("Sprite")), ("size", 0.2), ("vibrato", 0.2), ("looseness", -0.5), ("slide", -0.6), ("breath", 0.05), ("room", 0.42), ("room size", 0.92), ("compress", 0.3)]),
+        p("ruler straight", &["robot", "tuned", "machine"], &[("voice", voice("Milo")), ("vibrato", 0.0), ("slide", -1.0), ("looseness", -1.0), ("compress", 0.85), ("body", -3.0), ("presence", 4.0), ("air", 4.0), ("double", 0.3), ("touch", 0.1)]),
+        p("old torch singer", &["jazz", "smoky", "slow"], &[("voice", voice("Ada")), ("size", 0.15), ("growl", 0.1), ("slide", 0.5), ("vibrato", 1.6), ("vibrato delay", 1.4), ("vibrato speed", -0.3), ("brightness", -0.2), ("body", 0.0), ("presence", 4.0), ("room", 0.18), ("room size", 0.45), ("level", -2.5)]),
+        p("opera house", &["opera", "vibrato", "big"], &[("voice", voice("Bram")), ("size", -0.25), ("effort", 0.35), ("brightness", 0.2), ("vibrato", 2.0), ("vibrato delay", 0.3), ("slide", 0.2), ("compress", 0.25), ("room", 0.35), ("room size", 0.8)]),
+        p("many of me", &["double", "wide", "dreamy"], &[("voice", voice("Wren")), ("double", 0.85), ("looseness", 0.25), ("breath", 0.2), ("presence", 3.5), ("room", 0.25), ("room size", 0.65)]),
+    ]
 }

@@ -99,22 +99,23 @@ pub fn touch(b: &mut PatchBuilder, default: f32) -> Sig {
 }
 
 /// Speed of the consonants from the knob `diction`.
-pub fn diction(b: &mut PatchBuilder) -> Sig {
-    let d = b.knob(swing("diction", 0.0, "Down swallows the consonants, up takes time to pronounce them."));
+pub fn diction(b: &mut PatchBuilder, default: f32) -> Sig {
+    let d = b.knob(swing("diction", default, "Down swallows the consonants, up takes time to pronounce them."));
     let hurry = b.scale(d, -0.55);
     let v = b.exp2(hurry);
     b.label(v, "speed of consonants")
 }
 
-/// The singer kernel, played by the keys and the words on them.
-pub fn throat(b: &mut PatchBuilder, timing: Timing, t: &Traits, cents_off: Sig, more: Wires) -> Chip {
+/// The singer kernel, played by the keys and the words on them. `clear` is
+/// where the `diction` knob starts.
+pub fn throat(b: &mut PatchBuilder, timing: Timing, t: &Traits, cents_off: Sig, clear: f32, more: Wires) -> Chip {
     let off = b.scale(cents_off, 0.01);
     let note = b.voice_note();
     let note = b.add(note, off);
     let note = b.label(note, "note");
     let (gate, trig, words) = (b.voice_gate(), b.voice_trigger(), b.voice_syllable());
     let hard = touch(b, 0.7);
-    let quick = diction(b);
+    let quick = diction(b, clear);
     let mut w = wires! {
         "note": note, "gate": gate, "trig": trig, "syllable": words, "velocity": hard, "consonants": quick,
     };

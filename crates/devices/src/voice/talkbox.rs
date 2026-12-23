@@ -25,7 +25,7 @@ fn build() -> Arc<Patch> {
     let y = b.stage("amp", &amp(), y, &[]);
     let y = b.stage("chorus", &chorus(), y, &[]);
     let y = b.stage("room", &parts::space(0.08, 0.3), y, &[]);
-    let y = b.stage("output", &parts::output(12.0), y, &[]);
+    let y = b.stage("output", &parts::output(6.0), y, &[]);
     b.stereo_out(y);
 
     b.section("Synth", View::Scope, &["wave", "stack", "sub", "vibrato"], Some("synth/first wave"));
@@ -144,7 +144,7 @@ fn cue() -> Arc<Patch> {
 fn mouth() -> Arc<Patch> {
     let mut b = PatchBuilder::new("mouth");
     let (gate, trig, word, hard) = (b.input("gate"), b.input("trig"), b.input("word"), b.input("strength"));
-    let quick = parts::diction(&mut b);
+    let quick = parts::diction(&mut b, 0.3);
     let k = b.place("throat", "singer", Timing::Ahead.config(), wires! {
         "note": 45.0, "gate": gate, "trig": trig, "syllable": word, "velocity": hard, "consonants": quick,
         "breath": percent("breath", 0.1, "Air blown through the tube along with the tone."),
@@ -166,7 +166,7 @@ fn tube() -> Arc<Patch> {
     let k = b.place("tube", "vocoder", mode(40), wires! {
         "voice": voice, "carrier l": x.l, "carrier r": x.r, "attack": 1.5, "release": release, "tilt": 1.0,
         "flatten": 0.6, "noise": 0.35,
-        "sibilance": percent("hiss", 0.4, "The mouth's own s, t and f, for clear words."),
+        "sibilance": percent("hiss", 0.25, "The mouth's own s, t and f, for clear words."),
         "formant": semitones("throat", 0.0, -9.0, 9.0, "Size of the mouth: down is a giant, up a toy."),
     });
     let clean = b.knob(percent("clean", 0.0, "The synth itself, past the mouth."));
@@ -182,7 +182,7 @@ fn amp() -> Arc<Patch> {
     let mut b = PatchBuilder::new("amp");
     let x = b.stereo_in();
     let y = b.effect_with("eq", "eq8", mode(0), x, wires! {
-        "low cut": 90.0, "freq 2": 450.0, "gain 2": -1.5,
+        "output": 14.0, "low cut": 90.0, "freq 2": 450.0, "gain 2": -1.5,
         "freq 3": 2400.0, "q 3": 0.8,
         "gain 3": db("bite", 2.0, -9.0, 9.0, "The nasal edge that cuts through a band."),
     });
@@ -203,6 +203,18 @@ fn chorus() -> Arc<Patch> {
     finish(b)
 }
 
+#[rustfmt::skip]
 fn presets() -> Vec<Preset> {
-    vec![]
+    let p = Preset::new;
+    vec![
+        p("tube in the teeth", &["funk", "lead", "classic"], &[("wave", 0.0), ("stack", 0.1), ("drive", 12.0), ("bite", 4.0), ("vibrato", 0.25)]),
+        p("robot parade", &["robot", "chords", "vocoder"], &[("wave", 0.5), ("stack", 0.3), ("smear", 0.05), ("hiss", 0.4), ("chorus", 0.1)]),
+        p("satin machine", &["soft", "chords", "smooth"], &[("attack", 0.02), ("stack", 0.5), ("smear", 0.35), ("drive", 3.0), ("bite", 0.0), ("chorus", 0.45), ("room", 0.18), ("room size", 0.5)]),
+        p("giant at the door", &["low", "monster", "dark"], &[("throat", -6.0), ("sub", 0.7), ("drive", 14.0), ("bite", 0.0), ("breath", 0.3)]),
+        p("toy astronaut", &["small", "high", "toy"], &[("throat", 5.0), ("wave", 0.8), ("sub", 0.0), ("drive", 4.0), ("room", 0.12)]),
+        p("melting choir", &["pad", "smear", "wide"], &[("attack", 0.25), ("release", 1.2), ("smear", 0.8), ("stack", 0.9), ("chorus", 0.6), ("room", 0.35), ("room size", 0.75), ("drive", 2.0)]),
+        p("wah without words", &["wah", "funk", "short"], &[("vowel", 4.0), ("decay", 0.18), ("sustain", 0.25), ("drive", 10.0), ("bite", 3.0), ("clean", 0.1)]),
+        p("broken intercom", &["dirty", "lofi", "growl"], &[("drive", 26.0), ("wave", 1.0), ("breath", 0.5), ("bite", 7.0), ("sub", 0.0), ("smear", 0.0), ("level", -6.0)]),
+        p("talking strings", &["ensemble", "wide", "warm"], &[("attack", 0.08), ("release", 0.6), ("stack", 1.0), ("vibrato", 0.2), ("chorus", 0.7), ("smear", 0.2), ("room", 0.25), ("room size", 0.6)]),
+    ]
 }

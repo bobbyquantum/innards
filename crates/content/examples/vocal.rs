@@ -5,7 +5,10 @@
 //! LINES has one line of lyrics per line. Each syllable gets a note of a
 //! simple stepwise tune around the key CENTRE. An empty PRESET (`""`) is the
 //! default. The device `dry` with a voice as PRESET (`dry Milo`) is the bare
-//! singer kernel, for comparison.
+//! singer kernel, for comparison. More arguments build an arrangement:
+//! `fx=DEVICE:PRESET` puts an effect on the voice, `with=DEVICE:PRESET:DB:STEPS,STEPS…`
+//! adds a second track singing the same words that many semitones away, or
+//! no words with `:wordless` at the end.
 
 use innards_content::Composer;
 use innards_dsp::singer;
@@ -46,7 +49,25 @@ fn main() -> Result<(), String> {
             let mut s = Composer::new("vocal", 60.0 / beat, "C", "major");
             let t = s.synth("Voice", device, preset, 0.9);
             s.tweak(t, &knobs);
+            for fx in rest.iter().filter_map(|a| a.strip_prefix("fx=")) {
+                let (device, preset) = fx.split_once(':').unwrap_or((fx, ""));
+                s.fx(t, device, preset);
+            }
             let bars = ((last + 4) as f64 / 4.0).ceil();
+            for (k, extra) in rest.iter().filter_map(|a| a.strip_prefix("with=")).enumerate() {
+                let mut part = extra.split(':');
+                let mut next = || part.next().unwrap_or("");
+                let (device, preset, gain, steps, wordless) = (next(), next(), next(), next(), next() == "wordless");
+                let track = s.synth(&format!("With {k}"), device, preset, 0.6);
+                s.mix(track, gain.parse().unwrap_or(0.0), 0.0);
+                let steps: Vec<i32> = steps.split(',').filter_map(|x| x.parse().ok()).collect();
+                let chords = notes
+                    .iter()
+                    .flat_map(|n| steps.iter().map(move |d| (n, d)))
+                    .map(|(n, d)| Note::new(n.0, n.1, (n.2 as i32 + d).clamp(0, 127) as u8, 0.8).lyric(if wordless { "" } else { n.3 }))
+                    .collect();
+                s.clip(track, 0.0, bars, line, bars, chords);
+            }
             let notes = notes.iter().map(|n| Note::new(n.0, n.1, n.2, 0.8).lyric(n.3)).collect();
             s.clip(t, 0.0, bars, line, bars, notes);
             render(&s.finish(), &RenderOptions { tail: 1.5, helpers: 0, ..Default::default() }, |_| true)

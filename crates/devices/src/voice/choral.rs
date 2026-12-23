@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use innards_dsp::Config;
-use innards_dsp::singer::{CHOIR, Preset as Person};
+use innards_dsp::singer::{CHOIR, LOOK_AHEAD, Preset as Person};
 use innards_engine::{Patch, PatchBuilder, Sig, View, VoiceMode};
 
 use super::parts::{self, *};
@@ -13,7 +13,9 @@ use crate::{DeviceDef, Preset};
 pub const DEF: DeviceDef = DeviceDef { id: "choral", build, presets };
 
 /// Two singers per part, enough parts for chords to overlap.
-const PAIRS: VoiceMode = VoiceMode { voices: 10, unison: 2, detune: 9.0, glide: 0.0, legato: false };
+/// From chord to chord every part stays with its singers (`legato`), who can
+/// then sing the words through.
+const PAIRS: VoiceMode = VoiceMode { voices: 10, unison: 2, detune: 9.0, glide: 0.0, legato: true };
 
 fn build() -> Arc<Patch> {
     let mut b = device("Choir", "voice", "A choir that sings chords: words from the notes, or oohs and aahs from a knob.", 0.86);
@@ -22,22 +24,23 @@ fn build() -> Arc<Patch> {
     let who = b.instance1("which section", &which_section(), &[]);
     let people: Vec<&'static Person> = CHOIR.iter().collect();
     let person = b.instance("sections", &parts::cast("sections", &people), &[who]);
-    let swell = b.instance1("swell", &swell(), &[]);
-    let ins: Vec<Sig> = person.into_iter().chain([swell]).collect();
+    let swell = b.instance("swell", &swell(), &[]);
+    let ins: Vec<Sig> = person.into_iter().chain(swell).collect();
     let voice = b.instance1("singer", &chorister(), &ins);
     let position = b.instance1("stage plan", &stage_plan(), &[]);
     let y = Stereo::of(&b.instance("place on stage", &parts::placed(), &[voice, position]));
     let y = parts::collect(&mut b, y);
-    let y = b.stage("body and presence", &parts::tone(Tone { low_cut: 80.0, body: -1.0, presence: 0.0, air: 2.0, gain: 0.0 }), y, &[]);
+    let y = b.stage("body and presence", &parts::tone(Tone { low_cut: 80.0, body: -1.0, presence: 3.0, air: 1.0, gain: 6.0 }), y, &[]);
+    let y = b.stage("de-esser", &parts::de_esser(0.4), y, &[]);
     let y = b.stage("crowd", &crowd(), y, &[]);
     let y = b.stage("hall", &hall(), y, &[]);
-    let y = b.stage("output", &parts::output(-4.0), y, &[]);
+    let y = b.stage("output", &parts::output(-6.0), y, &[]);
     b.stereo_out(y);
 
     b.section("Choir", View::Voice, &["section", "vowel", "size", "breath", "effort", "diction"], Some("singer/throat"));
     b.section("Together", View::Knobs, &["vibrato", "looseness", "crowd", "spread"], None);
     b.section("Swell", View::Knobs, &["swell", "opening", "touch"], Some("swell"));
-    b.section("Tone", View::Eq, &["body", "presence", "air"], Some("body and presence/eq"));
+    b.section("Tone", View::Eq, &["body", "presence", "air", "de-ess"], Some("body and presence/eq"));
     b.section("Hall", View::Space, &["hall", "hall length"], Some("hall/hall reverb"));
     b.section("Output", View::Knobs, &["level"], None);
     finish(b)
@@ -76,7 +79,18 @@ fn swell() -> Arc<Patch> {
         "hz": 0.01, "shape": 3.0, "trig": trig, "fade": time, "smooth": 0.0,
     });
     let rise = b.abs(rise.first());
-    b.output("level", rise);
+    b.output("opening", rise);
+
+    // The voice comes a look-ahead after the key, its consonants a little
+    // before that. Without a swell nothing may touch them.
+    let late = b.konst(LOOK_AHEAD - 0.1);
+    let late = b.label(late, "singer's look-ahead");
+    let later = b.place("in step", "delay", Config::default(), wires! { "in": rise, "time": late }).first();
+    let least = b.konst(0.01);
+    let any = b.gt(time, least);
+    let one = b.konst(1.0);
+    let level = b.select(any, later, one);
+    b.output("level", level);
     finish(b)
 }
 
@@ -84,7 +98,7 @@ fn swell() -> Arc<Patch> {
 fn chorister() -> Arc<Patch> {
     let mut b = PatchBuilder::new("singer");
     let mut t = Traits::inputs(&mut b);
-    let swell = b.input("swell");
+    let (opened, swell) = (b.input("opening"), b.input("swell"));
 
     // Nobody is like the neighbour.
     let (dice, seat) = (b.voice_random(), b.voice_unison());
@@ -113,7 +127,7 @@ fn chorister() -> Arc<Patch> {
     let closed = b.konst(1.0);
     let closed = b.label(closed, "ooh");
     let one = b.konst(1.0);
-    let still = b.sub(one, swell);
+    let still = b.sub(one, opened);
     let still = b.mul(still, opening);
     let still = b.label(still, "still closed");
     let mouth = b.mix(vowel, closed, still);
@@ -121,7 +135,7 @@ fn chorister() -> Arc<Patch> {
 
     let off = b.scale(dice, 5.0);
     let off = b.label(off, "cents off");
-    let throat = parts::throat(&mut b, Timing::Ahead, &t, off, wires! { "mouth": mouth });
+    let throat = parts::throat(&mut b, Timing::Ahead, &t, off, 0.0, wires! { "mouth": mouth });
     let y = b.mul(throat.out("out"), swell);
     b.output("voice", y);
     finish(b)
@@ -163,12 +177,26 @@ fn hall() -> Arc<Patch> {
     let y = b.effect("hall reverb", "hall", x, wires! {
         "decay": seconds("hall length", 2.4, 0.4, 12.0, "How long the hall rings after the last note."),
         "size": 0.55, "predelay": 0.02, "low cut": 140.0, "high cut": 9000.0, "damping": 0.5,
-        "mix": percent("hall", 0.28, "From the front row to the last."),
+        "mix": percent("hall", 0.18, "From the front row to the last."),
     });
     b.stereo_out(y);
     finish(b)
 }
 
+#[rustfmt::skip]
 fn presets() -> Vec<Preset> {
-    vec![]
+    let p = Preset::new;
+    vec![
+        p("evensong", &["choir", "church", "ah"], &[("vowel", 3.0), ("hall", 0.38), ("hall length", 3.8)]),
+        p("ooh behind the band", &["ooh", "soft", "backing"], &[("vowel", 1.0), ("effort", -0.3), ("swell", 0.25), ("hall", 0.25)]),
+        p("humming bridge", &["hum", "mm", "quiet"], &[("vowel", 0.0), ("swell", 0.4), ("presence", 5.0), ("hall", 0.3)]),
+        p("dawn opens", &["swell", "film", "ooh-ah"], &[("vowel", 3.2), ("opening", 1.0), ("swell", 2.0), ("hall", 0.45), ("hall length", 5.0), ("crowd", 0.6)]),
+        p("winter boys", &["children", "pure", "high"], &[("section", 1.0), ("size", -0.6), ("vibrato", 0.2), ("vowel", 2.6), ("looseness", -0.2), ("hall", 0.45), ("hall length", 4.5)]),
+        p("monks at five", &["men", "low", "chant"], &[("section", 4.0), ("vibrato", 0.15), ("vowel", 2.0), ("looseness", -0.2), ("hall", 0.5), ("hall length", 6.0), ("spread", 0.4)]),
+        p("clap along", &["gospel", "full", "words"], &[("effort", 0.55), ("vibrato", 1.4), ("touch", 0.8), ("presence", 5.0), ("hall", 0.14), ("hall length", 1.4), ("crowd", 0.45)]),
+        p("four round a microphone", &["quartet", "small", "dry"], &[("crowd", 0.0), ("looseness", -0.5), ("vibrato", 0.7), ("spread", 0.45), ("presence", 4.5), ("hall", 0.08), ("hall length", 0.9)]),
+        p("whole stadium", &["crowd", "loud", "loose"], &[("crowd", 1.0), ("looseness", 0.7), ("effort", 0.6), ("vibrato", 0.3), ("spread", 1.0), ("hall", 0.3), ("hall length", 3.0), ("presence", 4.0)]),
+        p("breath of glass", &["airy", "pad", "eh"], &[("vowel", 4.2), ("breath", 0.7), ("effort", -0.5), ("swell", 1.2), ("air", 5.0), ("hall", 0.45), ("hall length", 6.0)]),
+        p("no vibrato please", &["early", "pure", "words"], &[("vibrato", 0.0), ("looseness", -0.3), ("effort", -0.1), ("vowel", 2.8), ("hall", 0.35), ("hall length", 3.2)]),
+    ]
 }

@@ -3,7 +3,7 @@
 
 use innards_dsp::singer::{PRESETS, assign, intern};
 use innards_dsp::testkit::{peak, pitch, rms, spectrum};
-use innards_dsp::{SamplePool, math};
+use innards_dsp::SamplePool;
 use innards_engine::{Clock, CompileOptions, Event, Host, Timed, VoiceMode};
 
 use super::DEVICES;
@@ -145,15 +145,125 @@ fn try_knobs() {
     }
 }
 
+/// Seconds from `on` until the vowel (its body below 1.2 kHz) is half as
+/// strong as it gets.
+fn vowel_after(x: &[f32], on: f64) -> f64 {
+    let mut lp = [0.0f32; 2];
+    let k = 1.0 - (-2.0 * std::f32::consts::PI * 1200.0 / SR).exp();
+    let low: Vec<f32> = x.iter().map(|x| { lp[0] += k * (x - lp[0]); lp[1] += k * (lp[0] - lp[1]); lp[1] }).collect();
+    let level = |t: f64| rms(part(&low, t - 0.008, t + 0.008));
+    let full = level(on + 0.2).max(level(on + 0.25));
+    let mut t = on + 0.12;
+    while t > on - 0.2 && level(t) > 0.5 * full {
+        t -= 0.002;
+    }
+    t - on
+}
+
 #[test]
-fn dbg() {
-    for l in ["sil-", "ver", "stars", "keep", "shi-", "ning", "[AA]", "[S AA]", "[AA T]"] {
-        for k in [48u8, 58] {
-            let t = perform("choral", "", &[("hall", 0.0), ("crowd", 0.0)], &[(0.5, 0.5, k, 0.8, l)], 2.0);
-            let x = t.mono();
-            let p = peak(&x);
-            let at = x.iter().position(|v| v.abs() == p).unwrap() as f32 / SR;
-            println!("{l} {k} peak {:.1} at {at:.3}  hf {:.1}", db(p), band(&x, 8000.0, 16000.0));
+fn vowels_fall_on_the_beat() {
+    let singer = [("room", 0.0), ("double", 0.0)];
+    let pop = [("echo", 0.0), ("plate", 0.0), ("double", 0.0)];
+    let choir = [("hall", 0.0), ("crowd", 0.0), ("looseness", -1.0)];
+    let mut worst = 0.0f64;
+    for (id, key, knobs) in [("singer", 58, &singer[..]), ("popvox", 64, &pop[..]), ("choral", 60, &choir[..]), ("talkbox", 52, &[("chorus", 0.0), ("room", 0.0)][..])] {
+        for word in ["[S AA]", "[T AA]", "[K AA]", "[SH AA]", "[P AA]", "[F AA]"] {
+            // Two choristers on one pitch beat, which can hide one start:
+            // the middle one of several keys tells.
+            let mut off: Vec<f64> = (0..5)
+                .map(|k| vowel_after(&perform(id, "", knobs, &[(1.0, 0.5, key - 4 + 2 * k, 0.8, word)], 2.0).mono(), 1.0))
+                .collect();
+            off.sort_by(f64::total_cmp);
+            println!("{id} {word}: {:.0} ms, from {:.0} to {:.0}", off[2] * 1000.0, off[0] * 1000.0, off[4] * 1000.0);
+            worst = worst.max(off[2].abs());
         }
     }
+    assert!(worst < 0.035, "{worst}");
+}
+
+/// The quietest moment around `t` against the note after it, in dB.
+fn dip(x: &[f32], t: f64) -> f32 {
+    let quiet = (0..30).map(|i| rms(part(x, t - 0.10 + i as f64 * 0.005, t - 0.08 + i as f64 * 0.005))).fold(f32::MAX, f32::min);
+    db(quiet) - db(rms(part(x, t + 0.15, t + 0.3)))
+}
+
+#[test]
+fn melismas_connect_and_words_separate() {
+    let dry = [("room", 0.0), ("compress", 0.0)];
+    let two = |gap: f64, b: &'static str| perform("singer", "", &dry, &[(1.0, 0.5 - gap, 57, 0.8, "[L AA]"), (1.5, 0.5, 60, 0.8, b)], 2.6).mono();
+    let (tied, new, rest) = (dip(&two(0.0, "-"), 1.5), dip(&two(0.0, "[T AA]"), 1.5), dip(&two(0.2, "[L AA]"), 1.5));
+    println!("tied {tied:.1} dB, new word {new:.1} dB, after a rest {rest:.1} dB");
+    assert!(tied > -7.0 && new < -12.0 && rest < -25.0);
+    // Overlapping keys are one breath as well, and end on the new pitch.
+    let x = perform("singer", "", &dry, &[(1.0, 0.6, 57, 0.8, "[L AA]"), (1.5, 0.6, 60, 0.8, "-")], 2.6).mono();
+    assert!(dip(&x, 1.5) > -7.0);
+    let hz = pitch(part(&x, 1.75, 2.0), SR, 80.0, 500.0);
+    assert!((12.0 * (hz / hz_of(60.0)).log2()).abs() < 0.5, "{hz}");
+    // The same word twice on one pitch is heard twice.
+    let x = perform("singer", "", &dry, &[(1.0, 0.5, 57, 0.8, "[D AA]"), (1.5, 0.5, 57, 0.8, "[D AA]")], 2.6).mono();
+    assert!(dip(&x, 1.5) < -8.0, "{}", dip(&x, 1.5));
+}
+
+/// The engine puts silent voices to sleep; the look-ahead must not be cut.
+#[test]
+fn short_and_quiet_notes_are_sung() {
+    for (id, key) in [("singer", 58), ("singer.live", 58), ("choral", 60), ("popvox", 64), ("talkbox", 52)] {
+        let full = perform(id, "", &[], &[(0.5, 0.5, key, 0.8, "[S T AA P S]")], 2.0).mono();
+        let short = perform(id, "", &[], &[(0.5, 0.03, key, 0.8, "[S T AA P S]")], 2.0).mono();
+        let quiet = perform(id, "", &[], &[(0.5, 0.5, key, 0.02, "[S T AA P S]")], 2.0).mono();
+        let [f, s, q] = [&full, &short, &quiet].map(|x| db(x.iter().fold(0.0f32, |m, v| m.max(v.abs()))));
+        println!("{id}: full {f:.1}, 30 ms {s:.1}, velocity 0.02 {q:.1} dB peak");
+        assert!(s > f - 14.0 && q > f - 45.0 && q < f - 3.0);
+    }
+}
+
+#[test]
+fn even_across_the_range() {
+    for (i, p) in PRESETS.iter().enumerate() {
+        let levels: Vec<f32> = (0..=4)
+            .map(|k| {
+                let key = p.range.0 + (p.range.1 - p.range.0) * k / 4;
+                let x = perform("singer", "", &[("voice", i as f32), ("room", 0.0)], &[(0.5, 1.0, key, 0.8, "[AA]")], 2.0).mono();
+                db(rms(part(&x, 0.8, 1.4)))
+            })
+            .collect();
+        println!("{}: {levels:.1?}", p.name);
+        let (lo, hi) = levels.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+        assert!(hi - lo < 6.0 && lo > -22.0 && hi < -12.0);
+    }
+}
+
+#[test]
+fn the_vowel_knob_morphs() {
+    for (id, key) in [("choral", 57), ("talkbox", 45)] {
+        // Weight of 600 Hz–1.5 kHz (ah) and 1.8–3.5 kHz (ee) against the low end.
+        let at = |v: f32| {
+            let x = perform(id, "", &[("vowel", v)], &[(0.5, 1.2, key, 0.8, "")], 2.0).mono();
+            let x = part(&x, 1.0, 1.6).to_vec();
+            (band(&x, 600.0, 1500.0) - band(&x, 100.0, 550.0), band(&x, 1800.0, 3500.0) - band(&x, 600.0, 1500.0))
+        };
+        let (mm, ooh, ah, ee) = (at(0.0), at(1.0), at(3.0), at(5.0));
+        println!("{id} mm {mm:.0?} ooh {ooh:.0?} ah {ah:.0?} ee {ee:.0?}");
+        assert!(ah.0 > ooh.0 + 6.0 && ah.0 > mm.0 + 6.0 && ee.1 > ah.1 + 6.0);
+    }
+}
+
+/// The corrector must reach the played note within a few cents, and backing
+/// voices must stay in the key.
+#[test]
+fn popvox_is_in_tune() {
+    let dry = [("echo", 0.0), ("plate", 0.0), ("double", 0.0), ("human", 1.0)];
+    for key in [57, 62, 67] {
+        let x = perform("popvox", "", &dry, &[(0.5, 1.0, key, 0.8, "[L AA]")], 2.0).mono();
+        let cents: Vec<f32> = (0..8)
+            .map(|i| pitch(part(&x, 0.7 + 0.1 * i as f64, 0.78 + 0.1 * i as f64), SR, 100.0, 800.0))
+            .map(|hz| 1200.0 * (hz / hz_of(key as f32)).log2())
+            .collect();
+        println!("{key}: {cents:.0?} cents");
+        assert!(cents.iter().all(|c| c.abs() < 12.0));
+    }
+}
+
+fn hz_of(note: f32) -> f32 {
+    440.0 * ((note - 69.0) / 12.0).exp2()
 }
