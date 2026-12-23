@@ -15,12 +15,19 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use innards_content::factory;
 use innards_song::{Project, file};
 
+use crate::tape::{self, Safe};
+use crate::take;
+
 const LOCK: &str = "lock";
 /// Holds the path of the project folder the work belongs to, if it has one.
 const ORIGIN: &str = "origin.txt";
 
 enum Order {
-    Keep(Box<Project>, Option<PathBuf>),
+    /// The project, where it belongs, and whether a take is being recorded:
+    /// otherwise what is left of the last one is in the project.
+    Keep(Box<Project>, Option<PathBuf>, bool),
+    /// Tell which folder this program has.
+    Folder(Sender<PathBuf>),
     Clear,
     /// Answer when everything before is done.
     Tell(Sender<()>),
@@ -39,14 +46,26 @@ impl Recovery {
         Self { root: library.join("recovery"), worker: None, trouble: channel(), complained: false }
     }
 
-    /// Replace the copy.
-    pub fn keep(&mut self, p: &Project, origin: Option<&Path>) {
+    /// Replace the copy. A take that is still `recording` stays beside it.
+    pub fn keep(&mut self, p: &Project, origin: Option<&Path>, recording: bool) {
+        self.order(Order::Keep(Box::new(p.clone()), origin.map(Into::into), recording));
+    }
+
+    /// Where a take can be written to while it is recorded. The project it
+    /// belongs to has to be there first: see [`Self::keep`].
+    pub fn safe(&mut self) -> Safe {
+        let (tx, folder) = channel();
+        self.order(Order::Folder(tx));
+        Safe { folder, trouble: self.trouble.0.clone() }
+    }
+
+    fn order(&mut self, o: Order) {
         let (root, trouble) = (self.root.clone(), self.trouble.0.clone());
         let (orders, _) = self.worker.get_or_insert_with(|| {
             let (tx, rx) = channel();
             (tx, std::thread::spawn(move || work(&root, &rx, &trouble)))
         });
-        let _ = orders.send(Order::Keep(Box::new(p.clone()), origin.map(Into::into)));
+        let _ = orders.send(o);
     }
 
     /// The work is safe or not wanted any more.
@@ -85,9 +104,16 @@ fn work(root: &Path, orders: &Receiver<Order>, trouble: &Sender<String>) {
     let mut mine: Option<(PathBuf, File)> = None;
     while let Ok(order) = orders.recv() {
         match order {
-            Order::Keep(p, origin) => {
-                if let Err(e) = keep(root, &mut mine, &p, origin.as_deref()) {
+            Order::Keep(p, origin, recording) => match keep(root, &mut mine, &p, origin.as_deref()) {
+                Ok(dir) if !recording => tape::forget(&dir),
+                Ok(_) => {}
+                Err(e) => {
                     let _ = trouble.send(e);
+                }
+            },
+            Order::Folder(tell) => {
+                if let Some((dir, _)) = &mine {
+                    let _ = tell.send(dir.clone());
                 }
             }
             Order::Clear => {
@@ -102,7 +128,7 @@ fn work(root: &Path, orders: &Receiver<Order>, trouble: &Sender<String>) {
     }
 }
 
-fn keep(root: &Path, mine: &mut Option<(PathBuf, File)>, p: &Project, origin: Option<&Path>) -> Result<(), String> {
+fn keep(root: &Path, mine: &mut Option<(PathBuf, File)>, p: &Project, origin: Option<&Path>) -> Result<PathBuf, String> {
     let text = |e: std::io::Error| e.to_string();
     if mine.is_none() {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
@@ -112,10 +138,11 @@ fn keep(root: &Path, mine: &mut Option<(PathBuf, File)>, p: &Project, origin: Op
         lock.try_lock().map_err(|e| e.to_string())?;
         *mine = Some((dir, lock));
     }
-    let Some((dir, _)) = mine else { return Ok(()) };
+    let Some((dir, _)) = mine else { return Err("no folder".into()) };
     let name = origin.map_or(String::new(), |o| o.display().to_string());
     file::write_text(&dir.join(ORIGIN), &name)?;
-    file::save_beside(p, dir, origin)
+    file::save_beside(p, dir, origin)?;
+    Ok(dir.clone())
 }
 
 /// Unsaved work of a program that is gone.
@@ -124,6 +151,8 @@ pub struct Leftover {
     dir: PathBuf,
     /// The project folder it belongs to, if it was ever saved.
     pub origin: Option<PathBuf>,
+    /// Something was just being recorded.
+    pub take: bool,
 }
 
 impl Leftover {
@@ -138,7 +167,8 @@ impl Leftover {
             return None;
         }
         let origin = std::fs::read_to_string(dir.join(ORIGIN)).ok().filter(|o| !o.is_empty()).map(PathBuf::from);
-        Some(Self { dir, origin })
+        let take = tape::is_in(&dir);
+        Some(Self { dir, origin, take })
     }
 
     /// When the copy was made.
@@ -147,7 +177,13 @@ impl Leftover {
     }
 
     pub fn load(&self) -> Result<Project, String> {
-        file::load_beside(&self.dir, self.origin.as_deref(), factory::get)
+        let mut p = file::load_beside(&self.dir, self.origin.as_deref(), factory::get)?;
+        if let Some((heard, spot)) = tape::read(&self.dir) {
+            let taken = |p: &Project, n: &str| p.samples.get(n).is_some() || p.missing.iter().any(|d| d.name == n);
+            let name = (1..).map(|i| format!("rescued take {i}")).find(|n| !taken(&p, n)).unwrap_or_default();
+            take::lay(&mut p, &heard, spot, &name, 0.0);
+        }
+        Ok(p)
     }
 
     pub fn throw_away(&self) {

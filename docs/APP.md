@@ -16,10 +16,17 @@ for state.
   `pub fn show(&mut self, ui: &mut Ui, desk: &mut Desk, r: Rect)`.
 * `recovery.rs` — a copy of unsaved work every 15 seconds, in `recovery/` of the
   user's library, one locked folder per running program. Gone after saving or
-  quitting; what a crash leaves behind is offered at the next start.
-* `take.rs` — from recorded events or sound to clips: latency, loops.
+  quitting; what a crash leaves behind is offered at the next start. A sound
+  being recorded is written beside it as it comes.
+* `take.rs` — from recorded events or sound to clips: latency, loops, count-in.
+* `tape.rs` — the way of the microphone's sound: the audio callback fills a
+  queue, a thread empties it into memory and the recovery folder.
+* `audio.rs` — speakers, microphone, MIDI keyboards. A thread looks for
+  keyboards that come and go, and lets go of the keys of those that went.
 * `parts/*.rs` — pieces that several views share: faceplate, section
   views (envelope, filter, scope…), waveform cache, note thumbnails, meters.
+  `nodeface/layouts.rs` finds places for patches without any on a thread of its
+  own, but only in the real window: tests and pictures wait for them.
 
 A view never opens another one directly; it calls `desk.dive(Place::…)`,
 `desk.surface()` or sets `desk.dock`.
@@ -27,7 +34,7 @@ A view never opens another one directly; it calls `desk.dive(Place::…)`,
 ## Frame
 
 ```
-┌ top bar 44: ◖window buttons◗ song name · ⟲⟳ │ ▶ ● ⟲ metronome │ 05.3.2 · 118.00 · 4/4 · F♯ minor │ spectrum/meter · cpu │ browser ⌘K ┐
+┌ top bar 44: ◖window buttons◗ song name · ⟲⟳ │ ▶ ● ⟲ metronome, count-in │ 05.3.2 · 118.00 · 4/4 · F♯ minor │ spectrum/meter · cpu │ browser ⌘K ┐
 │d│                                                                                             │ b │
 │e│                      stage: the current Place                                               │ r │
 │p│                                                                                             │ o │

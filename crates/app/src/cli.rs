@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 use innards_content::{factory, report, songs};
 use innards_engine::{NodeKind, Patch, Prim};
-use innards_song::{Project, RenderOptions, render};
+use innards_song::{Files, Project, RenderOptions, Rendered, render_into};
 
 pub const HELP: &str = "\
 innards — a music studio you can open all the way down
@@ -151,17 +151,25 @@ pub fn render_command(args: &[String]) -> Result<()> {
         }
     }
     let o = RenderOptions { stems: stems.is_some() || full, range, ..Default::default() };
-    let r = render(&p, &o, |_| true);
-    r.save_wav(Path::new(out)).map_err(|e| anyhow!(e))?;
-    println!("{out}: {:.0} s in {:.1} s", r.seconds(), r.took);
+    let mut files = Files::create(&p, o.sample_rate, Path::new(out), stems.as_deref()).map_err(|e| anyhow!(e))?;
+    // Only reports need all of it at once.
+    let keep = full || picture.is_some();
+    let tracks = p.tracks.iter().filter(|_| full).map(|t| (t.id, Vec::new(), Vec::new()));
+    let mut r = Rendered { sample_rate: o.sample_rate, stems: tracks.collect(), ..Default::default() };
+    let done = render_into(&p, &o, |_| true, |part, left, right| {
+        if keep {
+            r.add(part, left, right);
+        }
+        files.add(part, left, right)
+    });
+    let done = done.and_then(|d| files.finish().map(|_| d)).map_err(|e| anyhow!(e))?;
+    (r.errors, r.took) = (done.errors, done.took);
+    println!("{out}: {:.0} s in {:.1} s", done.frames as f32 / o.sample_rate, r.took);
     if full {
         print!("{}", report::describe(&p, &r));
     }
     if let Some(f) = picture {
         report::spectrogram(&p, &r, &f).map_err(|e| anyhow!(e))?;
-    }
-    if let Some(dir) = stems {
-        crate::desk::write_stems(&p, r, &dir).map_err(|e| anyhow!(e))?;
     }
     Ok(())
 }

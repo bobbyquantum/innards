@@ -55,6 +55,27 @@ fn a_click_on_a_film_opens_and_plays_it() {
 }
 
 #[test]
+fn counting_in_is_chosen_and_seen_in_the_top_bar() {
+    let (mut shell, mut h) = home("count", 0);
+    shell.desk.open(fixture::song(), None);
+    h.wait(600).frame(&mut shell);
+    h.click_on("Count-in").wait(200).frame(&mut shell);
+    h.click_on("1 bar").wait(200).frame(&mut shell);
+    assert_eq!((shell.desk.count_in(), shell.desk.library.read("count-in.txt").as_str()), (1, "1"));
+    let t = shell.desk.p.tracks[0].id;
+    shell.desk.select_track(t);
+    h.click_on("Record").frame(&mut shell);
+    shell.desk.run(0.5);
+    h.wait(17).frame(&mut shell);
+    assert!(h.find("counting in").is_some());
+    assert_eq!(shell.desk.now(), 0.0);
+    // One bar at 112 beats a minute.
+    shell.desk.run(2.0);
+    h.wait(17).frame(&mut shell);
+    assert!(h.find("counting in").is_none() && shell.desk.is_recording() && shell.desk.now() > 0.0);
+}
+
+#[test]
 fn the_keyboard_reaches_everything_at_home() {
     let (mut shell, mut h) = home("keys", 3);
     // The first arrow goes to the first film, then one to the right.

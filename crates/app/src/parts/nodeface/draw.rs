@@ -600,15 +600,9 @@ fn across(p: &mut Painter, r: Rect, s: &[f32], st: &Style) {
     if s.len() < SLOW {
         return strip_scope(p, r.inset_xy(8.0, 12.0), s, st.hue);
     }
-    let peak = s.iter().fold(0.0f32, |m, v| m.max(v.abs()));
-    if peak < 1e-4 {
-        return;
-    }
-    let from = trigger(s);
-    let s = &s[from..(from + 1000).min(s.len())];
+    let Some((s, peak)) = wave(s, 1000) else { return };
     // Quiet looks quieter, but never like nothing.
-    let k = peak.powf(0.35).min(1.0) / peak;
-    let s: Vec<f32> = s.iter().step_by(2).map(|v| v * k).collect();
+    let s: Vec<f32> = s.iter().map(|v| v * peak.powf(0.35).min(1.0)).collect();
     let thick = (0.75 / st.zoom).clamp(1.0, 2.2);
     let mid = r.center().y;
     let n = s.len().max(2) as f32 - 1.0;
@@ -637,16 +631,32 @@ fn strip_scope(p: &mut Painter, r: Rect, s: &[f32], hue: Hue) {
         let line: Vec<Vec2> = s.iter().enumerate().map(|(i, v)| vec2(r.x + r.w * i as f32 / n, y(*v))).collect();
         return p.with_glow(0.5, |p| p.polyline(&line, (1.3, hue.base)));
     }
-    let peak = s.iter().fold(0.0f32, |m, v| m.max(v.abs()));
     p.hline(r.x, r.right(), r.center().y, p.hair(), theme::EDGE);
-    if peak < 1e-4 {
-        return;
+    let Some((s, peak)) = wave(s, 900) else { return };
+    let tall = height(peak);
+    let s: Vec<f32> = s.iter().map(|v| v * tall).collect();
+    p.with_opacity((tall * 2.5).min(1.0), |p| scope(p, r, &s, hue));
+}
+
+/// The first `most` samples of a sound from where it crosses the middle, two
+/// at a time and as tall as 1, and its peak. `None` if it would be a straight
+/// line: what an effect does between two notes is often a tiny constant or a
+/// hiss far below hearing.
+fn wave(s: &[f32], most: usize) -> Option<(Vec<f32>, f32)> {
+    let mean = s.iter().sum::<f32>() / s.len().max(1) as f32;
+    let s: Vec<f32> = s.iter().map(|v| v - mean).collect();
+    let peak = s.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    if height(peak) < 0.12 {
+        return None;
     }
-    let from = trigger(s);
-    let s = &s[from..(from + 900).min(s.len())];
-    let k = 1.0 / peak.max(0.25);
-    let s: Vec<f32> = s.iter().step_by(2).map(|v| v * k).collect();
-    scope(p, r, &s, hue);
+    let from = trigger(&s);
+    let cut = &s[from..(from + most).min(s.len())];
+    Some((cut.iter().step_by(2).map(|v| v / peak).collect(), peak))
+}
+
+/// Share of a strip that a sound fills.
+fn height(peak: f32) -> f32 {
+    (peak / 0.25).min(1.0).sqrt()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -714,5 +724,26 @@ pub fn mini(ui: &mut Ui, kind: &NodeKind, r: Rect, hue: Hue, time: f32) {
         NodeKind::Prim(p) => symbol(&mut ui.p, p, r.centered(r.h.min(r.w) * 1.1, r.h * 0.6), hue, None),
         NodeKind::Sub(s) => xray(&mut ui.p, s, r, hue, 1.0, &|_| 0.0),
         other => ui.p.icon(icon(other), r.center(), 16.0, theme::BONE_DIM),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{height, wave};
+
+    #[test]
+    fn a_strip_shows_a_wave_or_nothing() {
+        let tone = |level: f32, off: f32| -> Vec<f32> { (0..2048).map(|i| off + level * (i as f32 * 0.05).sin()).collect() };
+        // What is left of a distorted bass between two notes, in "Undertow".
+        assert!(wave(&tone(0.0, -0.0008), 900).is_none());
+        assert!(wave(&tone(0.0, 0.3), 900).is_none());
+        assert!(wave(&tone(0.0008, 0.0), 900).is_none());
+        for (level, off) in [(0.01, 0.0), (0.05, 0.4), (0.25, 0.0), (0.9, -0.1)] {
+            let (s, peak) = wave(&tone(level, off), 900).unwrap();
+            let top = s.iter().fold(0.0f32, |m, v| m.max(v.abs())) * height(peak);
+            // At least two of the strip's sixteen points.
+            assert!((0.125..=1.0).contains(&top), "{level}: {top}");
+        }
+        assert!(wave(&[], 900).is_none());
     }
 }

@@ -409,6 +409,30 @@ fn a_side_chain_never_silences_a_track() {
 }
 
 #[test]
+fn side_chains_that_would_loop_are_known_beforehand() {
+    let (mut p, t, _) = long_note();
+    let bus = p.add_track("bus", TrackKind::Bus, 0.0);
+    let far = p.add_track("far", TrackKind::Bus, 0.0);
+    let u = p.add_track("b", TrackKind::Instrument, 0.0);
+    p.track_mut(t).unwrap().output = Some(bus);
+    p.track_mut(bus).unwrap().sends.push(Send { to: far, gain_db: 0.0, pre: false });
+    let d = p.add_insert(t, &sidechained());
+    let m = p.add_insert(MASTER, &sidechained());
+    let loops = |p: &Project, d: u64| [t, bus, far, u].map(|from| side_chain_loops(p, d, from));
+    assert_eq!(loops(&p, d), [true, true, true, false]);
+    assert_eq!(loops(&p, m), [false; 4]);
+    // Another track listens to this one: now that one is out, too. What the
+    // device itself listens to doesn't matter.
+    let e = p.add_insert(u, &sidechained());
+    p.device_mut(e).unwrap().sidechain = Some(t);
+    p.device_mut(d).unwrap().sidechain = Some(u);
+    p.device_mut(m).unwrap().sidechain = Some(u);
+    assert_eq!(loops(&p, m), [false; 4]);
+    p.device_mut(d).unwrap().sidechain = None;
+    assert_eq!(loops(&p, d), [true; 4]);
+}
+
+#[test]
 fn a_song_sounds_the_same_at_every_rate_and_buffer_size() {
     let (mut p, t, _) = long_note();
     p.add_insert(t, &late());

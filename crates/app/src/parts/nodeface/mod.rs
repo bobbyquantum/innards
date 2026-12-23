@@ -5,6 +5,7 @@
 
 mod arrange;
 mod draw;
+pub mod layouts;
 mod pictures;
 mod route;
 mod scene;
@@ -14,7 +15,7 @@ mod tests;
 
 pub use draw::{Live, Style, Turned, brief, capital, draw, glass, mini, socket, symbol};
 pub use pictures::unit_curve;
-pub use scene::{Scene, Wire, outline, outline_scale, outline_soon, xray};
+pub use scene::{Scene, Wire, outline, outline_scale, outline_soon, unplaced, xray};
 pub use schematic::schematic;
 
 use std::collections::HashMap;

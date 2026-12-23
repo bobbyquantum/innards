@@ -454,6 +454,69 @@ fn voices_side_chain_and_power() {
 }
 
 #[test]
+fn a_side_chain_offers_no_loops() {
+    let mut s = Stage::new(true);
+    let comp = innards_devices::patch("comp").expect("comp");
+    let id = chain::add(&mut s.shell.desk, s.track, 1, &comp, None).expect("added");
+    let track = s.track;
+    let bus = s.shell.desk.edit("Bus", |p| {
+        let bus = p.add_track("Loopback", TrackKind::Bus, 0.4);
+        p.track_mut(track).expect("track").output = Some(bus);
+        bus
+    });
+    s.settle();
+    s.h.click_on("Side chain");
+    s.settle();
+    s.picture("side-chain-loops");
+    s.h.click_on("Loopback");
+    s.settle();
+    assert_ne!(s.shell.desk.p.device(id).expect("comp").1.sidechain, Some(bus));
+    s.h.click_on("Hats");
+    s.settle();
+    assert!(s.shell.desk.p.device(id).expect("comp").1.sidechain.is_some());
+}
+
+#[test]
+fn saving_a_device_asks_before_replacing_one() {
+    let mut s = Stage::new(true);
+    let dir = std::env::temp_dir().join(format!("innards-replace-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    s.shell.desk.library = crate::library::Library::at(&dir);
+    let names = |s: &Stage| s.shell.desk.library.devices().into_iter().map(|d| d.name).collect::<Vec<_>>();
+    let ask = |s: &mut Stage| {
+        s.h.click_on("Device menu");
+        s.settle();
+        s.h.click_on("Save as my own device…");
+        s.settle();
+        s.h.key("cmd+a");
+        s.h.type_text("Mine");
+        s.settle();
+        s.h.key("enter");
+        s.settle();
+    };
+    ask(&mut s);
+    assert_eq!(names(&s), ["Mine"]);
+    let file = dir.join("devices/Mine.device");
+    std::fs::write(&file, "the old one").expect("write");
+    ask(&mut s);
+    s.picture("replace");
+    // Asked, and Enter alone is no answer.
+    s.h.key("enter");
+    s.settle();
+    assert_eq!(std::fs::read_to_string(&file).expect("read"), "the old one");
+    s.h.click_on("Keep both");
+    s.settle();
+    assert_eq!(names(&s), ["Mine", "Mine 2"]);
+    assert_eq!(std::fs::read_to_string(&file).expect("read"), "the old one");
+    ask(&mut s);
+    s.h.click_on("Replace");
+    s.settle();
+    assert_eq!(names(&s), ["Mine", "Mine 2"]);
+    assert_ne!(std::fs::read_to_string(&file).expect("read"), "the old one");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn envelopes_and_thresholds_are_drawn() {
     let mut s = Stage::new(true);
     let was = s.shell.desk.p.clone();

@@ -1223,6 +1223,7 @@ name = "innards"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "core-foundation 0.10.1",
  "cpal",
  "crossbeam-queue",
  "innards-circuit",

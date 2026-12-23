@@ -24,11 +24,11 @@ pub use model::{
     AudioClip, Clip, Content, Device, Key, Lane, Marker, Note, PPQ, Point, Project, SCALES, Send,
     Strip, Target, Tick, Track, TrackKind, beats,
 };
-pub use render::{RenderOptions, Rendered, render};
+pub use render::{Files, Part, RenderOptions, Rendered, render, render_into};
 pub use rig::{AudioSide, MAX_FRAMES};
 pub use innards_engine::Event;
 pub use model::{MASTER, NOTE_NAMES, note_name, proper_name};
-pub use studio::{LiveSender, Meter, Recorded, Studio};
+pub use studio::{LiveSender, Meter, Recorded, Studio, side_chain_loops};
 pub use tempo::{TempoMap, TempoPoint};
 
 #[cfg(test)]

@@ -19,3 +19,7 @@ cpal = "0.18.2"
 midir = "0.11.2"
 rfd = "0.15"
 pollster = "1.0.3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# To hear from the system what was plugged in; already there through midir.
+core-foundation = "0.10"

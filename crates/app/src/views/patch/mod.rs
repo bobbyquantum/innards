@@ -14,6 +14,7 @@ mod tests;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use innards_engine::{Edge, NodeId, NodeKind, Patch, Port, Prim, Signal, level_key, node_key, patch_at};
 use innards_ui::theme::{self, Hue};
@@ -160,6 +161,11 @@ impl PatchView {
         self.probes.update(ui.time(), device, desk.studio.device_mut(device));
         // Signals move all the time.
         ui.request_redraw();
+        if !l.find_places(&here) {
+            // Next time: the dive has only just begun.
+            self.levels.insert(address, l);
+            return;
+        }
         l.refresh(ui, &here);
         let now = ui.time();
         if now - l.drawn > 0.4 || l.drawn == 0.0 {
@@ -375,6 +381,18 @@ impl Level {
         (self.sel.len() == 1).then(|| self.sel.iter().next().copied()).flatten()
     }
 
+    /// The first time, everything may still need a place. Returns `false`
+    /// while that is being worked out.
+    fn find_places(&mut self, here: &Here) -> bool {
+        /// Enough for most, and still in time for this frame.
+        const PATIENCE: Duration = Duration::from_millis(4);
+        if self.root.is_none() && nodeface::unplaced(here.patch(), &self.auto) {
+            let Some(places) = nodeface::layouts::places(here.patch(), PATIENCE) else { return false };
+            self.auto = places;
+        }
+        true
+    }
+
     /// Follow the patch when it has changed, and let things move.
     fn refresh(&mut self, ui: &mut Ui, here: &Here) {
         if !self.root.as_ref().is_some_and(|r| Arc::ptr_eq(r, &here.root)) {
@@ -471,7 +489,10 @@ impl PatchView {
         match &n.kind {
             NodeKind::Sub(s) => {
                 path.push(id);
-                let world = nodeface::outline(s).bounds;
+                let Some(world) = nodeface::outline_soon(s).map(|o| o.bounds) else {
+                    // Not drawn up yet, so there's nothing to match.
+                    return parts::dive(ui, desk, Place::Patch { device: here.device, path }, view.apply_rect(i.rect()));
+                };
                 let small = nodeface::glass(&n.label, &i.face, l.canvas.zoom).translate(i.at).inset_xy(8.0, 7.0);
                 let k = nodeface::outline_scale(world, small);
                 let inside = self.levels.get(&(here.device, path.clone())).map_or_else(|| overview(stage, world), |l| l.canvas);

@@ -1,14 +1,17 @@
 //! Sound card and MIDI.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use cpal::ErrorKind;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use crossbeam_queue::ArrayQueue;
 use innards_engine::Event;
 use innards_song::{AudioSide, LiveSender, MAX_FRAMES, Studio};
+
+use crate::tape::{Heard, Tape};
 
 /// The running output stream.
 pub struct Speakers {
@@ -135,12 +138,10 @@ fn play(audio: &mut AudioSide, data: &mut [f32], channels: usize, l: &mut [f32],
 
 /// Records the default input while it exists.
 pub struct Microphone {
-    _stream: cpal::Stream,
-    pub sample_rate: f32,
-    queue: Arc<ArrayQueue<[f32; 2]>>,
-    /// When the first frame was in the air (f64 bits); NaN = not yet.
-    first: Arc<AtomicU64>,
-    take: Vec<[f32; 2]>,
+    /// `None` in tests.
+    stream: Option<cpal::Stream>,
+    pub tape: Tape,
+    gone: Arc<AtomicBool>,
 }
 
 impl Microphone {
@@ -151,66 +152,39 @@ impl Microphone {
             bail!("the input device delivers {:?} samples", supported.sample_format());
         }
         let config = supported.config();
-        let (channels, sample_rate) = (config.channels as usize, config.sample_rate as f32);
-        // Enough for the interface to be busy with something else for a while.
-        let queue = Arc::new(ArrayQueue::new(sample_rate as usize * 20));
-        let q = queue.clone();
-        let first = Arc::new(AtomicU64::new(f64::NAN.to_bits()));
-        let start = first.clone();
+        let channels = config.channels as usize;
+        let mut m = Self::silent(config.sample_rate as f32);
+        let (head, gone) = (m.tape.head.clone(), m.gone.clone());
         let stream = device.build_input_stream(
             config,
-            move |data: &[f32], info| {
-                if f64::from_bits(start.load(Ordering::Relaxed)).is_nan() {
-                    start.store(seconds(info.timestamp().capture).to_bits(), Ordering::Relaxed);
-                }
-                for f in data.chunks_exact(channels) {
-                    let _ = q.push(fold(f));
+            move |data: &[f32], info| head.put(seconds(info.timestamp().capture), data.chunks_exact(channels).map(fold)),
+            // Called on the audio thread for some errors: no printing.
+            move |e| {
+                if News::of(e.kind()) == News::Gone {
+                    gone.store(true, Ordering::Relaxed);
                 }
             },
-            |e| eprintln!("audio input: {e}"),
             None,
         )?;
         stream.play()?;
-        Ok(Microphone { _stream: stream, sample_rate, queue, first, take: Vec::new() })
+        m.stream = Some(stream);
+        Ok(m)
+    }
+
+    /// One that hears only what is put on its tape.
+    pub fn silent(sample_rate: f32) -> Microphone {
+        Microphone { stream: None, tape: Tape::new(sample_rate), gone: Arc::default() }
+    }
+
+    /// Nothing more will come from it: it was unplugged.
+    pub fn is_gone(&self) -> bool {
+        self.gone.load(Ordering::Relaxed)
     }
 
     /// Stop and hand over what was recorded.
-    pub fn finish(mut self) -> Heard {
-        self.collect();
-        let first = Some(f64::from_bits(self.first.load(Ordering::Relaxed))).filter(|t| !t.is_nan());
-        Heard { sample_rate: self.sample_rate, frames: std::mem::take(&mut self.take), first }
-    }
-
-    /// Put what arrived in store; call every frame.
-    pub fn collect(&mut self) {
-        while let Some(x) = self.queue.pop() {
-            self.take.push(x);
-        }
-    }
-}
-
-/// What a microphone heard.
-pub struct Heard {
-    pub sample_rate: f32,
-    pub frames: Vec<[f32; 2]>,
-    /// When the first frame was in the air, on the clock of the output.
-    pub first: Option<f64>,
-}
-
-impl Heard {
-    /// Left and right, or only one of them if nothing was plugged into the
-    /// other.
-    pub fn channels(&self) -> Vec<Vec<f32>> {
-        let peak = |c: usize| self.frames.iter().fold(0.0f32, |m, f| m.max(f[c].abs()));
-        let (l, r) = (peak(0), peak(1));
-        let side = |c: usize| self.frames.iter().map(|f| f[c]).collect();
-        // −40 dB: no more than noise and crosstalk.
-        match () {
-            _ if r <= l * 0.01 => vec![side(0)],
-            _ if l <= r * 0.01 => vec![side(1)],
-            _ if self.frames.iter().all(|f| f[0] == f[1]) => vec![side(0)],
-            _ => vec![side(0), side(1)],
-        }
+    pub fn finish(self) -> Heard {
+        drop(self.stream);
+        self.tape.finish()
     }
 }
 
@@ -223,36 +197,159 @@ fn fold(f: &[f32]) -> [f32; 2] {
     }
 }
 
-/// Connections to every MIDI input present when opened.
+/// Plays every MIDI input there is. A thread of its own looks for new ones
+/// and for those that have gone, since asking the system can take a while.
 pub struct Midi {
-    _ports: Vec<midir::MidiInputConnection<Pedal>>,
+    /// Where the notes go; the thread ends with it.
+    live: Arc<Mutex<LiveSender>>,
+    news: Receiver<Plugs>,
     pub names: Vec<String>,
+}
+
+/// What was plugged in or out.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Plugs {
+    /// All inputs that are connected now.
+    pub names: Vec<String>,
+    pub came: Vec<String>,
+    pub gone: Vec<String>,
 }
 
 impl Midi {
     pub fn open(live: LiveSender) -> Midi {
-        let mut out = Midi { _ports: Vec::new(), names: Vec::new() };
-        let ports = midir::MidiInput::new("innards").map(|m| m.ports()).unwrap_or_default();
-        for port in ports {
-            let Ok(input) = midir::MidiInput::new("innards") else { continue };
-            let name = input.port_name(&port).unwrap_or_default();
-            let live = live.clone();
-            let conn = input.connect(
-                &port,
-                "innards-in",
-                move |_, msg, pedal: &mut Pedal| {
-                    pedal.follow(msg, |ev| {
-                        live.send(ev);
-                    });
-                },
-                Pedal::default(),
-            );
-            if let Ok(c) = conn {
-                out._ports.push(c);
-                out.names.push(name);
+        let live = Arc::new(Mutex::new(live));
+        let to = Arc::downgrade(&live);
+        let (tx, news) = channel();
+        std::thread::spawn(move || {
+            let mut inputs = Inputs { system: System { list: None, to: to.clone() }, open: Vec::new() };
+            let mut first = true;
+            while to.strong_count() > 0 {
+                let mut plugs = inputs.look();
+                if plugs != Plugs::default() {
+                    plugs.names = inputs.names();
+                    if std::mem::take(&mut first) {
+                        // They have been there all the time.
+                        plugs.came.clear();
+                    }
+                    let _ = tx.send(plugs);
+                }
+                first = false;
+                pause();
+            }
+        });
+        Midi { live, news, names: Vec::new() }
+    }
+
+    /// Play another studio from now on.
+    pub fn aim(&self, live: LiveSender) {
+        *self.live.lock().unwrap_or_else(PoisonError::into_inner) = live;
+    }
+
+    /// What has changed since the last call.
+    pub fn news(&mut self) -> Vec<Plugs> {
+        let news: Vec<Plugs> = self.news.try_iter().collect();
+        if let Some(last) = news.last() {
+            self.names = last.names.clone();
+        }
+        news
+    }
+}
+
+/// Wait before looking again. The system tells this thread what was plugged
+/// in, and its lists only change when somebody listens.
+#[cfg(target_os = "macos")]
+fn pause() {
+    use core_foundation::runloop::{CFRunLoop, CFRunLoopRunResult, kCFRunLoopDefaultMode};
+    // SAFETY: a constant of the system.
+    let mode = unsafe { kCFRunLoopDefaultMode };
+    if CFRunLoop::run_in_mode(mode, LOOK, false) == CFRunLoopRunResult::Finished {
+        std::thread::sleep(LOOK);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn pause() {
+    std::thread::sleep(LOOK);
+}
+
+/// Between two looks for MIDI inputs.
+const LOOK: Duration = Duration::from_millis(700);
+
+/// Where MIDI inputs come from: the system, or a test.
+trait Ports {
+    type Port: PartialEq;
+    type Connection;
+    fn list(&mut self) -> Vec<(Self::Port, String)>;
+    fn connect(&mut self, port: &Self::Port) -> Option<Self::Connection>;
+    /// End it, and let go of the keys that are still down.
+    fn close(&mut self, c: Self::Connection);
+}
+
+struct Inputs<P: Ports> {
+    system: P,
+    open: Vec<(P::Port, String, P::Connection)>,
+}
+
+impl<P: Ports> Inputs<P> {
+    fn look(&mut self) -> Plugs {
+        let there = self.system.list();
+        let mut plugs = Plugs::default();
+        let (stay, gone) = std::mem::take(&mut self.open).into_iter().partition(|o| there.iter().any(|t| t.0 == o.0));
+        self.open = stay;
+        let gone: Vec<(P::Port, String, P::Connection)> = gone;
+        for (_, name, connection) in gone {
+            self.system.close(connection);
+            plugs.gone.push(name);
+        }
+        for (port, name) in there {
+            if self.open.iter().all(|o| o.0 != port)
+                && let Some(c) = self.system.connect(&port)
+            {
+                plugs.came.push(name.clone());
+                self.open.push((port, name, c));
             }
         }
-        out
+        plugs
+    }
+
+    fn names(&self) -> Vec<String> {
+        self.open.iter().map(|o| o.1.clone()).collect()
+    }
+}
+
+struct System {
+    /// Only for asking what there is.
+    list: Option<midir::MidiInput>,
+    to: Weak<Mutex<LiveSender>>,
+}
+
+fn play_live(to: &Weak<Mutex<LiveSender>>, ev: Event) {
+    if let Some(live) = to.upgrade() {
+        live.lock().unwrap_or_else(PoisonError::into_inner).send(ev);
+    }
+}
+
+impl Ports for System {
+    type Port = midir::MidiInputPort;
+    type Connection = midir::MidiInputConnection<Pedal>;
+
+    fn list(&mut self) -> Vec<(Self::Port, String)> {
+        if self.list.is_none() {
+            self.list = midir::MidiInput::new("innards").ok();
+        }
+        let Some(m) = &self.list else { return Vec::new() };
+        m.ports().into_iter().map(|p| (m.port_name(&p).unwrap_or_default(), p)).map(|(n, p)| (p, n)).collect()
+    }
+
+    fn connect(&mut self, port: &Self::Port) -> Option<Self::Connection> {
+        let to = self.to.clone();
+        let hear = move |_, msg: &[u8], pedal: &mut Pedal| pedal.follow(msg, |ev| play_live(&to, ev));
+        midir::MidiInput::new("innards").ok()?.connect(port, "innards-in", hear, Pedal::default()).ok()
+    }
+
+    fn close(&mut self, c: Self::Connection) {
+        let (_, mut pedal) = c.close();
+        pedal.let_go(|ev| play_live(&self.to, ev));
     }
 }
 
@@ -262,6 +359,9 @@ struct Pedal {
     down: bool,
     /// Keys let go meanwhile, one bit each.
     waiting: u128,
+    /// Keys that sound, whether held or only by the pedal.
+    sounding: u128,
+    bent: bool,
 }
 
 impl Pedal {
@@ -272,6 +372,7 @@ impl Pedal {
             self.down = v >= 64;
             if !self.down {
                 let keys = std::mem::take(&mut self.waiting);
+                self.sounding &= !keys;
                 (0..128).filter(|k| keys >> k & 1 == 1).for_each(|k| send(Event::off(k)));
             }
             return;
@@ -282,11 +383,25 @@ impl Pedal {
                 self.waiting |= 1 << (key & 127);
                 return;
             }
-            Event::NoteOn { key, .. } => self.waiting &= !(1 << (key & 127)),
-            Event::AllNotesOff => self.waiting = 0,
+            Event::NoteOff { key } => self.sounding &= !(1 << (key & 127)),
+            Event::NoteOn { key, .. } => {
+                self.waiting &= !(1 << (key & 127));
+                self.sounding |= 1 << (key & 127);
+            }
+            Event::AllNotesOff => (self.waiting, self.sounding) = (0, 0),
+            Event::Bend(x) => self.bent = x != 0.0,
             _ => {}
         }
         send(ev);
+    }
+
+    /// The keyboard is gone: nobody will let go of its keys any more.
+    fn let_go(&mut self, mut send: impl FnMut(Event)) {
+        let was = std::mem::take(self);
+        (0..128).filter(|k| was.sounding >> k & 1 == 1).for_each(|k| send(Event::off(k)));
+        if was.bent {
+            send(Event::Bend(0.0));
+        }
     }
 }
 
@@ -357,5 +472,94 @@ mod tests {
         assert_eq!(send(&[0x90, 64, 127]), [Event::on(64, 1.0)]);
         assert_eq!(send(&[0xb0, 64, 0]), [Event::off(60)]);
         assert_eq!(send(&[0x80, 64, 0]), [Event::off(64)]);
+    }
+
+    /// Ports by name; a connection is a pedal whose keys are pressed here.
+    #[derive(Default)]
+    struct Fake {
+        there: Vec<&'static str>,
+        broken: bool,
+        sent: Vec<Event>,
+    }
+
+    impl Ports for Fake {
+        type Port = &'static str;
+        type Connection = Pedal;
+        fn list(&mut self) -> Vec<(&'static str, String)> {
+            self.there.iter().map(|n| (*n, n.to_string())).collect()
+        }
+        fn connect(&mut self, _: &&'static str) -> Option<Pedal> {
+            (!self.broken).then(Pedal::default)
+        }
+        fn close(&mut self, mut c: Pedal) {
+            c.let_go(|e| self.sent.push(e));
+        }
+    }
+
+    #[test]
+    fn keyboards_come_and_go_without_hanging_notes() {
+        let mut m = Inputs { system: Fake::default(), open: Vec::new() };
+        assert_eq!(m.look(), Plugs::default());
+        m.system.there = vec!["a", "b"];
+        assert_eq!(m.look().came, ["a", "b"]);
+        assert_eq!(m.look(), Plugs::default());
+        // One key held, one only by the pedal, one let go; the wheel is up.
+        let a = &mut m.open[0].2;
+        for msg in [[0x90, 60, 99], [0x90, 62, 99], [0x90, 64, 99], [0x80, 62, 0], [0xb0, 64, 127], [0x80, 64, 0], [0xe0, 0, 100]] {
+            a.follow(&msg, |_| {});
+        }
+        m.open[1].2.follow(&[0x90, 70, 99], |_| {});
+        m.system.there = vec!["b"];
+        assert_eq!(m.look().gone, ["a"]);
+        assert_eq!(m.system.sent, [Event::off(60), Event::off(64), Event::Bend(0.0)]);
+        assert_eq!(m.names(), ["b"]);
+        // One that can't be opened yet is tried again.
+        (m.system.there, m.system.broken) = (vec!["b", "c"], true);
+        assert_eq!(m.look(), Plugs::default());
+        m.system.broken = false;
+        assert_eq!(m.look().came, ["c"]);
+    }
+
+    /// A keyboard made of software, in another process: it plays a note and
+    /// is unplugged before that ends.
+    #[test]
+    #[ignore = "other programs can see its MIDI port"]
+    #[cfg(target_os = "macos")]
+    fn a_real_port_is_noticed() {
+        use midir::os::unix::VirtualOutput;
+        const NAME: &str = "innards test keyboard";
+        let long = Duration::from_millis(2500);
+        if std::env::var("INNARDS_TEST_KEYBOARD").is_ok() {
+            let mut port = midir::MidiOutput::new("test").unwrap().create_virtual(NAME).unwrap();
+            std::thread::sleep(long);
+            port.send(&[0x90, 60, 100]).unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+            return;
+        }
+        let (studio, _audio) = Studio::new(48_000.0, 0);
+        let mut midi = Midi::open(studio.live_sender());
+        std::thread::sleep(Duration::from_millis(1500));
+        midi.news();
+        let me = std::env::current_exe().unwrap();
+        let args = ["--ignored", "--exact", "audio::tests::a_real_port_is_noticed"];
+        let mut other = std::process::Command::new(me).args(args).env("INNARDS_TEST_KEYBOARD", "1").spawn().unwrap();
+        let start = std::time::Instant::now();
+        let mut wait = |what: &str, done: &mut dyn FnMut(&mut Midi) -> bool| {
+            let from = std::time::Instant::now();
+            while !done(&mut midi) {
+                assert!(from.elapsed() < Duration::from_secs(5), "{what}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            println!("{what} after {:.2} s", start.elapsed().as_secs_f32());
+        };
+        wait("noticed", &mut |m| m.news().iter().any(|n| n.came == [NAME]));
+        let mut heard = Vec::new();
+        wait("played", &mut |_| {
+            heard.extend(studio.heard());
+            matches!(heard[..], [Event::NoteOn { key: 60, .. }])
+        });
+        other.wait().unwrap();
+        println!("unplugged after {:.2} s", start.elapsed().as_secs_f32());
+        wait("let go", &mut |m| m.news().iter().any(|n| n.gone == [NAME]) && studio.heard() == [Event::off(60)]);
     }
 }

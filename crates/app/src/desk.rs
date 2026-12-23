@@ -18,11 +18,12 @@ use innards_engine::{Event, Fragment, NodeId, Patch, Port, Signal, listen_at, no
 use innards_song::*;
 use innards_ui::Rect;
 
-use crate::audio::{self, Heard, Microphone, Midi, News, Speakers};
+use crate::audio::{self, Microphone, Midi, News, Speakers};
 use crate::history::History;
 use crate::library::Library;
 use crate::recovery::{Leftover, Recovery};
 use crate::take::{self, Take};
+use crate::tape::{Heard, Spot};
 use crate::versions::{self, Versions};
 use crate::parts::looks::Looks;
 use crate::parts::supply::Supply;
@@ -107,7 +108,8 @@ impl Grid {
 /// Work on another thread whose result replaces or extends the project.
 enum Job {
     Open(Opening),
-    Export { result: Receiver<Result<(PathBuf, f32), String>>, progress: Arc<AtomicU32>, cancel: Arc<AtomicBool> },
+    /// The result is how many dB it is too loud, or `None` if it was cancelled.
+    Export { to: PathBuf, result: Receiver<Result<Option<f32>, String>>, progress: Arc<AtomicU32>, cancel: Arc<AtomicBool> },
 }
 
 struct Opening {
@@ -150,6 +152,8 @@ enum Sound {
     Offline(AudioSide),
 }
 
+/// The user's choice of [`Desk::count_in`].
+const COUNT_IN: &str = "count-in.txt";
 /// Seconds between two copies of unsaved work.
 const AUTOSAVE: u64 = 15;
 /// Seconds that an exported song may go on after its end.
@@ -180,6 +184,8 @@ pub struct Desk {
     pub clipboard: Clipboard,
     pub follow: bool,
     pub metronome: bool,
+    /// Bars of metronome before a recording starts, 0 to 2.
+    count_in: u8,
     /// Where play starts and stop returns to.
     pub cursor: Tick,
     depth: Vec<Place>,
@@ -232,6 +238,7 @@ impl Desk {
         d.midi = Some(Midi::open(d.studio.live_sender()));
         d.notices.extend(notice.map(|text| Notice { text, bad: true }));
         d.leftovers = d.recovery.leftovers();
+        d.count_in = d.library.read(COUNT_IN).trim().parse().map_or(1, |n: u8| n.min(2));
         d
     }
 
@@ -270,6 +277,7 @@ impl Desk {
             clipboard: Clipboard::default(),
             follow: true,
             metronome: false,
+            count_in: 0,
             cursor: 0,
             depth: vec![Place::Home],
             moves: 0,
@@ -339,7 +347,9 @@ impl Desk {
         self.listen();
         self.end_auditions(dt);
         self.follow_recording();
+        self.follow_microphone();
         self.follow_output(dt);
+        self.follow_midi();
         self.poll_jobs();
         self.autosave();
     }
@@ -373,7 +383,8 @@ impl Desk {
         let map = self.p.tempo_map();
         let ahead = map.tick(map.seconds(self.now) + dt as f64);
         let off = real - ahead;
-        self.now = if self.playing() && off.abs() < PPQ as f64 / 5.0 { ahead + off * 0.15 } else { real };
+        let moves = self.playing() && self.counting().is_none();
+        self.now = if moves && off.abs() < PPQ as f64 / 5.0 { ahead + off * 0.15 } else { real };
     }
 
     /// Take in what is played live.
@@ -451,7 +462,19 @@ impl Desk {
         }
     }
 
-    /// Reconnect to the (new) default output and look for MIDI devices.
+    /// Say what was plugged in or out.
+    fn follow_midi(&mut self) {
+        for n in self.midi.as_mut().map_or(Vec::new(), Midi::news) {
+            for name in n.came {
+                self.notice(format!("Connected {name}"));
+            }
+            for name in n.gone {
+                self.notice(format!("{name} was unplugged"));
+            }
+        }
+    }
+
+    /// Reconnect to the (new) default output.
     pub fn reopen_audio(&mut self) {
         if self.is_offline() {
             return;
@@ -465,7 +488,6 @@ impl Desk {
                 self.notice(format!("Playing through {}", out.device));
                 self.sound = Sound::Live(out);
                 self.change_studio(s);
-                self.midi = Some(Midi::open(self.studio.live_sender()));
             }
             Err(e) => {
                 self.change_studio(mute);
@@ -482,6 +504,9 @@ impl Desk {
         self.stop_recording();
         let (playing, at) = (self.playing(), self.studio.position());
         self.studio = new;
+        if let Some(m) = &self.midi {
+            m.aim(self.studio.live_sender());
+        }
         self.auditions.clear();
         self.held = [0.0; 128];
         self.sync();
@@ -746,11 +771,30 @@ impl Desk {
     pub fn locate(&mut self, t: Tick) {
         self.cursor = t.max(0);
         self.studio.seek(self.cursor);
+        if let Some(t) = self.recording.as_mut().filter(|t| !t.begun) {
+            // Counted in, but to another place.
+            t.from = self.cursor;
+        }
     }
 
     pub fn set_metronome(&mut self, on: bool) {
         self.metronome = on;
         self.studio.metronome(on || self.recording.is_some());
+    }
+
+    pub fn count_in(&self) -> u8 {
+        self.count_in
+    }
+
+    /// Bars of metronome before a recording starts, up to 2.
+    pub fn set_count_in(&mut self, bars: u8) {
+        self.count_in = bars.min(2);
+        self.library.write(COUNT_IN, &self.count_in.to_string());
+    }
+
+    /// Ticks until the recording starts, while it is being counted in.
+    pub fn counting(&self) -> Option<f64> {
+        self.studio.counting()
     }
 
     pub fn is_recording(&self) -> bool {
@@ -781,29 +825,52 @@ impl Desk {
                 Err(e) => return self.complain(format!("Can't record: {e}")),
             },
         };
+        self.record_on(t.id, mic);
+    }
+
+    fn record_on(&mut self, track: u64, mic: Option<Microphone>) {
         let running = self.playing();
         let from = if running { self.studio.position() as Tick } else { self.cursor };
         let heard_from = if running { self.studio.heard_from() } else { None };
-        self.recording = Some(Take { from, notes: Vec::new(), mic, track: t.id, heard_from });
+        // Whoever plays along already has the beat.
+        let lead = if running { 0 } else { self.count_in as Tick * self.p.bar() };
+        let count = lead as f64 / PPQ as f64 * 60.0 / self.p.tempo_map().bpm_at(from as f64);
+        if let Some(m) = &mic {
+            // From here on it survives a crash, together with its song.
+            self.autosaved = (Instant::now(), self.history.revision);
+            self.recovery.keep(&self.p, self.path.as_deref(), true);
+            m.tape.keep(self.recovery.safe());
+        }
+        self.recording = Some(Take { from, notes: Vec::new(), mic, track, heard_from, count, begun: lead == 0 });
         self.studio.recorded();
         self.studio.record(true);
         self.studio.metronome(true);
         if !running {
             self.studio.seek(from);
-            self.studio.play();
+            self.studio.play_after(lead);
         }
     }
 
     /// Take in what the recording heard so far.
     fn follow_recording(&mut self) {
-        let playing = self.playing();
+        let playing = self.playing() && self.studio.counting().is_none();
         let Some(t) = &mut self.recording else { return };
+        t.begun |= playing;
         t.notes.extend(self.studio.recorded());
         if t.heard_from.is_none() && playing {
             t.heard_from = self.studio.heard_from();
         }
+        let spot = t.spot();
         if let Some(m) = &mut t.mic {
-            m.collect();
+            m.tape.belongs(spot);
+        }
+    }
+
+    /// End a recording whose microphone was unplugged, and keep what it has.
+    fn follow_microphone(&mut self) {
+        if self.recording.as_ref().and_then(|t| t.mic.as_ref()).is_some_and(Microphone::is_gone) {
+            self.stop_recording();
+            self.complain("The microphone is gone. What it recorded until then is on the track");
         }
     }
 
@@ -814,11 +881,24 @@ impl Desk {
         self.studio.record(false);
         self.studio.metronome(self.metronome);
         self.stop();
-        let looped = self.p.loop_on.then_some(self.p.loop_range).filter(|l| l.1 > l.0);
+        let spot = take.spot();
         match take.mic {
-            Some(m) => self.keep_sound(take.track, &m.finish(), take.from, take.heard_from, looped),
-            None => self.keep_notes(take.track, take::notes(&take.notes, end, looped), take.from),
+            // Stopped while it was counted in: nothing was meant to be kept.
+            _ if !take.begun && take.mic.is_none() => {}
+            Some(m) => {
+                let heard = m.finish();
+                if take.begun {
+                    self.keep_sound(&heard, spot);
+                }
+                self.settle_copy();
+            }
+            None => self.keep_notes(take.track, take::notes(&take.notes, end, take::loop_of(&self.p)), take.from),
         }
+    }
+
+    /// A take has ended: it is in the project now, or not wanted.
+    fn settle_copy(&mut self) {
+        if self.is_dirty() { self.autosave_now() } else { self.recovery.clear() }
     }
 
     fn keep_notes(&mut self, track: u64, notes: Vec<Note>, from: Tick) {
@@ -828,7 +908,7 @@ impl Desk {
         let (start, len, notes) = take::whole_bars(notes, from, self.p.bar());
         let hue = self.next_hue();
         let (track, id) = self.edit("Record notes", |p| {
-            let track = track_for(p, track, TrackKind::Instrument, hue);
+            let track = take::track_for(p, track, TrackKind::Instrument, hue);
             let old = p.track(track).map_or(Vec::new(), |t| take::notes_between(t, start, start + len));
             let id = p.fresh_id();
             let mut all = [old, notes].concat();
@@ -842,28 +922,17 @@ impl Desk {
         self.sel.clips = [id].into();
     }
 
-    fn keep_sound(&mut self, track: u64, h: &Heard, from: Tick, heard_from: Option<f64>, looped: Option<(Tick, Tick)>) {
-        let silent = h.frames.iter().all(|f| *f == [0.0; 2]);
-        if h.frames.len() < 1000 || silent {
+    fn keep_sound(&mut self, h: &Heard, spot: Spot) {
+        if h.is_nothing() {
             return self.complain("Nothing was recorded. Is the microphone allowed in System Settings?");
         }
-        let placed = take::place(h, from, heard_from, &self.p.tempo_map(), looped);
         let name = self.fresh_sample_name("take");
-        let sample = take::named(placed.sample, &name);
         let hue = self.next_hue();
-        let (track, id) = self.edit("Record audio", |p| {
-            p.samples.insert(name.clone(), sample);
-            let track = track_for(p, track, TrackKind::Audio, hue);
-            let id = p.fresh_id();
-            let audio = AudioClip { sample: name.clone(), start: placed.start, ..Default::default() };
-            let clip = Clip { id, start: placed.at, len: placed.len, name, content: Content::Audio(audio), ..Default::default() };
-            crate::views::arrange::put(p, track, clip, &BTreeSet::new());
-            (track, id)
-        });
+        let (track, id, rounds) = self.edit("Record audio", |p| take::lay(p, h, spot, &name, hue));
         self.select_track(track);
         self.sel.clips = [id].into();
-        if placed.rounds > 1 {
-            self.notice(format!("{} rounds recorded; the last whole one is on the track", placed.rounds));
+        if rounds > 1 {
+            self.notice(format!("{rounds} rounds recorded; the last whole one is on the track"));
         }
     }
 
@@ -1179,13 +1248,14 @@ impl Desk {
                     Ok(Err(e)) => self.complain(format!("Can't open {}: {e}", o.title)),
                     Err(_) => self.complain(format!("Can't open {}", o.title)),
                 },
-                Job::Export { result, progress, cancel } => match result.try_recv() {
-                    Err(std::sync::mpsc::TryRecvError::Empty) => self.jobs.push(Job::Export { result, progress, cancel }),
-                    Ok(Ok((path, over))) if over > 0.05 => self.complain(format!(
+                Job::Export { to, result, progress, cancel } => match result.try_recv() {
+                    Err(std::sync::mpsc::TryRecvError::Empty) => self.jobs.push(Job::Export { to, result, progress, cancel }),
+                    Ok(Ok(Some(over))) if over > 0.05 => self.complain(format!(
                         "Exported {}, but it is up to {over:.1} dB too loud and distorts there: turn the master down",
-                        path.display()
+                        to.display()
                     )),
-                    Ok(Ok((path, _))) => self.notice(format!("Exported {}", path.display())),
+                    Ok(Ok(Some(_))) => self.notice(format!("Exported {}", to.display())),
+                    Ok(Ok(None)) => self.notice("Export cancelled"),
                     Ok(Err(e)) => self.complain(format!("Export failed: {e}")),
                     Err(_) => self.complain("Export failed"),
                 },
@@ -1224,7 +1294,12 @@ impl Desk {
                 self.path = Some(dir.to_path_buf());
                 self.library.remember(dir);
                 self.saved = self.history.revision;
-                self.recovery.clear();
+                if self.recording.as_ref().is_some_and(|t| t.mic.is_some()) {
+                    // What is being recorded isn't in it yet.
+                    self.autosave_now();
+                } else {
+                    self.recovery.clear();
+                }
                 self.notice(format!("Saved {}", dir.display()));
             }
             Err(e) => self.complain(format!("Couldn't save: {e}")),
@@ -1245,7 +1320,8 @@ impl Desk {
     /// The same at once, also without a person in front of it.
     pub fn autosave_now(&mut self) {
         self.autosaved = (Instant::now(), self.history.revision);
-        self.recovery.keep(&self.p, self.path.as_deref());
+        let taping = self.recording.as_ref().is_some_and(|t| t.mic.is_some());
+        self.recovery.keep(&self.p, self.path.as_deref(), taping);
     }
 
     /// Wait until the copy is on the disk.
@@ -1279,24 +1355,18 @@ impl Desk {
         let (tx, result) = channel();
         let progress = Arc::new(AtomicU32::new(0));
         let cancel = Arc::new(AtomicBool::new(false));
-        let (pr, ca) = (progress.clone(), cancel.clone());
+        let (pr, ca, file) = (progress.clone(), cancel.clone(), to.clone());
         std::thread::spawn(move || {
             // Some may still have been on their way.
             factory::fill(&mut p);
             let o = RenderOptions { sample_rate, range, stems, helpers: 2, tail: LONGEST_TAIL };
-            let r = render(&p, &o, |x| {
+            let done = write_files(&p, &o, &file, |x| {
                 pr.store(x.to_bits(), Ordering::Relaxed);
                 !ca.load(Ordering::Relaxed)
             });
-            let done = if ca.load(Ordering::Relaxed) {
-                Err("cancelled".into())
-            } else {
-                let over = 20.0 * r.peak().max(1.0).log10();
-                write_files(&p, r, &to).map(|_| (to, over))
-            };
             let _ = tx.send(done);
         });
-        self.jobs.push(Job::Export { result, progress, cancel });
+        self.jobs.push(Job::Export { to, result, progress, cancel });
     }
 
     /// Progress of a running export.
@@ -1316,27 +1386,16 @@ impl Desk {
     }
 }
 
-fn write_files(p: &Project, r: Rendered, to: &Path) -> Result<(), String> {
-    r.save_wav(to)?;
-    if r.stems.is_empty() { Ok(()) } else { write_stems(p, r, &to.with_extension("stems")) }
-}
-
-/// One WAV per track.
-pub fn write_stems(p: &Project, r: Rendered, dir: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let sample_rate = r.sample_rate;
-    for (i, (id, left, right)) in r.stems.into_iter().enumerate() {
-        let mut name = p.track(id).map_or(String::new(), |t| t.name.replace(['/', ':'], "-"));
-        name.truncate(name.floor_char_boundary(100));
-        let one = Rendered { sample_rate, left, right, stems: Vec::new(), errors: Vec::new(), took: 0.0 };
-        one.save_wav(&dir.join(format!("{:02} {name}.wav", i + 1)))?;
+/// Render into a WAV file, with the stems in a folder beside it. Tells how
+/// many dB too loud it is; `None` if it was cancelled.
+fn write_files(p: &Project, o: &RenderOptions, to: &Path, progress: impl FnMut(f32) -> bool) -> Result<Option<f32>, String> {
+    let stems = o.stems.then(|| to.with_extension("stems"));
+    let mut files = Files::create(p, o.sample_rate, to, stems.as_deref())?;
+    if render_into(p, o, progress, |part, l, r| files.add(part, l, r))?.stopped {
+        return Ok(None);
     }
-    Ok(())
-}
-
-/// The track a recording goes to: if it was removed meanwhile, a new one.
-fn track_for(p: &mut Project, track: u64, kind: TrackKind, hue: f32) -> u64 {
-    if p.track(track).is_some_and(|t| t.kind == kind) { track } else { p.add_track("Recorded", kind, hue) }
+    let over = 20.0 * files.peak.max(1.0).log10();
+    files.finish().map(|_| Some(over))
 }
 
 /// What a project folder is called. Points in its name are part of it.
@@ -1482,6 +1541,161 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// What a microphone would hear, `seconds` of it.
+    fn sing(d: &Desk, seconds: f32) {
+        let head = &d.recording.as_ref().and_then(|t| t.mic.as_ref()).unwrap().tape.head;
+        head.put(5.0, (0..(seconds * 48_000.0) as usize).map(|i| [(i as f32 * 0.03).sin() * 0.5; 2]));
+    }
+
+    #[test]
+    fn a_take_in_progress_survives_a_crash() {
+        let dir = folder("take-crash");
+        let audio = |d: &mut Desk| {
+            d.open(crate::fixture::song(), None);
+            let t = d.edit("Add track", |p| p.add_track("Voice", TrackKind::Audio, 0.0));
+            d.select_track(t);
+            t
+        };
+        for saved_meanwhile in [false, true] {
+            let mut d = Desk::offline_at(Library::at(&dir));
+            let t = audio(&mut d);
+            d.locate(PPQ * 4);
+            d.record_on(t, Some(Microphone::silent(48_000.0)));
+            d.run(0.1);
+            sing(&d, 1.0);
+            d.tick(0.01);
+            if saved_meanwhile {
+                d.save(&dir.join("songs/Mine.innards"));
+                assert!(!d.is_dirty());
+            }
+            d.recovery.finish();
+            sing(&d, 0.5);
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            // It ends here, with no chance to say goodbye.
+            let mut d = {
+                std::mem::forget(d.recording.take());
+                drop(d);
+                restart(&dir)
+            };
+            let l = d.leftovers.pop().unwrap();
+            assert!(l.take);
+            d.recover(l);
+            d.finish_jobs();
+            let c = d.p.track(t).unwrap().clips[0].clone();
+            assert_eq!((c.start, c.name.as_str()), (PPQ * 4, "rescued take 1"));
+            let s = d.p.samples.get("rescued take 1").unwrap();
+            assert_eq!((s.len(), s.sample_rate), (72_000, 48_000.0));
+            assert!((s.left()[48_010] - (10.0f32 * 0.03).sin() * 0.5).abs() < 1e-6);
+            // Now it is part of the song, and rescued only once.
+            d.recovery.finish();
+            drop(d);
+            let mut d = restart(&dir);
+            let l = d.leftovers.pop().unwrap();
+            assert!(!l.take);
+            d.recover(l);
+            d.finish_jobs();
+            assert_eq!(d.p.track(t).unwrap().clips.len(), 1);
+            d.farewell();
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_take_that_ends_well_leaves_no_file() {
+        let dir = folder("take-end");
+        let files = || -> Vec<String> {
+            let dirs = std::fs::read_dir(dir.join("recovery")).into_iter().flatten().flatten();
+            let files = dirs.flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten());
+            files.map(|f| f.file_name().to_string_lossy().to_string()).filter(|n| n.starts_with("take")).collect()
+        };
+        let mut d = Desk::offline_at(Library::at(&dir));
+        d.open(crate::fixture::song(), None);
+        let t = d.edit("Add track", |p| p.add_track("Voice", TrackKind::Audio, 0.0));
+        d.select_track(t);
+        d.record_on(t, Some(Microphone::silent(48_000.0)));
+        d.run(0.1);
+        sing(&d, 1.0);
+        d.tick(0.01);
+        d.recovery.finish();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert_eq!(files().len(), 2, "{:?}", files());
+        d.stop_recording();
+        d.recovery.finish();
+        assert_eq!(files().len(), 0, "{:?}", files());
+        assert_eq!(d.p.track(t).unwrap().clips.len(), 1);
+        assert_eq!(d.p.samples.get("take 1").unwrap().len(), 48_000);
+        d.farewell();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_recording_can_be_counted_in() {
+        // A recording leaves copies: not in the folder that others share.
+        let dir = folder("count-in");
+        let mut d = Desk::offline_at(Library::at(&dir));
+        d.open(crate::fixture::song(), None);
+        let t = d.p.tracks[0].id;
+        d.edit("Clear", |p| {
+            p.loop_on = false;
+            p.track_mut(t).map(|t| t.clips.clear())
+        });
+        d.select_track(t);
+        let bar = d.p.bar();
+        let bars = |d: &Desk, n: f64| (n * d.p.tempo_map().seconds(bar as f64)) as f32;
+        d.locate(bar);
+        d.count_in = 2;
+        // Stopped in the middle of the count: no take and no message.
+        d.record();
+        let half = bars(&d, 0.5);
+        d.run(half);
+        d.tick(0.01);
+        assert!((d.counting().unwrap() / bar as f64 - 1.5).abs() < 0.02);
+        assert_eq!((d.is_recording(), d.now()), (true, bar as f64));
+        d.stop_recording();
+        d.run(0.1);
+        assert!(d.p.track(t).unwrap().clips.is_empty() && d.notices.is_empty() && !d.playing());
+        // A key a tenth of a second early, held for half a second.
+        d.record();
+        let keys = d.studio.live_sender();
+        let early = bars(&d, 2.0) - 0.1;
+        d.run(early);
+        d.tick(0.01);
+        keys.send(Event::on(60, 0.8));
+        d.run(0.5);
+        keys.send(Event::off(60));
+        d.run(0.5);
+        d.tick(0.01);
+        d.stop_recording();
+        let c = d.p.track(t).unwrap().clips[0].clone();
+        let n = c.notes().unwrap();
+        assert_eq!((c.start, n.len(), n[0].start), (bar, 1, 0));
+        let long = d.p.tempo_map().tick(0.5);
+        assert!((n[0].len as f64 - long).abs() < 40.0, "{} for {long}", n[0].len);
+        // The microphone listens during the count; its clip starts after it.
+        d.run(0.1);
+        let v = d.edit("Add track", |p| p.add_track("Voice", TrackKind::Audio, 0.0));
+        d.count_in = 1;
+        d.record_on(v, Some(Microphone::silent(48_000.0)));
+        let whole = bars(&d, 1.0) + 1.0;
+        if let Sound::Offline(a) = &mut d.sound {
+            // The clocks of the sound card; [`sing`] starts at 5.
+            a.set_clock(5.0, 5.0);
+        }
+        for _ in 0..10 {
+            d.run(whole / 10.0);
+            d.tick(0.01);
+        }
+        sing(&d, whole);
+        d.stop_recording();
+        let c = d.p.track(v).unwrap().clips[0].clone();
+        let Content::Audio(a) = &c.content else { panic!() };
+        assert_eq!(c.start, bar);
+        assert!((a.start as f32 - bars(&d, 1.0)).abs() < 0.02, "{} for {}", a.start, bars(&d, 1.0));
+        assert!((c.len as f64 - d.p.tempo_map().tick(1.0)).abs() < 40.0, "{}", c.len);
+        d.farewell();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn no_copy_is_no_secret() {
         let dir = folder("full");
@@ -1577,6 +1791,25 @@ mod tests {
         d.finish_jobs();
         assert_eq!(d.p.name, "Edited");
         assert!(d.notices.iter().any(|n| n.bad));
+    }
+
+    #[test]
+    fn a_cancelled_export_leaves_nothing_behind() {
+        let dir = folder("cancel");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut d = Desk::offline_at(Library::at(&dir.join("library")));
+        d.open(crate::fixture::song(), None);
+        let here = || std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).filter(|n| n != "library").count();
+        d.export(dir.join("a.wav"), None, true);
+        d.cancel_export();
+        d.finish_jobs();
+        assert_eq!(here(), 0);
+        assert!(d.notices.iter().all(|n| !n.bad), "{:?}", d.notices);
+        d.export(dir.join("a.wav"), Some((0, PPQ)), true);
+        d.finish_jobs();
+        assert_eq!(here(), 2, "the mix and the folder of stems");
+        assert_eq!(std::fs::read_dir(dir.join("a.stems")).unwrap().count(), d.p.tracks.len());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

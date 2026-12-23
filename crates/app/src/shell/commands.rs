@@ -113,6 +113,11 @@ impl Shell {
         if ui.command(t("Metronome").shortcut("k").icon(Icon::Metronome)) {
             self.desk.set_metronome(!self.desk.metronome);
         }
+        for (i, name) in ["Count-in: none", "Count-in: 1 bar", "Count-in: 2 bars"].into_iter().enumerate() {
+            if ui.command(t(name).icon(Icon::Metronome).enabled(self.desk.count_in() as usize != i)) {
+                self.desk.set_count_in(i as u8);
+            }
+        }
         if ui.command(t("Tap tempo").shortcut("shift+t").icon(Icon::Tempo)) {
             self.tap(ui.time());
         }
