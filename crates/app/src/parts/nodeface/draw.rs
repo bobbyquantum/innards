@@ -128,8 +128,7 @@ fn value(ui: &mut Ui, face: &Face, i: usize, r: Rest, area: Rect, dial: Rect, en
     let (resp, typing) =
         Dial::new(("value", i)).range(r.range).unit(r.unit).default(r.default).hue(hue).show(ui, area, dial, entry, &mut v);
     ui.name(name, area);
-    let doc = &face.inputs[i].doc;
-    let tip = if doc.is_empty() { String::new() } else { capital(doc) + ". " } + "Drag or type to set it, or plug a cable in.";
+    let tip = super::about(&face.inputs[i]) + "Drag or type to set it, or plug a cable in.";
     ui.tooltip(&resp, || Tip::new(capital(name)).value(r.unit.format(v)).text(tip));
     let turned = (resp.edit != Edit::NONE || resp.held).then_some(Turned { input: Some(i), value: v, edit: resp.edit, held: resp.held });
     (turned, typing, resp.hovered || resp.held)

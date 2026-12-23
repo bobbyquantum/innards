@@ -1101,6 +1101,21 @@ impl Desk {
         self.aim_live();
     }
 
+    /// An empty device to wire by hand, opened at once: an instrument on a
+    /// track of its own, or an effect at the end of the selected track.
+    pub fn from_scratch(&mut self, effect: bool) {
+        use innards_devices::blocks;
+        let patch = if effect { blocks::empty_effect() } else { blocks::empty_instrument() };
+        let free = |t: &innards_song::Track| t.kind == TrackKind::Instrument && t.instrument.is_none();
+        if !effect && !self.sel.track.and_then(|t| self.p.track(t)).is_some_and(|t| free(t)) {
+            self.sel.track = None;
+        }
+        self.put_device(&patch, None, &patch.name, false);
+        if let Some(device) = self.sel.device {
+            self.go([Place::Patch { device, path: vec![] }]);
+        }
+    }
+
     /// Put a sample on an audio track at the cursor: the selected one, or a
     /// new one. Factory samples come from their recipes.
     pub fn add_sample(&mut self, name: &str) {

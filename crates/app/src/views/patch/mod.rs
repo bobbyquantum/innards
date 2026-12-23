@@ -3,12 +3,16 @@
 
 mod actions;
 mod canvas;
+mod connect;
 mod edits;
 mod finder;
 mod hints;
 mod inspector;
 mod probes;
 mod problems;
+mod words;
+#[cfg(test)]
+mod craft;
 #[cfg(test)]
 mod tests;
 
@@ -44,8 +48,15 @@ pub struct PatchView {
     /// Nodes where a note has just arrived, and how brightly they flash.
     struck: HashMap<NodeId, f32>,
     hints: hints::Hints,
+    /// Knob settings of the device that parts were last copied from.
+    copied: Option<(u64, std::collections::BTreeMap<String, f32>)>,
+    /// A device that is too loud or ran away, and when that was last so.
+    trouble: Option<problems::Trouble>,
     /// Where the canvas was last drawn.
     stage: Rect,
+    keep: crate::parts::plate::Keep,
+    /// Wants to be asked for a name, next to the tools.
+    save: bool,
 }
 
 /// What is remembered about one open patch.
@@ -76,6 +87,10 @@ struct Level {
     drawn: f64,
     /// How much there is to hear, 0..1: only then idle parts step back.
     awake: f32,
+    /// Show everything as soon as the patch has changed.
+    fit: bool,
+    /// Other patches of the same name in this device that differ.
+    unlike: usize,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -126,7 +141,18 @@ impl Here<'_> {
         desk.studio.device(self.device)?.info().signals.get(&self.tap(p)).copied()
     }
     fn knob(&self, desk: &Desk, name: &str, default: f32) -> f32 {
-        desk.p.device(self.device).and_then(|d| d.1.params.get(name).copied()).unwrap_or(default)
+        let Some((t, d)) = desk.p.device(self.device) else { return default };
+        let set = d.params.get(name).copied().unwrap_or(default);
+        if t.automation.is_empty() {
+            return set;
+        }
+        // Drawn in the song: what it is right now.
+        let lane = t.lane(&innards_song::Target::Param { device: self.device, name: name.into() });
+        let spec = || d.param_specs().into_iter().find(|s| s.name == name);
+        lane.and_then(|l| parts::plate::automated(l, &spec()?, desk.now(), desk.playing())).unwrap_or(set)
+    }
+    fn site(&self) -> connect::Site {
+        connect::Site { root: self.path.is_empty(), instrument: self.root.inputs.is_empty() }
     }
     /// Change this patch as one undo step.
     fn edit<R>(&self, desk: &mut Desk, l: &Level, name: &str, f: impl FnOnce(&mut Patch) -> R) -> Option<R> {
@@ -167,6 +193,9 @@ impl PatchView {
             return;
         }
         l.refresh(ui, &here);
+        if std::mem::take(&mut l.fit) {
+            l.canvas = overview(self.stage, l.scene.bounds);
+        }
         let now = ui.time();
         if now - l.drawn > 0.4 || l.drawn == 0.0 {
             // Coming back up from inside is no news.
@@ -233,24 +262,41 @@ impl PatchView {
             }
         }
 
-        let tools = rect(r.right() - 12.0 - 5.0 * 32.0, r.y + 10.0, 5.0 * 32.0, 28.0);
+        if l.unlike > 0 {
+            let n = l.unlike;
+            let text = if n == 1 { "Change the other copy too".to_string() } else { format!("Change the {n} other copies too") };
+            let q = rect(r.x + 12.0, r.y + 42.0, ui.p.text_width(&text, &theme::strong()) + 52.0, 26.0);
+            let tip = format!("There are more patches called “{}” in this device. Each is its own: what you change here stays here, unless you say so.", here.patch().name);
+            if Button::new(&text).with_icon(Icon::Duplicate).framed().tip("Copies", &tip).show(ui, q).clicked {
+                todo.push(Do::Alike);
+            }
+        }
+
+        let tools = rect(r.right() - 12.0 - 6.0 * 32.0, r.y + 10.0, 6.0 * 32.0, 28.0);
         ui.p.plate(tools.inset(-3.0), 6.0, theme::FILM.alpha(0.82), ui.p.hair(), theme::EDGE);
         let on = self.inspector.open;
-        let all: [(Icon, &str, &str, &str, Do); 5] = [
+        let all: [(Icon, &str, &str, &str, Do); 6] = [
             (Icon::Plus, "Add", "Oscillators, filters, maths, circuits, whole devices. Or double-click the canvas.", "a", Do::Add),
             (Icon::Magnet, "Tidy", "Arrange everything from left to right.", "t", Do::Tidy),
-            (Icon::Fit, "Fit", "Show the whole patch, or what is selected.", "z", Do::Fit),
+            (Icon::Fit, "Fit", "Show what is selected; again, or with nothing selected: the whole patch.", "z", Do::Fit),
             (Icon::Layers, "Group", "Put the selection into a patch of its own.", "cmd+g", Do::Group),
+            (Icon::Save, "Save as my own device", "Keep this device for other tracks and songs.", "", Do::SaveDevice),
             (Icon::Info, "Inspector", "Everything about the selection.", "i", Do::Inspector),
         ];
         for (i, (icon, name, text, key, d)) in all.into_iter().enumerate() {
-            let q = tools.col(i, 5, 4.0);
-            let lit = i == 4 && on;
+            let q = tools.col(i, 6, 4.0);
+            let lit = i == 5 && on;
             let b = Button::icon(icon).ghost().on(lit).enabled(i != 3 || !l.sel.is_empty());
             if b.tip_key(name, text, key).show(ui, q).clicked {
                 todo.push(d);
             }
         }
+        if std::mem::take(&mut self.save)
+            && let Some((_, d)) = desk.p.device(here.device)
+        {
+            self.keep.ask(ui, d, tools);
+        }
+        self.keep.show(ui, desk, here.device);
         if let Some(to) = desk.listening().filter(|t| t.device == here.device).cloned() {
             let name = patch_at(&here.root, &to.path).map_or(String::new(), |p| {
                 let label = p.node(to.port.node).map_or(String::new(), parts::nodeface::name_of);
@@ -268,10 +314,21 @@ impl PatchView {
                 todo.push(Do::StopListening);
             }
         }
-        if here.patch().nodes.iter().all(|n| here.patch().is_boundary(n.id)) {
-            let line = |y: f32| rect(r.x, r.center().y + y, r.w, 20.0);
+        let bare = here.patch().nodes.iter().all(|n| here.patch().is_boundary(n.id));
+        if bare && !ui.any_popup_open() {
+            // Above what there is.
+            let top = l.canvas.transform(r).apply_rect(l.scene.bounds).y.min(r.center().y);
+            let y0 = (top - 120.0).max(r.y + 60.0);
+            let line = |y: f32| rect(r.x, y0 + 22.0 + y, r.w, 20.0);
             ui.p.text_in(line(-22.0), innards_ui::Align::Center, "Nothing in here yet", &theme::strong());
             ui.p.text_in(line(2.0), innards_ui::Align::Center, "Double-click to add a part, then drag from socket to socket.", &theme::body().color(theme::BONE_DIM));
+            let site = here.site();
+            if site.root && site.instrument && here.patch().outputs.len() == 2 {
+                let b = rect(r.center().x - 105.0, y0 + 56.0, 210.0, 30.0);
+                if Button::new("Start with a simple voice").primary().tip("A simple voice", "An oscillator, an envelope and an amplifier, wired and ready to play.").show(ui, b).clicked {
+                    todo.push(Do::Start);
+                }
+            }
         }
         self.map(ui, r, here, l);
         let quiet = matches!(l.gesture, Gesture::None) && !ui.any_popup_open() && desk.studio.error(here.device).is_none();
@@ -341,9 +398,11 @@ impl PatchView {
         on(ui, c("Add part").shortcut("a").icon(Icon::Plus), Do::Add);
         on(ui, c("Tidy wiring").shortcut("t").icon(Icon::Magnet), Do::Tidy);
         on(ui, c("Fit patch").shortcut("z").icon(Icon::Fit), Do::Fit);
+        on(ui, c("Save as my own device").icon(Icon::Save), Do::SaveDevice);
         on(ui, c("Inspector").shortcut("i").icon(Icon::Info), Do::Inspector);
         on(ui, c("Listen here").shortcut("h").icon(Icon::Headphones).enabled(one.is_some()), Do::ListenSelected);
         on(ui, c("Switch off").shortcut("m").icon(Icon::Power).enabled(some), Do::Bypass);
+        on(ui, c("Make a knob of this input").shortcut("p").icon(Icon::Knob), Do::ExposeHere);
         on(ui, c("Rename part").shortcut("f2").icon(Icon::Pencil).enabled(node.is_some()), Do::Rename);
         on(ui, c("Swap for another").shortcut("s").icon(Icon::Link).enabled(some && one.is_some()), Do::Swap);
         on(ui, c("Look inside").shortcut("cmd+down").icon(Icon::DiveIn).enabled(inner), Do::DiveSelected);
@@ -399,6 +458,7 @@ impl Level {
             let p = here.patch();
             self.scene = Scene::new(p, &mut self.auto);
             self.root = Some(here.root.clone());
+            self.unlike = if here.path.is_empty() { 0 } else { edits::unlike(&here.root, p) };
             if let Some(e) = self.expect.take() {
                 self.sel = e;
             }

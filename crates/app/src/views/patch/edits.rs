@@ -1,7 +1,9 @@
 //! What the editor does to a patch, on top of the engine's operations.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
+use innards_devices::blocks;
 use innards_engine::{Edge, Fragment, NodeId, NodeKind, ParamSpec, Patch, Port, Prim, Section, View};
 
 use crate::parts::nodeface::docks;
@@ -58,11 +60,15 @@ pub fn set_number(p: &mut Patch, id: NodeId, v: f32) {
 }
 
 /// Another kind for a node, keeping the cables whose sockets have the same
-/// name in both (or the same place, for the first one).
-pub fn swap(p: &mut Patch, id: NodeId, kind: NodeKind, label: &str) {
-    let Some(old) = p.node(id).cloned() else { return };
+/// name in both (or the same place, for the first one). Returns the parts
+/// that some of the cables needed, and which cables those were.
+pub fn swap(p: &mut Patch, id: NodeId, kind: NodeKind, label: &str) -> Vec<(NodeId, Edge)> {
+    let mut new = Vec::new();
+    let Some(old) = p.node(id).cloned() else { return new };
     let port = |i| Port { node: id, port: i };
-    let ins: Vec<String> = (0..old.kind.num_inputs()).map(|i| p.input_name(port(i))).collect();
+    let names = |p: &Patch, n: usize| (0..n).map(|i| p.input_name(port(i)).to_lowercase()).collect::<Vec<_>>();
+    let tops = |p: &Patch, n: usize| (0..n).map(|i| crate::parts::nodeface::input_facts(p, port(i)).map_or(1.0, |f| f.0.max)).collect::<Vec<f32>>();
+    let (ins, reach) = (names(p, old.kind.num_inputs()), tops(p, old.kind.num_inputs()));
     let outs: Vec<String> = outputs(&old.kind);
     let (from, to): (Vec<Edge>, Vec<Edge>) =
         p.edges.iter().copied().filter(|e| e.to.node == id || e.from.node == id).partition(|e| e.to.node == id);
@@ -74,14 +80,36 @@ pub fn swap(p: &mut Patch, id: NodeId, kind: NodeKind, label: &str) {
             n.label = l;
         }
     }
-    let now: Vec<String> = (0..kind.num_inputs()).map(|i| p.input_name(port(i))).collect();
+    let (now, limit) = (names(p, kind.num_inputs()), tops(p, kind.num_inputs()));
     let now_out = outputs(&kind);
     // "left" of one chip is "in" of another.
     let alike = |a: &str, b: &str| a == b || (matches!(a, "in" | "left" | "l") && matches!(b, "in" | "left" | "l"))
         || (matches!(a, "cutoff" | "freq" | "centre") && matches!(b, "cutoff" | "freq" | "centre"));
     for e in from {
-        if let Some(i) = ins.get(e.to.port).and_then(|n| now.iter().position(|m| alike(n, m))) {
-            let _ = p.connect(e.from, port(i));
+        let Some(i) = ins.get(e.to.port).and_then(|n| now.iter().position(|m| alike(n, m))) else { continue };
+        // Hertz on one side, a dial from 0 to 1 on the other.
+        let block = match (reach[e.to.port] > 1000.0, limit[i] > 1000.0) {
+            (true, false) if limit[i] <= 1.0 => Some(blocks::TO_DIAL),
+            (false, true) if reach[e.to.port] <= 1.0 => Some(blocks::FROM_DIAL),
+            _ => None,
+        };
+        let value = p.node(e.from.node).and_then(|n| match n.kind {
+            NodeKind::Prim(Prim::Const(v)) => Some(v),
+            _ => None,
+        });
+        match (block, value) {
+            (None, _) => {
+                let _ = p.connect(e.from, port(i));
+            }
+            (Some(b), Some(v)) => set_input(p, port(i), if b == blocks::TO_DIAL { blocks::to_dial(v) } else { blocks::from_dial(v) }),
+            (Some(b), None) => {
+                let _ = p.connect(e.from, port(i));
+                if let Some(b) = blocks::find(b) {
+                    let at = p.node(id).and_then(|n| n.pos).unwrap_or_default();
+                    let e = Edge { from: e.from, to: port(i) };
+                    new.push((insert(p, e, &b.patch.name, NodeKind::Sub(b.patch.clone()), [at[0] - 190.0, at[1] + 40.0]), e));
+                }
+            }
         }
     }
     for e in to {
@@ -92,6 +120,7 @@ pub fn swap(p: &mut Patch, id: NodeId, kind: NodeKind, label: &str) {
         }
     }
     sweep(p);
+    new
 }
 
 fn kind_name(k: &NodeKind) -> String {
@@ -182,6 +211,56 @@ pub fn respec(p: &mut Patch, name: &str, new: &ParamSpec) {
             *q = new.name.clone();
         }
     }
+}
+
+/// Sub-patches called like `this` that differ from it.
+pub fn unlike(p: &Patch, this: &Patch) -> usize {
+    let mut n = 0;
+    for x in &p.nodes {
+        if let NodeKind::Sub(s) = &x.kind {
+            if s.name == this.name {
+                n += !same(s, this) as usize;
+            } else {
+                n += unlike(s, this);
+            }
+        }
+    }
+    n
+}
+
+/// Make all of them the same as `this`; tells how many weren't.
+pub fn make_alike(p: &mut Arc<Patch>, this: &Arc<Patch>) -> usize {
+    let n = unlike(p, this);
+    if n > 0 {
+        for x in &mut Arc::make_mut(p).nodes {
+            match &mut x.kind {
+                NodeKind::Sub(s) if s.name == this.name => *s = this.clone(),
+                NodeKind::Sub(s) => {
+                    make_alike(s, this);
+                }
+                _ => {}
+            }
+        }
+    }
+    n
+}
+
+/// The same wiring; where things stand doesn't matter.
+fn same(a: &Patch, b: &Patch) -> bool {
+    std::ptr::eq(a, b)
+        || a.nodes.len() == b.nodes.len()
+            && a.edges == b.edges
+            && (a.inputs == b.inputs && a.outputs == b.outputs)
+            && a.nodes.iter().zip(&b.nodes).all(|(x, y)| {
+                x.id == y.id
+                    && x.off == y.off
+                    && match (&x.kind, &y.kind) {
+                        (NodeKind::Sub(s), NodeKind::Sub(t)) => same(s, t),
+                        (NodeKind::Prim(s), NodeKind::Prim(t)) => format!("{s:?}") == format!("{t:?}"),
+                        (NodeKind::Input(s), NodeKind::Input(t)) | (NodeKind::Output(s), NodeKind::Output(t)) => s == t,
+                        _ => false,
+                    }
+            })
 }
 
 /// Insert a node of `kind` into a cable.

@@ -10,6 +10,8 @@ pub mod layout;
 mod views;
 pub mod wiring;
 
+pub use head::Keep;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -181,7 +183,7 @@ impl Plate {
             // Most devices have no automation at all.
             if track.automation.is_empty() { None } else { track.lane(&target) }.filter(|l| !l.points.is_empty()).map(|l| {
                 let ends = l.points.iter().fold((f32::MAX, f32::MIN), |m, p| (m.0.min(p.value), m.1.max(p.value)));
-                let now = (!l.off && (playing || ends.0 != ends.1)).then(|| curves::lane_value(l, s, now));
+                let now = automated(l, s, now, playing);
                 Automation { now, lo: ends.0, hi: ends.1 }
             })
         });
@@ -345,4 +347,10 @@ pub fn exchange(p: &mut Project, id: u64, patch: &Arc<Patch>, preset: Option<&in
     if let Some(t) = p.device(id).map(|d| d.0.id).and_then(|t| p.track_mut(t)) {
         t.automation.retain(|l| !matches!(&l.target, Target::Param { device, name } if *device == id && !names.contains(name)));
     }
+}
+
+/// What a lane makes of its knob right now, if it does anything.
+pub fn automated(l: &innards_song::Lane, s: &innards_engine::ParamSpec, tick: f64, playing: bool) -> Option<f32> {
+    let first = l.points.first()?.value;
+    (!l.off && (playing || l.points.iter().any(|p| p.value != first))).then(|| curves::lane_value(l, s, tick))
 }

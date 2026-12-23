@@ -57,7 +57,30 @@ impl Library {
 
     /// Saved devices by name.
     pub fn devices(&self) -> Vec<Saved> {
-        let mut v: Vec<Saved> = std::fs::read_dir(self.devices_dir())
+        Self::saved_in(&self.devices_dir())
+    }
+
+    /// Patches to build other devices with, by name.
+    pub fn parts(&self) -> Vec<Saved> {
+        Self::saved_in(&self.root.join("parts"))
+    }
+
+    /// Keep a piece of wiring; tells the name it got. Never replaces another.
+    pub fn save_part(&self, p: &innards_engine::Patch, name: &str) -> Result<String, String> {
+        let clean = self.place_for(name).ok_or("it needs a name")?.name;
+        let taken: Vec<String> = self.parts().iter().map(|s| s.name.to_lowercase()).collect();
+        let all = (2..).map(|i| format!("{clean} {i}"));
+        let name = std::iter::once(clean.clone()).chain(all).find(|n| !taken.contains(&n.to_lowercase())).unwrap_or(clean);
+        let dir = self.root.join("parts");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let mut p = p.clone();
+        p.name = name.clone();
+        write_text(&dir.join(format!("{name}.device")), &file::save(&Arc::new(p)))?;
+        Ok(name)
+    }
+
+    fn saved_in(dir: &Path) -> Vec<Saved> {
+        let mut v: Vec<Saved> = std::fs::read_dir(dir)
             .into_iter()
             .flatten()
             .flatten()

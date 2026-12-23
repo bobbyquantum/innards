@@ -72,6 +72,12 @@ A view never opens another one directly; it calls `desk.dive(Place::…)`,
 * **patch** — the wiring: boxes and live cables. Add from a palette, wire by
   dragging, insert on cable, group into sub-patch / dissolve, rename, inspect a port
   (scope), expose a knob on the faceplate, fold. Broken wiring explains itself.
+  A cable brings what it needs (`patch/connect.rs`): keys become a frequency, an
+  envelope into a frequency goes through a sweep, a second sound gets a mixer,
+  voices are added up; ⌥ on the drop gives the plain cable. The small open
+  patches for that are in `devices/src/blocks.rs`. Everyday words for parts are
+  in `patch/words.rs`; `patch/craft.rs` builds whole devices by hand and counts
+  the actions.
 * **bench** — the circuit: schematic with live voltages and currents, component
   values by scroll/typing, add/rotate/delete/rewire parts, probe with a scope,
   "burnt" warnings, stock variations.

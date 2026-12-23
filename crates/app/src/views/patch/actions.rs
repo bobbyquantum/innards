@@ -8,7 +8,7 @@ use innards_song::Target;
 use innards_ui::{Rect, Ui, Vec2, rect, vec2};
 
 use super::finder::{Pick, Purpose};
-use super::{Here, Level, PatchView, edits, overview};
+use super::{Here, Level, PatchView, connect, edits, overview};
 use crate::desk::{Clipboard, Desk, Listen};
 use crate::parts::nodeface::{Role, input_facts};
 
@@ -52,6 +52,19 @@ pub(super) enum Do {
     ListenSelected,
     StopListening,
     Expose(Port),
+    /// The input under the pointer becomes a knob.
+    ExposeHere,
+    /// The simplest synth, to start from.
+    Start,
+    /// Keep a patch as a part for other devices.
+    Keep(NodeId),
+    /// Make all copies of the patch we are in the same as this one.
+    Alike,
+    /// A pair of inputs for the sound of another track.
+    SideChain,
+    /// Put a part into some cables, its second input set to a number.
+    Tame(Vec<Edge>, Prim, Option<f32>),
+    SaveDevice,
     ResetInput(Port),
     FreeNumber(Port),
     KnobToNumber(NodeId),
@@ -64,22 +77,22 @@ impl PatchView {
         match d {
             Do::Add => {
                 let at = if ui.pointer().is_some_and(|q| stage.contains(q)) { l.pointer } else { l.canvas.center };
-                self.finder.open(ui, p, here, Purpose::Place, at);
+                self.finder.open(ui, desk, here, Purpose::Place, at);
             }
             Do::AddFor(port, out) => {
                 let at = l.pointer;
-                self.finder.open(ui, p, here, Purpose::Wire { fixed: port, out }, at);
+                self.finder.open(ui, desk, here, Purpose::Wire { fixed: port, out }, at);
             }
             Do::InsertOn(e) => {
                 let at = l.pointer;
-                self.finder.open(ui, p, here, Purpose::Insert(e), at);
+                self.finder.open(ui, desk, here, Purpose::Insert(e), at);
             }
             Do::Swap => {
                 if let Some(id) = l.one()
                     && let Some(i) = l.scene.get(id)
                 {
                     let at = i.at;
-                    self.finder.open(ui, p, here, Purpose::Swap(id), at);
+                    self.finder.open(ui, desk, here, Purpose::Swap(id), at);
                 }
             }
             Do::InsertKind(e, kind) => {
@@ -109,12 +122,22 @@ impl PatchView {
                 l.rename = None;
             }
             Do::Connect { from, to, was } => {
-                here.edit(desk, l, if was.is_some() { "Move cable" } else { "Connect" }, |p| {
+                let plain = ui.mods().alt;
+                let done = here.edit(desk, l, if was.is_some() { "Move cable" } else { "Connect" }, |p| {
                     if let Some(w) = was {
                         p.disconnect(w);
                     }
-                    p.connect(from, to)
+                    if plain {
+                        let _ = p.connect(from, to);
+                        return connect::Plugged::default();
+                    }
+                    let done = connect::plug(p, here.site(), from, to);
+                    done.new.iter().for_each(|id| step_aside(p, l, *id));
+                    done
                 });
+                if let Some(text) = done.and_then(|d| d.told) {
+                    desk.notice(text);
+                }
                 l.cable = Some(to);
                 l.sel.clear();
             }
@@ -151,11 +174,14 @@ impl PatchView {
                 if let Some(to) = l.cable.take() {
                     return self.run(ui, desk, stage, here, l, Do::Cut(to));
                 }
-                let edges: Vec<NodeId> = l.sel.iter().copied().filter(|n| p.is_boundary(*n)).collect();
-                if !edges.is_empty() && here.path.is_empty() {
-                    desk.notice("The device's own inputs and outputs stay");
+                let mut edges: Vec<NodeId> = l.sel.iter().copied().filter(|n| p.is_boundary(*n)).collect();
+                if here.path.is_empty() {
+                    // Its left and right stay; what listens to other tracks may go.
+                    edges.retain(|n| matches!(p.node(*n).map(|n| &n.kind), Some(NodeKind::Input(i)) if *i >= 2));
+                    if edges.is_empty() && chosen.is_empty() && !l.sel.is_empty() {
+                        desk.notice("The device's own inputs and outputs stay");
+                    }
                 }
-                let edges = if here.path.is_empty() { vec![] } else { edges };
                 if chosen.is_empty() && edges.is_empty() {
                     return;
                 }
@@ -181,6 +207,7 @@ impl PatchView {
             }
             Do::Copy | Do::Cut_ => {
                 desk.clipboard = Clipboard::Nodes(fragment(p, l, &chosen));
+                self.copied = desk.p.device(here.device).map(|d| (here.device, d.1.params.clone()));
                 if matches!(d, Do::Cut_) {
                     here.edit(desk, l, "Cut", |p| p.remove_healing(&chosen));
                     l.sel.clear();
@@ -191,8 +218,25 @@ impl PatchView {
                 let c = edits::corner(&f);
                 let at = if ui.pointer().is_some_and(|q| stage.contains(q)) { l.pointer } else { l.canvas.center };
                 let by = [(at.x - c[0]).round(), (at.y - c[1]).round()];
+                let (f, knobs) = welcome(&here.root, f);
+                let section = here.root.meta.sections.last().map_or("Knobs".to_string(), |s| s.title.clone());
                 let ids = here.edit(desk, l, "Paste", |p| p.paste(&f, by));
                 l.expect = ids.map(|v| v.into_iter().collect());
+                // Knobs that are new here come with their settings, and to
+                // the front.
+                let set = self.copied.as_ref().filter(|c| c.0 != here.device).map(|c| c.1.clone()).unwrap_or_default();
+                let device = here.device;
+                if !knobs.is_empty() {
+                    desk.extend(|p| {
+                        let Some(d) = p.device_mut(device) else { return };
+                        for (old, new) in &knobs {
+                            edits::show_on_front(Arc::make_mut(&mut d.patch), new, &section);
+                            if let Some(v) = set.get(old) {
+                                d.params.insert(new.clone(), *v);
+                            }
+                        }
+                    });
+                }
             }
             Do::Duplicate => {
                 let ids = here.edit(desk, l, "Duplicate", |p| {
@@ -209,6 +253,9 @@ impl PatchView {
                 let name = if names.len() == 1 { format!("{} group", names[0]) } else { "group".to_string() };
                 let id = here.edit(desk, l, "Group", |p| {
                     let id = p.group(&chosen, &name)?;
+                    if let Some(NodeKind::Sub(s)) = p.node_mut(id).map(|n| &mut n.kind) {
+                        outputs_aside(Arc::make_mut(s));
+                    }
                     step_aside(p, l, id);
                     Some(id)
                 });
@@ -285,10 +332,10 @@ impl PatchView {
             }
             Do::Fit => {
                 let chosen = l.scene.items.iter().filter(|i| l.sel.contains(&i.id)).map(|i| i.rect()).reduce(|a, b| a.union(b));
-                l.canvas = match chosen {
-                    Some(world) => super::close_up(stage, world),
-                    None => overview(stage, l.scene.bounds),
-                };
+                let close = chosen.map(|world| super::close_up(stage, world));
+                // Again: from there to everything.
+                let there = |c: &innards_ui::widgets::Canvas| (c.zoom / l.canvas.zoom - 1.0).abs() < 0.01 && c.center.distance(l.canvas.center) * c.zoom < 3.0;
+                l.canvas = close.filter(|c| !there(c)).unwrap_or_else(|| overview(stage, l.scene.bounds));
             }
             Do::SelectAll => l.sel = l.scene.index.keys().copied().collect(),
             Do::Select(id) => {
@@ -297,6 +344,10 @@ impl PatchView {
                 if let Some(i) = l.scene.get(id) {
                     l.canvas.center = i.rect().center();
                 }
+            }
+            Do::SaveDevice => {
+                self.save = true;
+                ui.request_redraw();
             }
             Do::Inspector => self.inspector.open = !self.inspector.open,
             Do::ShowInspector => self.inspector.open = true,
@@ -318,6 +369,65 @@ impl PatchView {
             }
             Do::StopListening => desk.listen_to(None),
             Do::Expose(to) => self.expose(desk, here, l, to),
+            Do::ExposeHere => match input_at(l, l.pointer) {
+                Some(to) => self.expose(desk, here, l, to),
+                None => desk.notice("Point at an input first, then press P to make it a knob"),
+            },
+            Do::Start => {
+                let new = here.edit(desk, l, "Start with a simple voice", |p| {
+                    let new = connect::simple_voice(p);
+                    new.iter().flatten().for_each(|id| step_aside(p, l, *id));
+                    new
+                });
+                l.expect = Some(HashSet::new());
+                l.fit = new.is_some();
+            }
+            Do::Keep(id) => {
+                let Some(n) = p.node(id) else { return };
+                let NodeKind::Sub(s) = &n.kind else { return };
+                match desk.library.save_part(s, &n.label) {
+                    Ok(name) => desk.notice(format!("“{name}” is among the parts now, for every device")),
+                    Err(e) => desk.complain(format!("Couldn't keep it: {e}")),
+                }
+            }
+            Do::Alike => {
+                let Some(this) = patch_at(&here.root, here.path).cloned() else { return };
+                let (this, device) = (Arc::new(this), here.device);
+                let n = desk.edit("Change all copies", |project| {
+                    project.device_mut(device).map_or(0, |d| edits::make_alike(&mut d.patch, &this))
+                });
+                let copies = if n == 1 { "The other copy is".to_string() } else { format!("The {n} other copies are") };
+                desk.notice(format!("{copies} the same as this one now"));
+            }
+            Do::SideChain => {
+                let at = p.nodes.iter().filter(|n| matches!(n.kind, NodeKind::Input(_))).filter_map(|n| l.scene.get(n.id)).map(|i| i.rect());
+                let below = at.reduce(|a, b| a.union(b)).map_or([l.pointer.x, l.pointer.y], |b| [b.x, b.bottom() + 40.0]);
+                let ids = here.edit(desk, l, "Add side chain", |p| {
+                    let ids = [("side l", 0.0), ("side r", 50.0)].map(|(n, y)| p.add_input(n, [below[0], below[1] + y]));
+                    ids.iter().for_each(|id| step_aside(p, l, *id));
+                    ids
+                });
+                l.expect = ids.map(|i| i.into());
+                desk.notice("Pick the track with the headphones on the front");
+            }
+            Do::Tame(edges, prim, v) => {
+                let label = crate::parts::nodeface::title(&NodeKind::Prim(prim.clone())).to_lowercase();
+                let places: Vec<[f32; 2]> = edges.iter().map(|e| middle_of(l, *e)).collect();
+                let ids = here.edit(desk, l, if v.is_some() { "Turn it down" } else { "Tame the loop" }, |p| {
+                    let mut ids = Vec::new();
+                    for (e, at) in edges.iter().zip(places) {
+                        let id = edits::insert(p, *e, &label, NodeKind::Prim(prim.clone()), at);
+                        if let Some(v) = v {
+                            edits::set_input(p, Port { node: id, port: 1 }, v);
+                        }
+                        make_room(p, l, id, *e);
+                        ids.push(id);
+                    }
+                    ids
+                });
+                l.expect = ids.map(|v| v.into_iter().collect());
+                self.trouble = None;
+            }
             Do::ResetInput(to) => {
                 here.edit(desk, l, "Reset value", |p| p.disconnect(to));
             }
@@ -389,6 +499,12 @@ impl PatchView {
                 here.edit(desk, l, "Rename", |p| {
                     let name = p.fresh_label(&name.replace('/', "·"));
                     if let Some(n) = p.node_mut(id) {
+                        // A group has no other name than this one.
+                        if let NodeKind::Sub(s) = &mut n.kind
+                            && s.meta.category.is_empty()
+                        {
+                            Arc::make_mut(s).name = name.clone();
+                        }
                         n.label = name;
                     }
                 });
@@ -399,6 +515,8 @@ impl PatchView {
     /// Give an input a knob on the front of the device.
     fn expose(&mut self, desk: &mut Desk, here: &Here, l: &mut Level, to: Port) {
         let p = here.patch();
+        // What is swept keeps its sweep: the knob goes in front of it.
+        let to = connect::set_point(p, to);
         let Some((range, unit, default, doc)) = input_facts(p, to) else { return };
         let socket = l.scene.get(to.node).and_then(|i| i.face.inputs.get(to.port));
         let value = match socket.and_then(|s| s.rest.as_ref()) {
@@ -409,7 +527,7 @@ impl PatchView {
         let mut taken = HashSet::new();
         edits::knob_names(&here.root, &mut taken);
         let node = p.node(to.node).map_or(String::new(), |n| n.label.clone());
-        let base = if named { p.input_name(to).to_lowercase() } else { "amount".into() };
+        let base = if named { connect::purpose(p, to) } else { "amount".into() };
         let name = [base.clone(), format!("{node} {base}")].into_iter().chain((2..).map(|i| format!("{base} {i}"))).find(|n| !taken.contains(n)).unwrap_or(base);
         let range = if named { range } else { crate::parts::nodeface::free_range(value) };
         let curve = if range.min > 0.0 && range.max / range.min >= 50.0 { Curve::Log } else { Curve::Linear };
@@ -420,6 +538,8 @@ impl PatchView {
             U::Seconds => E::Seconds,
             U::Db => E::Db,
             U::Semitones => E::Semitones,
+            U::Cents => E::Cents,
+            U::Percent => E::Percent,
             _ => E::None,
         };
         let spec = ParamSpec { curve, unit, doc, ..ParamSpec::new(&name, value.clamp(range.min, range.max), range.min, range.max) };
@@ -452,8 +572,14 @@ impl PatchView {
                 None => return,
             },
         };
+        let kind = match kind {
+            // There are no keys to be touched in an effect.
+            NodeKind::Sub(s) if !here.site().instrument && s.meta.category == innards_devices::blocks::CATEGORY && s.name == "amplifier" => NodeKind::Sub(innards_devices::blocks::plain_amplifier()),
+            k => k,
+        };
         let label = match &kind {
             NodeKind::Prim(p) => match p {
+                Prim::Kernel(k) if matches!(k.kind.as_str(), "adsr" | "ahd" | "env.points") => "envelope".into(),
                 Prim::Kernel(k) => k.def().map_or(k.kind.clone(), |d| d.title.to_lowercase()),
                 Prim::Param(_) => "knob".into(),
                 Prim::Const(_) => "number".into(),
@@ -479,16 +605,20 @@ impl PatchView {
         };
         let (label, kind) = fresh(kind, &label);
         let knob = matches!(kind, NodeKind::Prim(Prim::Param(_))).then(|| label.clone());
+        let mut told = None;
         let id = match purpose {
             Purpose::Place => here.edit(desk, l, &format!("Add {label}"), |p| {
                 let label = p.fresh_label(&label);
                 let id = p.add_node(label, kind, at);
+                connect::set_rest(p, id);
                 step_aside(p, l, id);
+                supply(p, l, here, id, None);
                 id
             }),
             Purpose::Wire { fixed, out } => here.edit(desk, l, &format!("Add {label}"), |p| {
                 let label = p.fresh_label(&label);
                 let id = p.add_node(label, kind, at);
+                connect::set_rest(p, id);
                 let port = best_port(p, id, fixed, out);
                 let size = face_size(p, id, port, out);
                 if let Some(n) = p.node_mut(id) {
@@ -496,24 +626,41 @@ impl PatchView {
                     n.pos = Some([at[0] - if out { 0.0 } else { size.0 }, at[1] - size.1]);
                 }
                 let new = Port { node: id, port };
-                let _ = if out { p.connect(fixed, new) } else { p.connect(new, fixed) };
+                let done = if out { connect::plug(p, here.site(), fixed, new) } else { connect::plug(p, here.site(), new, fixed) };
+                told = done.told;
                 step_aside(p, l, id);
+                done.new.iter().for_each(|n| step_aside(p, l, *n));
+                supply(p, l, here, id, out.then_some(port));
                 id
             }),
             Purpose::Insert(e) => {
                 let at = middle_of(l, e);
                 here.edit(desk, l, &format!("Insert {label}"), |p| {
                     let id = edits::insert(p, e, &label, kind, at);
+                    connect::set_rest(p, id);
+                    connect::both_through(p, id, e);
                     make_room(p, l, id, e);
+                    supply(p, l, here, id, None);
                     id
                 })
             }
             Purpose::Swap(id) => here.edit(desk, l, &format!("Swap for {label}"), |p| {
-                edits::swap(p, id, kind, &label);
+                let was = face_of(p, id).map(|f| f.size);
+                let new = edits::swap(p, id, kind, &label);
+                if let Some(was) = was {
+                    spread_out(p, id, was);
+                }
+                // What stands in a cable now, as if put there by hand.
+                for (n, e) in new {
+                    make_room(p, l, n, e);
+                }
                 id
             }),
         };
         let Some(id) = id else { return };
+        if let Some(text) = told {
+            desk.notice(text);
+        }
         l.expect = Some([id].into());
         l.cable = None;
         let new = desk.p.device(here.device).and_then(|d| patch_at(&d.1.patch, here.path)).and_then(|p| Some((p.node(id)?.pos?, face_of(p, id)?.size)));
@@ -531,6 +678,48 @@ impl PatchView {
             });
             self.inspector.open = true;
         }
+    }
+}
+
+/// The input whose row is at `q`.
+fn input_at(l: &Level, q: Vec2) -> Option<Port> {
+    let i = l.scene.items.iter().find(|i| i.rect().inset(-14.0).contains(q))?;
+    let far = |s: &crate::parts::nodeface::Socket| (i.at.y + s.at.y - q.y).abs();
+    let (k, s) = i.face.inputs.iter().enumerate().min_by(|a, b| far(a.1).total_cmp(&far(b.1)))?;
+    (far(s) < 12.0).then_some(Port { node: i.id, port: k })
+}
+
+/// Parts from elsewhere: knobs whose names mean something else here get new
+/// ones. Tells the knobs this device doesn't have yet, by old and new name.
+fn welcome(root: &Patch, f: innards_engine::Fragment) -> (innards_engine::Fragment, Vec<(String, String)>) {
+    let (mut mine, mut theirs) = (HashSet::new(), HashSet::new());
+    edits::knob_names(root, &mut mine);
+    let mut p = Patch { nodes: f.nodes, edges: f.edges, ..Patch::default() };
+    edits::knob_names(&p, &mut theirs);
+    let mut names: Vec<String> = theirs.iter().cloned().collect();
+    names.sort();
+    let mut new = Vec::new();
+    for name in names {
+        let Some(spec) = find_knob(&p, &name) else { continue };
+        match find_knob(root, &name) {
+            // The very same knob: one hand for both.
+            Some(s) if s == spec => {}
+            Some(_) => {
+                let free = (2..).map(|i| format!("{name} {i}")).find(|n| !mine.contains(n) && !theirs.contains(n)).unwrap_or_default();
+                edits::respec(&mut p, &name, &ParamSpec { name: free.clone(), ..spec });
+                mine.insert(free.clone());
+                new.push((name, free));
+            }
+            None => new.push((name.clone(), name)),
+        }
+    }
+    (innards_engine::Fragment { nodes: p.nodes, edges: p.edges }, new)
+}
+
+/// Give a new part what the keys and the song have for it.
+fn supply(p: &mut Patch, l: &Level, here: &Here, id: NodeId, taken: Option<usize>) {
+    for n in connect::feed(p, here.site(), id, taken) {
+        step_aside(p, l, n);
     }
 }
 
@@ -628,12 +817,19 @@ fn middle_of(l: &Level, e: Edge) -> [f32; 2] {
 fn make_room(p: &mut Patch, l: &Level, id: NodeId, e: Edge) {
     let size = face_size(p, id, 0, true);
     let width = face_width(p, id);
-    let (Some(a), Some(b)) = (l.output(e.from), l.input(e.to)) else { return };
+    // Where things will be, not where they are sliding right now.
+    let end = |q: Port, out: bool| {
+        let n = p.node(q.node)?.pos.zip(face_of(p, q.node));
+        let at = n.and_then(|(at, f)| Some(vec2(at[0], at[1]) + if out { f.outputs.get(q.port) } else { f.inputs.get(q.port) }?.at));
+        at.or_else(|| if out { l.output(q) } else { l.input(q) })
+    };
+    let (Some(a), Some(b)) = (end(e.from, true), end(e.to, false)) else { return };
     let gap = 36.0;
     let y = [a.y - size.1, b.y - size.1];
     let at = [a.x + gap, (y[0] + y[1]) * 0.5];
     let missing = width + 2.0 * gap - (b.x - a.x);
     if b.x < a.x {
+        step_aside(p, l, id);
         return;
     }
     if missing > 0.0 {
@@ -652,6 +848,32 @@ fn make_room(p: &mut Patch, l: &Level, id: NodeId, e: Edge) {
     step_aside(p, l, id);
 }
 
+/// The outputs of a new group stand right of its widest part.
+fn outputs_aside(p: &mut Patch) {
+    let is_out = |n: &innards_engine::Node| matches!(n.kind, NodeKind::Output(_));
+    let ends = p.nodes.iter().filter(|n| !is_out(n)).filter_map(|n| Some(n.pos?[0] + face_width(p, n.id)));
+    let Some(right) = ends.reduce(f32::max) else { return };
+    let first = p.nodes.iter().filter(|n| is_out(n)).filter_map(|n| Some(n.pos?[0])).reduce(f32::min).unwrap_or(right);
+    let more = right + 80.0 - first;
+    if more > 0.0 {
+        p.nodes.iter_mut().filter(|n| is_out(n)).filter_map(|n| n.pos.as_mut()).for_each(|q| q[0] += more);
+    }
+}
+
+/// A part that has grown pushes away what is right of it and below.
+fn spread_out(p: &mut Patch, id: NodeId, was: Vec2) {
+    let (Some(at), Some(face)) = (p.node(id).and_then(|n| n.pos), face_of(p, id)) else { return };
+    let grown = face.size - was;
+    for n in p.nodes.iter_mut().filter(|n| n.id != id) {
+        let Some(q) = &mut n.pos else { continue };
+        if grown.x > 0.0 && q[0] >= at[0] + was.x - 2.0 {
+            q[0] += grown.x;
+        } else if grown.y > 0.0 && q[1] >= at[1] + was.y - 2.0 && q[0] < at[0] + face.size.x {
+            q[1] += grown.y;
+        }
+    }
+}
+
 /// Move a new part to the nearest place where it covers nothing.
 fn step_aside(p: &mut Patch, l: &Level, id: NodeId) {
     const AIR: f32 = 14.0;
@@ -660,7 +882,7 @@ fn step_aside(p: &mut Patch, l: &Level, id: NodeId) {
         .nodes
         .iter()
         .filter(|n| n.id != id)
-        .filter_map(|n| Some((n.pos?, l.scene.get(n.id)?.face.size)))
+        .filter_map(|n| Some((n.pos?, l.scene.get(n.id).map(|i| i.face.size).or_else(|| Some(face_of(p, n.id)?.size))?)))
         .map(|(q, size)| rect(q[0], q[1], size.x, size.y).inset(-AIR))
         .collect();
     let want = vec2(want[0], want[1]);
@@ -678,7 +900,7 @@ fn step_aside(p: &mut Patch, l: &Level, id: NodeId) {
     }
 }
 
-fn face_of(p: &Patch, id: NodeId) -> Option<crate::parts::nodeface::Face> {
+pub(super) fn face_of(p: &Patch, id: NodeId) -> Option<crate::parts::nodeface::Face> {
     let n = p.node(id)?;
     Some(crate::parts::nodeface::Face::new(p, n, &|i| p.edge_into(Port { node: id, port: i }).is_none().then_some(None)))
 }

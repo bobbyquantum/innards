@@ -8,9 +8,11 @@ use innards_ui::theme;
 use innards_ui::widgets::{TextField, fuzzy, list, ScrollArea};
 use innards_ui::{Align, Icon, Key, Placement, Rect, Sense, Ui, Vec2, rect, vec2};
 
-use super::{Here, Level, PatchView, edits};
+use super::{Here, Level, PatchView, edits, words};
 use crate::desk::Desk;
-use crate::parts::nodeface::{explain, family, mini, title};
+use crate::parts::nodeface::{capital, explain, family, input_facts, mini, plain, reach, title};
+use crate::parts::synonyms;
+use innards_devices::blocks;
 
 #[derive(Clone)]
 pub(super) enum Pick {
@@ -33,6 +35,8 @@ struct Entry {
     name: String,
     group: &'static str,
     doc: String,
+    /// Other words for it.
+    also: String,
     pick: Pick,
     ins: usize,
     outs: usize,
@@ -58,8 +62,8 @@ pub(super) struct Finder {
 const SIZE: Vec2 = vec2(560.0, 440.0);
 
 /// Order of the groups when nothing is searched for.
-const GROUPS: [&str; 20] = [
-    "Values", "Maths", "Voice", "Song", "Oscillator", "Physical", "Sampler", "Voice synthesis", "Filter", "Dynamics", "Time", "Space", "Pitch",
+const GROUPS: [&str; 22] = [
+    "My own", "Building blocks", "Values", "Maths", "Voice", "Song", "Oscillator", "Physical", "Sampler", "Voice synthesis", "Filter", "Dynamics", "Time", "Space", "Pitch",
     "Spectral", "Modulation", "Utility", "Used in this device", "Circuits", "Instruments", "Effects",
 ];
 
@@ -90,25 +94,29 @@ fn subs(p: &Patch, into: &mut BTreeMap<String, Arc<Patch>>) {
     }
 }
 
-fn entries(root: &Patch, here: &Patch) -> Vec<Entry> {
+fn entries(root: &Patch, here: &Patch, own: &[Arc<Patch>]) -> Vec<Entry> {
     let mut out = Vec::new();
     let mut add = |name: String, group, doc, kind: NodeKind| {
         let (ins, outs) = (kind.num_inputs(), kind.num_outputs());
-        out.push(Entry { name, group, doc, pick: Pick::Kind(kind), ins, outs });
+        out.push(Entry { name, group, doc, also: words::of(&kind), pick: Pick::Kind(kind), ins, outs });
     };
+    for p in own {
+        let kind = NodeKind::Sub(p.clone());
+        add(p.name.clone(), "My own", explain(&kind), kind);
+    }
     for p in Prim::palette() {
         let group = family(&p);
         let kind = NodeKind::Prim(p);
         add(title(&kind), group, explain(&kind), kind);
     }
     for d in innards_dsp::registry() {
-        add(d.title.into(), group_name(d.group), d.doc.into(), NodeKind::Prim(Prim::kernel(d.kind)));
+        add(d.title.into(), group_name(d.group), plain(d.doc), NodeKind::Prim(Prim::kernel(d.kind)));
     }
     let mut inside = BTreeMap::new();
     subs(root, &mut inside);
     for (name, s) in inside {
         // A patch can't contain itself.
-        if s.name != here.name {
+        if s.name != here.name && blocks::find(&s.name).is_none_or(|b| !Arc::ptr_eq(&b.patch, &s)) {
             add(name, "Used in this device", explain(&NodeKind::Sub(s.clone())), NodeKind::Sub(s));
         }
     }
@@ -123,7 +131,20 @@ fn entries(root: &Patch, here: &Patch) -> Vec<Entry> {
             name: p.name.clone(),
             group: if p.inputs.is_empty() { "Instruments" } else { "Effects" },
             doc: p.meta.blurb.clone(),
+            also: synonyms::of(d.id).into(),
             pick: Pick::Stock(d.id),
+            ins: p.inputs.len(),
+            outs: p.outputs.len(),
+        });
+    }
+    for b in blocks::all() {
+        let p = &b.patch;
+        out.push(Entry {
+            name: capital(&p.name),
+            group: "Building blocks",
+            doc: p.meta.blurb.clone(),
+            also: b.also.into(),
+            pick: Pick::Kind(NodeKind::Sub(p.clone())),
             ins: p.inputs.len(),
             outs: p.outputs.len(),
         });
@@ -134,8 +155,11 @@ fn entries(root: &Patch, here: &Patch) -> Vec<Entry> {
 }
 
 impl Finder {
-    pub fn open(&mut self, ui: &mut Ui, p: &Patch, here: &Here, purpose: Purpose, at: Vec2) {
-        self.all = entries(&here.root, p);
+    pub fn open(&mut self, ui: &mut Ui, desk: &Desk, here: &Here, purpose: Purpose, at: Vec2) {
+        let p = here.patch();
+        let lib = &desk.library;
+        let own: Vec<Arc<Patch>> = lib.parts().iter().chain(&lib.devices()).filter_map(|s| lib.load_device(s).ok()).collect();
+        self.all = entries(&here.root, p, &own);
         self.query.clear();
         self.asked = None;
         self.purpose = purpose;
@@ -194,17 +218,24 @@ impl Finder {
         } else {
             let mut hits: Vec<(f32, usize)> = Vec::new();
             for (i, e) in self.all.iter().enumerate().filter(|(_, e)| self.fits(e)) {
-                let name = fuzzy(&q, &e.name).map(|s| s.0 as f32 + 100.0 + if e.name.to_lowercase().starts_with(&q) { 200.0 } else { 0.0 });
+                let name = fuzzy(&q, &e.name).map(|s| {
+                    let s = s.0 as f32 + 100.0;
+                    if e.name.to_lowercase().starts_with(&q) { s + 400.0 } else { s.min(400.0) }
+                });
                 let id = match &e.pick {
                     // Its short name in full: exactly that.
-                    Pick::Kind(NodeKind::Prim(Prim::Kernel(k))) if k.kind == q => Some(1000.0),
-                    Pick::Kind(NodeKind::Prim(p)) if p.name() == q => Some(1000.0),
+                    Pick::Kind(NodeKind::Prim(Prim::Kernel(k))) if k.kind == q => Some(1e6),
+                    Pick::Kind(NodeKind::Prim(p)) if p.name() == q => Some(1e6),
                     _ => None,
                 };
+                let also = words::fit(&q, &e.also).map(|f| 160.0 + 300.0 * f);
                 let group = e.group.to_lowercase().starts_with(&q).then_some(60.0);
                 let doc = e.doc.to_lowercase().contains(&q).then_some(20.0);
-                if let Some(s) = [name, id, group, doc].into_iter().flatten().reduce(f32::max) {
-                    hits.push((s, i));
+                if let Some(s) = [name, id, also, group, doc].into_iter().flatten().reduce(f32::max) {
+                    // Bricks before whole houses, unless they're called that.
+                    let house = matches!(e.group, "Instruments" | "Effects" | "Circuits");
+                    let named = e.name.to_lowercase() == q;
+                    hits.push((if house && !named { s - 150.0 } else { s }, i));
                 }
             }
             hits.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -212,6 +243,16 @@ impl Finder {
         }
         self.rows = rows;
         self.chosen = self.rows.iter().position(Result::is_ok).unwrap_or(0);
+    }
+
+    /// What was found, best first.
+    #[cfg(test)]
+    pub fn names(&self) -> Vec<&str> {
+        self.rows.iter().filter_map(|r| Some(self.all[(*r).ok()?].name.as_str())).collect()
+    }
+    #[cfg(test)]
+    pub fn first(&self) -> Option<&str> {
+        self.names().first().copied()
     }
 
     fn step(&mut self, by: i32) {
@@ -331,22 +372,38 @@ impl PatchView {
                 NodeKind::Sub(p) => p.inputs.clone(),
                 _ => vec![],
             };
-            for (what, names) in [("In", ins), ("Out", edits::outputs(&kind))] {
-                if names.is_empty() || side.h < 34.0 {
-                    continue;
+            let st = theme::small().size(10.5).color(theme::BONE_DIM);
+            let lh = 15.0;
+            let outs = edits::outputs(&kind);
+            let out_lines = if outs.is_empty() { vec![] } else { ui.p.wrap(&outs.join(", "), &st, side.w - 30.0) };
+            let out_lines = &out_lines[..out_lines.len().min(2)];
+            if !ins.is_empty() {
+                // What each takes, from where to where.
+                let mut one = Patch::default();
+                let id = one.add_node("it".into(), kind.clone(), [0.0; 2]);
+                let room = side.h - out_lines.len() as f32 * lh - 14.0;
+                let fit = ((room / lh) as usize).max(1);
+                let shown = if ins.len() > fit { fit.saturating_sub(1) } else { ins.len() };
+                for (i, name) in ins.iter().take(shown).enumerate() {
+                    let q = side.take_top(lh);
+                    let facts = input_facts(&one, Port { node: id, port: i });
+                    let maths = matches!(&kind, NodeKind::Prim(p) if !matches!(p, Prim::Kernel(_) | Prim::Circuit { .. }));
+                    let right = facts.filter(|_| !maths).map_or(String::new(), |f| reach(&f.0, f.1));
+                    let w = ui.p.text_in(q, Align::Right, &right, &st.color(theme::BONE_FAINT.mix(theme::BONE_DIM, 0.6)));
+                    let left = ui.p.ellipsize(name, &st, q.w - w - 8.0);
+                    ui.p.text_in(q, Align::Left, &left, &st.color(theme::BONE));
                 }
-                let st = theme::small().size(10.5).color(theme::BONE_DIM);
-                ui.p.text_in(rect(side.x, side.y, 30.0, 14.0), Align::Left, what, &st.color(hue.base));
-                let mut lines = ui.p.wrap(&names.join(", "), &st, side.w - 30.0);
-                let lh = ui.p.line_height(&st);
-                let fit = ((side.h - 4.0) / lh) as usize;
-                if lines.len() > fit {
-                    lines.truncate(fit);
+                if shown < ins.len() {
+                    ui.p.text_in(side.take_top(lh), Align::Left, &format!("and {} more", ins.len() - shown), &st);
                 }
-                for (i, line) in lines.iter().enumerate() {
-                    ui.p.text_in(rect(side.x + 30.0, side.y + i as f32 * lh, side.w - 30.0, 14.0), Align::Left, line, &st);
+                side.skip_top(6.0);
+            }
+            for (i, line) in out_lines.iter().enumerate() {
+                let q = side.take_top(lh);
+                if i == 0 {
+                    ui.p.text_in(q, Align::Left, "Out", &st.color(hue.base));
                 }
-                side.skip_top(lines.len() as f32 * lh + 8.0);
+                ui.p.text_in(rect(q.x + 30.0, q.y, q.w - 30.0, q.h), Align::Left, line, &st);
             }
         });
         if let Some(k) = done {

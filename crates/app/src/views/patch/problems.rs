@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use innards_engine::{Edge, NodeId, NodeKind, Patch, Prim, find_by_labels, patch_at};
+use innards_engine::{Edge, NodeId, NodeKind, Patch, Port, Prim, find_by_labels, patch_at};
 use innards_ui::theme;
 use innards_ui::widgets::Button;
 use innards_ui::{Align, Icon, Rect, Ui, rect, vec2};
@@ -18,6 +18,80 @@ pub(super) struct Problem {
     pub fix: Option<(&'static str, Do)>,
     /// It is somewhere else.
     pub elsewhere: Option<Vec<NodeId>>,
+}
+
+/// A device that made far too much noise a moment ago.
+#[derive(Clone, Copy)]
+pub(super) struct Trouble {
+    device: u64,
+    /// The loudest it got; 0 if it ran away beyond all numbers.
+    peak: f32,
+    seen: f64,
+}
+
+/// How long it is talked about after it has calmed down.
+const TALK: f64 = 6.0;
+
+/// What to say about too much noise, and what would help.
+fn too_much(t: Trouble, root: &Patch, path: &[NodeId]) -> Problem {
+    let p = patch_at(root, path);
+    let mut out = Problem { text: String::new(), nodes: HashSet::new(), fix: None, elsewhere: None };
+    let db = innards_ui::widgets::Unit::Db.format(20.0 * t.peak.max(1.0).log10());
+    let how = if t.peak == 0.0 || t.peak >= 1000.0 { "without end".to_string() } else { format!("{db} too loud") };
+    let loops = p.map_or(vec![], back_edges);
+    if !loops.is_empty() {
+        out.text = format!("A loop feeds itself more than it loses: it grew {how}.");
+        out.nodes = loops.iter().flat_map(|e| [e.from.node, e.to.node]).collect();
+        out.fix = Some(("Tame the loop", Do::Tame(loops, Prim::Tanh, None)));
+    } else if let Some(up) = looping(root, &mut vec![]) {
+        out.text = format!("A loop feeds itself more than it loses: it grew {how}.");
+        out.elsewhere = Some(up);
+    } else {
+        out.text = if t.peak == 0.0 { "Something was divided or raised beyond all numbers and began again.".into() } else { format!("This is {how}.") };
+        let ends: Vec<Edge> =
+            root.edges.iter().copied().filter(|e| root.node(e.to.node).is_some_and(|n| matches!(n.kind, NodeKind::Output(_)))).collect();
+        if t.peak > 0.0 && path.is_empty() && !ends.is_empty() {
+            let down = 10f32.powf((-t.peak.log10() - 0.5).floor()).max(1e-4);
+            out.fix = Some(("Turn it down", Do::Tame(ends, Prim::Mul, Some(down))));
+        } else if !path.is_empty() {
+            out.elsewhere = Some(vec![]);
+        }
+    }
+    out
+}
+
+/// The cable of a loop where a limit helps most: behind the place where the
+/// sound from outside joins it, so that all the rest of the loop is limited.
+/// None if there is a limit already.
+fn back_edges(p: &Patch) -> Vec<Edge> {
+    let all: HashSet<NodeId> = p.nodes.iter().map(|n| n.id).collect();
+    let round: Vec<Edge> = p.edges.iter().copied().filter(|e| on_loop(p, e, &all)).collect();
+    let is = |id: NodeId, prim: Prim| p.node(id).is_some_and(|n| matches!(&n.kind, NodeKind::Prim(x) if x.name() == prim.name()));
+    if round.iter().any(|e| is(e.from.node, Prim::Tanh)) {
+        return vec![];
+    }
+    let joins = |e: &Edge| {
+        p.edges.iter().any(|x| {
+            let number = p.node(x.from.node).is_some_and(|n| matches!(n.kind, NodeKind::Prim(Prim::Const(_) | Prim::Param(_))));
+            x.to.node == e.from.node && !number && !round.contains(x)
+        })
+    };
+    let best = round.iter().find(|e| joins(e)).or_else(|| round.iter().find(|e| is(e.from.node, Prim::Delay1))).or(round.first());
+    best.copied().into_iter().collect()
+}
+
+/// The first patch inside with a loop in it.
+fn looping(p: &Patch, path: &mut Vec<NodeId>) -> Option<Vec<NodeId>> {
+    if !back_edges(p).is_empty() {
+        return Some(path.clone());
+    }
+    p.nodes.iter().find_map(|n| {
+        let NodeKind::Sub(s) = &n.kind else { return None };
+        path.push(n.id);
+        let found = looping(s, path);
+        path.pop();
+        found
+    })
 }
 
 /// Paths of labels as in `/voice/osc`.
@@ -46,6 +120,10 @@ pub(super) fn explain(error: &str, root: &Patch, path: &[NodeId]) -> Problem {
         paths(list).into_iter().for_each(&mut mark);
         out.text = "This loop has no time to go round. One sample of delay in it is enough.".into();
         let inside = |e: &&Edge| out.nodes.contains(&e.from.node) && out.nodes.contains(&e.to.node);
+        let lines = out.nodes.iter().filter_map(|n| p.node(*n)).any(|n| matches!(&n.kind, NodeKind::Prim(Prim::Kernel(k)) if k.def().is_some_and(|d| d.group == "time")));
+        if lines {
+            out.text = "A loop needs one sample of delay of its own, even with a delay line in it.".into();
+        }
         // Best in the cable that runs backwards.
         let x = |id: NodeId| p.node(id).and_then(|n| n.pos).map_or(0.0, |q| q[0]);
         let back = p.edges.iter().filter(inside).filter(|e| on_loop(p, e, &out.nodes)).max_by(|a, b| {
@@ -85,6 +163,30 @@ pub(super) fn explain(error: &str, root: &Patch, path: &[NodeId]) -> Problem {
     out
 }
 
+/// Parts are there, but none of them is heard.
+fn unheard(here: &Here) -> Option<Problem> {
+    let p = &here.root;
+    let speaker = p.nodes.iter().find(|n| matches!(n.kind, NodeKind::Output(0)))?;
+    let heard = p.edges.iter().any(|e| p.node(e.to.node).is_some_and(|n| matches!(n.kind, NodeKind::Output(_))));
+    if heard || !here.path.is_empty() {
+        return None;
+    }
+    // The last one in the chain that makes or changes sound.
+    let end = p.nodes.iter().rev().find(|n| {
+        let sound = match &n.kind {
+            NodeKind::Prim(Prim::Kernel(k)) => k.def().is_some_and(|d| d.group != "modulation"),
+            NodeKind::Prim(Prim::Circuit { .. } | Prim::Mul | Prim::Add | Prim::VoiceSum) => true,
+            NodeKind::Sub(s) => s.outputs.iter().any(|o| o == "out" || o == "left"),
+            _ => false,
+        };
+        sound && !p.edges.iter().any(|e| e.from.node == n.id)
+    })?;
+    let to = Port { node: speaker.id, port: 0 };
+    let from = Port { node: end.id, port: 0 };
+    let text = format!("Nothing reaches the output yet. {} is the end of the chain.", crate::parts::nodeface::capital(&end.label));
+    Some(Problem { text, nodes: HashSet::new(), fix: Some(("Connect it", Do::Connect { from, to, was: None })), elsewhere: None })
+}
+
 /// Can the signal get from the end of `e` back to its start?
 fn on_loop(p: &Patch, e: &Edge, within: &HashSet<NodeId>) -> bool {
     let mut seen = HashSet::new();
@@ -107,15 +209,40 @@ impl PatchView {
 
     pub(super) fn problem_bar(&mut self, ui: &mut Ui, desk: &mut Desk, r: Rect, here: &Here, todo: &mut Vec<Do>) {
         let id = ui.id("problem");
-        let problem = desk.studio.error(here.device).map(|e| explain(e, &here.root, here.path));
+        let now = ui.time();
+        if let Some(t) = desk.studio.device(here.device).map(|h| h.trouble())
+            && (t.hot > 0.0 || t.lost)
+        {
+            let before = self.trouble.filter(|b| b.device == here.device && now - b.seen < TALK).map_or(0.0, |b| b.peak);
+            self.trouble = Some(Trouble { device: here.device, peak: t.hot.max(before), seen: now });
+        }
+        self.trouble = self.trouble.filter(|t| now - t.seen < TALK);
+        let error = desk.studio.error(here.device);
+        let loud = self.trouble.filter(|t| error.is_none() && t.device == here.device);
+        let problem = error.map(|e| explain(e, &here.root, here.path)).or(loud.map(|t| too_much(t, &here.root, here.path)));
+        let comfort = if loud.is_some() { "Your ears are safe: it is held down until it behaves." } else { "Until then, the last working version keeps playing." };
+        let problem = problem.or_else(|| unheard(here));
+        let calm = error.is_none() && loud.is_none();
         let show = ui.animate_bool(id, problem.is_some());
         let Some(p) = problem else { return };
         let small = theme::small().color(theme::BONE_DIM);
         let button = p.fix.as_ref().map(|f| f.0).or(p.elsewhere.is_some().then_some("Show me"));
         let bw = button.map_or(0.0, |b| ui.p.text_width(b, &theme::strong()) + 34.0);
-        let tw = ui.p.text_width(&p.text, &theme::body()).min(r.w - bw - 110.0);
+        let tw = ui.p.text_width(&p.text, &theme::body()).max(ui.p.text_width(comfort, &small)).min(r.w - bw - 110.0);
+        if calm {
+            // Advice, not an alarm. Notices have the lowest line.
+            let tw = ui.p.text_width(&p.text, &small);
+            let q = rect(r.center().x - (tw + bw + 24.0) * 0.5, r.bottom() - 112.0, tw + bw + 24.0, 30.0);
+            ui.p.text_in(rect(q.x, q.y, tw + 4.0, q.h), Align::Left, &p.text, &small);
+            if let (Some(b), Some((_, d))) = (button, &p.fix)
+                && Button::new(b).framed().show(ui, rect(q.right() - bw - 8.0, q.y + 2.0, bw, 26.0)).clicked
+            {
+                todo.push(d.clone());
+            }
+            return;
+        }
         let w = tw + bw + 64.0;
-        let q = rect(r.center().x - w * 0.5, r.bottom() - 70.0 + 30.0 * (1.0 - show), w, 52.0);
+        let q = rect(r.center().x - w * 0.5, r.bottom() - 112.0 + 30.0 * (1.0 - show), w, 52.0);
         ui.opacity(show, |ui| {
             ui.interact(id.with("block"), q, innards_ui::Sense::BLOCK);
             ui.p.plate(q, theme::R_PLATE, theme::PLATE.alpha(0.97), 1.0, theme::WARN);
@@ -123,7 +250,7 @@ impl PatchView {
             let t = rect(q.x + 46.0, q.y + 9.0, tw + 4.0, 17.0);
             let line = ui.p.ellipsize(&p.text, &theme::body(), t.w);
             ui.p.text_in(t, Align::Left, &line, &theme::body());
-            ui.p.text_in(rect(t.x, t.bottom(), t.w, 16.0), Align::Left, "Until then, the last working version keeps playing.", &small);
+            ui.p.text_in(rect(t.x, t.bottom(), t.w, 16.0), Align::Left, comfort, &small);
             if let Some(b) = button {
                 let at = rect(q.right() - bw - 12.0, q.y + 12.0, bw, 28.0);
                 if Button::new(b).primary().show(ui, at).clicked {
