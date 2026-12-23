@@ -6,7 +6,7 @@ mod chip;
 mod drawbar;
 mod glass;
 mod haze;
-mod parts;
+pub mod parts;
 mod prism;
 mod silk;
 mod squelch;
