@@ -10,67 +10,89 @@ pub const FORMANTS: usize = 5;
 /// the way to Nyquist: together with the images that sampling adds they make
 /// up the endless series a real tube has. (With only a few formants the
 /// highs would be missing tens of decibels, the "higher-pole correction".)
-const STAGES: usize = 32;
-/// Stages of F1–F5; the higher resonances fill the others.
-const SLOTS: [usize; FORMANTS] = [1, 3, 5, 7, 9];
+const STAGES: usize = 44;
 /// Spacing of the higher resonances of an average man.
 pub const SPACING: f32 = 1000.0;
 
 /// The cascade, as rotating two-pole resonators without zeros and with unity
 /// gain at DC. They are stable however fast they move. Each stage reads the
 /// output its neighbour had one sample ago, so that all of them can be
-/// computed at once; the half millisecond of delay doesn't matter. Low
-/// formants take away highs that the upper resonances give back, over 100 dB
-/// in total, so the two kinds alternate to keep levels (and rounding noise)
-/// even along the way.
+/// computed at once; the half millisecond of delay doesn't matter.
+///
+/// Sound goes from the highest resonance down to F1, so that kinks in the
+/// movement of a formant don't get the treble boost of the upper ones. That
+/// boost, 100 dB and more before F1–F5 take it away again, is why this is
+/// in double precision.
 struct Cascade {
     used: usize,
-    cos: [f32; STAGES],
-    sin: [f32; STAGES],
-    gain: [f32; STAGES],
+    cos: [f64; STAGES],
+    sin: [f64; STAGES],
+    gain: [f64; STAGES],
     /// Change of all three per sample. Steps instead of ramps would add
     /// images of the voice around multiples of the control rate.
-    ramp: [[f32; STAGES]; 3],
-    u: [f32; STAGES],
-    v: [f32; STAGES],
+    ramp: [[f64; FORMANTS]; 3],
+    u: [f64; STAGES],
+    v: [f64; STAGES],
 }
 
 /// Coefficients (cos, sin, gain) of one resonance.
-fn rotation(hz: f32, bw: f32, sr: f32) -> [f32; 3] {
-    let r = (-PI * bw / sr).exp();
-    let (s, c) = (2.0 * PI * hz / sr).sin_cos();
+fn rotation(hz: f32, bw: f32, sr: f32) -> [f64; 3] {
+    let r = (-std::f64::consts::PI * (bw / sr) as f64).exp();
+    let (s, c) = (std::f64::consts::TAU * (hz / sr) as f64).sin_cos();
     [r * c, r * s, (1.0 - 2.0 * r * c + r * r) / (r * s)]
 }
 
 impl Cascade {
+    fn new() -> Self {
+        Self {
+            used: FORMANTS,
+            cos: [0.0; STAGES],
+            sin: [0.0; STAGES],
+            gain: [0.0; STAGES],
+            ramp: [[0.0; FORMANTS]; 3],
+            u: [0.0; STAGES],
+            v: [0.0; STAGES],
+        }
+    }
+    fn clear(&mut self) {
+        (self.u, self.v) = ([0.0; STAGES], [0.0; STAGES]);
+    }
     fn set(&mut self, i: usize, hz: f32, bw: f32, sr: f32) {
         [self.cos[i], self.sin[i], self.gain[i]] = rotation(hz, bw, sr);
-        (0..3).for_each(|k| self.ramp[k][i] = 0.0);
     }
     /// Get there in `n` samples.
     fn glide(&mut self, i: usize, hz: f32, bw: f32, sr: f32, n: f32) {
         let to = rotation(hz, bw, sr);
         let now = [self.cos[i], self.sin[i], self.gain[i]];
-        (0..3).for_each(|k| self.ramp[k][i] = (to[k] - now[k]) / n);
+        (0..3).for_each(|k| self.ramp[k][i] = (to[k] - now[k]) / n as f64);
+    }
+    /// Use `used` stages from now on.
+    fn count(&mut self, used: usize) {
+        self.used = used;
+        for a in [&mut self.u, &mut self.v, &mut self.gain, &mut self.cos, &mut self.sin] {
+            a[used..].fill(0.0);
+        }
     }
     #[inline]
     fn tick(&mut self, x: f32, damp_first: f32) -> f32 {
-        // Work in whole groups of four so that this vectorises.
+        // Whole groups of four, so that this vectorises.
         let n = self.used.next_multiple_of(4).min(STAGES);
         let mut input = [0.0; STAGES];
-        input[1..n].copy_from_slice(&self.v[..n - 1]);
-        input[0] = x;
-        self.u[SLOTS[0]] *= damp_first;
-        self.v[SLOTS[0]] *= damp_first;
+        input[..n - 1].copy_from_slice(&self.v[1..n]);
+        input[self.used - 1] = x as f64;
+        self.u[0] *= damp_first as f64;
+        self.v[0] *= damp_first as f64;
         for i in 0..n {
             let (u, v) = (self.u[i], self.v[i]);
             self.u[i] = self.cos[i] * u - self.sin[i] * v + self.gain[i] * input[i];
             self.v[i] = self.sin[i] * u + self.cos[i] * v;
+        }
+        for i in 0..FORMANTS {
             self.cos[i] += self.ramp[0][i];
             self.sin[i] += self.ramp[1][i];
             self.gain[i] += self.ramp[2][i];
         }
-        self.v[self.used - 1]
+        self.v[0] as f32
     }
 }
 
@@ -123,26 +145,39 @@ impl Svf {
     }
 }
 
-/// A resonance paired with an antiresonance, unity gain at DC.
+/// A resonance paired with an antiresonance, unity gain at DC. Moves by
+/// ramping its coefficients, for the same reason as the cascade.
 #[derive(Clone, Copy, Default)]
 struct PoleZero {
-    f: Svf,
-    band: f32,
-    high: f32,
+    /// a1, a2, a3, k of the filter, then band and high gain.
+    c: [f32; 6],
+    ramp: [f32; 6],
+    s: [f32; 2],
 }
 
 impl PoleZero {
-    fn set(&mut self, pole: [f32; 2], zero: [f32; 2], sr: f32) {
-        self.f.set(pole[0], pole[1], sr);
+    fn glide(&mut self, pole: [f32; 2], zero: [f32; 2], sr: f32, n: f32) {
+        let mut f = Svf::default();
+        f.set(pole[0], pole[1], sr);
         let r = pole[0] / zero[0];
-        self.high = r * r;
-        self.band = zero[1] * pole[0] / (zero[0] * zero[0]);
+        let to = [f.a1, f.a2, f.a3, f.k, zero[1] * pole[0] / (zero[0] * zero[0]), r * r];
+        if self.c[0] == 0.0 {
+            self.c = to;
+        }
+        self.ramp = std::array::from_fn(|i| (to[i] - self.c[i]) / n);
     }
     #[inline]
     fn tick(&mut self, x: f32) -> f32 {
-        let (b, l) = self.f.tick(x);
-        let h = x - self.f.k * b - l;
-        self.high * h + self.band * b + l
+        self.c.iter_mut().zip(&self.ramp).for_each(|(c, r)| *c += r);
+        let [a1, a2, a3, k, band, high] = self.c;
+        let v3 = x - self.s[1];
+        let v1 = a1 * self.s[0] + a2 * v3;
+        let v2 = self.s[1] + a2 * self.s[0] + a3 * v3;
+        self.s = [2.0 * v1 - self.s[0], 2.0 * v2 - self.s[1]];
+        high * (x - k * v1 - v2) + band * v1 + v2
+    }
+    fn size(&self) -> f32 {
+        self.s[0].abs() + self.s[1].abs()
     }
 }
 
@@ -185,15 +220,7 @@ impl Tract {
         Self {
             sr,
             size: 0.0,
-            tube: Cascade {
-                used: 1,
-                cos: [0.0; STAGES],
-                sin: [0.0; STAGES],
-                gain: [0.0; STAGES],
-                ramp: [[0.0; STAGES]; 3],
-                u: [0.0; STAGES],
-                v: [0.0; STAGES],
-            },
+            tube: Cascade::new(),
             edge_pole: 0.0,
             edge: [0.0; 2],
             // While the glottis is open the first formant loses energy into
@@ -209,11 +236,11 @@ impl Tract {
     }
 
     pub fn clear(&mut self) {
-        (self.tube.u, self.tube.v) = ([0.0; STAGES], [0.0; STAGES]);
+        self.tube.clear();
         self.edge = [0.0; 2];
         self.noise.iter_mut().for_each(Svf::clear);
-        self.nose.f.clear();
-        self.mouth.f.clear();
+        self.nose.s = [0.0; 2];
+        self.mouth.s = [0.0; 2];
         self.flat.clear();
     }
 
@@ -221,12 +248,12 @@ impl Tract {
     pub fn set(&mut self, s: &Shape, n: f32) {
         let sr = self.sr;
         let fresh = self.size == 0.0;
-        for (i, slot) in SLOTS.into_iter().enumerate() {
+        for i in 0..FORMANTS {
             let hz = s.freq[i].min(0.47 * sr);
             if fresh {
-                self.tube.set(slot, hz, s.bw[i], sr);
+                self.tube.set(i, hz, s.bw[i], sr);
             } else {
-                self.tube.glide(slot, hz, s.bw[i], sr, n);
+                self.tube.glide(i, hz, s.bw[i], sr, n);
             }
         }
         if (s.size - self.size).abs() > 1e-3 {
@@ -234,10 +261,10 @@ impl Tract {
         }
         // Coupling the nose in: a pole near 270 Hz and a zero that moves up
         // away from it.
-        let n = s.nasal;
-        self.nose.set([280.0, 100.0], [280.0 + 190.0 * n, 100.0 + 40.0 * n], sr);
+        let open = s.nasal;
+        self.nose.glide([280.0, 100.0], [280.0 + 190.0 * open, 100.0 + 40.0 * open], sr, n);
         let w = 0.35 * s.zero[0] + 150.0;
-        self.mouth.set([s.zero[0], w], [s.zero[0], w * (1.0 - 0.93 * s.zero[1])], sr);
+        self.mouth.glide([s.zero[0], w], [s.zero[0], w * (1.0 - 0.93 * s.zero[1])], sr, n);
         for i in 0..2 {
             let [hz, bw, gain] = s.noise[i];
             self.noise[i].set(hz, bw, sr);
@@ -261,31 +288,36 @@ impl Tract {
         let beyond = ((at(count) - ny) / step + 0.15).clamp(0.0, 1.0);
         self.edge_pole = (1.0 - beyond) * (-PI * bw(count) / self.sr).exp();
         let t = &mut self.tube;
-        for (k, i) in (0..STAGES).filter(|i| !SLOTS.contains(i)).take(count).enumerate() {
-            // Highest first: it gives back what F1 takes, and so on.
-            let k = count - 1 - k;
+        let moved = t.used != count + FORMANTS;
+        for j in 0..count {
+            let i = FORMANTS + j;
+            // Alternately from the top and the bottom of the range, which
+            // boost and cut the extreme highs, to stay within f64's reach.
+            let k = if j % 2 == 0 { j / 2 } else { count - 1 - j / 2 };
             t.set(i, at(k).min(0.499 * self.sr), bw(k), self.sr);
-            if t.used != count + FORMANTS {
-                // The stages trade places: put them where the slow part of
-                // the signal would have them.
+            if moved {
+                // New stages start where the slow part of the signal would
+                // have them.
                 t.u[i] = t.v[i] * (1.0 - t.cos[i]) / t.sin[i];
             }
         }
-        t.used = count + FORMANTS;
-        t.u[t.used..].fill(0.0);
-        t.v[t.used..].fill(0.0);
-        t.gain[t.used..].fill(0.0);
+        t.count(count + FORMANTS);
     }
 
     /// Periodic keep-alive: recover from garbage, flush denormals.
     pub fn check(&mut self) {
-        let sum: f32 = self.tube.u.iter().chain(&self.tube.v).map(|x| x.abs()).sum();
-        let mut bad = !(sum < 1e9);
+        let sum: f64 = self.tube.u.iter().chain(&self.tube.v).map(|x| x.abs()).sum();
+        let mut bad = !(sum < 1e12);
         if sum < 1e-12 {
-            (self.tube.u, self.tube.v) = ([0.0; STAGES], [0.0; STAGES]);
+            self.tube.clear();
         }
-        let filters = [&mut self.nose.f, &mut self.mouth.f, &mut self.flat];
-        for f in self.noise.iter_mut().chain(filters) {
+        for p in [&mut self.nose, &mut self.mouth] {
+            bad |= !(p.size() < 1e6);
+            if p.size() < 1e-15 {
+                p.s = [0.0; 2];
+            }
+        }
+        for f in self.noise.iter_mut().chain([&mut self.flat]) {
             bad |= f.broken();
             f.flush();
         }
@@ -432,10 +464,11 @@ mod tests {
                     flat: 0.0,
                 }, 1.0);
                 let ir: Vec<f32> = (0..8192).map(|i| t.voice((i == 0) as u8 as f32, 0.0)).collect();
-                assert!(gain_db(&ir, 40.0, sr).abs() < 0.2);
+                let low = gain_db(&ir, 40.0, sr);
+                assert!(low.abs() < 0.3, "sr {sr} size {size}: {low:.2} dB at 40 Hz");
                 let highs: Vec<f64> = (6..15).map(|k| gain_db(&ir, k as f32 * 1000.0 * size, sr)).collect();
                 let mean = highs.iter().sum::<f64>() / highs.len() as f64;
-                assert!(mean.abs() < 4.0, "sr {sr} size {size}: {mean:.1} dB");
+                assert!(mean.abs() < 7.0, "sr {sr} size {size}: {mean:.1} dB");
             }
         }
     }

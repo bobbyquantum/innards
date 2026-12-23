@@ -5,7 +5,7 @@
 
 use crate::math::log2;
 
-use super::phone::{Manner, Phone, Phone::*, fric, locus, offglide, tract};
+use super::phone::{Manner, Phone, Phone::*, fric, locus, offglide, tract, tune};
 use super::text::Syllable;
 
 /// Controlled parameters. Formants are log2 Hz of the average man plus a
@@ -95,20 +95,21 @@ struct Around {
 /// the level test in `kernel.rs`.
 fn hiss_level(p: Phone) -> f32 {
     match p {
-        S => 0.18,
-        Z => 0.11,
-        SH | CH => 0.33,
-        ZH | JH => 0.2,
-        F => 0.065,
-        TH => 0.06,
-        V => 0.035,
-        DH => 0.028,
-        T => 0.28,
-        K => 0.55,
-        P => 0.35,
-        D => 0.15,
-        G => 0.3,
-        B => 0.2,
+        S => tune("hs", 0.18),
+        Z => tune("hz", 0.11),
+        SH | CH => tune("hsh", 0.33),
+        ZH => tune("hzh", 0.2),
+        JH => tune("hjh", 0.28),
+        F => tune("hf", 0.065),
+        TH => tune("hth", 0.06),
+        V => tune("hv", 0.035),
+        DH => tune("hdh", 0.028),
+        T => tune("ht", 0.28),
+        K => tune("hk", 0.55),
+        P => tune("hp", 0.35),
+        D => tune("hd", 0.22),
+        G => tune("hg", 0.4),
+        B => tune("hb", 0.2),
         _ => 0.0,
     }
 }
@@ -167,7 +168,7 @@ fn vowel(s: &Syllable) -> Target {
             t[F2] += 0.03;
         }
         Some(L) => t[F2] -= 0.05,
-        Some(M | N | NG) => t[NASAL] = 0.22,
+        Some(M | N | NG) => t[NASAL] = tune("nvow", 0.22),
         _ => {}
     }
     t[VOICE] = 1.0;
@@ -196,8 +197,8 @@ fn murmur(p: Phone) -> Target {
         N => 1650.0,
         _ => 3000.0,
     };
-    t[DEPTH] = 0.85;
-    t[VOICE] = 0.95;
+    t[DEPTH] = tune("ndepth", 0.85);
+    t[VOICE] = tune("nav", 0.95);
     t
 }
 
@@ -289,7 +290,7 @@ impl Plan {
         {
             let mut t = with_formants(logs(end));
             t[VOICE] = 0.92;
-            self.push(s.vowel, 105.0, [115.0, 60.0, -1.0], t);
+            self.push(s.vowel, tune("glide", 105.0), [tune("glide", 105.0) * 1.1, 60.0, -1.0], t);
         }
         // The same consonant across a word boundary is sung once.
         let n = s.coda.len();
@@ -354,7 +355,7 @@ impl Plan {
         let mut lean = to;
         if let (Some(end), false) = (offglide(s.vowel), s.open) {
             let e = logs(end);
-            (0..6).for_each(|i| lean[i] += 0.28 * (e[i] - lean[i]));
+            (0..6).for_each(|i| lean[i] += tune("lean", 0.28) * (e[i] - lean[i]));
         }
         self.push(s.vowel, f32::INFINITY, [380.0, 60.0, -1.0], lean);
     }
@@ -366,12 +367,12 @@ impl Plan {
         };
         let (f, a) = match p {
             _ if p.is_vowel() => (90.0, 30.0),
-            R | W | Y => (95.0, 30.0),
-            L => (55.0, 18.0),
-            K | G | NG => (65.0, 14.0),
-            P | B | M | F | V => (48.0, 14.0),
+            R | W | Y => (tune("rrel", 95.0), 30.0),
+            L => (tune("lrel", 55.0), 18.0),
+            K | G | NG => (tune("krel", 65.0), 14.0),
+            P | B | M | F | V => (tune("prel", 48.0), 14.0),
             HH | BR => (50.0, 28.0),
-            _ => (62.0, 16.0),
+            _ => (tune("trel", 62.0), 16.0),
         };
         [f, a, -1.0]
     }
@@ -403,15 +404,15 @@ impl Plan {
     fn approximant(&mut self, p: Phone, a: Around) {
         let mut t = posture(p, a.coda);
         t[VOICE] = match p {
-            L => 0.72,
+            L => tune("lav", 0.72),
             _ => 0.85,
         };
         // After a voiceless stop the breath already covered half of it.
         let clipped = a.left.is_some_and(|l| !l.voiced());
         let dur = match (p, clipped) {
             (_, true) => 42.0,
-            (L, _) => 68.0,
-            _ => 72.0,
+            (L, _) => tune("lms", 68.0),
+            _ => tune("rms", 72.0),
         };
         let from = match a.left {
             None => 0.0,
@@ -430,7 +431,7 @@ impl Plan {
         let mut m = murmur(p);
         // The murmur leans towards the vowel's place.
         m[F2] += 0.3 * (shut[F2] - m[F2]);
-        let dur = if a.coda { 72.0 } else { 58.0 };
+        let dur = if a.coda { tune("nc", 72.0) } else { tune("no", 58.0) };
         let quick = if a.left.is_some() { 11.0 } else { 0.0 };
         self.push(p, dur, [quick, 14.0, -1.0], m);
         if a.right.is_some_and(Phone::is_vowel) {
@@ -473,9 +474,9 @@ impl Plan {
         let near = |q: Option<Phone>| q.is_some_and(|q| !sonorant(Some(q)));
         let cluster = near(a.left) || near(a.right);
         let dur = match p {
-            S => 100.0,
+            S => tune("sms", 100.0),
             SH => 105.0,
-            F => 85.0,
+            F => tune("fms", 85.0),
             TH => 82.0,
             Z | ZH => 78.0,
             V => 58.0,
@@ -502,19 +503,19 @@ impl Plan {
             p => p,
         };
         let voiced = p.voiced();
-        self.approach(place, a, 40.0);
+        self.approach(place, a, tune("appr", 40.0));
         let mut t = closure(place, a.vowel);
         color(&mut t, place, a.vowel);
         t[SHUT] = 1.0;
-        t[VOICE] = if voiced { 0.5 } else { 0.0 };
+        // Between vowels b, d, g keep a murmur going; from silence, English
+        // starts them without.
+        t[VOICE] = if voiced && a.left.is_some() { tune("bar", 0.32) } else { 0.0 };
         t[RD] = 0.6;
         let shut = match (a.left, voiced) {
-            // From silence only the prevoicing of b, d, g is heard.
-            (None, true) => 32.0,
-            (None, false) => 6.0,
+            (None, _) => 5.0,
             (Some(l), _) if !sonorant(Some(l)) => 36.0,
-            (_, true) => 46.0,
-            _ => 54.0,
+            (_, true) => tune("vshut", 46.0),
+            _ => tune("ushut", 54.0),
         };
         let from = if a.left.is_some() { 20.0 } else { 0.0 };
         self.push(p, shut, [from, 9.0, 4.0], t);
@@ -522,9 +523,14 @@ impl Plan {
         if matches!(p, CH | JH) {
             return self.affricate(p, a, t);
         }
-        // Stop + stop: the first is not released ("act", "kept").
-        let next_stop = a.right.is_some_and(|r| r.manner() == Manner::Stop);
-        if next_stop {
+        // Not released before another stop ("act"), and b, d, g not before
+        // any obstruent ("and honey" would turn into "and tummy").
+        let blocked = |r: Phone| match r.manner() {
+            Manner::Stop | Manner::Affricate => true,
+            Manner::Fricative | Manner::Aspirate => voiced,
+            _ => false,
+        };
+        if a.right.is_some_and(blocked) {
             return;
         }
         let r_blend = a.right == Some(R) && matches!(p, T | D);
@@ -533,9 +539,9 @@ impl Plan {
             color(&mut t, SH, a.vowel);
         }
         t[HISS] = hiss_level(p) * if a.coda { 0.6 } else { 1.0 };
-        t[VOICE] = if voiced { 0.3 } else { 0.0 };
+        t[VOICE] = if voiced { tune("bvoice", 0.3) } else { 0.0 };
         t[F1] = log2(300.0);
-        self.push(p, if place == K || place == G { 15.0 } else { 9.0 }, [-1.0, 1.5, 1.0], t);
+        self.push(p, if place == K || place == G { tune("kburst", 15.0) } else { tune("burst", 9.0) }, [-1.0, 1.5, 1.0], t);
         self.fix_last();
         t[HISS] = 0.0;
         self.release(p, a, t, r_blend);
@@ -576,14 +582,14 @@ impl Plan {
             t[BREATH] = 0.12;
             return self.push(p, 9.0, [50.0, 5.0, -1.0], t);
         }
-        t[BREATH] = 0.55;
+        t[BREATH] = tune("asp", 0.55);
         if r_blend {
             t[HISS] = 0.2;
         }
         let dur = match p {
-            P => 40.0,
-            T => 46.0,
-            _ => 52.0,
+            P => tune("pasp", 40.0),
+            T => tune("tasp", 46.0),
+            _ => tune("kasp", 52.0),
         };
         let dur = if a.coda { dur * 0.6 } else { dur };
         self.push(p, dur, [dur * 1.3, 7.0, if r_blend { 6.0 } else { -1.0 }], t);
@@ -595,7 +601,7 @@ impl Plan {
         t[..6].copy_from_slice(&after[..6]);
         t[HISS] = hiss_level(p);
         t[VOICE] = if p.voiced() { 0.3 } else { 0.0 };
-        self.push(p, if p.voiced() { 48.0 } else { 74.0 }, [20.0, 5.0, 1.0], t);
+        self.push(p, if p.voiced() { 50.0 } else { 84.0 }, [20.0, 5.0, 1.0], t);
         t[HISS] *= 0.12;
         self.push(p, 14.0, [-1.0, 15.0, -1.0], t);
     }
@@ -618,11 +624,11 @@ impl Plan {
             t[BREATH] = 0.0;
             return self.push(p, 130.0, [60.0, 110.0, -1.0], t);
         }
-        t[BREATH] = 0.62;
+        t[BREATH] = tune("hh", 0.35);
         // Between voiced sounds an h never quite stops the voice.
-        t[VOICE] = if sonorant(a.left) { 0.22 } else { 0.0 };
+        t[VOICE] = if sonorant(a.left) { tune("hav", 0.22) } else { 0.0 };
         let from = if a.left.is_some() { 55.0 } else { 0.0 };
-        self.push(p, 68.0, [from, 26.0, -1.0], t);
+        self.push(p, tune("hms", 68.0), [from, 26.0, -1.0], t);
     }
 }
 

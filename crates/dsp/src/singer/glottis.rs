@@ -117,7 +117,8 @@ impl Shape {
         let bands = (0..BANDS)
             .map(|b| {
                 let top = (TOP * 0.5f32.powf(b as f32 / 2.0)).round() as usize;
-                let n = (4 * top).next_power_of_two();
+                // High notes read these fast: finer steps for clean interpolation.
+                let n = (if top < 200 { 8 } else { 4 } * top).next_power_of_two();
                 let (mut r, mut m) = (vec![0.0; n], vec![0.0; n]);
                 let k = n as f32 / N as f32;
                 for h in 1..=top.min(n / 2 - 1) {

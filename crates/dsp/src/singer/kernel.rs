@@ -626,7 +626,8 @@ impl Singer {
 
         // Voice quality.
         let breath = c[inp::AIR];
-        let rd = 2.15 - 1.65 * self.effort + 0.75 * breath + t.get(RD) * 0.8 + 0.08 * drift * hum[1];
+        use super::phone::tune;
+        let rd = tune("rd", 2.15) - 1.65 * self.effort + 0.75 * breath + t.get(RD) * 0.8 + 0.08 * drift * hum[1];
         self.tone = Glottis::tone(rd, hz, self.sr);
         self.jitter = 0.004 * drift + 0.035 * c[inp::GROWL];
         self.shimmer = 0.05 * drift + 0.12 * c[inp::GROWL];
@@ -642,11 +643,11 @@ impl Singer {
         let gain = 0.115 * loud * exp2(self.level) * db_to_gain(0.9 * drift * hum[3]);
         // Pushing air costs a little voice.
         self.voice.to(av * gain * (1.0 - 0.35 * breath), n);
-        self.breath.to(av * gain * (0.012 + 0.75 * breath * breath + 0.1 * breath) * 0.55, n);
+        self.breath.to(av * gain * (tune("bfloor", 0.012) + 0.75 * breath * breath + 0.1 * breath) * 0.55, n);
         self.air.to(t.get(BREATH).max(0.0) * gain * 1.0, n);
         self.hiss.to(t.get(HISS).max(0.0) * 0.5 * (0.35 + 0.65 * loud), n);
         self.shut.to(t.get(SHUT).clamp(0.0, 1.0), n);
-        let bright = c[inp::BRIGHT] * 9.0 + 3.0 * (self.effort - 0.5);
+        let bright = tune("bright", 0.0) + c[inp::BRIGHT] * 9.0 + 3.0 * (self.effort - 0.5);
         self.shelf_gain.to(db_to_gain(bright) - 1.0, n);
         if self.tick % 64 == 0 {
             self.tract.check();
@@ -666,7 +667,7 @@ impl Singer {
         let f3 = above(t.get(F3) + g * t.get(R3), f2 + 0.18, 0.05);
         let size = exp2(0.225 * g);
         // Singer's formant: F3, F4 and F5 move together (mostly low voices).
-        let ring = c[inp::RING] * 0.75 * t.get(VOICE).clamp(0.0, 1.0);
+        let ring = c[inp::RING] * super::phone::tune("ring", 0.75) * t.get(VOICE).clamp(0.0, 1.0);
         let center = 2850.0 * exp2(0.17 * g);
         let third = exp2(f3);
         let fourth = (3400.0 * size).max(third + 350.0);

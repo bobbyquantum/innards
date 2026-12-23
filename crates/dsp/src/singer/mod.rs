@@ -12,6 +12,8 @@ mod offline;
 pub mod phone;
 pub mod presets;
 mod score;
+#[cfg(test)]
+mod tests;
 pub mod table;
 pub mod text;
 mod tract;
