@@ -67,11 +67,12 @@ fn load(cycles: f64, frames: f64) -> f64 {
     cycles / (frames / SR * CORE_HZ) * 100.0
 }
 
-/// Longest time until all jobs are done when `threads` take them in order.
-fn schedule(jobs: &[(Vec<usize>, u64)], threads: usize) -> u64 {
+/// Longest time until all jobs are done when `threads` take them in `order`.
+fn schedule(jobs: &[(Vec<usize>, u64)], order: &[usize], threads: usize) -> u64 {
     let mut free = vec![0u64; threads];
     let mut done = vec![0u64; jobs.len()];
-    for (i, (deps, cost)) in jobs.iter().enumerate() {
+    for &i in order {
+        let (deps, cost) = &jobs[i];
         let t = free.iter_mut().min().expect("a thread");
         let start = deps.iter().map(|d| done[*d]).max().unwrap_or(0).max(*t);
         done[i] = start + cost;
@@ -111,7 +112,7 @@ fn play(p: &Project, from: i64, frames: usize, mut each: impl FnMut(&mut innards
                 (deps.to_vec(), cost)
             })
             .collect();
-        take.buffers.push((all, schedule(&jobs, 4)));
+        take.buffers.push((all, schedule(&jobs, audio.order(), 4)));
         studio.collect();
     }
     take.instructions = instructions() - start;

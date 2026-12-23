@@ -60,6 +60,17 @@ fn main() -> Result<(), String> {
         lufs(b.left(), b.right(), sr),
         spectral(&a.left()[..n], &b.left()[..n], sr, 60.0).max(spectral(&a.right()[..n], &b.right()[..n], sr, 60.0)),
     );
+    let quarter = (0.25 * sr) as usize;
+    let mut loud: Vec<(f32, f32)> = (0..n / quarter)
+        .map(|k| (db(rms(&d[k * quarter..(k + 1) * quarter])), k as f32 * 0.25))
+        .filter(|(level, _)| *level > -80.0)
+        .collect();
+    if let Some((level, first)) = loud.first().copied() {
+        println!("above -80 dBFS in {} of {} quarter seconds, first at {first} s ({level:.1} dBFS); loudest:", loud.len(), n / quarter);
+        loud.sort_by(|a, b| b.0.total_cmp(&a.0));
+        loud.iter().take(12).for_each(|(level, at)| print!("  {at} s {level:.0}"));
+        println!();
+    }
     // Two seconds at a time, where something plays.
     let part = (2.0 * sr) as usize;
     let mut worst = [(0.0f32, 0usize); 2];
