@@ -313,3 +313,13 @@ fn a_hold_on_a_short_clip_opens_its_menu_wherever_it_is() {
         g.tap(vec2(350.0, 760.0));
     }
 }
+
+#[test]
+fn another_song_begins_with_the_song() {
+    let mut g = Glass::new(fixture::song(), 412, 915);
+    g.tap_on("Clip");
+    assert!(g.h.find("head Bass").is_none(), "the page of the clip");
+    g.shell.desk.open(fixture::song(), None);
+    g.go();
+    assert!(g.h.find("head Bass").is_some(), "the song");
+}

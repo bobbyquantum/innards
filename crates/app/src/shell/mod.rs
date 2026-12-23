@@ -54,6 +54,8 @@ pub struct Shell {
     shape: small::Shape,
     /// On phones: a page of the dock is shown, not the song.
     paged: bool,
+    /// The song that was on show, by [`Desk::songs`].
+    song_seen: u64,
     pub browser_open: bool,
     pub browser_w: f32,
     travel: Travel,
@@ -165,6 +167,7 @@ impl Shell {
             dock_at: None,
             shape: Default::default(),
             paged: false,
+            song_seen: 0,
             browser_open: false,
             browser_w: 300.0,
             travel: Travel::default(),

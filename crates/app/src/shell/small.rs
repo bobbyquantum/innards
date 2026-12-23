@@ -51,6 +51,10 @@ const PAGES: [(&str, Icon, Option<Dock>); 5] = [
 
 impl Shell {
     pub(super) fn small_frame(&mut self, ui: &mut Ui, mut r: Rect) {
+        // Another song begins with itself, not with the page of the last one.
+        if std::mem::replace(&mut self.song_seen, self.desk.songs) != self.desk.songs {
+            (self.paged, self.browser_open) = (false, false);
+        }
         let inside = self.desk.depth().len() > 1;
         let tall = self.shape == Shape::Tall;
         let top = r.take_top(TOP);
