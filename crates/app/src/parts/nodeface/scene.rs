@@ -213,7 +213,7 @@ impl Scene {
         if w == 0 || n < 3 {
             return;
         }
-        let mut budget = (30_000_000 / (n * w * 20)).clamp(4, 260);
+        let mut budget = (15_000_000 / (n * w * 20)).clamp(4, 260);
         let boxed = |i: usize, at: &[Vec2]| rect(at[i].x, at[i].y, self.items[i].face.size.x, self.items[i].face.size.y);
         let ends = |w: &Wire, at: &[Vec2]| {
             let a = at[w.from] + self.items[w.from].face.outputs[w.edge.from.port].at;
@@ -294,8 +294,25 @@ impl Scene {
             let mut alone = vec![false; n];
             alone[i] = true;
             let mut best: Option<(f32, Vec<Vec2>, Vec<(f32, f32)>)> = None;
+            // Or the ends of the cables behind it move instead.
+            let mut plans: Vec<(Vec<bool>, [f32; 4])> = Vec::new();
             for who in [alone, company(i)] {
-                for dy in [up, down, up - 34.0, down + 34.0] {
+                plans.push((who, [up, down, up - 34.0, down + 34.0]));
+            }
+            for w in self.wires.iter().filter(|w| w.from != i && w.to != i) {
+                let (a, b) = ends(w, at);
+                let cable = Cable::new(a, b, innards_ui::theme::NEUTRAL);
+                if plans.len() < 6 && (1..24).any(|k| r.contains(cable.point(k as f32 / 24.0))) {
+                    let over = r.y - 16.0;
+                    let under = r.bottom() + 16.0;
+                    plans.push((company(w.from), [over - a.y, under - a.y, over - a.y - 20.0, under - a.y + 20.0]));
+                    let mut to = vec![false; n];
+                    to[w.to] = true;
+                    plans.push((to, [over - b.y, under - b.y, over - b.y - 20.0, under - b.y + 20.0]));
+                }
+            }
+            for (who, by) in plans {
+                for dy in by {
                     let now = shifted(at, &who, dy);
                     budget = budget.saturating_sub(1);
                     if clash(&now) {

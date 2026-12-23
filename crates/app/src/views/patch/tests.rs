@@ -537,6 +537,49 @@ fn parts_slip_into_cables() {
     h.undo_is_one_step(&before);
 }
 
+#[test]
+fn sockets_of_a_patch_come_and_go() {
+    let mut h = Hands::new(false);
+    let before = h.raw();
+    let osc = h.id("oscillators");
+    h.view.double_click(h.head("oscillators"));
+    h.wait(900);
+    h.path = vec![osc];
+    let ins = h.patch().inputs.len();
+    h.view.right_click(vec2(700.0, 900.0)).wait(300).click_on("Add an input");
+    h.wait(300);
+    assert_eq!(h.patch().inputs.len(), ins + 1);
+    h.view.key("f2").wait(100).key("cmd+a").type_text("wobble").key("enter");
+    h.wait(100);
+    assert_eq!(h.patch().inputs.last().unwrap(), "wobble");
+    h.shot("inside");
+    h.view.key("backspace");
+    h.wait(100);
+    assert_eq!(h.patch().inputs.len(), ins);
+    h.view.key("cmd+z").wait(50).key("cmd+z").wait(50).key("cmd+z");
+    h.go();
+    h.path.clear();
+    assert!(same(&before, &h.raw()));
+}
+
+#[test]
+fn a_knob_becomes_a_number_and_a_patch_can_be_emptied() {
+    let mut h = Hands::new(false);
+    let before = h.raw();
+    h.view.right_click(h.at("resonance.out") - vec2(16.0, 0.0)).wait(300).click_on("Turn into a number");
+    h.wait(200);
+    let mut names = HashSet::new();
+    edits::knob_names(&h.raw(), &mut names);
+    assert!(!names.contains("resonance"));
+    assert!(h.source("ladder", "resonance").is_some());
+    h.undo_is_one_step(&before);
+    h.view.click(vec2(700.0, 900.0)).key("cmd+a").key("backspace");
+    h.wait(600);
+    assert!(h.patch().nodes.iter().all(|n| h.patch().is_boundary(n.id)));
+    h.shot("empty");
+    h.undo_is_one_step(&before);
+}
+
 /// `SHOTS=dir`: what hands see in the middle of things.
 #[test]
 fn in_the_middle_of_things() {

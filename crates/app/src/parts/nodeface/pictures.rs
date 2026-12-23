@@ -86,6 +86,7 @@ pub(super) fn chip(p: &mut Painter, r: Rect, k: &KernelSpec, def: &KernelDef, li
         "vocoder" => q.bars(live.telemetry, 2.0, "bands"),
         "spectral.gate" => q.bars(live.telemetry, 1.0, "bands"),
         "spectral.freeze" | "spectral.blur" | "spectral.shift" | "morph" | "robot" => q.spectrum(),
+        "sampler" if k.config.zones.len() > 1 => q.zones(&k.config.zones),
         "sampler" | "slicer" | "sample.read" => q.sample(&k.kind),
         "singer" => q.singer(),
         _ => q.scope(0),
@@ -1071,6 +1072,35 @@ impl Pic<'_> {
             })
             .collect();
         self.bars(&v, 2.5, "bands");
+    }
+
+    /// Where every sample lies: keys across, touch upwards; what sounds is lit.
+    fn zones(&mut self, zones: &[innards_dsp::kernel::Zone]) {
+        let r = self.r;
+        let lo = zones.iter().map(|z| z.lo).min().unwrap_or(0) as f32;
+        let hi = zones.iter().map(|z| z.hi).max().unwrap_or(127) as f32 + 1.0;
+        let heads = self.live.telemetry.as_chunks::<3>().0;
+        for (i, z) in zones.iter().enumerate() {
+            let (a, b) = ((z.lo as f32 - lo) / (hi - lo), (z.hi as f32 + 1.0 - lo) / (hi - lo));
+            let (bottom, top) = (z.vel_lo.clamp(0.0, 1.0), z.vel_hi.clamp(0.0, 1.0));
+            let q = rect(r.x + r.w * a, r.bottom() - r.h * top, r.w * (b - a), r.h * (top - bottom)).inset(0.75);
+            if q.w <= 0.0 || q.h <= 0.0 {
+                continue;
+            }
+            let on = heads.iter().filter(|g| g[0].round() as usize == i).fold(0.0f32, |m, g| m.max(g[2])).min(1.0);
+            let (dim, bright) = (self.h.dim, self.h.bright);
+            self.p.fill(q, 1.5, dim.alpha(0.35));
+            if on > 0.001 {
+                self.p.with_glow(on, |p| p.fill(q, 1.5, bright.alpha(0.25 + 0.75 * on.sqrt())));
+            }
+        }
+        for g in heads.iter().filter(|g| g[2] > 0.001) {
+            let Some(z) = zones.get(g[0].round().max(0.0) as usize) else { continue };
+            // How far into the sample.
+            let (a, b) = ((z.lo as f32 - lo) / (hi - lo), (z.hi as f32 + 1.0 - lo) / (hi - lo));
+            let x = r.x + r.w * (a + (b - a) * g[1].clamp(0.0, 1.0));
+            self.p.vline(x, r.y, r.bottom(), 1.0, theme::BONE.alpha(0.6));
+        }
     }
 
     fn sample(&mut self, kind: &str) {
