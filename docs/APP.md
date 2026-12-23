@@ -1,0 +1,75 @@
+# The studio application
+
+`crates/app` is a library (`innards`) plus a small binary. Read `docs/DESIGN.md`
+for the look, `crates/ui/README.md` for the toolkit, `crates/app/src/desk.rs`
+for state.
+
+## Structure
+
+* `desk.rs` — `Desk`: project, undo, engine, selection, depth, transport,
+  recording, files. No drawing. All edits go through `desk.edit` / `desk.drag` /
+  `desk.turn` / `desk.rewire`, never around them.
+* `shell.rs` — the frame: top bar, depth rail, stage, dock, browser drawer,
+  toasts, the dive transition, global commands.
+* `views/*.rs` — one module per view. A view is a struct holding only view state
+  (scroll, zoom, hover, drag in progress), `Default`, with
+  `pub fn show(&mut self, ui: &mut Ui, desk: &mut Desk, r: Rect)`.
+* `parts/*.rs` — pieces that several views share: faceplate, section
+  views (envelope, filter, scope…), waveform cache, note thumbnails, meters.
+
+A view never opens another one directly; it calls `desk.dive(Place::…)`,
+`desk.surface()` or sets `desk.dock`.
+
+## Frame
+
+```
+┌ top bar 44: ◖window buttons◗ song name · ⟲⟳ │ ▶ ● ⟲ metronome │ 05.3.2 · 118.00 · 4/4 · F♯ minor │ spectrum/meter · cpu │ browser ⌘K ┐
+│d│                                                                                             │ b │
+│e│                      stage: the current Place                                               │ r │
+│p│                                                                                             │ o │
+│t├─────────────────────────────────────────────────────────────────────────────────────────────┤ w │
+│h│  dock (Song only, resizable, can be closed): devices | clip | mixer                         │ s │
+└─┴─────────────────────────────────────────────────────────────────────────────────────────────┴ e ┘
+```
+
+* **Depth rail** (left, 52 px): one tile per level from Home down to here; each
+  tile is a tiny live drawing of that level (arrangement as coloured strips,
+  device in its hue, patch as dots and lines). Click to surface.
+* **Dive**: the target view grows out of the rectangle that was double-clicked;
+  surfacing reverses it.
+* **Browser drawer** (right, toggled by ⌘B): devices, presets, samples, demos;
+  search on top; everything can be dragged to where it makes sense.
+
+## Views
+
+* **home** — first impression. The name, a live, slowly moving x-ray of a real
+  patch as backdrop, demo songs as large "films" (each a mini-arrangement in its
+  hues with style and blurb), recent projects, "New song".
+* **arrange** — track heads (name, mute/solo/arm, fader, meter), clips showing
+  their real contents (notes, waveforms), automation lanes under tracks, ruler
+  with markers, tempo and loop range, playhead with afterglow. Everything you
+  expect: move, copy (⌥-drag), resize, loop-extend, split, join, duplicate, mute,
+  rename, transpose, rubber band, snap, zoom to pointer, follow.
+* **roll** — piano roll / drum grid / lyrics / velocity and per-clip tools
+  (quantise, humanise, swing, legato, scale lock, chords stamp, strum, invert,
+  reverse, stretch). Notes ignite when played.
+* **mixer** — channel strips with inserts, sends, pan, width, fader, meters with
+  peak hold, goniometer/spectrum of the selected or master channel.
+* **rack** (dock "devices" and Place::Track) — faceplates in a row, each a
+  translucent plate over its living wiring. Presets, bypass, reorder by drag,
+  side chain picker, dive.
+* **patch** — the wiring: boxes and live cables. Add from a palette, wire by
+  dragging, insert on cable, group into sub-patch / dissolve, rename, inspect a port
+  (scope), expose a knob on the faceplate, fold. Broken wiring explains itself.
+* **bench** — the circuit: schematic with live voltages and currents, component
+  values by scroll/typing, add/rotate/delete/rewire parts, probe with a scope,
+  "burnt" warnings, stock variations.
+* **sample** — waveform editor: trim, normalise, fade, reverse, slice at onsets,
+  loop points, root key, stretch/pitch, "make instrument", "slice to pads".
+* **palette** — ⌘K: every command, device, preset, song, track by name.
+
+## Checking
+
+`innards shot <place> <file.png> [--demo ID] [--size WxH] [--at BAR]` renders any
+place headlessly with audio running so that signals are alive. Look at the
+pictures. Drive interactions with `innards_ui::Headless` in tests.
