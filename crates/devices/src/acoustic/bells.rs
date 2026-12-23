@@ -18,7 +18,7 @@ fn build() -> Arc<Patch> {
     let all = b.collect(&bell);
     let tone = b.instance("tone", &tone(), &all);
     let hall = b.instance("hall", &hall(), &tone);
-    let out = b.instance("output", &parts::output(-9.0), &hall);
+    let out = b.instance("output", &parts::output(-12.0), &hall);
     b.stereo_out(out[0], out[1]);
 
     b.section("Metal", View::Spectrum, &["material", "size", "beating", "decay", "damping", "release"], Some("bell/bell"));
@@ -189,14 +189,14 @@ fn hall() -> Arc<Patch> {
 fn presets() -> Vec<Preset> {
     let p = Preset::new;
     vec![
-        p("village tower", &["church", "solemn"], &[("size", -12.0), ("clank", 0.35), ("hall", 0.5), ("decay", 14.0)]),
-        p("rubbed bowl", &["bowl", "meditative"], &[("material", 5.0), ("rub", 0.8), ("striker", 0.15), ("clank", 0.0), ("decay", 20.0), ("beating", 0.5), ("hall", 0.4)]),
-        p("temple gong", &["gong", "cinematic"], &[("material", 7.0), ("size", -12.0), ("striker", 0.12), ("bloom", 0.7), ("bloom time", 0.5), ("decay", 18.0), ("clank", 0.0), ("hall", 0.4), ("weight", 3.0)]),
-        p("rim of a glass", &["glass", "soft", "pad"], &[("material", 4.0), ("rub", 1.0), ("rub time", 0.6), ("striker", 0.0), ("dynamics", 0.6), ("clank", 0.0), ("beating", 0.45), ("release", 1.5), ("hall", 0.55)]),
-        p("shattered chapel", &["dark", "ominous"], &[("material", 6.5), ("size", -19.0), ("beating", 1.0), ("clank", 0.6), ("striker", 0.7), ("bloom", 0.35), ("hall", 0.7), ("hall time", 9.0)]),
-        p("tiny crystals", &["glass", "bright", "sparkle"], &[("material", 4.0), ("size", 12.0), ("decay", 5.0), ("striker", 0.7), ("clank", 0.1), ("weight", -6.0), ("hall", 0.5), ("hall time", 6.0)]),
-        p("tubular morning", &["chimes", "clear"], &[("material", 5.6), ("striker", 0.55), ("clank", 0.3), ("decay", 11.0), ("beating", 0.15), ("tone", 2.0), ("hall", 0.35)]),
-        p("metal sky", &["ambient", "drone", "cinematic"], &[("material", 7.0), ("rub", 0.7), ("rub time", 3.5), ("bloom", 0.5), ("bloom time", 2.5), ("striker", 0.0), ("size", -12.0), ("decay", 25.0), ("release", 10.0), ("hall", 0.8), ("hall time", 12.0), ("clank", 0.0)]),
-        p("hand bell", &["dry", "small"], &[("size", 0.0), ("decay", 4.0), ("release", 0.3), ("beating", 0.1), ("striker", 0.6), ("hall", 0.12), ("hall time", 1.5)]),
+        p("village tower", &["church", "solemn"], &[("size", -12.0), ("clank", 0.35), ("hall", 0.5), ("decay", 14.0), ("level", -4.0)]),
+        p("rubbed bowl", &["bowl", "meditative"], &[("material", 5.0), ("rub", 0.8), ("striker", 0.15), ("clank", 0.0), ("decay", 20.0), ("beating", 0.5), ("hall", 0.4), ("level", 1.0)]),
+        p("temple gong", &["gong", "cinematic"], &[("material", 7.0), ("size", -12.0), ("striker", 0.12), ("bloom", 0.7), ("bloom time", 0.5), ("decay", 18.0), ("clank", 0.0), ("hall", 0.4), ("weight", 3.0), ("level", -2.5)]),
+        p("rim of a glass", &["glass", "soft", "pad"], &[("material", 4.0), ("rub", 1.0), ("rub time", 0.6), ("striker", 0.0), ("dynamics", 0.6), ("clank", 0.0), ("beating", 0.45), ("release", 1.5), ("hall", 0.55), ("level", -4.5)]),
+        p("shattered chapel", &["dark", "ominous"], &[("material", 6.5), ("size", -19.0), ("beating", 1.0), ("clank", 0.6), ("striker", 0.7), ("bloom", 0.35), ("hall", 0.7), ("hall time", 9.0), ("level", -1.5)]),
+        p("tiny crystals", &["glass", "bright", "sparkle"], &[("material", 4.0), ("size", 12.0), ("decay", 5.0), ("striker", 0.7), ("clank", 0.1), ("weight", -6.0), ("hall", 0.5), ("hall time", 6.0), ("level", 2.0)]),
+        p("tubular morning", &["chimes", "clear"], &[("material", 5.6), ("striker", 0.55), ("clank", 0.3), ("decay", 11.0), ("beating", 0.15), ("tone", 2.0), ("hall", 0.35), ("level", 1.5)]),
+        p("metal sky", &["ambient", "drone", "cinematic"], &[("material", 7.0), ("rub", 0.7), ("rub time", 3.5), ("bloom", 0.5), ("bloom time", 2.5), ("striker", 0.0), ("size", -12.0), ("decay", 25.0), ("release", 10.0), ("hall", 0.8), ("hall time", 12.0), ("clank", 0.0), ("level", -5.5)]),
+        p("hand bell", &["dry", "small"], &[("size", 0.0), ("decay", 4.0), ("release", 0.3), ("beating", 0.1), ("striker", 0.6), ("hall", 0.12), ("hall time", 1.5), ("level", 2.5)]),
     ]
 }

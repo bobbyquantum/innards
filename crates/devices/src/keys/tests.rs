@@ -1,31 +1,27 @@
 use super::DEVICES;
 use crate::acoustic::bench::*;
-use crate::check;
+use crate::{DeviceDef, check};
+
+/// The devices named in DEV=bowed,wind, or all of them.
+fn chosen() -> Vec<DeviceDef> {
+    let only = std::env::var("DEV").unwrap_or_default();
+    let wanted = |d: &&DeviceDef| only.is_empty() || only.split(',').any(|o| o == d.id);
+    DEVICES.iter().filter(wanted).map(|d| DeviceDef { ..*d }).collect()
+}
 
 #[test]
 fn every_preset_passes() {
-    check::check(DEVICES, &Default::default());
+    check::check(&chosen(), &Default::default());
 }
 
 /// Numbers to read, not to assert: `cargo test pages -- --ignored --nocapture`.
 #[test]
 #[ignore = "prints measurements"]
 fn pages() {
-    let only = std::env::var("DEV").unwrap_or_default();
-    for d in DEVICES.iter().filter(|d| only.is_empty() || d.id == only) {
-        page(&Player::new(d).dry(), &[28, 36, 48, 60, 72, 84, 96]);
-    }
-}
-
-#[test]
-#[ignore = "scratch"]
-fn scratch() {
-    use innards_dsp::testkit::{peak, rms};
-    for d in &DEVICES[4..] {
-        for keys in [&[60u8][..], &[48, 55, 60, 64], &[36], &[84]] {
-            let p = Player::new(d).dry();
-            let x = p.mono(&chord(keys, 0.8, 0.0, 2.0), 2.0);
-            println!("{} {keys:?} rms {:.1} peak {:.1} loud {:.1} centroid {:.0}", d.id, dbs(rms(&x)), dbs(peak(&x)), loudness(&x), centroid(&x));
-        }
+    for d in chosen() {
+        // PRE=name looks at a preset instead of the bare instrument.
+        let name = std::env::var("PRE").unwrap_or_default();
+        let preset = (d.presets)().into_iter().find(|p| p.name == name).unwrap_or_default();
+        page(&Player::new(&d).preset(preset).dry(), &[28, 36, 48, 60, 72, 84, 96]);
     }
 }

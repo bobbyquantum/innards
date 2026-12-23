@@ -21,7 +21,7 @@ fn build() -> Arc<Patch> {
     let below = b.instance("sympathetic strings", &taraf(), &[all]);
     let gourd = b.instance("gourd", &gourd(), &below);
     let room = b.instance("space", &parts::space(0.22, 0.5, 0.45), &gourd);
-    let out = b.instance("output", &parts::output(-8.0), &room);
+    let out = b.instance("output", &parts::output(-9.0), &room);
     b.stereo_out(out[0], out[1]);
 
     b.section("Plectrum", View::Scope, &["pluck", "position", "dynamics"], Some("string/string"));
@@ -179,12 +179,12 @@ fn presets() -> Vec<Preset> {
     let p = Preset::new;
     let lead = VoiceMode::mono(0.09, false);
     vec![
-        p("evening melody", &["sitar", "lead"], &[("slide", 1.0), ("vibrato", 0.25), ("sympathy", 0.55)]).voice(lead),
-        p("four string drone", &["tanpura", "drone"], &[("pluck", 0.2), ("position", 0.45), ("buzz", 0.95), ("curve", 0.85), ("decay", 13.0), ("release", 4.0), ("mode", 2.0), ("sympathy", 0.5), ("room", 0.35)]),
-        p("bright rattle", &["bright", "percussive"], &[("buzz", 1.0), ("curve", 0.12), ("pluck", 0.9), ("tone", 3.0), ("decay", 3.0), ("release", 0.2), ("sympathy", 0.25)]),
+        p("evening melody", &["sitar", "lead"], &[("slide", 1.0), ("vibrato", 0.25), ("sympathy", 0.55), ("level", 4.0)]).voice(lead),
+        p("four string drone", &["tanpura", "drone"], &[("pluck", 0.2), ("position", 0.45), ("buzz", 0.95), ("curve", 0.85), ("decay", 13.0), ("release", 4.0), ("mode", 2.0), ("sympathy", 0.5), ("room", 0.35), ("level", -4.0)]),
+        p("bright rattle", &["bright", "percussive"], &[("buzz", 1.0), ("curve", 0.12), ("pluck", 0.9), ("tone", 3.0), ("decay", 3.0), ("release", 0.2), ("sympathy", 0.25), ("level", -4.5)]),
         p("electric sixties", &["pop", "electric"], &[("gourd", 0.0), ("buzz", 0.75), ("curve", 0.4), ("release", 0.12), ("decay", 3.5), ("sympathy", 0.15), ("room", 0.1), ("tone", 2.0)]),
-        p("hall of wires", &["ambient", "cinematic"], &[("sympathy", 0.95), ("sympathy decay", 1.0), ("buzz", 0.35), ("release", 3.0), ("room", 0.7), ("room size", 1.0)]),
-        p("minor ghosts", &["dark", "slide"], &[("mode", 1.0), ("slide", 3.0), ("slide time", 0.5), ("pluck", 0.4), ("tone", -5.0), ("sympathy", 0.7), ("room", 0.45), ("room size", 0.8)]),
-        p("clean bridge", &["soft", "round"], &[("buzz", 0.12), ("pluck", 0.45), ("position", 0.25), ("sympathy", 0.4), ("gourd", 0.8)]),
+        p("hall of wires", &["ambient", "cinematic"], &[("sympathy", 0.95), ("sympathy decay", 1.0), ("buzz", 0.35), ("release", 3.0), ("room", 0.7), ("room size", 1.0), ("level", -6.5)]),
+        p("minor ghosts", &["dark", "slide"], &[("mode", 1.0), ("slide", 3.0), ("slide time", 0.5), ("pluck", 0.4), ("tone", -5.0), ("sympathy", 0.7), ("room", 0.45), ("room size", 0.8), ("level", -1.0)]),
+        p("clean bridge", &["soft", "round"], &[("buzz", 0.12), ("pluck", 0.45), ("position", 0.25), ("sympathy", 0.4), ("gourd", 0.8), ("level", 1.5)]),
     ]
 }

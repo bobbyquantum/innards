@@ -176,14 +176,14 @@ fn motor() -> Arc<Patch> {
 fn presets() -> Vec<Preset> {
     let p = Preset::new;
     vec![
-        p("rosewood", &["marimba", "warm"], &[("mallet", 0.36), ("tubes", 0.55), ("room", 0.3)]),
-        p("rainforest roll", &["marimba", "rolled"], &[("roll", 1.0), ("mallet", 0.18), ("tubes", 0.7), ("dynamics", 0.7), ("room", 0.4), ("room size", 0.7)]),
-        p("thumbs and tines", &["kalimba", "intimate"], &[("material", 1.0), ("mallet", 0.55), ("decay", 2.4), ("rattle", 0.25), ("wood", 0.5), ("tubes", 0.6), ("room", 0.15), ("room size", 0.25)]),
-        p("blue lounge", &["vibraphone", "jazz"], &[("material", 2.0), ("decay", 7.0), ("release", 0.6), ("mallet", 0.4), ("motor", 0.6), ("tubes", 0.45), ("room", 0.35)]),
-        p("bowed metal", &["bowed", "ambient", "cinematic"], &[("material", 2.0), ("bow", 1.0), ("decay", 9.0), ("release", 3.5), ("room", 0.7), ("room size", 1.0), ("wood", 0.0)]),
-        p("bright steel", &["glockenspiel", "bright"], &[("material", 3.0), ("mallet", 0.75), ("decay", 5.0), ("release", 3.0), ("tubes", 0.0), ("room", 0.35), ("wood", 0.15)]),
-        p("gourd xylophone", &["african", "buzzy"], &[("rattle", 0.9), ("mallet", 0.6), ("decay", 0.7), ("wood", 0.7), ("material", 0.15), ("tubes", 0.75), ("room", 0.15)]),
-        p("hollow logs", &["dark", "percussive"], &[("decay", 0.35), ("mallet", 0.15), ("wood", 1.0), ("damping", 0.7), ("tubes", 1.0), ("room", 0.3), ("room size", 0.7)]),
-        p("brushed alloy", &["soft", "pop"], &[("material", 1.6), ("mallet", 0.25), ("decay", 3.0), ("motor", 0.25), ("motor speed", 2.2), ("tubes", 0.5), ("wood", 0.1), ("room", 0.3)]),
+        p("rosewood", &["marimba", "warm"], &[("mallet", 0.36), ("tubes", 0.55), ("room", 0.3), ("level", -1.5)]),
+        p("rainforest roll", &["marimba", "rolled"], &[("roll", 1.0), ("mallet", 0.18), ("tubes", 0.7), ("dynamics", 0.7), ("room", 0.4), ("room size", 0.7), ("level", -10.5)]),
+        p("thumbs and tines", &["kalimba", "intimate"], &[("material", 1.0), ("mallet", 0.55), ("decay", 2.4), ("rattle", 0.25), ("wood", 0.5), ("tubes", 0.6), ("room", 0.15), ("room size", 0.25), ("level", -1.5)]),
+        p("blue lounge", &["vibraphone", "jazz"], &[("material", 2.0), ("decay", 7.0), ("release", 0.6), ("mallet", 0.4), ("motor", 0.6), ("tubes", 0.45), ("room", 0.35), ("level", -3.0)]),
+        p("bowed metal", &["bowed", "ambient", "cinematic"], &[("material", 2.0), ("bow", 1.0), ("decay", 9.0), ("release", 3.5), ("room", 0.7), ("room size", 1.0), ("wood", 0.0), ("level", -13.5)]),
+        p("bright steel", &["glockenspiel", "bright"], &[("material", 3.0), ("mallet", 0.75), ("decay", 5.0), ("release", 3.0), ("tubes", 0.0), ("room", 0.35), ("wood", 0.15), ("level", -1.0)]),
+        p("gourd xylophone", &["african", "buzzy"], &[("rattle", 0.9), ("mallet", 0.6), ("decay", 0.7), ("wood", 0.7), ("material", 0.15), ("tubes", 0.75), ("room", 0.15), ("level", -1.0)]),
+        p("hollow logs", &["dark", "percussive"], &[("decay", 0.35), ("mallet", 0.15), ("wood", 1.0), ("damping", 0.7), ("tubes", 1.0), ("room", 0.3), ("room size", 0.7), ("level", -2.0)]),
+        p("brushed alloy", &["soft", "pop"], &[("material", 1.6), ("mallet", 0.25), ("decay", 3.0), ("motor", 0.25), ("motor speed", 2.2), ("tubes", 0.5), ("wood", 0.1), ("room", 0.3), ("level", -1.5)]),
     ]
 }

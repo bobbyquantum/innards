@@ -20,7 +20,7 @@ fn build() -> Arc<Patch> {
     let body = b.instance1("body", &body(), &[all]);
     let even = b.instance1("evenness", &evenness(), &[body]);
     let room = b.instance("space", &parts::space(0.12, 0.35, 0.6), &[even, even]);
-    let out = b.instance("output", &parts::output(1.0), &room);
+    let out = b.instance("output", &parts::output(2.5), &room);
     b.stereo_out(out[0], out[1]);
 
     b.section("Fingers", View::Scope, &["pluck", "position", "slap", "finger noise", "dynamics"], Some("string/string"));
@@ -194,11 +194,11 @@ fn presets() -> Vec<Preset> {
     vec![
         p("walking home", &["acoustic", "jazz"], &[("pluck", 0.4), ("wood", 0.85), ("decay", 2.6), ("finger noise", 0.35), ("room", 0.2)]),
         p("slap that wood", &["acoustic", "slap", "percussive"], &[("slap", 0.85), ("pluck", 0.62), ("wood", 0.9), ("decay", 1.8), ("dynamics", 1.2), ("definition", 2.0)]),
-        p("fretless ballad", &["fretless", "singing"], &[("mwah", 0.85), ("wood", 0.15), ("decay", 9.0), ("scoop", 0.5), ("vibrato", 0.3), ("age", 0.35), ("position", 0.1), ("slap", 0.0), ("evenness", 0.55), ("room", 0.25)]).voice(fretless),
-        p("flat-wound thumb", &["electric", "round", "soul"], &[("pluck", 0.18), ("wood", 0.1), ("age", 0.85), ("position", 0.28), ("decay", 3.0), ("mwah", 0.0), ("scoop", 0.0), ("slap", 0.0), ("evenness", 0.5), ("definition", -3.0), ("room", 0.0)]),
+        p("fretless ballad", &["fretless", "singing"], &[("mwah", 0.85), ("wood", 0.15), ("decay", 9.0), ("scoop", 0.5), ("vibrato", 0.3), ("age", 0.35), ("position", 0.1), ("slap", 0.0), ("evenness", 0.55), ("room", 0.25), ("level", -2.5)]).voice(fretless),
+        p("flat-wound thumb", &["electric", "round", "soul"], &[("pluck", 0.18), ("wood", 0.1), ("age", 0.85), ("position", 0.28), ("decay", 3.0), ("mwah", 0.0), ("scoop", 0.0), ("slap", 0.0), ("evenness", 0.5), ("definition", -3.0), ("room", 0.0), ("level", 2.5)]),
         p("picked and driven", &["electric", "rock", "bright"], &[("pluck", 0.88), ("wood", 0.0), ("age", 0.12), ("position", 0.12), ("decay", 8.0), ("mwah", 0.0), ("scoop", 0.0), ("definition", 3.0), ("evenness", 0.75), ("room", 0.0)]),
-        p("gut strings", &["acoustic", "old", "dark"], &[("age", 0.95), ("decay", 1.2), ("pluck", 0.3), ("wood", 1.0), ("scoop", 0.35), ("definition", -5.0), ("room", 0.3)]),
-        p("round-wound pop", &["electric", "modern"], &[("pluck", 0.55), ("wood", 0.05), ("age", 0.22), ("position", 0.16), ("decay", 7.0), ("mwah", 0.1), ("scoop", 0.0), ("bottom", 2.0), ("evenness", 0.7), ("room", 0.03)]),
-        p("deep cave", &["cinematic", "ambient"], &[("decay", 13.0), ("age", 0.6), ("pluck", 0.25), ("bottom", 4.0), ("wood", 0.6), ("mwah", 0.4), ("room", 0.75), ("room size", 1.0), ("release", 0.8)]),
+        p("gut strings", &["acoustic", "old", "dark"], &[("age", 0.95), ("decay", 1.2), ("pluck", 0.3), ("wood", 1.0), ("scoop", 0.35), ("definition", -5.0), ("room", 0.3), ("level", 5.0)]),
+        p("round-wound pop", &["electric", "modern"], &[("pluck", 0.55), ("wood", 0.05), ("age", 0.22), ("position", 0.16), ("decay", 7.0), ("mwah", 0.1), ("scoop", 0.0), ("bottom", 2.0), ("evenness", 0.7), ("room", 0.03), ("level", 1.0)]),
+        p("deep cave", &["cinematic", "ambient"], &[("decay", 13.0), ("age", 0.6), ("pluck", 0.25), ("bottom", 4.0), ("wood", 0.6), ("mwah", 0.4), ("room", 0.75), ("room size", 1.0), ("release", 0.8), ("level", -7.5)]),
     ]
 }

@@ -60,7 +60,7 @@ impl Player {
     }
     /// Dry, so that measurements see the instrument and not the room.
     pub fn dry(self) -> Self {
-        self.set(&[("room", 0.0)])
+        self.set(&[("room", 0.0), ("hall", 0.0)])
     }
     pub fn preset(mut self, p: Preset) -> Self {
         self.preset = p;

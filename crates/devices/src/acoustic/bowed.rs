@@ -19,7 +19,7 @@ fn build() -> Arc<Patch> {
     let all = b.collect(&player);
     let tone = b.instance("tone", &tone(), &all);
     let room = b.instance("space", &parts::space(0.32, 0.7, 0.45), &tone);
-    let out = b.instance("output", &parts::output(-9.0), &room);
+    let out = b.instance("output", &parts::output(-12.5), &room);
     b.stereo_out(out[0], out[1]);
 
     b.section("Bow", View::Scope, &["pressure", "contact", "rosin", "dynamics"], Some("player/string"));
@@ -212,11 +212,11 @@ fn presets() -> Vec<Preset> {
         p("lonely cello", &["cello", "lead", "warm"], &[("instrument", 3.0), ("vibrato", 0.42), ("vibrato rate", 5.0), ("attack", 0.12), ("room", 0.4)]),
         p("violin in the window", &["violin", "lead"], &[("instrument", 1.0), ("vibrato", 0.4), ("vibrato rate", 6.0), ("contact", 0.3), ("room", 0.35)]),
         p("four friends", &["quartet", "chords"], &[("level", -4.0), ("vibrato", 0.25), ("attack", 0.1), ("unsteady", 0.5), ("room", 0.35)]).voice(chamber),
-        p("under the breath", &["soft", "airy"], &[("pressure", 0.1), ("contact", 0.85), ("rosin", 0.7), ("mute", 0.6), ("attack", 0.35), ("vibrato", 0.1), ("room", 0.5), ("room size", 0.9)]),
-        p("film noir trill", &["tremolo", "tense"], &[("level", -4.0), ("tremolo", 0.9), ("contact", 0.12), ("vibrato", 0.0), ("attack", 0.2), ("room", 0.45)]).voice(chamber),
-        p("village fiddle", &["folk", "raw"], &[("instrument", 1.0), ("bite", 0.8), ("attack", 0.02), ("pressure", 0.62), ("vibrato", 0.08), ("unsteady", 0.7), ("release", 0.08), ("room", 0.12), ("room size", 0.3)]),
-        p("short bows", &["staccato", "rhythmic"], &[("level", -4.0), ("bite", 1.0), ("attack", 0.012), ("release", 0.06), ("vibrato", 0.0), ("swell", 0.0), ("room", 0.35)]).voice(chamber),
-        p("bass player leaning in", &["double bass", "dark"], &[("instrument", 4.0), ("pressure", 0.6), ("vibrato", 0.2), ("vibrato rate", 4.4), ("attack", 0.14), ("brightness", -3.0)]),
-        p("slow rising mist", &["ambient", "cinematic", "pad"], &[("level", -5.0), ("attack", 1.6), ("release", 1.6), ("swell", 1.0), ("contact", 0.7), ("mute", 0.35), ("vibrato", 0.2), ("vibrato delay", 1.2), ("room", 0.8), ("room size", 1.0)]).voice(VoiceMode::poly(8)),
+        p("under the breath", &["soft", "airy"], &[("pressure", 0.1), ("contact", 0.85), ("rosin", 0.7), ("mute", 0.6), ("attack", 0.35), ("vibrato", 0.1), ("room", 0.5), ("room size", 0.9), ("level", 7.0)]),
+        p("film noir trill", &["tremolo", "tense"], &[("level", -2.5), ("tremolo", 0.9), ("contact", 0.12), ("vibrato", 0.0), ("attack", 0.2), ("room", 0.45)]).voice(chamber),
+        p("village fiddle", &["folk", "raw"], &[("instrument", 1.0), ("bite", 0.8), ("attack", 0.02), ("pressure", 0.62), ("vibrato", 0.08), ("unsteady", 0.7), ("release", 0.08), ("room", 0.12), ("room size", 0.3), ("level", 2.0)]),
+        p("short bows", &["staccato", "rhythmic"], &[("level", -5.5), ("bite", 1.0), ("attack", 0.012), ("release", 0.06), ("vibrato", 0.0), ("swell", 0.0), ("room", 0.35)]).voice(chamber),
+        p("bass player leaning in", &["double bass", "dark"], &[("instrument", 4.0), ("pressure", 0.6), ("vibrato", 0.2), ("vibrato rate", 4.4), ("attack", 0.14), ("brightness", -3.0), ("level", -1.0)]),
+        p("slow rising mist", &["ambient", "cinematic", "pad"], &[("level", -3.5), ("attack", 1.6), ("release", 1.6), ("swell", 1.0), ("contact", 0.7), ("mute", 0.35), ("vibrato", 0.2), ("vibrato delay", 1.2), ("room", 0.8), ("room size", 1.0)]).voice(VoiceMode::poly(8)),
     ]
 }

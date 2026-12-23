@@ -207,16 +207,16 @@ fn open_strings() -> Arc<Patch> {
 fn presets() -> Vec<Preset> {
     let p = Preset::new;
     vec![
-        p("open lid", &["concert", "bright"], &[("lid", 1.0), ("hardness", 0.45), ("room", 0.35), ("room size", 0.85), ("resonance", 0.45)]),
+        p("open lid", &["concert", "bright"], &[("lid", 1.0), ("hardness", 0.45), ("room", 0.35), ("room size", 0.85), ("resonance", 0.45), ("level", 1.5)]),
         p("felt at midnight", &["soft", "intimate", "dark"], &[("hardness", 0.04), ("knock", 0.75), ("lid", 0.35), ("decay", 6.0), ("dampers", 0.45), ("room", 0.18), ("room size", 0.35), ("width", 0.85), ("detune", 0.24), ("level", 1.0)]),
-        p("cuts through", &["pop", "bright"], &[("hardness", 0.66), ("lid", 1.0), ("weight", -4.5), ("dynamics", 0.6), ("knock", 0.1), ("room", 0.12), ("room size", 0.4)]),
-        p("tack room", &["old", "percussive"], &[("hardness", 0.8), ("tacks", 0.8), ("detune", 0.42), ("decay", 5.0), ("wire", 2.2), ("lid", 0.75), ("weight", -4.0), ("room", 0.2), ("room size", 0.3)]),
+        p("cuts through", &["pop", "bright"], &[("hardness", 0.66), ("lid", 1.0), ("weight", -4.5), ("dynamics", 0.6), ("knock", 0.1), ("room", 0.12), ("room size", 0.4), ("level", 2.0)]),
+        p("tack room", &["old", "percussive"], &[("hardness", 0.8), ("tacks", 0.8), ("detune", 0.42), ("decay", 5.0), ("wire", 2.2), ("lid", 0.75), ("weight", -4.0), ("room", 0.2), ("room size", 0.3), ("level", 1.5)]),
         p("corner saloon", &["detuned", "old"], &[("hardness", 0.5), ("detune", 0.85), ("wire", 2.8), ("decay", 5.5), ("lid", 0.55), ("knock", 0.6), ("weight", -3.0), ("width", 0.35), ("room", 0.3), ("room size", 0.35)]),
         p("bolts and rubber", &["prepared", "percussive", "strange"], &[("prepared", 0.75), ("hardness", 0.55), ("knock", 0.5), ("resonance", 0.6), ("room", 0.3), ("room size", 0.6)]),
-        p("one bolt loose", &["prepared", "cinematic"], &[("prepared", 0.28), ("hardness", 0.2), ("pedal", 1.0), ("resonance", 0.8), ("level", -2.0), ("room", 0.4), ("room size", 0.9)]),
-        p("practice upright", &["small", "honest"], &[("hardness", 0.3), ("detune", 0.4), ("wire", 2.0), ("lid", 0.3), ("weight", -5.0), ("knock", 0.7), ("width", 0.4), ("decay", 6.0), ("room", 0.25), ("room size", 0.2)]),
+        p("one bolt loose", &["prepared", "cinematic"], &[("prepared", 0.28), ("hardness", 0.2), ("pedal", 1.0), ("resonance", 0.8), ("level", -0.5), ("room", 0.4), ("room size", 0.9)]),
+        p("practice upright", &["small", "honest"], &[("hardness", 0.3), ("detune", 0.4), ("wire", 2.0), ("lid", 0.3), ("weight", -5.0), ("knock", 0.7), ("width", 0.4), ("decay", 6.0), ("room", 0.25), ("room size", 0.2), ("level", 3.0)]),
         p("far balcony", &["cinematic", "wide", "ambient"], &[("hardness", 0.18), ("pedal", 1.0), ("decay", 16.0), ("resonance", 1.0), ("room", 0.85), ("room size", 1.0), ("width", 1.0), ("weight", -2.0), ("level", -5.0)]),
-        p("late set trio", &["jazz", "warm"], &[("hardness", 0.28), ("lid", 0.6), ("dynamics", 1.2), ("weight", -1.5), ("room", 0.25), ("room size", 0.45)]),
+        p("late set trio", &["jazz", "warm"], &[("hardness", 0.28), ("lid", 0.6), ("dynamics", 1.2), ("weight", -1.5), ("room", 0.25), ("room size", 0.45), ("level", 1.5)]),
     ]
 }
 

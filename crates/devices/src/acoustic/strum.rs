@@ -19,7 +19,7 @@ fn build() -> Arc<Patch> {
     let all = b.collect(&string);
     let body = b.instance("body", &body(), &all);
     let room = b.instance("space", &parts::space(0.18, 0.4, 0.45), &body);
-    let out = b.instance("output", &parts::output(-5.0), &room);
+    let out = b.instance("output", &parts::output(-6.5), &room);
     b.stereo_out(out[0], out[1]);
 
     b.section("Picking", View::Scope, &["pick", "position", "strum", "scratch", "dynamics"], Some("string/first/string"));
@@ -237,14 +237,14 @@ fn presets() -> Vec<Preset> {
     let p = Preset::new;
     vec![
         p("campfire", &["acoustic", "strummed"], &[("strum", 0.035), ("pick", 0.68), ("body", 0.6)]),
-        p("fingers on nylon", &["acoustic", "soft"], &[("pick", 0.3), ("position", 0.24), ("age", 0.62), ("decay", 3.2), ("scratch", 0.12), ("strum", 0.03), ("tone", -3.0), ("body", 0.75), ("room", 0.28)]),
+        p("fingers on nylon", &["acoustic", "soft"], &[("pick", 0.3), ("position", 0.24), ("age", 0.62), ("decay", 3.2), ("scratch", 0.12), ("strum", 0.03), ("tone", -3.0), ("body", 0.75), ("room", 0.28), ("level", 4.5)]),
         p("twelve in open air", &["acoustic", "twelve string", "bright"], &[("twelve string", 0.85), ("pick", 0.7), ("age", 0.18), ("strum", 0.045), ("width", 0.6), ("tone", 1.5), ("room", 0.25)]),
-        p("two takes", &["acoustic", "wide"], &[("double", 0.95), ("width", 1.0), ("strum", 0.03), ("pick", 0.7), ("body", 0.35), ("room", 0.12)]),
-        p("clean single coil", &["electric", "clean"], &[("electric", 1.0), ("pick", 0.62), ("position", 0.12), ("age", 0.35), ("tone", 2.0), ("strum", 0.012), ("scratch", 0.12), ("decay", 7.0), ("width", 0.0), ("room", 0.1)]),
-        p("ready for the amp", &["electric", "dry", "mono"], &[("electric", 1.0), ("pick", 0.75), ("position", 0.09), ("decay", 9.0), ("strum", 0.006), ("scratch", 0.3), ("width", 0.0), ("room", 0.0)]),
-        p("chug", &["electric", "muted", "rhythmic"], &[("electric", 1.0), ("palm mute", 0.72), ("pick", 0.85), ("position", 0.07), ("strum", 0.0), ("level", 6.0), ("scratch", 0.4), ("width", 0.0), ("room", 0.0)]),
+        p("two takes", &["acoustic", "wide"], &[("double", 0.95), ("width", 1.0), ("strum", 0.03), ("pick", 0.7), ("body", 0.35), ("room", 0.12), ("level", 1.5)]),
+        p("clean single coil", &["electric", "clean"], &[("electric", 1.0), ("pick", 0.62), ("position", 0.12), ("age", 0.35), ("tone", 2.0), ("strum", 0.012), ("scratch", 0.12), ("decay", 7.0), ("width", 0.0), ("room", 0.1), ("level", -3.0)]),
+        p("ready for the amp", &["electric", "dry", "mono"], &[("electric", 1.0), ("pick", 0.75), ("position", 0.09), ("decay", 9.0), ("strum", 0.006), ("scratch", 0.3), ("width", 0.0), ("room", 0.0), ("level", -1.5)]),
+        p("chug", &["electric", "muted", "rhythmic"], &[("electric", 1.0), ("palm mute", 0.72), ("pick", 0.85), ("position", 0.07), ("strum", 0.0), ("level", 4.5), ("scratch", 0.4), ("width", 0.0), ("room", 0.0)]),
         p("muted arpeggio", &["muted", "pop"], &[("palm mute", 0.45), ("electric", 0.55), ("double", 0.7), ("width", 0.9), ("strum", 0.004), ("pick", 0.7), ("room", 0.22), ("tone", 2.0)]),
         p("smoky archtop", &["electric", "jazz", "dark"], &[("electric", 0.75), ("pick", 0.35), ("position", 0.3), ("age", 0.6), ("tone", -8.0), ("body", 0.6), ("strum", 0.022), ("scratch", 0.08), ("width", 0.1)]),
-        p("small and old", &["acoustic", "lofi", "folk"], &[("age", 0.8), ("decay", 1.8), ("body", 1.0), ("position", 0.1), ("pick", 0.5), ("tone", -4.0), ("strum", 0.05), ("room", 0.3), ("room size", 0.2)]),
+        p("small and old", &["acoustic", "lofi", "folk"], &[("age", 0.8), ("decay", 1.8), ("body", 1.0), ("position", 0.1), ("pick", 0.5), ("tone", -4.0), ("strum", 0.05), ("room", 0.3), ("room size", 0.2), ("level", 5.5)]),
     ]
 }

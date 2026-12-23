@@ -88,12 +88,12 @@ fn presets() -> Vec<Preset> {
     let p = Preset::new;
     vec![
         p("suitcase sunday", &["warm", "classic", "stereo"], &[("tremolo", 0.55), ("tremolo rate", 3.6), ("bark", 0.38), ("speaker", 0.45), ("bass", 2.0), ("chorus", 0.0), ("room", 0.18)]),
-        p("glass petals", &["bright", "bell", "ballad"], &[("bell", 0.85), ("hammer", 0.75), ("bark", 0.2), ("alignment", 0.6), ("drive", 0.0), ("speaker", 0.0), ("treble", 5.0), ("bass", -2.0), ("chorus", 0.6), ("tremolo", 0.0), ("room", 0.3), ("room size", 0.7)]),
+        p("glass petals", &["bright", "bell", "ballad"], &[("bell", 0.85), ("hammer", 0.75), ("bark", 0.2), ("alignment", 0.6), ("drive", 0.0), ("speaker", 0.0), ("treble", 5.0), ("bass", -2.0), ("chorus", 0.6), ("tremolo", 0.0), ("room", 0.3), ("room size", 0.7), ("level", -4.0)]),
         p("barking dog", &["funk", "gritty"], &[("bark", 0.92), ("alignment", 0.3), ("drive", 0.45), ("speaker", 0.7), ("dynamics", 1.3), ("tremolo", 0.0), ("chorus", 0.0), ("bass", -2.0), ("room", 0.08)]),
-        p("smoke and velvet", &["dark", "soft", "soul"], &[("hammer", 0.12), ("bell", 0.12), ("bark", 0.3), ("alignment", 0.62), ("treble", -7.0), ("bass", 3.0), ("speaker", 0.6), ("tremolo", 0.2), ("tremolo pan", 0.0), ("room", 0.2)]),
-        p("hollow octave", &["hollow", "strange"], &[("alignment", 0.03), ("bark", 0.55), ("bell", 0.3), ("tremolo", 0.15), ("chorus", 0.35), ("room", 0.2)]),
+        p("smoke and velvet", &["dark", "soft", "soul"], &[("hammer", 0.12), ("bell", 0.12), ("bark", 0.3), ("alignment", 0.62), ("treble", -7.0), ("bass", 3.0), ("speaker", 0.6), ("tremolo", 0.2), ("tremolo pan", 0.0), ("room", 0.2), ("level", -3.0)]),
+        p("hollow octave", &["hollow", "strange"], &[("alignment", 0.03), ("bark", 0.55), ("bell", 0.3), ("tremolo", 0.15), ("chorus", 0.35), ("room", 0.2), ("level", -1.5)]),
         p("burnt preamp", &["distorted", "lead"], &[("drive", 0.85), ("speaker", 1.0), ("bark", 0.6), ("bell", 0.2), ("treble", 2.0), ("bass", -3.0), ("tremolo", 0.0), ("chorus", 0.0), ("room", 0.15)]),
-        p("slow lighthouse", &["ambient", "wide"], &[("decay", 16.0), ("release", 1.6), ("tremolo", 0.8), ("tremolo rate", 0.45), ("chorus", 0.7), ("hammer", 0.25), ("bark", 0.25), ("room", 0.7), ("room size", 1.0)]),
-        p("short keys", &["tight", "lofi"], &[("decay", 1.6), ("release", 0.06), ("wear", 0.8), ("drive", 0.3), ("speaker", 0.9), ("treble", -3.0), ("tremolo", 0.0), ("chorus", 0.15), ("room", 0.05)]),
+        p("slow lighthouse", &["ambient", "wide"], &[("decay", 16.0), ("release", 1.6), ("tremolo", 0.8), ("tremolo rate", 0.45), ("chorus", 0.7), ("hammer", 0.25), ("bark", 0.25), ("room", 0.7), ("room size", 1.0), ("level", -3.0)]),
+        p("short keys", &["tight", "lofi"], &[("decay", 1.6), ("release", 0.06), ("wear", 0.8), ("drive", 0.3), ("speaker", 0.9), ("treble", -3.0), ("tremolo", 0.0), ("chorus", 0.15), ("room", 0.05), ("level", 2.0)]),
     ]
 }

@@ -22,7 +22,7 @@ fn build() -> Arc<Patch> {
     let case = b.instance("box", &wooden_box(), &wood);
     let wide = b.instance("chorus", &amp::chorus(0.0), &case);
     let room = b.instance("space", &parts::space(0.35, 0.6, 0.4), &wide);
-    let out = b.instance("output", &parts::output(-10.0), &room);
+    let out = b.instance("output", &parts::output(-11.5), &room);
     b.stereo_out(out[0], out[1]);
 
     b.section("Plates", View::Spectrum, &["metal", "octave", "overtone", "detune"], Some("key/plate"));
@@ -134,12 +134,12 @@ fn wooden_box() -> Arc<Patch> {
 fn presets() -> Vec<Preset> {
     let p = Preset::new;
     vec![
-        p("sugar and felt", &["classic", "soft"], &[("octave", 1.0), ("metal", 2.4), ("hammer", 0.28), ("room", 0.45), ("room size", 0.8)]),
-        p("wind-up box", &["music box", "nostalgic"], &[("octave", 1.0), ("metal", 1.2), ("hammer", 0.75), ("decay", 4.0), ("release", 3.0), ("detune", 0.4), ("mechanics", 0.55), ("box", 0.6), ("dynamics", 0.4), ("room", 0.2), ("room size", 0.35)]),
-        p("toy piano", &["toy", "percussive"], &[("metal", 1.4), ("overtone", 0.75), ("hammer", 0.85), ("decay", 1.1), ("release", 0.15), ("detune", 0.6), ("mechanics", 0.8), ("box", 0.7), ("room", 0.15), ("room size", 0.25)]),
+        p("sugar and felt", &["classic", "soft"], &[("octave", 1.0), ("metal", 2.4), ("hammer", 0.28), ("room", 0.45), ("room size", 0.8), ("level", -1.0)]),
+        p("wind-up box", &["music box", "nostalgic"], &[("octave", 1.0), ("metal", 1.2), ("hammer", 0.75), ("decay", 4.0), ("release", 3.0), ("detune", 0.4), ("mechanics", 0.55), ("box", 0.6), ("dynamics", 0.4), ("room", 0.2), ("room size", 0.35), ("level", -1.0)]),
+        p("toy piano", &["toy", "percussive"], &[("metal", 1.4), ("overtone", 0.75), ("hammer", 0.85), ("decay", 1.1), ("release", 0.15), ("detune", 0.6), ("mechanics", 0.8), ("box", 0.7), ("room", 0.15), ("room size", 0.25), ("level", -1.5)]),
         p("glass slippers", &["glass", "bright"], &[("metal", 4.0), ("hammer", 0.5), ("decay", 6.0), ("release", 1.5), ("box", 0.0), ("chorus", 0.4), ("room", 0.5), ("room size", 0.9), ("level", -1.0)]),
-        p("sleepy vibes", &["dark", "ambient"], &[("metal", 2.0), ("octave", 0.0), ("hammer", 0.08), ("overtone", 0.0), ("decay", 9.0), ("release", 2.5), ("chorus", 0.6), ("mechanics", 0.0), ("room", 0.6), ("room size", 1.0)]),
-        p("ice on wires", &["cinematic", "cold"], &[("metal", 3.4), ("octave", 2.0), ("overtone", 0.35), ("hammer", 0.6), ("decay", 10.0), ("release", 4.0), ("room", 0.8), ("room size", 1.0)]),
-        p("pocket plates", &["dry", "pop"], &[("metal", 2.8), ("hammer", 0.55), ("decay", 0.8), ("release", 0.2), ("box", 0.45), ("room", 0.05), ("chorus", 0.2)]),
+        p("sleepy vibes", &["dark", "ambient"], &[("metal", 2.0), ("octave", 0.0), ("hammer", 0.08), ("overtone", 0.0), ("decay", 9.0), ("release", 2.5), ("chorus", 0.6), ("mechanics", 0.0), ("room", 0.6), ("room size", 1.0), ("level", -5.5)]),
+        p("ice on wires", &["cinematic", "cold"], &[("metal", 3.4), ("octave", 2.0), ("overtone", 0.35), ("hammer", 0.6), ("decay", 10.0), ("release", 4.0), ("room", 0.8), ("room size", 1.0), ("level", -3.0)]),
+        p("pocket plates", &["dry", "pop"], &[("metal", 2.8), ("hammer", 0.55), ("decay", 0.8), ("release", 0.2), ("box", 0.45), ("room", 0.05), ("chorus", 0.2), ("level", 1.5)]),
     ]
 }

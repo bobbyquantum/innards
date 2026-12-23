@@ -20,7 +20,7 @@ fn build() -> Arc<Patch> {
     let wood = b.instance("grain", &parts::grain(500.0), &all);
     let case = b.instance("case", &case(), &wood);
     let room = b.instance("space", &parts::space(0.3, 0.5, 0.35), &case);
-    let out = b.instance("output", &parts::output(-7.0), &room);
+    let out = b.instance("output", &parts::output(-8.0), &room);
     b.stereo_out(out[0], out[1]);
 
     b.section("Registers", View::Knobs, &["front 8'", "back 8'", "4'"], None);
@@ -125,11 +125,11 @@ fn presets() -> Vec<Preset> {
     let p = Preset::new;
     vec![
         p("both choirs", &["classic", "full"], &[("front 8'", 0.8), ("back 8'", 0.8), ("4'", 0.0)]),
-        p("full court", &["bright", "grand"], &[("front 8'", 0.8), ("back 8'", 0.75), ("4'", 0.75), ("room", 0.5), ("room size", 0.85), ("level", -1.0)]),
+        p("full court", &["bright", "grand"], &[("front 8'", 0.8), ("back 8'", 0.75), ("4'", 0.75), ("room", 0.5), ("room size", 0.85), ("level", -5.0)]),
         p("lute stop", &["muted", "soft"], &[("lute stop", 0.7), ("front 8'", 0.0), ("back 8'", 1.0), ("4'", 0.0), ("quill", 0.55), ("level", 4.0)]),
-        p("single quill", &["intimate", "dry"], &[("front 8'", 1.0), ("back 8'", 0.0), ("4'", 0.0), ("room", 0.12), ("room size", 0.3), ("detune", 0.1), ("jacks", 0.6), ("level", 2.0)]),
-        p("haunted attic", &["detuned", "cinematic"], &[("detune", 1.0), ("release", 0.7), ("4'", 0.5), ("sparkle", -4.0), ("room", 0.7), ("room size", 0.9), ("jacks", 0.7)]),
-        p("leather and beat", &["pop", "percussive"], &[("quill", 0.35), ("lute stop", 0.35), ("dynamics", 1.0), ("case", 0.9), ("sparkle", 2.0), ("room", 0.08), ("level", 1.0)]),
-        p("silver box", &["bright", "thin"], &[("front 8'", 0.3), ("back 8'", 0.0), ("4'", 1.0), ("case", 0.1), ("sparkle", 3.0), ("quill", 0.9), ("room", 0.4), ("level", 1.0)]),
+        p("single quill", &["intimate", "dry"], &[("front 8'", 1.0), ("back 8'", 0.0), ("4'", 0.0), ("room", 0.12), ("room size", 0.3), ("detune", 0.1), ("jacks", 0.6), ("level", 3.0)]),
+        p("haunted attic", &["detuned", "cinematic"], &[("detune", 1.0), ("release", 0.7), ("4'", 0.5), ("sparkle", -4.0), ("room", 0.7), ("room size", 0.9), ("jacks", 0.7), ("level", -2.0)]),
+        p("leather and beat", &["pop", "percussive"], &[("quill", 0.35), ("lute stop", 0.35), ("dynamics", 1.0), ("case", 0.9), ("sparkle", 2.0), ("room", 0.08), ("level", -1.5)]),
+        p("silver box", &["bright", "thin"], &[("front 8'", 0.3), ("back 8'", 0.0), ("4'", 1.0), ("case", 0.1), ("sparkle", 3.0), ("quill", 0.9), ("room", 0.4), ("level", -1.0)]),
     ]
 }

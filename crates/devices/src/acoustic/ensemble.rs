@@ -255,14 +255,14 @@ fn hall() -> Arc<Patch> {
 fn presets() -> Vec<Preset> {
     let p = Preset::new;
     vec![
-        p("velvet curtain", &["warm", "pad", "classic"], &[("attack", 0.35), ("warmth", 3.0), ("brightness", -3.0), ("release", 0.8)]),
-        p("rising action", &["swell", "cinematic"], &[("attack", 1.4), ("swell", 1.0), ("basses", 0.6), ("players", 0.75), ("hall", 0.55), ("release", 1.2)]),
-        p("sharp corners", &["staccato", "rhythmic"], &[("playing", 1.0), ("bite", 0.7), ("front desk", 0.6), ("hall", 0.3), ("level", 4.0)]),
-        p("tiptoe", &["pizzicato", "playful"], &[("playing", 3.0), ("hall", 0.4), ("level", 4.0)]),
+        p("velvet curtain", &["warm", "pad", "classic"], &[("attack", 0.35), ("warmth", 3.0), ("brightness", -3.0), ("release", 0.8), ("level", -2.5)]),
+        p("rising action", &["swell", "cinematic"], &[("attack", 1.4), ("swell", 1.0), ("basses", 0.6), ("players", 0.75), ("hall", 0.55), ("release", 1.2), ("level", -2.5)]),
+        p("sharp corners", &["staccato", "rhythmic"], &[("playing", 1.0), ("bite", 0.7), ("front desk", 0.6), ("hall", 0.3), ("level", 3.0)]),
+        p("tiptoe", &["pizzicato", "playful"], &[("playing", 3.0), ("hall", 0.4), ("level", 6.0)]),
         p("held breath", &["tremolo", "tense"], &[("playing", 2.0), ("attack", 0.5), ("brightness", 2.0), ("rosin", 0.5), ("hall", 0.45), ("level", 2.0)]),
         p("four players", &["chamber", "intimate"], &[("players", 0.0), ("front desk", 0.9), ("rosin", 0.45), ("attack", 0.09), ("hall", 0.2), ("hall time", 1.2), ("width", 0.8)]),
-        p("low tide", &["dark", "deep"], &[("basses", 1.0), ("brightness", -7.0), ("warmth", 2.0), ("attack", 0.5), ("hall", 0.45), ("release", 1.0)]),
-        p("disco section", &["pop", "bright"], &[("attack", 0.04), ("bite", 0.55), ("release", 0.18), ("brightness", 4.0), ("warmth", -4.0), ("players", 0.65), ("hall", 0.2), ("hall time", 1.0)]),
-        p("aurora", &["ambient", "pad", "soft"], &[("attack", 2.5), ("release", 4.0), ("players", 0.95), ("vibrato", 0.05), ("brightness", -2.0), ("hall", 0.85), ("hall time", 6.0), ("front desk", 0.1)]),
+        p("low tide", &["dark", "deep"], &[("basses", 1.0), ("brightness", -7.0), ("warmth", 2.0), ("attack", 0.5), ("hall", 0.45), ("release", 1.0), ("level", -4.5)]),
+        p("disco section", &["pop", "bright"], &[("attack", 0.04), ("bite", 0.55), ("release", 0.18), ("brightness", 4.0), ("warmth", -4.0), ("players", 0.65), ("hall", 0.2), ("hall time", 1.0), ("level", 3.5)]),
+        p("aurora", &["ambient", "pad", "soft"], &[("attack", 2.5), ("release", 4.0), ("players", 0.95), ("vibrato", 0.05), ("brightness", -2.0), ("hall", 0.85), ("hall time", 6.0), ("front desk", 0.1), ("level", 1.0)]),
     ]
 }

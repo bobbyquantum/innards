@@ -24,7 +24,7 @@ fn build() -> Arc<Patch> {
         &[board[0], board[1], amount],
     );
     let room = b.instance("space", &parts::space(0.35, 0.75, 0.4), &halo);
-    let out = b.instance("output", &parts::output(-10.0), &room);
+    let out = b.instance("output", &parts::output(-9.0), &room);
     b.stereo_out(out[0], out[1]);
 
     b.section("Fingers", View::Scope, &["fingers", "position", "softness", "dynamics"], Some("string/string"));
@@ -113,12 +113,12 @@ fn soundboard() -> Arc<Patch> {
 fn presets() -> Vec<Preset> {
     let p = Preset::new;
     vec![
-        p("orchestra pit", &["classic", "wide"], &[("room", 0.5), ("room size", 0.9)]),
-        p("wire and nail", &["bright", "folk"], &[("fingers", 0.85), ("age", 0.15), ("position", 0.2), ("tone", 1.0), ("decay", 9.0), ("ring on", 4.0)]),
+        p("orchestra pit", &["classic", "wide"], &[("room", 0.5), ("room size", 0.9), ("level", -1.0)]),
+        p("wire and nail", &["bright", "folk"], &[("fingers", 0.85), ("age", 0.15), ("position", 0.2), ("tone", 1.0), ("decay", 9.0), ("ring on", 4.0), ("level", -3.0)]),
         p("close to the board", &["dry", "plucky"], &[("position", 0.08), ("fingers", 0.55), ("room", 0.12), ("room size", 0.35), ("ring on", 0.35)]),
-        p("underwater palace", &["ambient", "soft", "cinematic"], &[("softness", 0.85), ("age", 0.8), ("decay", 15.0), ("ring on", 7.0), ("resonance", 1.0), ("room", 0.85), ("room size", 1.0), ("tone", -5.0)]),
+        p("underwater palace", &["ambient", "soft", "cinematic"], &[("softness", 0.85), ("age", 0.8), ("decay", 15.0), ("ring on", 7.0), ("resonance", 1.0), ("room", 0.85), ("room size", 1.0), ("tone", -5.0), ("level", -6.0)]),
         p("lap harp", &["small", "intimate"], &[("decay", 2.2), ("ring on", 0.6), ("body", 0.95), ("age", 0.6), ("width", 0.25), ("room", 0.2), ("room size", 0.3), ("level", 2.0)]),
-        p("silver cascade", &["bright", "shimmer"], &[("fingers", 0.62), ("tone", 6.0), ("resonance", 0.85), ("age", 0.25), ("width", 0.95), ("room", 0.55), ("room size", 0.85)]),
-        p("damped koto", &["percussive", "short"], &[("position", 0.12), ("fingers", 0.9), ("decay", 1.6), ("ring on", 0.15), ("age", 0.55), ("body", 0.8), ("resonance", 0.1), ("room", 0.18), ("level", 2.0)]),
+        p("silver cascade", &["bright", "shimmer"], &[("fingers", 0.62), ("tone", 6.0), ("resonance", 0.85), ("age", 0.25), ("width", 0.95), ("room", 0.55), ("room size", 0.85), ("level", -4.5)]),
+        p("damped koto", &["percussive", "short"], &[("position", 0.12), ("fingers", 0.9), ("decay", 1.6), ("ring on", 0.15), ("age", 0.55), ("body", 0.8), ("resonance", 0.1), ("room", 0.18), ("level", 3.5)]),
     ]
 }

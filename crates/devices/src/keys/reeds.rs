@@ -23,7 +23,7 @@ fn build() -> Arc<Patch> {
     let trem = b.instance("tremolo", &amp::tremolo(0.3, 5.6, 0.0), &[amp]);
     let wide = b.instance("chorus", &amp::chorus(0.0), &trem);
     let room = b.instance("space", &parts::space(0.2, 0.35, 0.5), &wide);
-    let out = b.instance("output", &parts::output(-2.5), &room);
+    let out = b.instance("output", &parts::output(-1.5), &room);
     b.stereo_out(out[0], out[1]);
 
     b.section("Reeds", View::Scope, &["growl", "clank", "hammer", "dynamics"], Some("key/reed"));
@@ -81,13 +81,13 @@ fn key() -> Arc<Patch> {
 fn presets() -> Vec<Preset> {
     let p = Preset::new;
     vec![
-        p("back of the bus", &["classic", "soul"], &[("growl", 0.5), ("tremolo", 0.5), ("speaker", 0.8), ("drive", 0.25)]),
-        p("preacher", &["gritty", "gospel"], &[("growl", 0.85), ("drive", 0.6), ("dynamics", 1.3), ("tremolo", 0.0), ("bass", 2.0), ("room", 0.3), ("room size", 0.6)]),
-        p("clean contact", &["clean", "bright"], &[("drive", 0.0), ("speaker", 0.1), ("growl", 0.35), ("clank", 0.5), ("treble", 3.0), ("chorus", 0.45), ("tremolo", 0.0), ("room", 0.15)]),
-        p("rainy window", &["soft", "dark", "intimate"], &[("growl", 0.15), ("hammer", 0.1), ("clank", 0.05), ("treble", -6.0), ("bass", 2.0), ("drive", 0.15), ("tremolo", 0.35), ("tremolo rate", 4.2), ("room", 0.35), ("room size", 0.55)]),
-        p("torn cone", &["distorted", "lead"], &[("drive", 0.95), ("speaker", 1.0), ("growl", 0.75), ("bass", -4.0), ("treble", 3.0), ("tremolo", 0.0), ("room", 0.12)]),
-        p("school corridor", &["lofi", "detuned"], &[("wear", 1.0), ("clank", 0.6), ("decay", 2.2), ("speaker", 1.0), ("treble", -2.0), ("bass", -4.0), ("room", 0.6), ("room size", 0.75), ("tremolo", 0.0)]),
-        p("choppy water", &["rhythmic", "tremolo"], &[("tremolo", 0.95), ("tremolo rate", 7.0), ("drive", 0.4), ("growl", 0.6), ("tremolo pan", 0.35)]),
+        p("back of the bus", &["classic", "soul"], &[("growl", 0.5), ("tremolo", 0.5), ("speaker", 0.8), ("drive", 0.25), ("level", -1.5)]),
+        p("preacher", &["gritty", "gospel"], &[("growl", 0.85), ("drive", 0.6), ("dynamics", 1.3), ("tremolo", 0.0), ("bass", 2.0), ("room", 0.3), ("room size", 0.6), ("level", -2.0)]),
+        p("clean contact", &["clean", "bright"], &[("drive", 0.0), ("speaker", 0.1), ("growl", 0.35), ("clank", 0.5), ("treble", 3.0), ("chorus", 0.45), ("tremolo", 0.0), ("room", 0.15), ("level", -4.5)]),
+        p("rainy window", &["soft", "dark", "intimate"], &[("growl", 0.15), ("hammer", 0.1), ("clank", 0.05), ("treble", -6.0), ("bass", 2.0), ("drive", 0.15), ("tremolo", 0.35), ("tremolo rate", 4.2), ("room", 0.35), ("room size", 0.55), ("level", -5.5)]),
+        p("torn cone", &["distorted", "lead"], &[("drive", 0.95), ("speaker", 1.0), ("growl", 0.75), ("bass", -4.0), ("treble", 3.0), ("tremolo", 0.0), ("room", 0.12), ("level", -3.5)]),
+        p("school corridor", &["lofi", "detuned"], &[("wear", 1.0), ("clank", 0.6), ("decay", 2.2), ("speaker", 1.0), ("treble", -2.0), ("bass", -4.0), ("room", 0.6), ("room size", 0.75), ("tremolo", 0.0), ("level", 2.5)]),
+        p("choppy water", &["rhythmic", "tremolo"], &[("tremolo", 0.95), ("tremolo rate", 7.0), ("drive", 0.4), ("growl", 0.6), ("tremolo pan", 0.35), ("level", 1.5)]),
         p("two amps", &["wide", "warm"], &[("tremolo", 0.6), ("tremolo pan", 1.0), ("tremolo rate", 2.8), ("chorus", 0.5), ("drive", 0.35), ("release", 0.35), ("room", 0.3)]),
     ]
 }
