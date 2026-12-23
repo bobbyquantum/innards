@@ -40,6 +40,8 @@ pub struct Region {
     pub gain: f32,
     pub fade_in: f64,
     pub fade_out: f64,
+    /// See [`crate::model::AudioClip::round`].
+    pub round: (bool, bool),
     pub reverse: bool,
 }
 
@@ -242,6 +244,7 @@ fn regions(t: &Track, p: &Project, tempo: &TempoMap, s: &mut TrackScore) {
                 // The clip's own fades belong to its ends, not to every repeat.
                 fade_in: if lo == from { a.fade_in.max(0.001) as f64 } else { SEAM },
                 fade_out: if hi == to { a.fade_out.max(0.001) as f64 } else { SEAM },
+                round: (a.round.0 && lo == from, a.round.1 && hi == to),
                 reverse: a.reverse,
             });
         }

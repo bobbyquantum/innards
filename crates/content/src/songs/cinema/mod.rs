@@ -92,7 +92,7 @@ fn tempo_map() -> Vec<TempoPoint> {
         let beat = i as f64 / 2.0;
         let bpm = (curve(&points, beat) as f64 * 4.0).round() / 4.0;
         if out.last().is_none_or(|p| p.bpm != bpm) {
-            out.push(TempoPoint { tick: beats(beat), bpm });
+            out.push(TempoPoint::new(beats(beat), bpm));
         }
     }
     out

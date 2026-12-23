@@ -602,7 +602,7 @@ fn play_region(g: &Region, s: &Slice, out: &mut Stereo, sr: f32) {
         if pos < 0.0 || pos >= len {
             continue;
         }
-        let fade = ((t - g.start) / g.fade_in).min((g.end - t) / g.fade_out).clamp(0.0, 1.0) as f32;
+        let fade = crate::model::fade_at((t - g.start) / g.fade_in, (g.end - t) / g.fade_out, g.round);
         let k = g.gain * fade;
         out[0][s.at + i] += k * rd(l, pos);
         out[1][s.at + i] += k * rd(r, pos);

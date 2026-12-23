@@ -9,7 +9,22 @@ use crate::model::{FASTEST, PPQ, SLOWEST, Tick};
 pub struct TempoPoint {
     pub tick: Tick,
     pub bpm: f64,
+    /// Get faster or slower evenly until the next point, instead of keeping
+    /// this tempo and jumping there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub glide: bool,
 }
+
+impl TempoPoint {
+    pub fn new(tick: Tick, bpm: f64) -> Self {
+        Self { tick, bpm, glide: false }
+    }
+}
+
+/// A glide goes in steps of a 1/32 note, or longer ones if it takes very
+/// long: far too small to hear, and exact to calculate with.
+const GLIDE_STEP: Tick = PPQ / 8;
+const MOST_STEPS: Tick = 512;
 
 /// Piecewise-constant tempo with precomputed times.
 #[derive(Clone, Debug, PartialEq)]
@@ -24,11 +39,23 @@ impl TempoMap {
         p.sort_by_key(|p| p.tick);
         let first = p.iter().rfind(|p| p.tick <= 0).or(p.first()).map_or(120.0, |p| p.bpm);
         let mut segs = vec![(0.0, 0.0, first.clamp(SLOWEST, FASTEST))];
-        for t in p.iter().filter(|p| p.tick > 0) {
+        let mut add = |tick: f64, bpm: f64| {
             let (tick0, sec0, bpm0) = segs[segs.len() - 1];
-            let tick = t.tick as f64;
             let sec = sec0 + (tick - tick0) * 60.0 / (bpm0 * PPQ as f64);
-            segs.push((tick, sec, t.bpm.clamp(SLOWEST, FASTEST)));
+            segs.push((tick, sec, bpm.clamp(SLOWEST, FASTEST)));
+        };
+        for (i, t) in p.iter().enumerate() {
+            let from = t.tick.max(0);
+            if t.tick > 0 {
+                add(t.tick as f64, t.bpm);
+            }
+            let Some(next) = p.get(i + 1).filter(|n| t.glide && n.tick > from) else { continue };
+            let span = next.tick - from;
+            let n = (span / GLIDE_STEP).clamp(1, MOST_STEPS);
+            for k in 1..n {
+                let u = k as f64 / n as f64;
+                add(from as f64 + span as f64 * u, t.bpm + (next.bpm - t.bpm) * u);
+            }
         }
         Self { segs }
     }

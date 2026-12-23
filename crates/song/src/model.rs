@@ -173,6 +173,17 @@ pub struct Track {
     /// Lane height in the arrangement, logical pixels.
     pub height: f32,
     pub show_automation: bool,
+    /// It was turned into audio: while it is muted its devices are off and
+    /// cost nothing.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub resting: bool,
+}
+
+impl Track {
+    /// This device is not to run now.
+    pub(crate) fn is_off(&self, d: &Device) -> bool {
+        d.bypass || (self.resting && self.strip.mute)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -329,6 +340,21 @@ pub struct AudioClip {
     /// changing pitch, make a stretched sample.
     pub rate: f64,
     pub reverse: bool,
+    /// The fades (in, out) keep the power even instead of the level: right
+    /// for going over from one sound to another.
+    #[serde(skip_serializing_if = "is_straight")]
+    pub round: (bool, bool),
+}
+
+fn is_straight(round: &(bool, bool)) -> bool {
+    *round == (false, false)
+}
+
+/// Loudness between two fades, 0..1: `begun` and `left` are the shares of the
+/// fade in that is over and of the fade out that is still to come.
+pub fn fade_at(begun: f64, left: f64, round: (bool, bool)) -> f32 {
+    let bend = |x: f64, on: bool| if on { (x.clamp(0.0, 1.0) * std::f64::consts::FRAC_PI_2).sin() } else { x };
+    bend(begun, round.0).min(bend(left, round.1)).clamp(0.0, 1.0) as f32
 }
 
 impl Default for AudioClip {
@@ -341,6 +367,7 @@ impl Default for AudioClip {
             fade_out: 0.01,
             rate: 1.0,
             reverse: false,
+            round: (false, false),
         }
     }
 }
@@ -397,7 +424,7 @@ impl Default for Project {
             name: "Untitled".into(),
             artist: String::new(),
             notes: String::new(),
-            tempo: vec![TempoPoint { tick: 0, bpm: 120.0 }],
+            tempo: vec![TempoPoint::new(0, 120.0)],
             signature: (4, 4),
             key: Key { root: 0, scale: 0 },
             loop_on: false,
@@ -424,7 +451,7 @@ impl Project {
     pub fn new(name: &str, bpm: f64) -> Self {
         Self {
             name: name.into(),
-            tempo: vec![TempoPoint { tick: 0, bpm }],
+            tempo: vec![TempoPoint::new(0, bpm)],
             ..Default::default()
         }
     }
@@ -488,7 +515,7 @@ impl Project {
             t.bpm = t.bpm.clamp(SLOWEST, FASTEST);
         }
         if self.tempo.is_empty() {
-            self.tempo.push(TempoPoint { tick: 0, bpm: 120.0 });
+            self.tempo.push(TempoPoint::new(0, 120.0));
         }
         self.signature = (self.signature.0.max(1), self.signature.1.max(1));
         fix(&mut self.loop_range.0);

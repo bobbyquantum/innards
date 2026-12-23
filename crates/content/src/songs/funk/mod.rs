@@ -124,7 +124,7 @@ fn ride_the_faders(s: &mut Composer, b: &Band) {
     for (bar, bpm) in [(LICK, 113.0), (CHORUS_1, 114.5), (THEME_2, 114.0), (CHORUS_2, 115.0), (AWAY, 114.0), (BREAK, 113.5), (SOLO_1, 115.0), (OUT_1, 115.5), (LAST, 114.5)] {
         let tick = beats(bar * 4.0);
         s.p.tempo.retain(|t| t.tick != tick);
-        s.p.tempo.push(TempoPoint { tick, bpm });
+        s.p.tempo.push(TempoPoint::new(tick, bpm));
     }
 
     // Verses sit back so that choruses can step forward.

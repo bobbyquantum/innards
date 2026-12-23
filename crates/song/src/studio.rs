@@ -280,7 +280,7 @@ impl Studio {
                 sends: t.sends.iter().map(|s| (s.to, s.pre)).collect(),
                 devices: t
                     .devices()
-                    .map(|d| (d.id, d.bypass, d.sidechain, self.devices.get(&d.id).map_or(0, |r| r.host.latency())))
+                    .map(|d| (d.id, t.is_off(d), d.sidechain, self.devices.get(&d.id).map_or(0, |r| r.host.latency())))
                     .collect(),
             })
             .collect()
@@ -341,7 +341,7 @@ impl Studio {
             let arrive = heard.iter().map(|h| late[h.0]).max().unwrap_or(0);
             let own: usize = t
                 .devices()
-                .filter(|d| !d.bypass)
+                .filter(|d| !t.is_off(d))
                 .filter_map(|d| self.devices.get(&d.id))
                 .map(|r| r.host.latency())
                 .sum();
@@ -356,7 +356,7 @@ impl Studio {
                         .find(|s| s.0 == d.id && !dropped.contains(&(i, s.1)) && s.1 != i)
                         .map(|s| job_of[s.1]);
                     dep.extend(side);
-                    Slot::new(d.id, fresh.remove(&d.id), d.bypass, side)
+                    Slot::new(d.id, fresh.remove(&d.id), t.is_off(d), side)
                 })
                 .collect();
             dep.sort_unstable();

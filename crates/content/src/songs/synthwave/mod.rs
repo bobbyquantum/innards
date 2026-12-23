@@ -69,7 +69,7 @@ fn build() -> Project {
     }
     // The last bar before home eases off the pedal.
     for (i, bpm) in [102.0, 99.0, 95.0, 90.0].into_iter().enumerate() {
-        s.p.tempo.push(TempoPoint { tick: beats(84.0 * 4.0 + i as f64), bpm });
+        s.p.tempo.push(TempoPoint::new(beats(84.0 * 4.0 + i as f64), bpm));
     }
 
     let drums = s.bus("Drum bus", 0.04);

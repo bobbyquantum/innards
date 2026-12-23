@@ -91,7 +91,7 @@ fn build() -> Project {
         (LULLABY_2, 156.0), (82.0, 150.0), (83.0, 142.0), (SAME, 136.0), (85.0, 142.0), (85.5, 154.0), (BOTH, 167.0), (TAG_AT, 162.0), (ALONE, 160.0),
         (ALONE + 2.0, 140.0),
     ] {
-        s.p.tempo.push(TempoPoint { tick: beats(bar * 4.0), bpm });
+        s.p.tempo.push(TempoPoint::new(beats(bar * 4.0), bpm));
     }
 
     let cartridge = s.bus("Cartridge", 0.45);

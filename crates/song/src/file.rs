@@ -524,7 +524,7 @@ mod tests {
         t.sends.push(Send { to: bus, gain_db: -6.0, pre: true });
         t.lane_mut(Target::Send(0)).points = vec![Point::new(0.0, -12.0), Point::new(2.0, 0.0)];
         t.lane_mut(Target::Param { device: d, name: "level".into() }).points = vec![Point::new(1.0, 1.0)];
-        p.tempo.push(crate::TempoPoint { tick: 1920, bpm: 90.0 });
+        p.tempo.push(crate::TempoPoint::new(1920, 90.0));
         p.markers.push(Marker { tick: 960, name: "b".into() });
         p
     }

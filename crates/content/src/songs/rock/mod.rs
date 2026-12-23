@@ -113,7 +113,7 @@ fn build() -> Project {
     ] {
         let tick = beats(bar * 4.0);
         s.p.tempo.retain(|t| t.tick != tick);
-        s.p.tempo.push(TempoPoint { tick, bpm });
+        s.p.tempo.push(TempoPoint::new(tick, bpm));
     }
     let b = stage(&mut s);
     drums(&mut s, &b);

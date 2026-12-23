@@ -80,9 +80,9 @@ fn near(a: f32, b: f32) -> bool {
 #[test]
 fn tempo_changes_map_both_ways() {
     let m = TempoMap::new(&[
-        TempoPoint { tick: 0, bpm: 120.0 },
-        TempoPoint { tick: 4 * PPQ, bpm: 60.0 },
-        TempoPoint { tick: 8 * PPQ, bpm: 240.0 },
+        TempoPoint::new(0, 120.0),
+        TempoPoint::new(4 * PPQ, 60.0),
+        TempoPoint::new(8 * PPQ, 240.0),
     ]);
     assert_eq!(m.seconds((4 * PPQ) as f64), 2.0);
     assert_eq!(m.seconds((8 * PPQ) as f64), 6.0);
@@ -90,6 +90,25 @@ fn tempo_changes_map_both_ways() {
     for t in [0.0, 100.5, 3840.0, 5000.0, 7680.0, 20_000.0] {
         assert!((m.tick(m.seconds(t)) - t).abs() < 1e-6);
     }
+}
+
+#[test]
+fn tempo_glides_evenly_to_the_next_point() {
+    let mut p = [TempoPoint::new(0, 60.0), TempoPoint::new(8 * PPQ, 120.0), TempoPoint::new(12 * PPQ, 90.0)];
+    p[0].glide = true;
+    // Nothing comes after the last one.
+    p[2].glide = true;
+    let m = TempoMap::new(&p);
+    assert_eq!([0, 4 * PPQ, 8 * PPQ, 10 * PPQ, 90 * PPQ].map(|t| m.bpm_at(t as f64)), [60.0, 90.0, 120.0, 120.0, 90.0]);
+    // Beats at a steadily growing speed: 8 * ln(2) seconds.
+    assert!((m.seconds((8 * PPQ) as f64) - 8.0 * 2f64.ln()).abs() < 0.04, "{}", m.seconds((8 * PPQ) as f64));
+    for t in [0.0, 100.5, 3840.0, 5000.0, 7680.0, 20_000.0] {
+        assert!((m.tick(m.seconds(t)) - t).abs() < 1e-6);
+    }
+    // Files without a glide look as before.
+    let text = |p: &TempoPoint| ron::to_string(p).unwrap();
+    assert_eq!(text(&p[1]), "(tick:7680,bpm:120.0)");
+    assert!(ron::from_str::<TempoPoint>(&text(&p[0])).unwrap().glide);
 }
 
 #[test]
