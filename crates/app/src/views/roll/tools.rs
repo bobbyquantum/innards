@@ -78,6 +78,7 @@ impl Tool {
 }
 
 const GROUPS: [(&str, &[Entry]); 4] = [
+    ("Chords", &[Entry::Tool(Tool::Chords), Entry::Tool(Tool::Strum), Entry::Tool(Tool::Arpeggio)]),
     (
         "Time",
         &[
@@ -100,7 +101,6 @@ const GROUPS: [(&str, &[Entry]); 4] = [
             Entry::Tool(Tool::Ramp),
         ],
     ),
-    ("Chords", &[Entry::Tool(Tool::Chords), Entry::Tool(Tool::Strum), Entry::Tool(Tool::Arpeggio)]),
     ("Generate", &[Entry::Tool(Tool::Rhythm), Entry::Tool(Tool::Melody)]),
 ];
 
@@ -410,7 +410,10 @@ impl Roll {
 
     /// Put notes that may reach beyond the end; the clip grows by whole bars.
     pub(super) fn put_growing(&mut self, desk: &mut Desk, s: &Scene, name: &str, p: Phrase) {
-        let last = p.picked().map(|n| n.start + 1).max().unwrap_or(0);
+        // Chords last as long as they are; a tail over the end is no reason
+        // to grow for single notes.
+        let whole = |n: &Note| if n.len >= s.bar / 4 { n.end() } else { n.start + 1 };
+        let last = p.picked().map(whole).max().unwrap_or(0);
         let need = (last + s.bar - 1).div_euclid(s.bar) * s.bar;
         self.put_with(desk, name, None, p, |c| {
             if let Some(l) = c.loop_len
@@ -431,6 +434,9 @@ impl Roll {
 
     /// Place the chord on `key` at `start`, and play it.
     pub(super) fn stamp_chord(&mut self, desk: &mut Desk, s: &Scene, key: u8, start: Tick) {
+        // Whole chords sit on beats, whatever the grid.
+        let beat = (s.bar / 4).max(1);
+        let start = if self.tools.chord_ticks(s.bar) >= beat { start.div_euclid(beat) * beat } else { start };
         let notes = self.tools.stamp(s, key, s.fold(start));
         self.place_chord(desk, s, notes);
     }

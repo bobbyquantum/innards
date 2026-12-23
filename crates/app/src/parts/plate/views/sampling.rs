@@ -1,5 +1,7 @@
 //! Recorded sound: waveforms with playheads, pads, grains and steps.
 
+use std::collections::BTreeMap;
+
 use innards_dsp::kernel::{Config, Zone};
 use innards_engine::{Event, NodeKind, Prim, patch_at, patch_at_mut};
 use innards_song::{Project, note_name};
@@ -11,6 +13,7 @@ use super::super::Cx;
 use super::super::anatomy::{Section, Source};
 use super::{State, chip_kind, knob, name, number, screen, telemetry};
 use crate::desk::{Desk, id_of};
+use crate::parts::drums::{self, Sound};
 use crate::parts::payload::SamplePayload;
 
 /// Settings of the section's chip.
@@ -126,17 +129,29 @@ fn drop_sample(ui: &mut Ui, desk: &mut Desk, cx: &Cx, s: &Section, r: Rect) {
     }
 }
 
+/// The key of every pad and what it is called, from the lowest up.
+fn pad_names(zones: &[Zone], kit: bool) -> Vec<(u8, String)> {
+    let mut layers: BTreeMap<u8, Vec<&Zone>> = BTreeMap::new();
+    for z in zones {
+        layers.entry(z.lo).or_default().push(z);
+    }
+    let name = |key: u8, z: &Zone| match kit {
+        true => drums::called(key, &z.sample),
+        false => crate::parts::sample_name(&z.sample).trim_end_matches(".wav").to_string(),
+    };
+    let named = |(key, l): (u8, Vec<&Zone>)| Some(Sound { key, name: name(key, drums::loudest(&l)?) });
+    let mut sounds: Vec<Sound> = layers.into_iter().filter_map(named).collect();
+    if kit {
+        drums::tell_apart(&mut sounds);
+    }
+    sounds.into_iter().map(|s| (s.key, s.name)).collect()
+}
+
 /// Playable pads, one per zone from the lowest key up.
 pub fn pads(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut State, r: Rect) {
     let zones: Vec<Zone> = config(cx, s.source.as_ref()).map_or(Vec::new(), |c| c.zones.clone());
-    let mut keys: Vec<(u8, String)> = Vec::new();
-    for z in &zones {
-        if !keys.iter().any(|k| k.0 == z.lo) {
-            let file = crate::parts::sample_name(&z.sample);
-            keys.push((z.lo, file.trim_end_matches(".wav").to_string()));
-        }
-    }
-    keys.sort_by_key(|k| k.0);
+    let kit = desk.p.device(cx.id).is_some_and(|d| d.1.patch.meta.category == "drums");
+    let mut keys = pad_names(&zones, kit);
     // No zones: still a keyboard of sixteen to play.
     let chip = s.source.as_ref().and_then(|s| s.chip.as_ref()).map(|c| c.key);
     if keys.is_empty() {

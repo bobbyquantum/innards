@@ -292,7 +292,9 @@ impl Shell {
             self.desk.p.key.note_name(hi)
         );
         let b = Button::icon(Icon::Piano).on(self.keys.on).tip_key("Play with the letter keys", &tip, "cmd+shift+k");
-        if b.show(ui, icon(&mut r)).clicked {
+        let at = icon(&mut r);
+        self.piano_at = Some(at);
+        if b.show(ui, at).clicked {
             self.keys.on = !self.keys.on;
         }
         r.take_right(10.0);

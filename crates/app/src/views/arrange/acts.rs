@@ -58,6 +58,8 @@ pub enum Act {
     OpenTrack,
     Output(Option<u64>),
     Shell(&'static str),
+    /// A first track with this device and an empty clip.
+    Begin(&'static str),
     Lane(LaneAct),
 }
 
@@ -295,6 +297,10 @@ impl Arrange {
                 if let Some(id) = found {
                     ui.invoke(id);
                 }
+            }
+            Act::Begin(device) => {
+                desk.add_stock(device, None);
+                super::new_clip(desk);
             }
             Act::Lane(a) => self.lane_act(desk, a),
             Act::AddMarker => self.add_marker(ui, desk, if desk.playing() { desk.now() as Tick } else { desk.cursor }),

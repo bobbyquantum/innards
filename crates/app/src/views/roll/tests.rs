@@ -214,6 +214,12 @@ fn both_ends_and_copies() {
 fn adding_and_drawing() {
     let mut b = bed(blank(), "Blank");
     b.shoot("empty");
+    // The pencil is out as long as there is nothing to select.
+    let (p, to) = (b.cell(STEP * 8, 65), b.cell(STEP * 9, 65));
+    b.hold(p, to);
+    b.release();
+    assert_eq!(b.has(STEP * 8, 65).map(|n| n.len), Some(STEP * 2));
+    b.undo();
     let p = b.cell(STEP * 3, 69);
     b.view.double_click(p);
     b.run(2);
@@ -225,7 +231,6 @@ fn adding_and_drawing() {
     b.view.double_click(p);
     b.run(2);
     assert!(b.notes().is_empty(), "a double-click takes it away again");
-    b.key("b");
     let (p, to) = (b.cell(0, 60), b.cell(STEP * 5, 60));
     b.hold(p, to).shoot("drawing");
     b.release();
@@ -284,7 +289,7 @@ fn clipboard_split_join() {
     assert_eq!(b.notes().len(), 1);
     b.key("cmd+d");
     assert!(b.has(480, 60).is_some());
-    b.key("cmd+a").key("cmd+c");
+    b.key("cmd+a").key("cmd+c").key("b");
     let p = b.cell(3840, 50);
     b.view.wait(600);
     b.click(p);
@@ -492,6 +497,23 @@ fn words() {
     b.view.type_text("day");
     b.key("enter");
     assert_eq!(sung(&b)[..3], ["sun-", "ny", "day"]);
+}
+
+#[test]
+fn words_come_before_the_tune() {
+    let mut p = fixture::song();
+    let (track, _) = p.tracks.iter().find_map(|t| Some((t.id, t.clips.iter().find(|c| c.name == "Tune")?))).expect("a singer");
+    p.add_notes(track, 40 * 3840, 3840, "Silent", vec![Note::new(0.0, 1.0, 64, 0.8).lyric("oh")]);
+    let mut b = bed(p, "Silent");
+    b.click_on("words").key("cmd+a");
+    b.view.type_text("hello there my old friend");
+    b.run(2).key("enter");
+    let n = b.notes();
+    assert_eq!(n.iter().map(|n| n.start / 960).collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5]);
+    assert_eq!((n[0].lyric.as_str(), n[5].lyric.as_str()), ("hel-", "friend"));
+    assert!(n.iter().all(|n| n.key == 64));
+    b.undo().undo();
+    assert_eq!(b.notes().len(), 1);
 }
 
 #[test]

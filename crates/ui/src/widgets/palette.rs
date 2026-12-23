@@ -91,6 +91,8 @@ pub struct PaletteItem {
     pub name: String,
     pub category: String,
     pub icon: Option<Icon>,
+    /// Other words that find it, the best first; not shown.
+    pub also: String,
 }
 
 /// ⌘K: do anything by name.
@@ -243,6 +245,7 @@ fn search(query: &str, commands: &[CommandInfo], extra: &[PaletteItem]) -> Vec<H
         score: 0,
         marks: Vec::new(),
     });
+    let other = |h: &Hit| h.source.as_ref().ok().and_then(|i| by_another_name(query, &extra[*i].also));
     let from_extra = extra.iter().enumerate().map(|(i, e)| Hit {
         source: Ok(i),
         name: e.name.clone(),
@@ -255,8 +258,11 @@ fn search(query: &str, commands: &[CommandInfo], extra: &[PaletteItem]) -> Vec<H
     let mut hits: Vec<Hit> = from_commands
         .chain(from_extra)
         .filter_map(|mut h| {
-            if let Some((score, marks)) = fuzzy(query, &h.name) {
+            let (named, other) = (fuzzy(query, &h.name), other(&h));
+            if let Some((score, marks)) = named.filter(|n| other.is_none_or(|o| n.0 >= o)) {
                 (h.score, h.marks) = (score, marks);
+            } else if let Some(score) = other {
+                h.score = score;
             } else {
                 // "file save" also finds "Save" in "File".
                 let both = format!("{} {}", h.category, h.name);
@@ -269,6 +275,17 @@ fn search(query: &str, commands: &[CommandInfo], extra: &[PaletteItem]) -> Vec<H
         hits.sort_by_key(|h| -h.score);
     }
     hits
+}
+
+/// All of the query, at the start of one of the other words: nearly as good
+/// as the name, the further back the less.
+pub fn by_another_name(query: &str, also: &str) -> Option<i32> {
+    let q = query.trim().to_lowercase();
+    if q.chars().count() < 2 {
+        return None;
+    }
+    let at = also.split(' ').position(|w| w.starts_with(&q))? as i32;
+    Some((14 * q.chars().count() as i32 - 4) * 8 - 16 * at)
 }
 
 fn draw_hit(ui: &mut Ui, r: Rect, h: &Hit, current: bool, all: &[Hit], i: usize) {

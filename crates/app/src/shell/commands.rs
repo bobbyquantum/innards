@@ -163,6 +163,8 @@ impl Shell {
         // Views use Esc first, to let go of a selection.
         let deep = self.desk.depth().len() > 2;
         if deep && !ui.any_popup_open() && !ui.is_typing() && ui.key_pressed(Key::Escape) && !self.views.wants_escape(&self.desk) {
+            // One level is enough: what is selected up there stays so.
+            ui.consume_key(Key::Escape);
             self.desk.surface();
         }
     }

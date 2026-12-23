@@ -416,13 +416,16 @@ impl Rack {
         let w = ui.p.text_in(x, Align::Left, &t.name, &theme::strong());
         x.take_left(w + 14.0);
         // Dots for the devices: a map of the chain when it is longer than
-        // the window.
+        // the window, and a short way to change its order.
+        let chips = x;
+        // Where the insert with each index begins, in the row of dots.
+        let mut turns = vec![x.x];
         for d in t.devices() {
             if x.w < 22.0 {
                 break;
             }
             let c = x.take_left(20.0).centered(20.0, 20.0);
-            let resp = ui.interact(ui.id(("jump", d.id)), c, Sense::CLICK);
+            let resp = ui.interact(ui.id(("jump", d.id)), c, Sense::CLICK | Sense::DRAG);
             ui.name(&format!("go to {}", d.name), c);
             let on = desk.sel.device == Some(d.id);
             let icon = crate::parts::category_icon(&d.patch.meta.category);
@@ -434,11 +437,43 @@ impl Rack {
             if resp.hovered {
                 ui.set_cursor(Cursor::Pointer);
             }
-            ui.tooltip(&resp, || Tip::new(d.name.clone()).text("Click to show it."));
+            ui.tooltip(&resp, || Tip::new(d.name.clone()).text("Click to show it, drag to move it in the chain."));
+            if t.instrument.as_ref().is_some_and(|i| i.id == d.id) {
+                turns = vec![c.right()];
+            } else {
+                turns.push(c.right());
+                if resp.drag_started {
+                    ui.start_drag(DeviceMove(d.id), d.name.clone(), hue);
+                }
+            }
             if resp.clicked {
                 chain::select(desk, track, Some(d.id));
                 self.last = None;
             }
+        }
+        self.reorder(ui, desk, t, rect(chips.x, chips.y, x.x - chips.x, chips.h), &turns);
+        // Always in reach, however wide the devices are.
+        if x.w >= 24.0 {
+            let c = x.take_left(24.0).centered(22.0, 20.0);
+            ui.name("add to chain", c);
+            if Button::icon(Icon::Plus).id("add to chain").tip("Add an effect", "At the end of the chain.").show(ui, c).clicked {
+                let spot = Spot::Insert(t.inserts.len());
+                self.adder.open(ui, desk, Purpose::Add { track, spot }, c);
+            }
+        }
+    }
+
+    /// A device dropped among the dots goes there in the chain.
+    fn reorder(&self, ui: &mut Ui, desk: &mut Desk, t: &Track, r: Rect, turns: &[f32]) {
+        let target = ui.drop_target::<DeviceMove>("reorder", r);
+        if target.over.is_none() && target.dropped.is_none() {
+            return;
+        }
+        let far = |i: &usize| (turns[*i] - target.pointer.x).abs();
+        let Some(at) = (0..turns.len()).min_by(|a, b| far(a).total_cmp(&far(b))) else { return };
+        ui.p.with_glow(0.8, |p| p.fill(rect(turns[at] - 1.0, r.y + 2.0, 2.0, r.h - 4.0), 1.0, theme::DYE));
+        if let Some(d) = target.dropped {
+            chain::carry(desk, d.0, t.id, at, ui.mods().alt);
         }
     }
 }

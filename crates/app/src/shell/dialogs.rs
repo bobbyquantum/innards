@@ -1,9 +1,12 @@
 //! Dialogs and file panels.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::mpsc::{Receiver, channel};
 
 use innards_song::Project;
+use innards_song::file::EXTENSION;
 use innards_ui::theme;
 use innards_ui::widgets::{Button, Segmented, Switch, progress};
 use innards_ui::{Align, Key, Rect, Ui, Waker, rect, vec2};
@@ -48,22 +51,29 @@ pub struct Dialogs {
     /// Decided, do it in the next frame.
     ready: Option<Ask>,
     panel: Option<Panel>,
+    /// What file panels say while there is nobody to ask (tests, pictures).
+    pub answers: VecDeque<PathBuf>,
 }
 
-/// Panels must be created on the main thread but may be awaited anywhere.
-fn wait_for(
-    panel: impl Future<Output = Option<rfd::FileHandle>> + Send + 'static,
-    waker: Waker,
-) -> Receiver<Option<PathBuf>> {
-    let (tx, answer) = channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(pollster::block_on(panel).map(|f| f.path().to_path_buf()));
-        waker.wake();
-    });
-    answer
-}
+type Answer = Pin<Box<dyn Future<Output = Option<rfd::FileHandle>> + Send>>;
 
 impl Dialogs {
+    /// Open a file panel. Panels must be created on the main thread but may
+    /// be awaited anywhere.
+    fn ask(&mut self, desk: &Desk, waker: Waker, purpose: Purpose, panel: impl FnOnce() -> Answer) {
+        let (tx, answer) = channel();
+        if desk.is_live() {
+            let panel = panel();
+            std::thread::spawn(move || {
+                let _ = tx.send(pollster::block_on(panel).map(|f| f.path().to_path_buf()));
+                waker.wake();
+            });
+        } else {
+            let _ = tx.send(self.answers.pop_front());
+        }
+        self.panel = Some(Panel { purpose, answer });
+    }
+
     /// Do `ask`, but offer to save first if there are changes.
     pub fn guard(&mut self, desk: &mut Desk, ask: Ask) {
         desk.stop_recording();
@@ -103,43 +113,31 @@ impl Dialogs {
     }
 
     pub fn save_as(&mut self, desk: &Desk, waker: Waker) {
-        if desk.is_offline() {
-            return;
-        }
-        let d = rfd::AsyncFileDialog::new()
-            .set_title("Save song")
-            .set_directory(desk.library.songs_dir())
-            .set_file_name(&desk.p.name);
-        self.panel = Some(Panel { purpose: Purpose::SaveAs, answer: wait_for(d.save_file(), waker) });
+        self.ask(desk, waker, Purpose::SaveAs, || {
+            let d = rfd::AsyncFileDialog::new().set_title("Save song").set_directory(desk.library.songs_dir());
+            Box::pin(d.set_file_name(format!("{}.{EXTENSION}", desk.p.name)).save_file())
+        });
     }
 
     fn open(&mut self, desk: &Desk, waker: Waker) {
-        if desk.is_offline() {
-            return;
-        }
-        let d = rfd::AsyncFileDialog::new().set_title("Open song").set_directory(desk.library.songs_dir());
-        self.panel = Some(Panel { purpose: Purpose::Open, answer: wait_for(d.pick_folder(), waker) });
+        self.ask(desk, waker, Purpose::Open, || {
+            let d = rfd::AsyncFileDialog::new().set_title("Open song").set_directory(desk.library.songs_dir());
+            Box::pin(d.pick_folder())
+        });
     }
 
     pub fn import(&mut self, desk: &Desk, waker: Waker) {
-        if desk.is_offline() {
-            return;
-        }
-        let d = rfd::AsyncFileDialog::new().set_title("Import audio").add_filter("WAV audio", &["wav"]);
-        self.panel = Some(Panel { purpose: Purpose::Import, answer: wait_for(d.pick_file(), waker) });
+        self.ask(desk, waker, Purpose::Import, || {
+            Box::pin(rfd::AsyncFileDialog::new().set_title("Import audio").add_filter("WAV audio", &["wav"]).pick_file())
+        });
     }
 
     fn export(&mut self, desk: &Desk, waker: Waker) {
-        if desk.is_offline() {
-            return;
-        }
-        let d = rfd::AsyncFileDialog::new()
-            .set_title("Export audio")
-            .set_file_name(format!("{}.wav", desk.p.name))
-            .add_filter("WAV audio", &["wav"]);
         let range = self.only_loop.then_some(desk.p.loop_range);
-        let purpose = Purpose::Export { stems: self.stems, range };
-        self.panel = Some(Panel { purpose, answer: wait_for(d.save_file(), waker) });
+        self.ask(desk, waker, Purpose::Export { stems: self.stems, range }, || {
+            let d = rfd::AsyncFileDialog::new().set_title("Export audio").add_filter("WAV audio", &["wav"]);
+            Box::pin(d.set_file_name(format!("{}.wav", desk.p.name)).save_file())
+        });
     }
 
     /// Act on an answered file panel.
@@ -153,6 +151,7 @@ impl Dialogs {
         match panel.purpose {
             Purpose::Open => desk.open_file(&path),
             Purpose::SaveAs => {
+                let path = song_folder(path);
                 desk.rename(&title_of(&path));
                 self.save_to(desk, &path);
             }
@@ -163,6 +162,18 @@ impl Dialogs {
             Purpose::Export { stems, range } => desk.export(path, range, stems),
         }
     }
+}
+
+/// Songs are folders called `Name.innards`. The ending is only added if that
+/// can't hit another song, which nobody was asked about.
+fn song_folder(chosen: PathBuf) -> PathBuf {
+    if chosen.extension().is_some_and(|e| e == EXTENSION) {
+        return chosen;
+    }
+    let mut full = chosen.clone().into_os_string();
+    full.push(format!(".{EXTENSION}"));
+    let full = PathBuf::from(full);
+    if full.exists() { chosen } else { full }
 }
 
 impl Shell {
@@ -422,5 +433,21 @@ fn film(ui: &mut Ui, p: &Project, r: Rect, part: Option<(i64, i64)>) {
         for x in [lit.x, lit.right()] {
             ui.p.with_glow(0.6, |q| q.vline(x, r.y, r.bottom(), 1.0, theme::BONE));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn songs_get_their_ending_unless_it_is_taken() {
+        let dir = std::env::temp_dir().join(format!("innards-ending-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(song_folder(dir.join("Night v1.2")), dir.join("Night v1.2.innards"));
+        assert_eq!(song_folder(dir.join("Night.innards")), dir.join("Night.innards"));
+        std::fs::create_dir_all(dir.join("Day.innards")).expect("folder");
+        assert_eq!(song_folder(dir.join("Day")), dir.join("Day"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

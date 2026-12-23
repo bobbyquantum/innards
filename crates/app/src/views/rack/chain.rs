@@ -6,7 +6,7 @@ use innards_devices::Preset;
 use innards_engine::Patch;
 use innards_song::{Device, Project, Target, TrackKind};
 
-use crate::desk::{Clipboard, Desk};
+use crate::desk::{Clipboard, Desk, name_after_sound};
 
 /// Where a device goes: the instrument's place, or before the insert with
 /// this index.
@@ -56,16 +56,17 @@ pub fn add(desk: &mut Desk, track: u64, at: usize, patch: &Arc<Patch>, preset: O
     let spot = fitting(&desk.p, track, patch, at)?;
     let id = desk.edit(&format!("Add {}", patch.name), |p| {
         let mut d = p.make_device(patch);
-        if let Some(s) = preset {
-            innards_content::compose::apply(&mut d, s);
-        }
+        crate::parts::dress(&mut d, preset, p.key);
         let id = d.id;
-        if spot == Spot::Instrument
-            && let Some(old) = p.track(track).and_then(|t| t.instrument.as_ref()).map(|d| d.id)
-        {
-            take(p, old);
-        }
-        put(p, track, spot, d);
+        name_after_sound(p, track, |p| {
+            if spot == Spot::Instrument
+                && let Some(old) = p.track(track).and_then(|t| t.instrument.as_ref()).map(|d| d.id)
+            {
+                take(p, old);
+            }
+            put(p, track, spot, d);
+            crate::parts::listen(p, id);
+        });
         id
     });
     select(desk, track, Some(id));
@@ -170,12 +171,14 @@ pub fn paste(desk: &mut Desk, track: u64, after: Option<u64>) {
     let id = desk.edit(&format!("Paste {}", d.name), |p| {
         d.id = p.fresh_id();
         let id = d.id;
-        if spot == Spot::Instrument
-            && let Some(old) = p.track(track).and_then(|t| t.instrument.as_ref()).map(|d| d.id)
-        {
-            take(p, old);
-        }
-        put(p, track, spot, d);
+        name_after_sound(p, track, |p| {
+            if spot == Spot::Instrument
+                && let Some(old) = p.track(track).and_then(|t| t.instrument.as_ref()).map(|d| d.id)
+            {
+                take(p, old);
+            }
+            put(p, track, spot, d);
+        });
         id
     });
     select(desk, track, Some(id));

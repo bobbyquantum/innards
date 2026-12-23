@@ -132,5 +132,6 @@ impl Roll {
     pub(super) fn toggle_pencil(&mut self, face: Face) {
         let on = if face == Face::Drums { &mut self.prefs.paint } else { &mut self.prefs.pencil };
         *on = !*on;
+        self.prefs.eager = false;
     }
 }

@@ -31,7 +31,8 @@ pub struct Shell {
     keys: keys::Keys,
     dialogs: dialogs::Dialogs,
     pub dock_open: bool,
-    dock_h: f32,
+    /// Once the user chose one; until then it goes by the window.
+    dock_h: Option<f32>,
     pub browser_open: bool,
     pub browser_w: f32,
     travel: Travel,
@@ -40,8 +41,9 @@ pub struct Shell {
     taps: Vec<f64>,
     /// What the open palette offers besides commands.
     found: Option<(Vec<Entry>, Vec<PaletteItem>)>,
-    /// Where the play and search buttons were drawn.
+    /// Where the play, piano and search buttons were drawn.
     play_at: Option<Rect>,
+    piano_at: Option<Rect>,
     search_at: Option<Rect>,
 }
 
@@ -112,6 +114,7 @@ impl Shell {
             taps: Vec::new(),
             found: None,
             play_at: None,
+            piano_at: None,
             search_at: None,
             desk,
             views: Views::default(),
@@ -119,7 +122,7 @@ impl Shell {
             keys: keys::Keys::default(),
             dialogs: dialogs::Dialogs::default(),
             dock_open: true,
-            dock_h: 312.0,
+            dock_h: None,
             browser_open: false,
             browser_w: 300.0,
             travel: Travel::default(),
@@ -141,6 +144,35 @@ impl Shell {
     pub fn settled(&self) -> bool {
         let shelf = !self.browser_open || crate::parts::catalogue::ready().is_some();
         shelf && (*self.desk.place() != Place::Home || self.views.home.is_ready())
+    }
+
+    /// What the next file panel will say (pictures, tests: there is nobody
+    /// to ask).
+    pub fn answer(&mut self, path: std::path::PathBuf) {
+        self.dialogs.answers.push_back(path);
+    }
+
+    /// Where we are, in words (scripted sessions).
+    pub fn state(&self) -> String {
+        let d = &self.desk;
+        let way: Vec<String> = d.depth().iter().map(|p| crate::parts::place_name(d, p)).collect();
+        let track = d.sel.track.and_then(|t| d.p.track(t)).map(|t| t.name.as_str());
+        let bar = d.p.bar() as f64;
+        let clip = |c: &std::sync::Arc<innards_song::Clip>| {
+            format!("{} {}+{}", c.name, c.start as f64 / bar + 1.0, c.len as f64 / bar)
+        };
+        let tracks = d.p.tracks.iter().filter(|t| d.p.tracks.len() < 9 || d.sel.track == Some(t.id));
+        let clips = tracks.map(|t| format!("\n  {}: {}", t.name, t.clips.iter().map(clip).collect::<Vec<_>>().join(", ")));
+        format!(
+            "{} | dock {:?} | track {track:?} | {} clips selected | playing {} at {:.2} | undo {:?}{}",
+            way.join(" > "),
+            d.dock,
+            d.sel.clips.len(),
+            d.playing(),
+            d.now() / bar + 1.0,
+            d.can_undo(),
+            clips.collect::<String>(),
+        )
     }
 
     fn stage(&mut self, ui: &mut Ui, stage: Rect) {
@@ -174,10 +206,15 @@ impl Shell {
     fn song(&mut self, ui: &mut Ui, mut r: Rect) {
         if self.dock_open {
             let most = (r.h - 160.0).max(120.0);
-            self.dock_h = self.dock_h.clamp(120.0, most);
-            let dock = r.take_bottom(self.dock_h);
+            // Low windows keep room for tracks.
+            let mut h = self.dock_h.unwrap_or((r.h * 0.38).clamp(250.0, 312.0)).clamp(120.0, most);
+            let before = h;
+            let dock = r.take_bottom(h);
             let gap = r.take_bottom(5.0);
-            splitter(ui, "dock", gap, &mut self.dock_h, 120.0..=most, true);
+            splitter(ui, "dock", gap, &mut h, 120.0..=most, true);
+            if h != before {
+                self.dock_h = Some(h);
+            }
             self.dock(ui, dock);
         }
         ui.clip(r, 0.0, |ui| ui.scope("arrange", |ui| self.views.arrange.show(ui, &mut self.desk, r)));
@@ -211,7 +248,7 @@ impl Shell {
             .map(|(p, label)| Depth {
                 label,
                 hue: crate::parts::place_hue(&self.desk, p),
-                icon: crate::parts::place_icon(p),
+                icon: crate::parts::place_icon(&self.desk, p),
             })
             .collect();
         let inner = Rect { y: r.y + 14.0, h: r.h - 14.0, ..r };
@@ -229,7 +266,9 @@ impl Shell {
             playing: self.desk.playing(),
             depth: self.desk.depth().len(),
             palette: Palette::is_open(ui),
+            keys: self.keys.on,
             play: self.play_at,
+            piano: self.piano_at,
             stage,
             search: self.search_at,
         };
@@ -272,6 +311,9 @@ impl App for Shell {
         self.dialogs(ui);
         self.palette(ui);
         self.first_steps(ui, r);
+        if let Some(at) = self.piano_at.filter(|_| self.desk.has_song()) {
+            self.keys.lesson(ui, &self.desk, at);
+        }
         self.notices(ui);
         self.title(ui);
 

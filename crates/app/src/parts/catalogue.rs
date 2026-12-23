@@ -79,7 +79,11 @@ impl Entry {
             Entry::Demo(id) => (songs::find(id).map_or("", |s| s.title).into(), "Open demo".into(), Icon::Waveform),
             Entry::Track { name, .. } => (name.clone(), "Go to track".to_string(), Icon::Mixer),
         };
-        PaletteItem { name, category, icon: Some(icon) }
+        let also = match self {
+            Entry::Device { id, category, preset: None, .. } => format!("{} {category}", super::synonyms::of(id)),
+            _ => String::new(),
+        };
+        PaletteItem { name, category, icon: Some(icon), also }
     }
 
     pub fn run(&self, desk: &mut Desk) {

@@ -39,6 +39,11 @@ pub enum Unit {
     Beats,
     Ratio,
     Volts,
+    /// For what is a number of milliseconds itself.
+    Millis,
+    Metres,
+    /// Inches per second: how fast tape runs.
+    Ips,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -167,6 +172,9 @@ impl ParamSpec {
             Unit::Beats => beats_label(v),
             Unit::Ratio => format!("{} : 1", num(v)),
             Unit::Volts => format!("{} V", num(v)),
+            Unit::Millis => format!("{} ms", num(v)),
+            Unit::Metres => format!("{} m", num(v)),
+            Unit::Ips => format!("{} in/s", num(v)),
         }
     }
 }

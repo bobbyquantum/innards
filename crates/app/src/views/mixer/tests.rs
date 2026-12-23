@@ -169,3 +169,18 @@ fn opening_shows_the_selected_channel() {
     let x = s.at("title Extra 23").x;
     assert!(x > 0.0 && x < s.at("title Master").x, "at {x}");
 }
+
+#[test]
+fn a_send_can_bring_its_own_reverb() {
+    let mut s = Stage::new();
+    s.h.click_on("add send Bass");
+    s.settle();
+    s.h.click_on("New reverb");
+    s.settle();
+    let bus = s.shell.desk.p.tracks.last().expect("bus").clone();
+    assert_eq!((bus.kind, bus.name.as_str(), bus.inserts.len()), (TrackKind::Bus, "Reverb", 1));
+    assert_eq!(bus.inserts[0].params.get("mix"), Some(&1.0));
+    assert_eq!(s.shell.desk.p.tracks[0].sends[0].to, bus.id);
+    s.shell.desk.undo();
+    assert!(s.shell.desk.p.tracks[0].sends.is_empty());
+}

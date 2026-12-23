@@ -1,4 +1,4 @@
-//! First steps: three small notes the first time a song is open, one after
+//! First steps: four small notes the first time a song is open, one after
 //! the other, each gone for good once its thing has been done.
 
 use innards_ui::theme;
@@ -7,15 +7,16 @@ use innards_ui::{Align, Icon, Rect, Sense, Shortcut, Ui, Vec2, layer, rect, smoo
 use crate::library::Library;
 
 const FILE: &str = "first-steps.txt";
-const TEXTS: [(&str, &str, &str); 3] = [
+const TEXTS: [(&str, &str, &str); 4] = [
     ("Hear it", "Plays and stops, wherever you are.", "space"),
-    ("Go deeper", "Double-click anything to look inside: a clip, a device, the parts in it.", ""),
+    ("Go deeper", "Double-click anything to look inside: a clip, a device, the parts in it. Esc comes back up.", ""),
+    ("Play it yourself", "Turns your letter keys into a piano for the selected track.", "cmd+shift+k"),
     ("Do anything", "Every command, device and song by name.", "cmd+k"),
 ];
 
 #[derive(Default)]
 pub struct Steps {
-    /// `None` until looked up. 3 = nothing left to say.
+    /// `None` until looked up. All of them = nothing left to say.
     done: Option<usize>,
     /// Off for tests and pictures.
     on: bool,
@@ -29,8 +30,12 @@ pub struct Scene {
     pub playing: bool,
     pub depth: usize,
     pub palette: bool,
-    /// Where the play button, the arrangement and the search button are.
+    /// The letter keys play notes.
+    pub keys: bool,
+    /// Where the play button, the piano button, the arrangement and the
+    /// search button are.
     pub play: Option<Rect>,
+    pub piano: Option<Rect>,
     pub stage: Rect,
     pub search: Option<Rect>,
 }
@@ -66,8 +71,10 @@ impl Steps {
         let from = *self.from.get_or_insert(now + 1.2);
         let played = self.was_playing.replace(s.playing).is_some_and(|p| p != s.playing);
         let did = match step {
-            0 => now > from && played,
+            // A demo that plays already has shown it.
+            0 => s.playing || now > from && played,
             1 => s.depth > 2,
+            2 => s.keys,
             _ => s.palette,
         };
         if did {
@@ -81,6 +88,7 @@ impl Steps {
         }
         let near = match step {
             0 => s.play,
+            2 => s.piano,
             1 => Some(rect(s.stage.center().x, s.stage.y + s.stage.h * 0.28, 0.0, 0.0)),
             _ => s.search,
         };

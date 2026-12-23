@@ -87,6 +87,17 @@ fn length_text(p: &Project, t: Tick) -> String {
     format!("{text} {unit}{}", if text == "1" { "" } else { "s" })
 }
 
+/// What shift-clicking `id` adds: the clip, and all between it and the
+/// nearest one on its track that is selected. A second click on one of them
+/// takes it out again, so every choice can be made.
+fn up_to(p: &Project, chosen: &BTreeSet<u64>, id: u64) -> Vec<u64> {
+    let Some((track, clip)) = p.clip(id) else { return vec![] };
+    let others = track.clips.iter().filter(|c| chosen.contains(&c.id));
+    let nearest = others.min_by_key(|c| (c.start - clip.start).abs()).map_or(clip.start, |c| c.start);
+    let (a, b) = (nearest.min(clip.start), nearest.max(clip.start));
+    track.clips.iter().filter(|c| (a..=b).contains(&c.start)).map(|c| c.id).collect()
+}
+
 impl Arrange {
     /// What the pointer is on, or was on when the button went down.
     pub(super) fn hover(&self) -> Hit {
@@ -253,8 +264,12 @@ impl Arrange {
                 self.split(desk, &ids, at);
             }
             Hit::Clip { id, .. } if press.shift => {
-                let had = desk.sel.clips.remove(&id);
-                desk.sel.clips.extend((!had).then_some(id));
+                let more = up_to(&desk.p, &desk.sel.clips, id);
+                if desk.sel.clips.contains(&id) {
+                    desk.sel.clips.remove(&id);
+                } else {
+                    desk.sel.clips.extend(more);
+                }
             }
             Hit::Clip { id, .. } => {
                 desk.sel.clips = [id].into();
@@ -433,6 +448,8 @@ impl Arrange {
             }
             Grab::Edge { top } => lanes::scale_from(l, &lanes::spec(t, &l.target)?, &self.chosen.ticks, top)?,
             Grab::Rest => self.point_here(desk, track, lane, press.at, time, press.cmd)?,
+            // Nothing to choose yet, so it can only be meant as drawing.
+            Grab::Nothing if l.points.is_empty() => PointEdit::Free { drawn: Default::default(), last: at },
             Grab::Nothing => {
                 desk.sel.clips.clear();
                 self.chosen.ticks.clear();
@@ -640,9 +657,13 @@ impl Arrange {
                 }
             }
             Gesture::Draw { .. } => {
-                let new = desk.sel.clips.first().and_then(|c| desk.p.clip(*c)).map(|c| c.0.id);
-                if let Some(t) = new {
+                let new = desk.sel.clips.first().and_then(|c| desk.p.clip(*c)).map(|(t, c)| (t.id, c.start));
+                if let Some((t, start)) = new {
                     desk.select_track(t);
+                    // To hear it from the beginning, not from the click.
+                    if !desk.playing() {
+                        desk.locate(start);
+                    }
                 }
                 if desk.dock == Dock::Devices {
                     desk.dock = Dock::Clip;
@@ -727,7 +748,7 @@ impl Arrange {
             if let Some(t) = aim.row {
                 desk.select_track(t);
             }
-            desk.add_stock(&p.id, p.preset.as_deref());
+            desk.swap_stock(&p.id, p.preset.as_deref());
         }
         if let Some(p) = mine.dropped {
             self.drop_own(desk, lay, mine.pointer.y, p.0.clone());
@@ -736,22 +757,17 @@ impl Arrange {
 
     fn drop_own(&mut self, desk: &mut Desk, lay: &Layout, y: f32, path: PathBuf) {
         let name = path.file_stem().map_or(String::new(), |s| s.to_string_lossy().to_string());
-        let patch = match desk.library.load_device(&Saved { name: name.clone(), path }) {
-            Ok(p) => p,
-            Err(e) => return desk.complain(format!("Can't open {name}: {e}")),
-        };
-        let fx = !patch.inputs.is_empty();
-        let Some(track) = device_aim(desk, lay, y, fx).row.or_else(|| {
-            let hue = desk.next_hue();
-            (!fx).then(|| desk.edit("Add track", |p| p.add_track(&name, TrackKind::Instrument, hue)))
-        }) else {
+        let own = Saved { name, path };
+        let fx = desk.library.load_device(&own).is_ok_and(|p| !p.inputs.is_empty());
+        let aim = device_aim(desk, lay, y, fx);
+        if fx && aim.row.is_none() {
             return desk.complain("Drop effects onto a track");
-        };
-        let device = desk.edit(&format!("Add {name}"), |p| {
-            if fx { p.add_insert(track, &patch) } else { p.set_instrument(track, &patch) }
-        });
-        desk.select_track(track);
-        desk.sel.device = Some(device);
+        }
+        desk.sel.track = None;
+        if let Some(t) = aim.row {
+            desk.select_track(t);
+        }
+        desk.swap_own(&own);
     }
 
     // ---- hints while something is going on ---------------------------------------------------

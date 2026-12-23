@@ -9,7 +9,7 @@ use innards_ui::{Align, Icon, Path, Rect, Tip, Ui, rect, vec2};
 use super::ops::{Op, longest_blend};
 use super::subject::{Subject, Window};
 use super::{Found, SampleView, clock, facts, faint};
-use crate::desk::Desk;
+use crate::desk::{Desk, Place};
 use crate::versions;
 
 /// Height of the controls under the waveform.
@@ -77,6 +77,9 @@ impl SampleView {
             self.prefs.spectrogram = !self.prefs.spectrogram;
         }
         r.take_right(12.0);
+        if let Some(w) = s.clip.as_ref().filter(|_| small) {
+            self.ways_on(ui, desk, s, w.id, &mut r);
+        }
 
         let name = r.take_left(ui.p.text_width(&s.title(), &theme::title()).clamp(60.0, r.w * 0.45) + 14.0);
         match &s.clip {
@@ -132,6 +135,24 @@ impl SampleView {
             ui.clear_focus();
         }
         *ui.state::<String>(id.with("text")) = text;
+    }
+
+    /// In the dock there is no room for the controls, but for the way to them
+    /// and for what people mostly want of a loop.
+    fn ways_on(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Subject, clip: u64, r: &mut Rect) {
+        let edit = Button::new("Edit").framed().tip("Open the sound", "Cut, stretch, tune, slice, fade. Or double-click the clip.");
+        let at = r.take_right(edit.width(ui, r.h));
+        if edit.show(ui, at).clicked {
+            crate::parts::dive(ui, desk, Place::Clip(clip), at);
+        }
+        r.take_right(6.0);
+        let slice = Button::new("Slice to keys").with_icon(Icon::Steps).framed();
+        let slice = slice.tip("Slice to keys", "A new track with a key for each hit, and notes that play them as they were.");
+        let at = r.take_right(slice.width(ui, r.h));
+        if slice.show(ui, at).clicked {
+            self.slice_to_track(desk, s);
+        }
+        r.take_right(12.0);
     }
 
     pub(super) fn panel(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Subject, r: Rect) {
@@ -366,9 +387,9 @@ impl SampleView {
         if Button::new("Find").id("find root").framed().tip("Find the root note", "The key that plays the sample as it is.").show(ui, find).clicked {
             self.find(ui, s, |s| Found::Root(facts::root(s)));
         }
-        let b = Button::new("Slices to a new track").with_icon(Icon::Steps).framed();
-        let help = "A key for each slice, and notes that play them as they were.";
-        if b.tip("Slices to a new track", help).show(ui, rows.next()).clicked {
+        let b = Button::new("Slice to keys").with_icon(Icon::Steps).framed();
+        let help = "A new track with a key for each slice, and notes that play them as they were.";
+        if b.tip("Slice to keys", help).show(ui, rows.next()).clicked {
             self.slice_to_track(desk, s);
         }
         let b = Button::new("Make an instrument").with_icon(Icon::Piano).framed();

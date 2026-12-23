@@ -14,7 +14,7 @@ pub fn chorus() -> Arc<Patch> {
     let y = b.effect("chorus", "chorus", x, wires! {
         "rate": hz("rate", 0.45, 0.02, 8.0, "How fast the copies drift."),
         "depth": percent("depth", 0.45, "How far the copies go out of tune."),
-        "delay": plain("distance", 9.0, 1.0, 40.0, "Milliseconds between you and the copies: tight to loose.").log(),
+        "delay": plain("distance", 9.0, 1.0, 40.0, "Milliseconds between you and the copies: tight to loose.").log().unit(Unit::Millis),
         "voices": plain("voices", 4.0, 1.0, 8.0, "From a pedal to a crowd."),
         "spread": percent("spread", 0.85, "Stereo width of the copies."),
         "feedback": plain("feedback", 0.0, -0.9, 0.9, "Adds a metallic ring, hollow when negative.").unit(Unit::Percent),
@@ -78,7 +78,7 @@ pub fn flanger() -> Arc<Patch> {
     let y = b.effect("flanger", "flanger", x, wires! {
         "rate": turns,
         "depth": percent("depth", 0.8, "Range of the sweep."),
-        "delay": plain("centre", 1.6, 0.1, 10.0, "Milliseconds in the middle of the sweep: short is whistling, long is chorus.").log(),
+        "delay": plain("centre", 1.6, 0.1, 10.0, "Milliseconds in the middle of the sweep: short is whistling, long is chorus.").log().unit(Unit::Millis),
         "feedback": plain("feedback", 0.5, -0.95, 0.95, "Resonance; negative sounds hollow.").unit(Unit::Percent),
         "through zero": percent("through zero", 0.0, "Lets the sweep cross the point where everything cancels, like two tape machines."),
         "spread": percent("spread", 0.25, "Left and right sweep apart."),
@@ -279,7 +279,7 @@ pub fn tape() -> Arc<Patch> {
     let x = b.stereo_in();
     let t = b.knob(mix(1.0));
     let y = b.effect("machine", "tape", x, wires! {
-        "speed": plain("speed", 15.0, 1.875, 30.0, "Inches per second: fast is clean, slow is dark and fat.").log(),
+        "speed": plain("speed", 15.0, 1.875, 30.0, "Inches per second: fast is clean, slow is dark and fat.").log().unit(Unit::Ips),
         "drive": percent("drive", 0.32, "Recording level into the tape."),
         "wow": percent("wow", 0.12, "Slow drift of the pitch."),
         "flutter": percent("flutter", 0.12, "Fast shimmer of the pitch."),

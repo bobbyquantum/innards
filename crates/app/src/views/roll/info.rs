@@ -11,7 +11,7 @@ use crate::notes::{Phrase, harmony};
 const FIELDS: [(&str, f32, &str); 3] = [
     ("Pitch", 58.0, "Type a note name, like F♯3 or eb4."),
     ("Start", 74.0, "Bar, beat and sixteenth. Type a new position, like 3.2.1."),
-    ("Length", 62.0, "Type a note value like 1/8, 1/4T or 1/16., or a number of beats."),
+    ("Length", 74.0, "Type a note value like 1/8, 1/4T or 1/16., or a number of beats."),
 ];
 const VEL_W: f32 = 48.0;
 

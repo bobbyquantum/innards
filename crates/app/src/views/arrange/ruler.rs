@@ -83,7 +83,7 @@ impl Arrange {
             let seconds = desk.p.tempo_map().seconds(end as f64).round() as u32;
             let line = rect(r.x + 14.0, r.y + 8.0, r.w - 24.0, 14.0);
             let bars = (end + desk.p.bar() - 1) / desk.p.bar();
-            ui.p.text_in(line, Align::Left, &format!("{bars} bars"), &theme::number().size(10.5).color(theme::BONE_DIM));
+            ui.p.text_in(line, Align::Left, &format!("{bars} bar{}", if bars == 1 { "" } else { "s" }), &theme::number().size(10.5).color(theme::BONE_DIM));
             ui.p.text_in(line, Align::Right, &format!("{}:{:02}", seconds / 60, seconds % 60), &theme::number().size(10.5).color(theme::BONE_DIM));
         }
         let mut line = rect(r.x + 8.0, r.bottom() - 30.0, r.w - 16.0, theme::H_SMALL + 2.0);

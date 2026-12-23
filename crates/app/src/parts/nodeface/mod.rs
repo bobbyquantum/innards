@@ -324,6 +324,9 @@ pub fn param_unit(s: &ParamSpec) -> Unit {
         U::Cents => Unit::Cents,
         U::Ratio => Unit::Ratio,
         U::Volts => Unit::Suffix(" V"),
+        U::Millis => Unit::Suffix(" ms"),
+        U::Metres => Unit::Suffix(" m"),
+        U::Ips => Unit::Suffix(" in/s"),
     }
 }
 

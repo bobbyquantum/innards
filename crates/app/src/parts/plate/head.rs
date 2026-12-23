@@ -8,7 +8,7 @@ use innards_ui::{Align, Edit, Icon, Id, Key, Placement, Rect, Sense, Tip, Ui, re
 use super::anatomy::Anatomy;
 use super::controls::clear;
 use super::{Act, Cx, Plate};
-use crate::desk::{Clipboard, Desk, id_of};
+use crate::desk::{Clipboard, Desk, id_of, name_after_sound};
 use crate::library::Saved;
 
 const PICKER: innards_ui::Vec2 = innards_ui::Vec2 { x: 288.0, y: 372.0 };
@@ -44,6 +44,10 @@ fn differs(d: &Device, a: &Anatomy, preset: Option<&Preset>) -> bool {
         preset.and_then(|p| p.params.iter().find(|q| q.0 == name)).map_or(default, |q| q.1)
     };
     let knob = |s: &innards_engine::ParamSpec| {
+        // That comes from the song.
+        if crate::parts::asks_for_key(s) {
+            return false;
+        }
         let v = d.params.get(&s.name).copied().unwrap_or(s.default);
         (v - want(&s.name, s.default)).abs() > 1e-4 * (s.max - s.min).abs()
     };
@@ -73,9 +77,13 @@ pub fn step(desk: &mut Desk, a: &Anatomy, id: u64, by: i32) {
 
 fn wear(desk: &mut Desk, id: u64, preset: &Preset) {
     desk.drag("Choose preset", id_of(&("preset", id)), |p| {
-        if let Some(d) = p.device_mut(id) {
-            innards_content::compose::apply(d, preset);
-        }
+        let (track, key) = (p.device(id).map_or(0, |d| d.0.id), p.key);
+        name_after_sound(p, track, |p| {
+            if let Some(d) = p.device_mut(id) {
+                crate::parts::dress(d, Some(preset), key);
+            }
+            crate::parts::listen(p, id);
+        });
     });
 }
 
@@ -285,6 +293,7 @@ impl Plate {
             let mut r = r.inset(10.0);
             let field = TextField::search(id).placeholder("Search presets").keep_focus();
             let t = field.show(ui, r.take_top(28.0), &mut head.query);
+            crate::parts::space_plays(desk, &mut head.query);
             if t.changed() {
                 head.row = 0;
             }

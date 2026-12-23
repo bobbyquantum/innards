@@ -252,8 +252,11 @@ fn first_steps_go_away_once_done_and_never_return() {
     h.click_on("Got it").frame(&mut shell).frame(&mut shell);
     assert_eq!(library.read("first-steps.txt"), "2");
     later(&mut shell, &mut h);
-    h.key("cmd+k").frame(&mut shell).frame(&mut shell).key("escape").frame(&mut shell);
+    h.key("cmd+shift+k").frame(&mut shell).frame(&mut shell);
     assert_eq!(library.read("first-steps.txt"), "3");
+    later(&mut shell, &mut h);
+    h.key("cmd+k").frame(&mut shell).frame(&mut shell).key("escape").frame(&mut shell);
+    assert_eq!(library.read("first-steps.txt"), "4");
     later(&mut shell, &mut h);
     assert!(h.find("Got it").is_none());
 }

@@ -5,42 +5,11 @@ use std::sync::{Arc, Weak};
 
 use innards_dsp::Zone;
 use innards_engine::{NodeKind, Patch, Prim};
-use innards_song::{Note, Track, note_name};
+use innards_song::{Note, Track};
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Sound {
-    pub key: u8,
-    pub name: String,
-}
+use crate::parts::drums::{self, USUAL};
+pub use crate::parts::drums::Sound;
 
-/// The usual drum map, for kits that don't name their sounds.
-const USUAL: [(u8, &str); 25] = [
-    (35, "Kick 2"),
-    (36, "Kick"),
-    (37, "Rim"),
-    (38, "Snare"),
-    (39, "Clap"),
-    (40, "Snare 2"),
-    (41, "Tom floor"),
-    (42, "Hat closed"),
-    (43, "Tom low"),
-    (44, "Hat pedal"),
-    (45, "Tom mid"),
-    (46, "Hat open"),
-    (47, "Tom mid 2"),
-    (48, "Tom high"),
-    (49, "Crash"),
-    (50, "Tom high 2"),
-    (51, "Ride"),
-    (52, "China"),
-    (53, "Ride bell"),
-    (54, "Tambourine"),
-    (55, "Splash"),
-    (56, "Cowbell"),
-    (57, "Crash 2"),
-    (59, "Ride 2"),
-    (70, "Shaker"),
-];
 /// Rows an unnamed kit shows even when nothing plays them.
 const ALWAYS: [u8; 10] = [36, 37, 38, 39, 42, 43, 46, 48, 49, 51];
 
@@ -79,13 +48,12 @@ impl Sounds {
 
 /// Every key that is played gets a row, named or not.
 fn with_played(own: Option<Vec<Sound>>, notes: &[Note]) -> Vec<Sound> {
-    let usual = |k: u8| USUAL.iter().find(|u| u.0 == k).map_or_else(|| note_name(k), |u| u.1.into());
     let own = own.filter(|o| !o.is_empty());
-    let mut rows = own.unwrap_or_else(|| ALWAYS.map(|k| Sound { key: k, name: usual(k) }).into());
+    let mut rows = own.unwrap_or_else(|| ALWAYS.map(|k| Sound { key: k, name: drums::usual(k) }).into());
     let played: BTreeSet<u8> = notes.iter().map(|n| n.key).collect();
     for k in played {
         if !rows.iter().any(|r| r.key == k) {
-            rows.push(Sound { key: k, name: usual(k) });
+            rows.push(Sound { key: k, name: drums::usual(k) });
         }
     }
     rows.sort_by_key(|r| r.key);
@@ -113,14 +81,13 @@ fn of_patch(p: &Patch) -> Option<Vec<Sound>> {
         if hi - lo > 11 {
             continue;
         }
-        // The loudest layer has the plain name.
-        let top = layers.iter().rev().max_by(|a, b| a.vel_hi.total_cmp(&b.vel_hi));
-        let Some(top) = top else { continue };
+        let Some(top) = drums::loudest(&layers) else { continue };
         let usual = (lo..=hi).find(|k| ALWAYS.contains(k));
         let key = usual.or((lo..=hi).find(|k| USUAL.iter().any(|u| u.0 == *k))).unwrap_or(lo);
-        let name = if one_sample { format!("Slice {}", n + 1) } else { sentence(&top.sample) };
+        let name = if one_sample { format!("Slice {}", n + 1) } else { drums::called(key, &top.sample) };
         out.push(Sound { key, name });
     }
+    drums::tell_apart(&mut out);
     Some(out)
 }
 
@@ -132,13 +99,6 @@ fn walk(p: &Patch, out: &mut Vec<Zone>) {
             _ => {}
         }
     }
-}
-
-/// `factory/drums/tight/hat closed` → `Hat closed`
-fn sentence(sample: &str) -> String {
-    let s = sample.rsplit('/').next().unwrap_or(sample).replace('_', " ");
-    let mut c = s.chars();
-    c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
 #[cfg(test)]

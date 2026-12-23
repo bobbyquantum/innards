@@ -311,7 +311,7 @@ impl Desk {
 
     /// With a person in front of it, not a test or a picture.
     pub fn is_live(&self) -> bool {
-        !matches!(self.sound, Sound::Offline(_))
+        !self.is_offline()
     }
 
     pub fn output_name(&self) -> &str {
@@ -626,6 +626,9 @@ impl Desk {
             if let Some(d) = p.device_mut(device) {
                 d.params.insert(knob.into(), value);
             }
+            if knob == "sidechain" {
+                crate::parts::listen(p, device);
+            }
         });
     }
 
@@ -922,8 +925,14 @@ impl Desk {
         let bar = self.p.bar();
         self.edit("Loop", |p| {
             p.loop_on = !p.loop_on;
-            if p.loop_range.1 <= p.loop_range.0 {
-                p.loop_range = (0, bar * 4);
+            // Not the silence after the music: a beat of one bar goes round.
+            let end = (p.end() + bar - 1).div_euclid(bar) * bar;
+            let (a, b) = &mut p.loop_range;
+            if p.loop_on && end > *a && *b > end {
+                *b = end;
+            }
+            if *b <= *a {
+                (*a, *b) = (0, if end > 0 { end.min(bar * 4) } else { bar * 4 });
             }
         });
     }
@@ -934,47 +943,90 @@ impl Desk {
         }
     }
 
-    /// Add a stock device to the selected track: instruments replace the
-    /// track's instrument (or get a new track), effects go to the end.
+    /// Add a stock device: effects go to the end of the selected track,
+    /// instruments where [`Self::seat`] says.
     pub fn add_stock(&mut self, id: &str, preset: Option<&str>) {
+        self.put_stock(id, preset, false);
+    }
+
+    /// Let the selected track play this instrument from now on.
+    pub fn swap_stock(&mut self, id: &str, preset: Option<&str>) {
+        self.put_stock(id, preset, true);
+    }
+
+    fn put_stock(&mut self, id: &str, preset: Option<&str>, swap: bool) {
         let Some(def) = innards_devices::find(id) else { return };
         let Some(patch) = innards_devices::patch(id) else { return };
         let settings = preset.and_then(|n| (def.presets)().into_iter().find(|p| p.name == n));
-        let track = self.sel.track.filter(|t| self.p.track(*t).is_some());
-        let hue = self.next_hue();
-        let effect = def.is_effect();
-        let (track, device) = self.edit(&format!("Add {}", patch.name), |p| {
-            let fits = |t: &u64| effect || p.track(*t).is_some_and(|t| t.kind == TrackKind::Instrument);
-            let track = track.filter(fits).unwrap_or_else(|| {
-                if effect { MASTER } else { p.add_track(&patch.name, TrackKind::Instrument, hue) }
-            });
-            let id = if effect { p.add_insert(track, &patch) } else { p.set_instrument(track, &patch) };
-            if let (Some(s), Some(d)) = (settings, p.device_mut(id)) {
-                innards_content::compose::apply(d, &s);
-            }
-            (track, id)
-        });
-        self.select_track(track);
-        self.sel.device = Some(device);
-        self.aim_live();
+        self.put_device(&patch, settings.as_ref(), &patch.name, swap);
     }
 
     /// Add a device the user saved: like [`Self::add_stock`].
     pub fn add_own(&mut self, s: &crate::library::Saved) {
-        let patch = match self.library.load_device(s) {
-            Ok(p) => p,
-            Err(e) => return self.complain(format!("Can't read {}: {e}", s.name)),
-        };
+        self.put_own(s, false);
+    }
+    pub fn swap_own(&mut self, s: &crate::library::Saved) {
+        self.put_own(s, true);
+    }
+
+    fn put_own(&mut self, s: &crate::library::Saved, swap: bool) {
+        match self.library.load_device(s) {
+            Ok(patch) => self.put_device(&patch, None, &s.name, swap),
+            Err(e) => self.complain(format!("Can't read {}: {e}", s.name)),
+        }
+    }
+
+    /// The track an instrument of this name goes on when it is added, `None`
+    /// for a new one. A track that already plays something keeps its sound,
+    /// unless it is the same instrument with other settings.
+    pub fn seat(&self, device: &str) -> Option<u64> {
+        let t = self.sel.track.and_then(|t| self.p.track(t)).filter(|t| t.kind == TrackKind::Instrument)?;
+        let music = t.clips.iter().any(|c| c.notes().is_some_and(|n| !n.is_empty()));
+        let same = t.instrument.as_ref().is_none_or(|d| d.patch.name == device);
+        (same || !music).then_some(t.id)
+    }
+
+    fn put_device(&mut self, patch: &Arc<Patch>, settings: Option<&innards_devices::Preset>, name: &str, swap: bool) {
         let effect = !patch.inputs.is_empty();
+        let selected = self.sel.track.and_then(|t| self.p.track(t));
+        let track = match (effect, swap) {
+            (true, _) => selected.map(|t| t.id).or(Some(MASTER)),
+            (_, true) => selected.filter(|t| t.kind == TrackKind::Instrument).map(|t| t.id),
+            _ => self.seat(&patch.name),
+        };
         let hue = self.next_hue();
-        let track = self.sel.track.and_then(|t| self.p.track(t)).filter(|t| effect || t.kind == TrackKind::Instrument);
-        let track = track.map(|t| t.id);
-        let (track, device) = self.edit(&format!("Add {}", s.name), |p| {
-            let track = track.unwrap_or_else(|| {
-                if effect { MASTER } else { p.add_track(&s.name, TrackKind::Instrument, hue) }
+        let title = settings.map_or(name.to_string(), |s| proper_name(s.name));
+        let (track, device) = self.edit(&format!("Add {name}"), |p| {
+            let track = track.unwrap_or_else(|| p.add_track(&title, TrackKind::Instrument, hue));
+            if effect {
+                let id = p.add_insert(track, patch);
+                let key = p.key;
+                if let Some(d) = p.device_mut(id) {
+                    crate::parts::dress(d, settings, key);
+                }
+                crate::parts::listen(p, id);
+                return (track, id);
+            }
+            let id = name_after_sound(p, track, |p| {
+                let old = p.track(track).and_then(|t| t.instrument.as_ref()).map(|d| (d.id, d.patch.name == patch.name));
+                let (id, same) = old.unwrap_or_else(|| (p.set_instrument(track, patch), true));
+                let key = p.key;
+                match (settings, p.device_mut(id)) {
+                    // The same instrument keeps what was rewired in it.
+                    (Some(_), Some(d)) if same => crate::parts::dress(d, settings, key),
+                    _ => crate::parts::plate::exchange(p, id, patch, settings),
+                }
+                id
             });
-            (track, if effect { p.add_insert(track, &patch) } else { p.set_instrument(track, &patch) })
+            (track, id)
         });
+        // Show what was added, but leave whoever tries sounds for a clip alone.
+        if effect || self.sel.track != Some(track) {
+            self.dock = Dock::Devices;
+        }
+        if self.sel.track != Some(track) {
+            self.sel.clips.clear();
+        }
         self.select_track(track);
         self.sel.device = Some(device);
         self.aim_live();
@@ -1292,6 +1344,34 @@ pub fn title_of(dir: &Path) -> String {
     let own = dir.extension().is_some_and(|e| e == file::EXTENSION);
     let name = if own { dir.file_stem() } else { dir.file_name() };
     name.map_or(String::new(), |s| s.to_string_lossy().to_string())
+}
+
+/// What a device calls itself with its settings.
+fn device_title(d: &Device) -> String {
+    d.preset.as_ref().map_or(d.name.clone(), |n| proper_name(n))
+}
+
+/// Nobody has given this track a name of its own: "Track 3", or what its
+/// instrument is called.
+fn has_plain_name(t: &Track) -> bool {
+    let number = t.name.strip_prefix("Track ").is_some_and(|n| n.parse::<u32>().is_ok());
+    number || t.instrument.as_ref().is_some_and(|d| t.name == device_title(d) || t.name == d.name)
+}
+
+/// Change the instrument of a track. If nobody named the track, it is called
+/// like its sound, and so are the clips that had its old name.
+pub fn name_after_sound<R>(p: &mut Project, track: u64, change: impl FnOnce(&mut Project) -> R) -> R {
+    let plain = p.track(track).is_some_and(|t| has_plain_name(t));
+    let r = change(p);
+    if let Some(t) = p.track_mut(track).filter(|_| plain)
+        && let Some(new) = t.instrument.as_ref().map(device_title)
+    {
+        let old = std::mem::replace(&mut t.name, new.clone());
+        for c in t.clips.iter_mut().filter(|c| c.name == old) {
+            Arc::make_mut(c).name = new.clone();
+        }
+    }
+    r
 }
 
 /// A stable gesture key from anything hashable.

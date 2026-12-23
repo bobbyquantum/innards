@@ -223,7 +223,7 @@ pub fn denoise() -> Arc<Patch> {
         "learn": switch("learn", false, "Hold while only the noise is playing."),
         "threshold": db("threshold", 9.0, -20.0, 40.0, "How far a partial must stand out from the noise to pass."),
         "reduction": db("reduction", 18.0, 0.0, 60.0, "How much the noise is turned down; less sounds more natural."),
-        "release": plain("release", 90.0, 5.0, 1000.0, "Milliseconds until a partial fades; too short burbles.").log(),
+        "release": plain("release", 90.0, 5.0, 1000.0, "Milliseconds until a partial fades; too short burbles.").log().unit(Unit::Millis),
     });
     let dry = b.instep("dry in step", x, "spectral.gate");
     let t = b.knob(mix(1.0));

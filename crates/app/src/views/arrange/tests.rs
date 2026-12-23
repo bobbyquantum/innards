@@ -318,6 +318,20 @@ fn cutting_in_two_and_joining() {
 }
 
 #[test]
+fn shift_selects_everything_up_to_the_click() {
+    let mut p = fixture::song();
+    let bar = p.bar();
+    let track = p.add_track("Beat", innards_song::TrackKind::Instrument, 0.3);
+    let ids: Vec<u64> = (0..5).map(|i| p.add_notes(track, i * bar, bar, "Beat", vec![])).collect();
+    let mut t = Test::new(p);
+    t.click(t.clip_rect(ids[1]).center());
+    t.with(SHIFT, |t| t.click(t.clip_rect(ids[4]).center()));
+    assert_eq!(t.page.desk.sel.clips, ids[1..].iter().copied().collect());
+    t.with(SHIFT, |t| t.click(t.clip_rect(ids[2]).center()));
+    assert_eq!(t.page.desk.sel.clips, [ids[1], ids[3], ids[4]].into());
+}
+
+#[test]
 fn keys_work_on_the_selection() {
     let mut t = Test::new(fixture::song());
     let bar = t.p().bar();
@@ -550,6 +564,22 @@ fn automation_by_hand() {
 }
 
 #[test]
+fn an_empty_lane_offers_the_usual_controls() {
+    let mut p = fixture::song();
+    let id = p.tracks.iter().find(|t| t.instrument.is_some()).expect("instrument").id;
+    p.track_mut(id).unwrap().show_automation = true;
+    p.track_mut(id).unwrap().automation.clear();
+    let mut t = Test::new(p);
+    t.h.click_on("automate Pitch bend");
+    t.go();
+    assert_eq!(t.p().track(id).unwrap().automation[0].target, Target::Bend);
+    // A plain drag draws, as long as there is nothing to choose.
+    let r = t.page.view.layout.row(id).unwrap().lanes[0];
+    t.drag(vec2(t.at(0, 1.0).x, r.bottom() - 8.0), vec2(t.at(0, 3.0).x, r.y + 8.0));
+    assert!(t.p().track(id).unwrap().automation[0].points.len() >= 2);
+}
+
+#[test]
 fn a_flat_line_can_be_pulled() {
     let mut p = fixture::song();
     let id = p.tracks[0].id;
@@ -698,7 +728,15 @@ fn files_become_clips() {
 #[test]
 fn an_empty_song_invites() {
     let mut t = Test::new(Project::new("Untitled", 120.0));
-    assert!(t.h.find("Add an instrument").is_some());
+    // One click: a kit, and a pattern to fill.
+    t.h.click_on("Drums");
+    t.go();
+    let p = t.p();
+    assert_eq!((p.tracks.len(), p.tracks[0].clips.len(), p.tracks[0].clips[0].len), (1, 1, p.bar()));
+    assert!(p.tracks[0].instrument.is_some() && t.page.desk.dock == Dock::Clip);
+    t.page.desk.undo();
+    t.page.desk.undo();
+    t.go();
     let r = t.page.view.layout.lanes;
     t.h.double_click(vec2(r.x + 40.0, r.y + 30.0)).wait(600);
     t.go();

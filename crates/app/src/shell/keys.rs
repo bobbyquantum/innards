@@ -1,7 +1,7 @@
 //! The computer keyboard as a piano.
 
 use innards_song::Event;
-use innards_ui::{Align, Rect, Ui, rect, theme};
+use innards_ui::{Align, Icon, Rect, Sense, Tip, Ui, layer, rect, theme};
 
 use crate::desk::Desk;
 
@@ -18,17 +18,26 @@ pub struct Keys {
     velocity: f32,
     /// Position on the keyboard → note, so that releases find their note.
     held: Vec<(char, u8)>,
+    /// Notes played since they were switched on: the picture goes once it is
+    /// clear how this works.
+    played: u32,
+    /// The picture was sent away.
+    known: bool,
 }
+
+/// So many notes explain the picture.
+const LEARNT: u32 = 12;
 
 impl Default for Keys {
     fn default() -> Self {
-        Self { on: false, base: 60, velocity: 0.8, held: Vec::new() }
+        Self { on: false, base: 60, velocity: 0.8, held: Vec::new(), played: 0, known: false }
     }
 }
 
 impl Keys {
     pub fn play(&mut self, ui: &mut Ui, desk: &Desk) {
         if !self.on {
+            self.played = 0;
             self.release(desk);
             return;
         }
@@ -58,6 +67,7 @@ impl Keys {
                 && !e.repeat
             {
                 let key = (self.base + n as i32).clamp(0, 127) as u8;
+                self.played += 1;
                 self.held.push((c, key));
                 self.send(desk, Event::on(key, self.velocity));
             }
@@ -67,6 +77,35 @@ impl Keys {
     /// First and last note, for the tooltip.
     pub fn range(&self) -> (u8, u8) {
         (self.base as u8, (self.base + LAYOUT.len() as i32 - 1).min(127) as u8)
+    }
+
+    /// Under the switch, while the keys are new: which one plays what, and
+    /// what it is that plays.
+    pub fn lesson(&mut self, ui: &mut Ui, desk: &Desk, under: Rect) {
+        if !self.on || self.known || self.played >= LEARNT || ui.any_popup_open() {
+            return;
+        }
+        let (w, h) = (548.0, 178.0);
+        let r = rect((under.right() - w + 60.0).min(ui.window().w - w - 8.0), under.bottom() + 12.0, w, h);
+        let target = desk.sel.track.and_then(|t| desk.p.track(t)).filter(|t| t.instrument.is_some());
+        let text = target.map_or("Select a track with an instrument to play it".to_string(), |t| format!("Your letter keys play {}", t.name));
+        ui.overlay(layer::POPUP, |ui| {
+            ui.interact(ui.id("lesson"), r, Sense::BLOCK);
+            ui.p.frosted(r, theme::R_PLATE, theme::PLATE_HI.alpha(0.82), theme::BONE_FAINT);
+            let mut x = r.inset(12.0);
+            let mut head = x.take_top(20.0);
+            let close = head.take_right(20.0);
+            let resp = ui.interact(ui.id("away"), close, Sense::CLICK);
+            ui.name("Hide the keys", close);
+            let color = ui.hover_mix(&resp, theme::BONE_DIM, theme::BONE);
+            ui.p.icon(Icon::Close, close.center(), 11.0, color);
+            ui.tooltip(&resp, || Tip::new("Hide the picture").text("The keys keep playing."));
+            self.known |= resp.clicked;
+            let text = ui.p.ellipsize(&text, &theme::strong(), head.w);
+            ui.p.text_in(head, Align::Left, &text, &theme::strong());
+            x.skip_top(8.0);
+            self.picture(ui, x);
+        });
     }
 
     /// The letter keys with the notes they play.

@@ -181,6 +181,17 @@ fn pots_turn_the_knob_of_the_device() {
 }
 
 #[test]
+fn an_edit_in_silence_keeps_the_test_tone() {
+    let mut t = Table::new(1200, 800, 1.0);
+    t.shell.desk.stop();
+    t.run(240);
+    assert!(!t.open().lab.hears_song());
+    t.load("tone-stack");
+    t.run(60);
+    assert!(!t.open().lab.hears_song(), "pots are no song");
+}
+
+#[test]
 fn pots_without_a_knob_get_one() {
     let mut t = Table::new(1200, 760, 1.0);
     t.load("tone-stack");

@@ -5,7 +5,7 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow, bail};
 use innards_engine::{NodeKind, Prim, patch_at};
 use innards_song::Tick;
-use innards_ui::{App, Event, Headless, vec2};
+use innards_ui::{App, Event, Headless, Mods, MouseButton, Shortcut, Vec2, vec2};
 
 use crate::cli::load_song;
 use crate::desk::{Desk, Dock, Place};
@@ -30,10 +30,18 @@ innards shot PLACE OUT.png [options]
   --pointer X,Y                      where the pointer is
   --browser-width N                  220 to 520
   --first-steps                      with the notes for beginners
-  --do ACTION                        click:NAME, double:NAME, right:NAME, hover:NAME,
-                                     key:cmd+k, type:TEXT or drag:NAME>X,Y (stays
-                                     held) before the picture; repeatable;
-                                     X,Y does for a NAME
+  --do ACTION                        something to do before the picture; repeatable
+  --script FILE                      one action per line, # for remarks
+
+  ACTIONS (X,Y does for a NAME)
+          click:NAME double:NAME right:NAME hover:NAME
+          drag:NAME>NAME (stays held) release swipe:NAME>NAME (lets go)
+          scroll:NAME>DX,DY pinch:NAME>FACTOR mods:cmd+shift (held until mods:)
+          key:cmd+k down:a up:a type:TEXT wait:SECONDS size:WxH
+          drop:FILE>NAME              files from outside
+          answer:PATH                 what the next file panel will say
+          shot:FILE.png               a picture now
+          names[:PART] state          what is there to click; where we are
 ";
 
 struct Options {
@@ -90,6 +98,11 @@ pub fn command(args: &[String]) -> Result<()> {
             "--recent" => o.recent = value()?.parse()?,
             "--first-steps" => o.first_steps = true,
             "--do" => o.actions.push(value()?),
+            "--script" => {
+                let text = std::fs::read_to_string(value()?)?;
+                let lines = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'));
+                o.actions.extend(lines.map(String::from));
+            }
             "--pointer" => {
                 let v = value()?;
                 let (x, y) = v.split_once(',').context("a pointer is X,Y")?;
@@ -119,58 +132,115 @@ pub fn command(args: &[String]) -> Result<()> {
     if let Some((x, y)) = o.pointer {
         view.event(Event::PointerMoved(vec2(x, y)));
     }
-    run(&mut shell, &mut view, o.seconds);
+    run(&mut shell, &mut view, o.seconds.max(0.5));
     for a in &o.actions {
-        act(&mut view, a)?;
-        run(&mut shell, &mut view, 0.5);
+        let pause = act(&mut shell, &mut view, a).with_context(|| format!("in `{a}`"))?;
+        run(&mut shell, &mut view, pause);
     }
     view.screenshot(Path::new(&args[1]))
 }
 
 /// Something with a name, or a point given as X,Y.
-fn spot(view: &Headless, what: &str) -> Option<innards_ui::Vec2> {
+fn spot(view: &Headless, what: &str) -> Result<Vec2> {
     let point = || {
         let (x, y) = what.split_once(',')?;
         Some(vec2(x.parse().ok()?, y.parse().ok()?))
     };
-    view.find(what).map(|r| r.center()).or_else(point)
+    let at = view.find(what).map(|r| r.center()).or_else(point);
+    at.with_context(|| format!("there is no `{what}`"))
 }
 
-/// One thing a user might do.
-fn act(view: &mut Headless, what: &str) -> Result<()> {
-    let (verb, rest) = what.split_once(':').context("an action is VERB:WHAT")?;
-    let at = spot(view, rest);
-    let there = || at.with_context(|| format!("there is no `{rest}` to {verb}"));
+/// `NAME>NAME`
+fn way(view: &Headless, what: &str) -> Result<(Vec2, Vec2)> {
+    let (from, to) = what.split_once('>').context("this needs FROM>TO")?;
+    Ok((spot(view, from)?, spot(view, to)?))
+}
+
+/// Modifiers as in a shortcut, without a key.
+fn mods(text: &str) -> Result<Mods> {
+    match text {
+        "" => Ok(Mods::NONE),
+        t => Shortcut::parse(&format!("{t}+a")).map(|s| s.mods).context("unknown modifier"),
+    }
+}
+
+/// One thing a user might do. Returns the seconds to let pass after it.
+fn act(shell: &mut Shell, view: &mut Headless, what: &str) -> Result<f32> {
+    let (verb, rest) = what.split_once(':').unwrap_or((what, ""));
     match verb {
-        "click" => view.click(there()?),
-        "double" => view.double_click(there()?),
-        "right" => view.right_click(there()?),
-        "hover" => view.move_to(there()?),
-        "key" => view.key(rest),
-        "type" => view.type_text(rest),
-        "drag" => {
-            let (from, to) = rest.split_once('>').context("a drag is NAME>X,Y")?;
-            let from = spot(view, from).with_context(|| format!("there is no `{from}` to drag"))?;
-            view.drag_hold(from, spot(view, to).context("a drag is NAME>X,Y")?)
+        "click" => drop(view.click(spot(view, rest)?)),
+        "double" => drop(view.double_click(spot(view, rest)?)),
+        "right" => drop(view.right_click(spot(view, rest)?)),
+        "hover" => drop(view.move_to(spot(view, rest)?)),
+        "key" => drop(view.key(rest)),
+        "down" | "up" => {
+            let key = Shortcut::parse(rest).context("unknown key")?.key;
+            view.key_event(key, verb == "down", Mods::NONE);
+            return Ok(0.1);
+        }
+        "mods" => drop(view.mods(mods(rest)?)),
+        "type" => drop(view.type_text(rest)),
+        "drag" | "swipe" => {
+            let (from, to) = way(view, rest)?;
+            view.drag_hold(from, to);
+            if verb == "swipe" {
+                view.release(MouseButton::Primary);
+            }
+        }
+        "release" => drop(view.release(MouseButton::Primary)),
+        "scroll" => {
+            let (at, by) = rest.split_once('>').context("scroll:NAME>DX,DY")?;
+            let (at, by) = (spot(view, at)?, spot(view, by)?);
+            view.move_to(at).scroll(by.x, by.y);
+        }
+        "pinch" => {
+            let (at, by) = rest.split_once('>').context("pinch:NAME>FACTOR")?;
+            view.move_to(spot(view, at)?).pinch(by.parse()?);
+        }
+        "wait" => return Ok(rest.parse()?),
+        "size" => {
+            let (w, h) = rest.split_once('x').context("size is WxH")?;
+            view.resize(w.parse()?, h.parse()?);
+        }
+        "drop" => {
+            let (file, at) = rest.split_once('>').context("drop:FILE>NAME")?;
+            view.move_to(spot(view, at)?).event(Event::FilesDropped(vec![file.into()]));
+        }
+        "answer" => shell.answer(rest.into()),
+        "shot" => {
+            view.screenshot(Path::new(rest))?;
+            return Ok(0.0);
+        }
+        "names" => {
+            let mut names: Vec<_> = view.names().map(|(n, r)| (n.to_string(), r.center())).collect();
+            names.sort_by(|a, b| a.0.cmp(&b.0));
+            for (n, at) in names.into_iter().filter(|n| n.0.to_lowercase().contains(&rest.to_lowercase())) {
+                println!("{n}  @{:.0},{:.0}", at.x, at.y);
+            }
+            return Ok(0.0);
+        }
+        "state" => {
+            println!("{}", shell.state());
+            return Ok(0.0);
         }
         _ => bail!("unknown action {verb}"),
-    };
-    Ok(())
+    }
+    Ok(0.5)
 }
 
 /// Let the interface run for a while with sound.
 fn run(shell: &mut Shell, view: &mut Headless, seconds: f32) {
-    let frames = ((seconds * 60.0) as usize).max(30);
+    let frames = (seconds * 60.0) as usize;
     for _ in 0..frames {
         shell.desk.run(1.0 / 60.0);
         view.frame(shell as &mut dyn App);
     }
-    // The start screen makes its pictures in the background.
-    while !shell.settled() {
+    // Pictures of songs, opening and exporting happen in the background.
+    while !shell.settled() || shell.desk.opening().is_some() || shell.desk.exporting().is_some() {
         std::thread::sleep(std::time::Duration::from_millis(10));
         view.frame(shell as &mut dyn App);
     }
-    for _ in 0..frames {
+    for _ in 0..frames / 2 {
         shell.desk.run(1.0 / 60.0);
         view.frame(shell as &mut dyn App);
     }

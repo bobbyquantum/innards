@@ -1,6 +1,7 @@
 //! Pieces that several views share.
 
 pub mod catalogue;
+pub mod drums;
 pub mod ear;
 pub mod hand;
 pub mod jobs;
@@ -12,6 +13,7 @@ pub mod peaks;
 pub mod schematic;
 pub mod plate;
 pub mod supply;
+pub mod synonyms;
 pub mod thumb;
 pub mod xray;
 
@@ -68,6 +70,55 @@ pub fn place_hue(desk: &Desk, place: &Place) -> Hue {
     track.map_or(NEUTRAL, |t| hue_of(t))
 }
 
+/// Knobs that ask for the key of the song: named so, with a choice for each.
+pub fn asks_for_key(s: &innards_engine::ParamSpec) -> bool {
+    match s.name.as_str() {
+        "key" => s.choices.len() == 12,
+        "scale" => s.choices.len() == innards_song::SCALES.len(),
+        _ => false,
+    }
+}
+
+/// Set a device up for a song: the preset, and the song's key where the
+/// device wants to know it and the preset has no wish of its own.
+pub fn dress(d: &mut innards_song::Device, preset: Option<&innards_devices::Preset>, key: innards_song::Key) {
+    if let Some(p) = preset {
+        innards_content::compose::apply(d, p);
+    }
+    for s in d.param_specs().iter().filter(|s| asks_for_key(s)) {
+        let v = if s.name == "key" { key.root } else { key.scale };
+        d.params.entry(s.name.clone()).or_insert(v as f32);
+    }
+}
+
+/// A setting that listens to a side chain needs one: the drums, unless a track
+/// was chosen. Without it such a setting would do nothing at all.
+pub fn listen(p: &mut innards_song::Project, id: u64) {
+    let Some((track, d)) = p.device(id) else { return };
+    if d.sidechain.is_some() || !d.has_sidechain() || d.params.get("sidechain").is_none_or(|v| *v < 0.5) {
+        return;
+    }
+    let me = track.id;
+    let drums = p.tracks.iter().find(|t| {
+        let kit = t.instrument.as_ref().is_some_and(|d| d.patch.meta.category == "drums");
+        // It must not listen to us in turn.
+        kit && t.id != me && t.devices().all(|d| d.sidechain != Some(me))
+    });
+    let drums = drums.map(|t| t.id);
+    if let Some(d) = p.device_mut(id) {
+        d.sidechain = drums;
+    }
+}
+
+/// Space in an empty search is not a word but the wish to hear the song, as
+/// everywhere else.
+pub fn space_plays(desk: &mut Desk, query: &mut String) {
+    if !query.is_empty() && query.trim().is_empty() {
+        query.clear();
+        desk.toggle_play();
+    }
+}
+
 /// What people call a sample: factory sounds are files in folders, but read
 /// as names; the user's own keep their spelling.
 pub fn sample_name(name: &str) -> String {
@@ -97,11 +148,12 @@ fn node_label(desk: &Desk, device: u64, path: &[innards_engine::NodeId], node: i
     patch.and_then(|p| p.node(node)).map_or(String::new(), |n| innards_song::proper_name(&n.label))
 }
 
-pub fn place_icon(place: &Place) -> Icon {
+pub fn place_icon(desk: &Desk, place: &Place) -> Icon {
     match place {
         Place::Home => Icon::Menu,
         Place::Song => Icon::Synth,
         Place::Mixer => Icon::Mixer,
+        Place::Clip(c) if desk.p.clip(*c).is_some_and(|c| c.1.notes().is_none()) => Icon::Waveform,
         Place::Clip(_) => Icon::Piano,
         Place::Track(_) => Icon::Fx,
         Place::Patch { .. } => Icon::Cable,

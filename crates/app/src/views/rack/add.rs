@@ -11,7 +11,7 @@ use innards_ui::{Align, Icon, Id, Key, Placement, Rect, Ui, vec2};
 use super::chain::{self, Spot};
 use crate::desk::Desk;
 use crate::library::Saved;
-use crate::parts::category_icon;
+use crate::parts::{category_icon, synonyms};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Purpose {
@@ -32,6 +32,7 @@ pub struct Adder {
 }
 
 struct Stock {
+    id: &'static str,
     patch: Arc<Patch>,
     presets: Vec<Preset>,
 }
@@ -51,7 +52,7 @@ impl Adder {
 
     pub fn open(&mut self, ui: &mut Ui, desk: &Desk, purpose: Purpose, anchor: Rect) {
         if self.stock.is_empty() {
-            let stock = |d: &innards_devices::DeviceDef| Some(Stock { patch: innards_devices::patch(d.id)?, presets: (d.presets)() });
+            let stock = |d: &innards_devices::DeviceDef| Some(Stock { id: d.id, patch: innards_devices::patch(d.id)?, presets: (d.presets)() });
             self.stock = innards_devices::devices().filter_map(stock).collect();
         }
         self.saved = desk.library.devices();
@@ -83,18 +84,21 @@ impl Adder {
             return out;
         }
         let mut found: Vec<(i32, Line)> = Vec::new();
-        let mut look = |text: &str, bonus: i32, line: Line| {
-            if let Some((score, _)) = fuzzy(&self.query, text) {
+        let mut look = |text: &str, bonus: i32, also: &str, line: Line| {
+            let named = fuzzy(&self.query, text).map(|f| f.0);
+            if let Some(score) = named.max(by_another_name(&self.query, also)) {
                 found.push((score + bonus, line));
             }
         };
+        // Whole devices come before presets that sound alike.
+        const DEVICE: i32 = 80;
         for (i, s) in self.saved.iter().enumerate() {
-            look(&s.name, 6, Line::Own(i));
+            look(&s.name, DEVICE, "", Line::Own(i));
         }
         for (i, s) in self.stock.iter().enumerate().filter(|s| fits(s.1)) {
-            look(&s.patch.name, 6, Line::Device(i));
+            look(&s.patch.name, DEVICE, &format!("{} {}", synonyms::of(s.id), s.patch.meta.category), Line::Device(i));
             for (k, p) in s.presets.iter().enumerate() {
-                look(p.name, 0, Line::Preset(i, k));
+                look(p.name, 0, "", Line::Preset(i, k));
             }
         }
         found.sort_by_key(|f| -f.0);
@@ -118,6 +122,7 @@ impl Adder {
             let mut r = r.inset(10.0);
             let hint = if instruments { "Search instruments" } else { "Search effects and presets" };
             let t = Self::field(id).placeholder(hint).show(ui, r.take_top(28.0), &mut self.query);
+            crate::parts::space_plays(desk, &mut self.query);
             if t.changed() {
                 self.row = 0;
             }

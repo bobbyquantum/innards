@@ -9,6 +9,7 @@ use innards_content::songs::Song;
 
 use crate::library::Saved;
 use crate::parts::catalogue::Product;
+use crate::parts::synonyms;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Section {
@@ -223,15 +224,36 @@ impl Filter {
         let words: Vec<String> = self.query.split_whitespace().map(str::to_lowercase).collect();
         let score = |name: &str, about: &str, thing: &Thing| {
             let (name, about) = (name.to_lowercase(), about.to_lowercase());
+            // Devices before the presets that are called alike.
+            let (device, also) = match thing {
+                Thing::Device { id, preset } => (preset.is_none(), synonyms::of(id)),
+                _ => (false, ""),
+            };
             let mut sum = if star(stars, thing) { 3 } else { 0 };
             for w in &words {
-                sum += match name.find(w.as_str()) {
+                let named = match name.find(w.as_str()) {
+                    Some(0) if name == *w => 18,
                     Some(0) => 12,
                     Some(i) if name[..i].ends_with(|c: char| !c.is_alphanumeric()) => 9,
                     Some(_) => 5,
-                    None if about.contains(w.as_str()) => 2,
-                    None => return None,
+                    None => 0,
                 };
+                let called = match (synonyms::fit(also, w), device) {
+                    (2, true) => 13,
+                    (1, true) => 7,
+                    (n, _) => n,
+                };
+                // What it is comes first in `about`.
+                let told = match about.split(' ').any(|a| a == w) {
+                    true if device && about.starts_with(w.as_str()) => 19,
+                    true => 3,
+                    false if about.contains(w.as_str()) => 2,
+                    false => 0,
+                };
+                match named.max(called).max(told) + if device && named > 0 { 2 } else { 0 } {
+                    0 => return None,
+                    n => sum += n,
+                }
             }
             Some(sum)
         };
@@ -264,9 +286,14 @@ impl Filter {
         for d in s.songs {
             add(Section::Demos, d.title, &format!("{} {}", d.style, d.blurb), demo(d));
         }
-        for (section, mut hits) in found {
-            let section = Section::ALL[section];
+        // What fits best is on top, whatever kind it is.
+        let mut found: Vec<_> = found.into_iter().collect();
+        for (_, hits) in &mut found {
             hits.sort_by_key(|h| -h.0);
+        }
+        found.sort_by_key(|(_, hits)| hits.first().map_or(0, |h| -h.0));
+        for (section, hits) in found {
+            let section = Section::ALL[section];
             let few = !self.all_of.contains(&section) && hits.len() > FEW + 1;
             let more = few.then_some(section);
             out.push(Row::Heading { text: section.name().into(), count: hits.len(), more });

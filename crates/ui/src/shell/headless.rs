@@ -264,6 +264,10 @@ impl Headless {
     pub fn find(&self, name: &str) -> Option<Rect> {
         self.driver.ui.names().get(name).copied()
     }
+    /// Labels and places of all widgets of the last frame.
+    pub fn names(&self) -> impl Iterator<Item = (&str, Rect)> {
+        self.driver.ui.names().iter().map(|(n, r)| (n.as_str(), *r))
+    }
     /// Click the widget with this label.
     ///
     /// # Panics

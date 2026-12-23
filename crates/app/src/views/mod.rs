@@ -12,8 +12,9 @@ pub mod sample;
 
 use std::path::PathBuf;
 
-use innards_song::Content;
-use innards_ui::{Icon, Rect, Ui, Vec2, theme};
+use innards_song::{Content, TrackKind};
+use innards_ui::widgets::Button;
+use innards_ui::{Icon, Rect, Ui, Vec2, theme, vec2};
 
 use crate::desk::{Desk, Dock, Place, Wish};
 
@@ -72,9 +73,9 @@ impl Views {
                 }
                 None => hint(ui, r, "Select a track to see its instrument and effects."),
             },
-            Dock::Clip => match desk.sel.clips.first().copied().or_else(|| clip_here(desk)) {
+            Dock::Clip => match clip_shown(desk) {
                 Some(c) => self.dock_clip(ui, desk, r, head, c),
-                None => hint(ui, r, "Select a clip to edit it here."),
+                None => no_clip(ui, desk, r),
             },
             Dock::Mixer => self.mixer.show(ui, desk, r),
         });
@@ -122,6 +123,28 @@ impl Views {
     }
 }
 
+/// What the clip tab is about: a selected clip, best on the selected track,
+/// or else one of that track.
+fn clip_shown(desk: &Desk) -> Option<u64> {
+    let picked = |c: &&u64| desk.p.clip(**c).is_some_and(|c| Some(c.0.id) == desk.sel.track);
+    let clips = &desk.sel.clips;
+    clips.iter().find(picked).copied().or_else(|| clip_here(desk)).or_else(|| clips.first().copied().filter(|_| desk.sel.track.is_none()))
+}
+
+/// Nothing to edit yet: make something.
+fn no_clip(ui: &mut Ui, desk: &mut Desk, r: Rect) {
+    let writes = desk.sel.track.and_then(|t| desk.p.track(t)).is_some_and(|t| t.kind == TrackKind::Instrument);
+    if !writes {
+        return hint(ui, r, "Select a clip to edit it here.");
+    }
+    hint(ui, r.translate(vec2(0.0, -14.0)), "This track has no notes yet.");
+    let b = Button::new("Write notes").primary().with_icon(Icon::Pencil).tip("New clip", "Puts an empty clip at the cursor and opens it here.");
+    let at = Rect::from_center(r.center() + vec2(0.0, 26.0), b.width(ui, theme::H_CONTROL), theme::H_CONTROL);
+    if b.show(ui, at).clicked {
+        arrange::new_clip(desk);
+    }
+}
+
 /// The clip of the selected track that plays now, or is the next to.
 fn clip_here(desk: &Desk) -> Option<u64> {
     let (t, now) = (desk.p.track(desk.sel.track?)?, desk.now());
@@ -131,7 +154,7 @@ fn clip_here(desk: &Desk) -> Option<u64> {
 
 /// One quiet sentence where something could be.
 pub fn hint(ui: &mut Ui, r: Rect, text: &str) {
-    ui.p.icon(Icon::Info, r.center() - innards_ui::vec2(0.0, 16.0), 18.0, theme::BONE_FAINT);
-    let line = r.translate(innards_ui::vec2(0.0, 10.0));
+    ui.p.icon(Icon::Info, r.center() - vec2(0.0, 16.0), 18.0, theme::BONE_FAINT);
+    let line = r.translate(vec2(0.0, 10.0));
     ui.p.text_in(line, innards_ui::Align::Center, text, &theme::body().color(theme::BONE_DIM));
 }

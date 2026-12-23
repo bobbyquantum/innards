@@ -152,3 +152,112 @@ fn samples_of_the_song_can_be_added_until_they_vanish() {
     h.frame(&mut d).key("enter").frame(&mut d);
     assert_eq!((clips(&d), d.browser.filter.section), (before, Section::Samples));
 }
+
+#[test]
+fn people_find_things_by_the_names_they_know() {
+    let (mut d, mut h) = drawer(&folder("words"));
+    for (typed, id) in [
+        ("808", "kit.eight"),
+        ("909", "kit.nine"),
+        ("autotune", "tune"),
+        ("supersaw", "haze"),
+        ("piano", "grand"),
+        ("sidechain", "duck"),
+        ("distortion", "distortion"),
+        ("bass", "subline"),
+        ("hall", "hall"),
+    ] {
+        d.browser.find = true;
+        h.frame(&mut d).key("cmd+a").type_text(typed).frame(&mut d).frame(&mut d);
+        h.key("enter").frame(&mut d).frame(&mut d);
+        assert_eq!(d.browser.chosen, Some(Thing::Device { id, preset: None }), "{typed}");
+    }
+}
+
+#[test]
+fn a_track_that_plays_something_keeps_its_sound() {
+    let mut desk = Desk::offline();
+    desk.open(innards_song::Project::default(), None);
+    desk.add_stock("prism", None);
+    let first = desk.sel.track.expect("a track");
+    assert_eq!(desk.p.track(first).expect("track").name, "Prism");
+    // Nothing is written yet: trying another one takes its place.
+    desk.add_stock("subline", None);
+    assert_eq!((desk.p.tracks.len(), desk.p.tracks[0].name.as_str()), (1, "Subline"));
+    desk.edit("Notes", |p| p.add_notes(first, 0, 960, "Subline", vec![innards_song::Note::default()]));
+    desk.add_stock("haze", None);
+    assert_eq!(desk.p.tracks.len(), 2);
+    assert_ne!(desk.sel.track, Some(first));
+    // Unless it is asked for; clips named after the sound follow it.
+    desk.select_track(first);
+    desk.swap_stock("haze", None);
+    let t = desk.p.track(first).expect("track");
+    assert_eq!((desk.p.tracks.len(), t.name.as_str(), t.clips[0].name.as_str()), (2, "Haze", "Haze"));
+    // A name somebody gave stays.
+    desk.edit("Rename", |p| p.track_mut(first).expect("track").name = "Lead".into());
+    desk.swap_stock("prism", None);
+    assert_eq!(desk.p.track(first).expect("track").name, "Lead");
+}
+
+#[test]
+fn a_click_into_an_old_search_begins_a_new_one() {
+    let (mut d, mut h) = drawer(&folder("again"));
+    d.browser.find = true;
+    h.frame(&mut d).type_text("bass").frame(&mut d).frame(&mut d);
+    // Closed while typing, and opened again.
+    let mut nothing = Nothing;
+    h.frame(&mut nothing).frame(&mut nothing).frame(&mut d);
+    h.wait(700).click_on("browser search").frame(&mut d).frame(&mut d).type_text("hall").frame(&mut d).frame(&mut d);
+    assert!(h.find("Hall").is_some() && h.find("Subline").is_none());
+}
+
+struct Nothing;
+impl innards_ui::App for Nothing {
+    fn frame(&mut self, _: &mut innards_ui::Ui) {}
+}
+
+#[test]
+fn tuning_effects_know_the_key_of_the_song() {
+    let mut desk = Desk::offline();
+    desk.open(innards_song::Project::default(), None);
+    desk.edit("Key", |p| p.key = innards_song::Key { root: 9, scale: 2 });
+    desk.add_stock("tune", None);
+    let id = desk.sel.device.expect("added");
+    let of = |desk: &Desk, k: &str| desk.p.device(id).expect("device").1.params.get(k).copied();
+    assert_eq!((of(&desk, "key"), of(&desk, "scale")), (Some(9.0), Some(2.0)));
+}
+
+#[test]
+fn ducking_settings_listen_to_the_drums() {
+    let mut desk = Desk::offline();
+    desk.open(innards_song::Project::default(), None);
+    desk.add_stock("kit", None);
+    let drums = desk.sel.track.expect("drums");
+    desk.sel.track = None;
+    desk.add_stock("subline", None);
+    let bass = desk.sel.track.expect("bass");
+    assert_ne!(bass, drums);
+    desk.add_stock("comp", Some("Duck under the kick"));
+    let id = desk.sel.device.expect("added");
+    let ear = |desk: &Desk, id| desk.p.device(id).map(|d| (d.0.id, d.1.sidechain));
+    assert_eq!(ear(&desk, id), Some((bass, Some(drums))));
+    // Turning it on by hand asks for the same.
+    desk.add_stock("comp", None);
+    let id = desk.sel.device.expect("added");
+    assert_eq!(ear(&desk, id), Some((bass, None)));
+    desk.turn(id, "sidechain", 1.0);
+    assert_eq!(ear(&desk, id), Some((bass, Some(drums))));
+}
+
+#[test]
+fn space_in_an_empty_search_plays() {
+    let mut desk = Desk::offline();
+    desk.open(innards_song::Project::default(), None);
+    let mut query = String::from(" ");
+    crate::parts::space_plays(&mut desk, &mut query);
+    desk.run(0.1);
+    assert!(desk.playing() && query.is_empty());
+    query.push_str("warm ");
+    crate::parts::space_plays(&mut desk, &mut query);
+    assert!(desk.playing() && query == "warm ");
+}

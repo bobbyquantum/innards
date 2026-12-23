@@ -8,7 +8,7 @@ use innards_song::score::{bend, gain_spec, hand_spec, pan_spec};
 use innards_song::{Device, Lane, Point, Project, Target, Tick, Track, proper_name};
 use innards_ui::theme::{self, Hue};
 use innards_ui::widgets::{Menu, value_flag};
-use innards_ui::{Icon, Rect, Stroke, Ui, Vec2, rect, vec2};
+use innards_ui::{Rect, Stroke, Ui, Vec2, rect, vec2};
 
 use super::gesture::{PointEdit, sort_points};
 use super::layout::Time;
@@ -300,7 +300,7 @@ pub fn draw(ui: &mut Ui, t: &Track, l: &Lane, r: Rect, look: &Look) {
         if look.hover.is_some() && r.h >= 40.0 {
             let below = if y < r.center().y { y + 14.0 } else { y - 14.0 };
             let line = rect(r.x + 12.0, below - 8.0, r.w - 24.0, 16.0);
-            ui.p.text_in(line, innards_ui::Align::Left, "Click for a point, drag with \u{2325} to draw", &theme::small());
+            ui.p.text_in(line, innards_ui::Align::Left, "Drag to draw how it moves, double-click for a point", &theme::small());
         }
         return;
     }
@@ -467,15 +467,17 @@ fn knobs(m: &mut Menu, d: &Device, one: &mut impl FnMut(&mut Menu, Target, &str)
     }
 }
 
-/// Shown where a lane would be when none is chosen yet.
-pub fn draw_empty(ui: &mut Ui, r: Rect) {
-    let text = "Choose what to automate on the left.";
-    let st = theme::small();
-    let w = ui.p.text_width(text, &st) + 24.0;
-    let mut line = r.centered(w.min(r.w - 16.0), 18.0);
-    let icon = line.take_left(20.0);
-    ui.p.icon(Icon::Automation, icon.center(), 14.0, theme::BONE_DIM);
-    ui.p.text_in(line, innards_ui::Align::Left, text, &st);
+/// What people mostly want to move on a track, most wanted first: how bright
+/// its instrument sounds, its pitch and how loud and where it is.
+pub fn usual(p: &Project, t: &Track) -> Vec<(Target, String)> {
+    let filter = t.devices().find_map(|d| {
+        let specs = d.param_specs();
+        let known = ["cutoff", "tone", "brightness"].iter().find(|n| specs.iter().any(|s| s.name == **n))?;
+        Some(Target::Param { device: d.id, name: known.to_string() })
+    });
+    let bend = t.instrument.is_some().then_some(Target::Bend);
+    let all = filter.into_iter().chain(bend).chain([Target::Gain, Target::Pan]);
+    all.map(|target| (target.clone(), target_name(p, t, &target).0)).collect()
 }
 
 #[cfg(test)]

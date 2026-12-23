@@ -339,7 +339,25 @@ pub fn factory(id: &'static str) -> Arc<Patch> {
             None => panic!("no factory kit `{k}`"),
         }),
     };
-    kit(id, zones)
+    let mut patch = kit(id, zones);
+    Arc::make_mut(&mut patch).meta.blurb = character(short).into();
+    patch
+}
+
+/// What sets a factory kit apart, for the browser.
+fn character(short: &str) -> &'static str {
+    match short {
+        "tight" => "Small, dry and close: funk, pop and anything busy.",
+        "room" => "A big kit in a live room, with air around every hit.",
+        "dusty" => "Worn, warm drums as if taken from an old record: hip hop and lo-fi.",
+        "eight" => "The early eighties drum machine: a long booming kick, thin snare, ticking hats. Hip hop, trap, electro.",
+        "nine" => "The drum machine of house and techno: a hard round kick, crisp hats, a snappy clap.",
+        "break" => "Bright, ringing funk drums made for chopping up and speeding up: breakbeat and jungle.",
+        "metal" => "Clicking kick, cracking snare, long cymbals: loud and precise.",
+        "glitch" => "Zaps, data noise and crushed clicks instead of drums.",
+        "perc" => "Cajon, congas, bongos, shakers and bells on the keys of a drum kit, so any beat can be played by hand.",
+        _ => "The all-rounder: the best single drums of all the other kits. Start here.",
+    }
 }
 
 const KITS: [&str; 8] = ["tight", "room", "dusty", "eight", "nine", "break", "metal", "glitch"];
