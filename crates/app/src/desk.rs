@@ -566,20 +566,22 @@ impl Desk {
     }
 
     /// Read a WAV file and put it on an audio track at `at`; makes a new
-    /// track if `track` isn't an audio track.
-    pub fn import(&mut self, file: &Path, track: Option<u64>, at: Tick) {
+    /// track if `track` isn't an audio track. Returns the clip.
+    pub fn import(&mut self, file: &Path, track: Option<u64>, at: Tick) -> Option<u64> {
         let s = match Sample::load_wav(file) {
             Ok(s) => s,
-            Err(e) => return self.complain(format!("Can't read {}: {e}", file.display())),
+            Err(e) => {
+                self.complain(format!("Can't read {}: {e}", file.display()));
+                return None;
+            }
         };
         let stem = file.file_stem().map_or("audio".into(), |s| s.to_string_lossy().to_string());
         let name = if self.p.samples.get(&stem).is_some() { self.fresh_sample_name(&stem) } else { stem.clone() };
-        let audio = track.filter(|t| self.p.track(*t).is_some_and(|t| t.kind == TrackKind::Audio));
-        let track = audio.unwrap_or_else(|| {
-            let hue = self.next_hue();
-            self.edit("Add track", |p| p.add_track(&stem, TrackKind::Audio, hue))
-        });
-        self.place_sample(track, at, &name, Arc::new(s));
+        let (s, hue) = (Arc::new(s), self.next_hue());
+        let (track, clip) = self.edit("Add audio", |p| crate::views::arrange::add_sample(p, track, at, &name, &s, hue));
+        self.select_track(track);
+        self.sel.clips = [clip].into();
+        Some(clip)
     }
 
     pub fn toggle_loop(&mut self) {
