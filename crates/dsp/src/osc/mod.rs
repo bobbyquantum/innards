@@ -361,6 +361,53 @@ pub(crate) mod measure {
     }
 
     #[test]
+    fn in_tune_at_any_sample_rate() {
+        for kind in [
+            "osc",
+            "supersaw",
+            "wavetable",
+            "op",
+            "fm4",
+            "additive",
+            "string",
+            "bow",
+            "reed",
+            "flute",
+            "modal",
+            "piano",
+            "epiano",
+        ] {
+            let mut worst = 0.0f32;
+            for sr in [44_100.0f32, 96_000.0] {
+                for note in [40, 57, 74, 88] {
+                    let hz = crate::math::note_to_hz(note as f32);
+                    let mut k = make(kind, &Default::default(), sr, &Default::default());
+                    let n = (1.2 * sr) as usize;
+                    let mut hit = vec![0.0; n];
+                    hit[0] = 1.0;
+                    let mut ins: Vec<(&str, &[f32])> = vec![("hz", std::slice::from_ref(&hz))];
+                    let def = crate::find(kind).unwrap();
+                    let has = |name: &str| def.inputs.iter().any(|p| p.name == name);
+                    if has("trig") {
+                        ins.push(("trig", &hit));
+                    }
+                    if has("detune") && kind != "piano" {
+                        ins.push(("detune", &[0.0]));
+                    }
+                    let x = run(kind, k.as_mut(), &ins, n).remove(0);
+                    // Struck sounds early, before they fade; driven ones settled.
+                    let from = if has("trig") { 0.05 } else { 0.8 };
+                    let from = (from * sr) as usize;
+                    let c = cents_off(&x[from..from + (0.35 * sr) as usize], hz, sr);
+                    worst = worst.max(c.abs());
+                }
+            }
+            println!("{kind}: worst {worst:.2} cents");
+            assert!(worst < 3.0, "{kind}: {worst}");
+        }
+    }
+
+    #[test]
     fn levels_match() {
         for (kind, lo, hi) in [
             ("osc", -12.8, -11.2),
