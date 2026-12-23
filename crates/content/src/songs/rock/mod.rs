@@ -156,7 +156,7 @@ fn drums(s: &mut Composer, b: &Band) {
     part(RIFF_2, 3.5, "Riff on the crash", crash(riff_beat(false, CRASH2)));
     part(RIFF_2 + 3.5, 3.5, "Riff, round the toms", crash(riff_beat(true, CRASH2)));
     part(SOLO, 8.0, "Bell", solo_beat());
-    part(QUIET, 12.0, "Heart", tab(&[(CRASH, "x")]).vel(0.6).with(quiet_beat().vel(0.7)));
+    part(QUIET, 12.0, "Heart", tab(&[(CRASH, "x")]).vel(0.6).with(quiet_beat().vel(0.55)));
     part(CLIMB, 8.0, "Toms", climb_beat());
     part(SLOW_RIFF, 14.0, "Half time", wide_beat());
     part(EVERYONE, 14.0, "Full time", tall_beat());
@@ -356,10 +356,10 @@ fn ride(s: &mut Composer, track: u64, points: &[(f64, f32)]) {
 
 fn ride_the_faders(s: &mut Composer, b: &Band) {
     ride(s, b.hum, &[(0.0, 0.0), (WIRE, -2.0), (RIFF_1 - 1.0, -6.0), (QUIET, -4.0), (CLIMB, -8.0), (LAST, -10.0), (RING + 1.5, -8.0), (RING + 3.0, 0.0)]);
-    ride(s, b.guitars, &[(0.0, 1.5), (ROAD - 0.05, 1.5), (ROAD, -1.0), (HOOK - 0.05, -1.0), (HOOK, 0.5), (SOLO, 0.0), (CLIMB, -5.0), (CLIMB + 7.0, 0.0), (EVERYONE, 0.0), (LAST, 1.0)]);
-    ride(s, b.lead_amp, &[(0.0, -2.0), (HOOK - 0.05, -2.0), (HOOK, 0.0), (QUIET, 0.0), (QUIET + 2.0, -5.0), (QUIET + 3.9, -10.0), (QUIET + 4.0, -7.0), (CLIMB, -4.0), (CLIMB + 7.0, 0.0), (EVERYONE, 1.0), (RING, 0.0), (RING + 3.5, -5.0)]);
-    ride(s, b.clean_amp, &[(0.0, -1.0), (RIFF_1, 0.0), (ROAD, 0.0), (HOOK, -1.0), (QUIET - 0.05, -1.0), (QUIET, -3.5), (CLIMB, -2.0), (EVERYONE - 0.1, -6.0)]);
-    s.lane(b.lead, Target::Send(0), &[(0.0, -30.0)]);
+    ride(s, b.guitars, &[(0.0, 2.5), (ROAD - 0.05, 2.5), (ROAD, -1.0), (HOOK - 0.05, -1.0), (HOOK, 0.5), (RIFF_2 - 0.05, 0.5), (RIFF_2, 2.0), (SOLO, 0.0), (CLIMB, -5.0), (CLIMB + 7.0, 0.0), (EVERYONE, 0.0), (LAST, 1.0)]);
+    ride(s, b.lead_amp, &[(0.0, -3.0), (HOOK - 0.05, -3.0), (HOOK, 0.0), (SOLO - 0.05, 0.0), (SOLO, 2.0), (QUIET, 0.0), (QUIET + 2.0, -7.0), (QUIET + 3.9, -14.0), (QUIET + 4.0, -9.5), (CLIMB, -6.0), (CLIMB + 7.0, 0.0), (EVERYONE, 1.0), (RING, 0.0), (RING + 3.5, -5.0)]);
+    ride(s, b.clean_amp, &[(0.0, -1.0), (WIRE + 3.4, -1.0), (WIRE + 3.5, 2.5), (RIFF_1, 2.5), (ROAD, 0.0), (HOOK, -1.0), (QUIET - 0.05, -1.0), (QUIET, -0.5), (CLIMB, -1.0), (EVERYONE - 0.1, -6.0)]);
+    ride(s, b.bass, &[(0.0, -4.5), (RIFF_1 - 0.05, -4.5), (RIFF_1, 0.0), (QUIET + 3.9, 0.0), (QUIET + 4.0, -7.0), (CLIMB, -5.0), (CLIMB + 6.9, 0.0)]);
 }
 
 // ---- the room ------------------------------------------------------------------------------------
@@ -432,7 +432,7 @@ fn stage(s: &mut Composer) -> Band {
         (hum, -2.0, 0.0),
         (kick, -4.0, 0.0),
         (skins, 0.5, 0.0),
-        (metal, -11.0, 0.0),
+        (metal, -8.5, 0.0),
         (shaker, -17.0, 0.25),
         (bass, -4.0, 0.0),
         (left, -6.0, -0.85),
@@ -440,12 +440,13 @@ fn stage(s: &mut Composer) -> Band {
         (clean, 0.0, 0.0),
         (second, 0.0, 0.0),
         (lead, 0.0, 0.0),
-        (bow, -14.0, 0.0),
-        (crowd, -14.0, 0.0),
+        (bow, -18.0, 0.0),
+        (crowd, -4.0, 0.0),
         (air, -14.0, 0.0),
-        (lead_amp, -6.0, 0.0),
+        (lead_amp, -4.0, 0.0),
         (clean_amp, -10.0, -0.15),
-        (crush, -10.0, 0.0),
+        (crush, -5.0, 0.0),
+        (drums, 1.5, 0.0),
         (hall, -6.0, 0.0),
         (echo, -8.0, 0.0),
     ] {
@@ -455,8 +456,8 @@ fn stage(s: &mut Composer) -> Band {
     // ---- buses
     let slam = s.fx(crush, "fetcomp", "parallel crush");
     s.set(slam, &[("mix", 1.0)]);
-    s.fx(crush, "transistors", "snare snap");
-    s.fx(drums, "glue", "Drum room");
+    let d = s.fx(drums, "glue", "Drum room");
+    s.set(d, &[("threshold", -11.0), ("ratio", 3.0), ("attack", 0.02)]);
     let d = s.fx(drums, "clip", "Round shoulders");
     s.set(d, &[("drive", 5.0)]);
     let eq = |s: &mut Composer, t: u64, knobs: &[(&str, f32)]| {
@@ -467,9 +468,9 @@ fn stage(s: &mut Composer) -> Band {
     eq(s, skins, &[("low cut", 60.0), ("freq 1", 420.0), ("gain 1", -2.0)]);
     eq(s, metal, &[("low cut", 300.0)]);
     eq(s, bass, &[("low cut", 28.0), ("low freq", 95.0), ("low gain", 9.0), ("freq 1", 210.0), ("gain 1", -3.5)]);
-    eq(s, guitars, &[("output", 3.0), ("low cut", 75.0), ("low freq", 160.0), ("low gain", 2.0), ("freq 1", 330.0), ("gain 1", -1.5), ("freq 4", 3300.0), ("gain 4", -3.0)]);
-    eq(s, lead_amp, &[("low cut", 130.0)]);
-    eq(s, clean_amp, &[("low cut", 110.0)]);
+    eq(s, guitars, &[("output", 3.0), ("low cut", 75.0), ("low freq", 160.0), ("low gain", 2.0), ("freq 1", 330.0), ("gain 1", -1.5), ("freq 3", 1500.0), ("gain 3", -1.0), ("freq 4", 3000.0), ("gain 4", -4.0)]);
+    eq(s, lead_amp, &[("low cut", 130.0), ("freq 4", 2900.0), ("gain 4", -2.0)]);
+    eq(s, clean_amp, &[("low cut", 110.0), ("freq 4", 2900.0), ("gain 4", -2.0)]);
     eq(s, bow, &[("low cut", 160.0)]);
     eq(s, crowd, &[("low cut", 220.0), ("freq 1", 350.0), ("gain 1", -3.0)]);
 
@@ -489,7 +490,7 @@ fn stage(s: &mut Composer) -> Band {
     s.set(d, &[("tilt", 0.0), ("weight", 0.0), ("air", 0.0), ("glue", 0.2), ("density", 0.05), ("loudness", 0.0), ("width", 1.0), ("ceiling", 0.0)]);
     // Loudness is made last, half by shaving drum peaks, half by a limiter.
     let d = s.fx(MASTER, "clip", "Loud and proud");
-    s.set(d, &[("drive", 5.5), ("ceiling", -1.2), ("softness", 0.4), ("level match", 0.0)]);
+    s.set(d, &[("drive", 5.7), ("ceiling", -1.2), ("softness", 0.4), ("level match", 0.0)]);
     let d = s.fx(MASTER, "limiter", "Safety net");
     s.set(d, &[("ceiling", -1.2)]);
     let gear = Gear { left_amp, right_amp, clean_combo, lead_stack, wah, boost, phaser, bass_amp };

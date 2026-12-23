@@ -51,10 +51,10 @@ fn wire(c: &mut Circuit, points: &[Pt]) {
 pub fn fence_wire_preamp() -> Circuit {
     let mut c = stock::by_key("valve-preamp").expect("factory circuit").circuit;
     c.name = "Fence Wire Preamp".into();
-    c.blurb = "The two-stage valve preamp after a summer in a garage. C1 went from 22 to 68 nF, so that the low D \
-               reaches the second valve in one piece. Rk2 went from 1.8 to 5.6 kΩ: V2 now idles nearly shut off \
-               and clips one half of the wave long before the other, which is the bark. And both valves drink \
-               from one supply through Starve, with only C5 to live on: turn it up and the amplifier dies slowly."
+    // The bench shows about the first 160 characters.
+    c.blurb = "C1 68 nF, was 22: the low D arrives whole. Rk2 5.6 kΩ, was 1.8: V2 idles nearly shut and barks. \
+               Starve chokes both valves until only C5 feeds them. Otherwise the two-stage valve preamp from the \
+               factory: a valve that idles near shut-off clips one half of the wave long before the other."
         .into();
     let value = |c: &mut Circuit, label: &str, kind: PartKind| {
         c.parts.iter_mut().find(|p| p.label == label).unwrap_or_else(|| panic!("no {label}")).kind = kind;
@@ -97,7 +97,7 @@ pub fn rebuild_preamp(amp: &mut Device) {
     plug(board, pot, valves, port);
     let section = p.meta.sections.iter_mut().find(|s| s.title == "preamp").expect("the amp has a preamp");
     section.params.push("starve".into());
-    amp.name = "fence wire amp".into();
+    amp.name = "Fence Wire Amp".into();
 }
 
 // ---- the guitar ---------------------------------------------------------------
