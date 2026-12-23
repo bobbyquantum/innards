@@ -18,6 +18,7 @@ use innards_host::time::Instant;
 use crate::model::PPQ;
 use crate::pool::{Flush, Jobs, Pool};
 use crate::score::{Dest, Region, Score, TrackScore};
+use crate::trail::{Moment, Past, Place, Trail};
 
 /// Largest buffer processed at once; bigger callbacks are split.
 pub const MAX_FRAMES: usize = 2048;
@@ -46,6 +47,7 @@ pub(crate) struct StripShared {
     /// Fader position in dB as heard now, automation included.
     pub gain_now: AtomicU32,
     pub pan_now: AtomicU32,
+    pub past: Past,
     /// A device of this track that has just panicked; 0 = none.
     pub crashed: AtomicU64,
 }
@@ -63,6 +65,7 @@ impl StripShared {
             rms: [zero(), zero()],
             gain_now: zero(),
             pan_now: zero(),
+            past: Past::new(),
             crashed: AtomicU64::new(0),
         }
     }
@@ -96,6 +99,10 @@ pub(crate) enum Trash {
     Sample(Arc<Sample>),
 }
 
+/// Frames in a [`Tap`]. A browser may work far ahead, and what is shown is
+/// what is heard.
+const TAP_RING: usize = if innards_host::WEB { 8 * TAP_LEN } else { TAP_LEN };
+
 /// A stereo ring for visualisers.
 pub(crate) struct Tap {
     pub data: [Box<[AtomicU32]>; 2],
@@ -104,17 +111,26 @@ pub(crate) struct Tap {
 
 impl Tap {
     fn new() -> Self {
-        let ring = || (0..TAP_LEN).map(|_| AtomicU32::new(0)).collect();
+        let ring = || (0..TAP_RING).map(|_| AtomicU32::new(0)).collect();
         Self { data: [ring(), ring()], head: AtomicU32::new(0) }
     }
     fn write(&self, l: &[f32], r: &[f32]) {
         let head = self.head.load(Ordering::Relaxed) as usize;
         for (ring, x) in self.data.iter().zip([l, r]) {
             for (i, v) in x.iter().enumerate() {
-                store(&ring[(head + i) % TAP_LEN], *v);
+                store(&ring[(head + i) % TAP_RING], *v);
             }
         }
-        self.head.store(((head + l.len()) % TAP_LEN) as u32, Ordering::Release);
+        self.head.store(((head + l.len()) % TAP_RING) as u32, Ordering::Release);
+    }
+    /// What was written before `head`, oldest first.
+    pub fn read(&self, head: u32, left: &mut [f32], right: &mut [f32]) {
+        for (ring, out) in self.data.iter().zip([left, right]) {
+            let n = out.len().min(TAP_LEN);
+            for (i, o) in out[..n].iter_mut().enumerate() {
+                *o = load(&ring[(head as usize + TAP_RING - n + i) % TAP_RING]);
+            }
+        }
     }
 }
 
@@ -141,6 +157,10 @@ pub(crate) struct Link {
     pub struck: [AtomicU64; 128],
     pub master: Tap,
     pub focus: Tap,
+    /// What was made for when.
+    pub trail: Trail,
+    /// Goes up before anything changes that is heard.
+    pub touched: AtomicU32,
 }
 
 impl Link {
@@ -159,6 +179,8 @@ impl Link {
             struck: std::array::from_fn(|_| AtomicU64::new(0)),
             master: Tap::new(),
             focus: Tap::new(),
+            trail: Trail::new(),
+            touched: AtomicU32::new(0),
         }
     }
 }
@@ -430,6 +452,8 @@ struct Round<'a> {
     edited: bool,
     sr: f32,
     stopwatch: Option<fn() -> u64>,
+    /// The number of this buffer, for the trail.
+    number: u32,
 }
 
 impl Jobs for Round<'_> {
@@ -765,6 +789,7 @@ fn strip(t: &mut TrackRt, score: &TrackScore, r: &Round) {
         store(&sh.rms[c], t.rms[c].sqrt());
         sh.peak[c].fetch_max(peak.to_bits(), Ordering::Relaxed); // ordered like the floats, since ≥ 0
     }
+    sh.past.put(r.number, [peak[0], peak[1], load(&sh.rms[0]), load(&sh.rms[1]), load(&sh.gain_now), load(&sh.pan_now)]);
 }
 
 fn fader(db: f32) -> f32 {
@@ -821,6 +846,12 @@ pub struct AudioSide {
     /// Auditioned sample and how far it has played, in its own frames.
     audition: Option<(Arc<Sample>, f64)>,
     stopwatch: Option<fn() -> u64>,
+    /// See [`AudioSide::revise`].
+    revises: bool,
+    /// [`Link::touched`] when it was last looked at.
+    seen: u32,
+    /// Frames made since anybody played or changed something.
+    calm: usize,
 }
 
 impl AudioSide {
@@ -852,10 +883,49 @@ impl AudioSide {
             tick_sound: None,
             audition: None,
             stopwatch: if helpers > 0 { Some(nanos) } else { None },
+            revises: false,
+            seen: 0,
+            calm: 0,
         }
     }
 
+    /// For players that work ahead, before each buffer: something may have
+    /// changed that should be heard sooner than after the `spare` frames that
+    /// were made last. Then the song goes back to where it was before them,
+    /// and the player has to throw away as many frames as this returns.
+    ///
+    /// Devices can't go back; their echoes stay as they are. So notes that
+    /// are held begin anew, as when a loop starts over.
+    pub fn revise(&mut self, spare: usize) -> usize {
+        self.revises = true;
+        let touched = self.link.touched.load(Ordering::Acquire);
+        if std::mem::replace(&mut self.seen, touched) == touched {
+            return 0;
+        }
+        self.calm = 0;
+        if !self.playing || self.count > 0 {
+            return 0;
+        }
+        let Some((frames, Moment { place, head, focus })) = self.link.trail.back(spare) else { return 0 };
+        (self.tick, self.seconds) = (place.tick, place.seconds);
+        self.jump = Jump::Loop;
+        self.link.master.head.store(head, Ordering::Release);
+        self.link.focus.head.store(focus, Ordering::Release);
+        frames
+    }
+
+    /// Seconds since anybody played along or changed something, if the song
+    /// plays by itself.
+    pub fn calm(&self) -> Option<f32> {
+        let alone = self.playing && !self.record && self.count == 0 && self.audition.is_none();
+        alone.then(|| self.calm as f32 / self.sr)
+    }
+
     fn poll(&mut self) {
+        if self.revises && self.link.touched.load(Ordering::Acquire) != self.seen {
+            // They are for another place, to which `revise` goes first.
+            return;
+        }
         while let Some(cmd) = self.link.cmds.pop() {
             match cmd {
                 Cmd::Rig(mut next) => {
@@ -875,6 +945,7 @@ impl AudioSide {
                         self.began = self.seconds;
                         self.count = (count * self.frames_per_tick()).round().max(0.0) as usize;
                         self.counted = self.count > 0;
+                        self.link.trail.clear();
                     }
                     self.playing = true;
                 }
@@ -899,6 +970,7 @@ impl AudioSide {
                     if self.record && self.playing && let Some(tick) = self.recorded_tick(ev) {
                         let _ = self.link.recorded.push((track, tick, ev));
                     }
+                    self.calm = 0;
                     if self.live.len() < self.live.capacity() {
                         self.live.push((track, ev));
                     }
@@ -1096,6 +1168,9 @@ impl AudioSide {
     fn chunk(&mut self, left: &mut [f32], right: &mut [f32]) {
         self.poll();
         let frames = left.len();
+        let place = Place { tick: self.tick, seconds: self.seconds };
+        let heard = self.clock.filter(|_| self.playing && self.count == 0).map(|c| c.1);
+        let number = self.link.trail.next();
         if self.playing && let Some((now, heard)) = &mut self.clock {
             let late = load(&self.link.mix_delay) as f64 / self.sr as f64;
             let count = self.count as f64 / self.sr as f64;
@@ -1115,10 +1190,12 @@ impl AudioSide {
             edited: std::mem::take(&mut self.edited),
             sr: self.sr,
             stopwatch: self.stopwatch,
+            number,
         };
         self.pool.run(&round);
         self.live.clear();
 
+        let heads = [&self.link.master, &self.link.focus].map(|t| t.head.load(Ordering::Relaxed));
         let focus = self.focus;
         if let Some(t) = self.rig.iter_mut().find(|t| t.id == focus) {
             self.link.focus.write(&t.out[0][..frames], &t.out[1][..frames]);
@@ -1141,6 +1218,10 @@ impl AudioSide {
         }
         store(&self.link.counting, (self.count as f64 / self.frames_per_tick()) as f32);
         self.link.position.store(self.tick.to_bits(), Ordering::Relaxed);
+        if let Some(heard) = heard {
+            self.link.trail.put(heard, frames, Moment { place, head: heads[0], focus: heads[1] });
+        }
+        self.calm = self.calm.saturating_add(frames);
         // After the rest: who sees it playing sees what belongs to it.
         self.link.playing.store(self.playing, Ordering::Release);
     }

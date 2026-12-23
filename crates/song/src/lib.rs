@@ -19,6 +19,7 @@ pub mod rig;
 pub mod score;
 pub mod studio;
 pub mod tempo;
+mod trail;
 
 pub use model::{
     AudioClip, Clip, Content, Device, Key, Lane, Marker, Note, PPQ, Point, Project, SCALES, Send,

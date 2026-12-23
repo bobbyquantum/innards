@@ -633,3 +633,79 @@ fn automation_waits_for_what_looks_ahead() {
         assert!((plain - late).abs() < 200, "knob {knob}: {plain} and {late}");
     }
 }
+
+/// A player like the one in a browser, that works a second ahead.
+struct Ahead {
+    side: AudioSide,
+    made: Vec<f32>,
+    /// Frames heard so far.
+    heard: usize,
+}
+
+impl Ahead {
+    const PIECE: usize = 512;
+
+    /// Make what is missing, after making up for edits.
+    fn work(&mut self) -> usize {
+        let spare = self.made.len().saturating_sub(self.heard + 2 * Self::PIECE);
+        let dropped = self.side.revise(spare);
+        self.made.truncate(self.made.len() - dropped);
+        while self.made.len() < self.heard + SR as usize {
+            let [mut l, mut r] = [[0.0; Self::PIECE]; 2];
+            let time = |frames: usize| frames as f64 / SR as f64;
+            self.side.set_clock(time(self.heard), time(self.made.len()));
+            self.side.process(&mut l, &mut r);
+            self.made.extend(l);
+        }
+        dropped
+    }
+
+    fn hear(&mut self, s: &mut Studio, seconds: f32) -> usize {
+        self.heard += (seconds * SR) as usize;
+        let dropped = self.work();
+        s.look_at(self.heard as f64 / SR as f64);
+        dropped
+    }
+}
+
+#[test]
+fn what_was_made_ahead_is_made_anew_after_an_edit() {
+    let (mut p, t) = song(vec![Note::new(0.0, 16.0, 60, 1.0)]);
+    let (mut s, side) = Studio::new(SR, 0);
+    let mut a = Ahead { side, made: Vec::new(), heard: 0 };
+    s.sync(&p);
+    s.play();
+    a.work();
+    assert_eq!(a.hear(&mut s, 0.5), 0, "nothing happened");
+    // The song is a second ahead; what is shown is what is heard.
+    assert!((s.position() / PPQ as f64 - 1.0).abs() < 0.05, "{}", s.position());
+    assert!((a.side.calm().unwrap() - 1.5).abs() < 0.02);
+    assert!(near(s.meter(t).peak[0], 0.25));
+
+    p.track_mut(t).unwrap().strip.mute = true;
+    s.sync(&p);
+    let dropped = a.hear(&mut s, 0.1);
+    assert!(dropped > SR as usize / 2, "{dropped}");
+    assert!(a.side.calm().unwrap() < 1.0);
+    // The mute is heard within a few pieces, and only from there on.
+    let silent = a.made.iter().rposition(|x| x.abs() > 0.01).unwrap();
+    assert!(silent > a.heard && silent < a.heard + 6 * Ahead::PIECE, "{silent}, heard {}", a.heard);
+    p.track_mut(t).unwrap().strip.mute = false;
+    s.sync(&p);
+    a.hear(&mut s, 0.1);
+    // The held note is there again, and the song didn't lose time.
+    assert!(near(a.made[a.made.len() - 1], 0.25));
+    a.hear(&mut s, 0.4);
+    assert!((s.position() / PPQ as f64 - 2.2).abs() < 0.05, "{}", s.position());
+
+    // Moving the playhead isn't undone by going back.
+    s.seek(beats(8.0));
+    assert!(a.hear(&mut s, 0.1) > 0);
+    a.hear(&mut s, 0.5);
+    assert!((s.position() / PPQ as f64 - 9.0).abs() < 0.1, "{}", s.position() / PPQ as f64);
+    s.stop();
+    assert!(a.hear(&mut s, 0.05) > 0);
+    let last = a.made.iter().rposition(|x| x.abs() > 0.01).unwrap();
+    assert!(last < a.heard + 6 * Ahead::PIECE);
+    assert!((s.position() / PPQ as f64 - 9.1).abs() < 0.15, "{}", s.position() / PPQ as f64);
+}

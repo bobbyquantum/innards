@@ -9,8 +9,11 @@ use innards_dsp::math::db_to_gain;
 use innards_engine::{CompileOptions, Engine, Event, Host, NodeKind, Patch, PatchBuilder, Prim, VoiceMode};
 
 use crate::model::{Device, MASTER, Project, Tick, Track, TrackKind};
-use crate::rig::{AudioSide, Cmd, Link, MAX_SENDS, Rig, Slot, Source, StripShared, TAP_LEN, Tap, TrackRt, load, store};
+use crate::rig::{AudioSide, Cmd, Link, MAX_SENDS, Rig, Slot, Source, StripShared, Tap, TrackRt, load, store};
 use crate::score::Score;
+
+/// Buffers whose peaks a meter still shows when frames are rare.
+const MOST_MISSED: usize = 32;
 
 /// Levels of one track since they were last read.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -41,6 +44,7 @@ pub struct LiveSender {
 impl LiveSender {
     pub fn send(&self, ev: Event) -> bool {
         self.link.heard.force_push(ev);
+        self.link.touched.fetch_add(1, Ordering::AcqRel);
         let mut t = self.target.load(Ordering::Relaxed);
         // A key ends on the track where it began, whatever was selected since.
         match ev {
@@ -86,6 +90,8 @@ pub struct Studio {
     behind: bool,
     /// Devices that panicked and nobody has asked about yet.
     crashed: Vec<u64>,
+    /// See [`Studio::look_at`]: the buffers heard since it was last called.
+    looks: Option<(u32, u32)>,
 }
 
 /// The parts of a track that decide how the rig is wired.
@@ -121,6 +127,7 @@ impl Studio {
             late: HashMap::new(),
             behind: false,
             crashed: Vec::new(),
+            looks: None,
         };
         let p = Project::default();
         let score = Score::build(&p, &|_, _| None);
@@ -161,6 +168,9 @@ impl Studio {
     pub fn sync(&mut self, p: &Project) {
         self.collect();
         let last = self.last.take().unwrap_or_default();
+        if !same_sound(&last, p) || self.behind {
+            self.touch();
+        }
         let stale = changed_samples(&last.samples, &p.samples);
         let mut fresh: HashMap<u64, Box<Engine>> = HashMap::new();
         let mut alive = HashSet::new();
@@ -375,6 +385,11 @@ impl Studio {
         Rig::new(rts, deps)
     }
 
+    /// Something changes that is heard. Has to come before it does.
+    fn touch(&self) {
+        self.link.touched.fetch_add(1, Ordering::AcqRel);
+    }
+
     fn push(&self, cmd: Cmd) {
         // The queue is far longer than anything we send between callbacks;
         // if the audio thread is gone there is nobody to tell.
@@ -410,6 +425,7 @@ impl Studio {
     /// Count in: the metronome alone for `ticks`, then the song. Until then
     /// the position stands still.
     pub fn play_after(&self, ticks: Tick) {
+        self.touch();
         self.push(Cmd::Play(ticks as f64));
     }
     /// Ticks until the song starts, while it is being counted in.
@@ -417,29 +433,47 @@ impl Studio {
         Some(load(&self.link.counting) as f64).filter(|t| *t > 0.0)
     }
     pub fn stop(&self) {
+        self.touch();
         self.push(Cmd::Stop);
     }
     pub fn seek(&self, tick: Tick) {
+        self.touch();
         self.push(Cmd::Seek(tick as f64));
         self.link.position.store((tick as f64).to_bits(), Ordering::Relaxed);
     }
     pub fn metronome(&self, on: bool) {
+        self.touch();
         self.push(Cmd::Click(on));
     }
     /// While on and playing, live events are queued for [`Studio::recorded`].
     pub fn record(&self, on: bool) {
+        self.touch();
         self.push(Cmd::Record(on));
     }
     /// Preview a sample outside the song; `None` stops it.
     pub fn audition(&self, sample: Option<Arc<Sample>>) {
+        self.touch();
         self.push(Cmd::Audition(sample));
     }
     /// Stop everything that sounds, including tails.
     pub fn panic(&self) {
+        self.touch();
         self.push(Cmd::Reset);
+    }
+    /// For players that work ahead: from now on [`Studio::position`], meters
+    /// and scopes tell what is heard at `time`, on the clock given to
+    /// [`AudioSide::set_clock`], rather than what was made last. Call it once
+    /// per frame.
+    pub fn look_at(&mut self, time: f64) {
+        let last = self.looks.map(|l| l.1);
+        let now = self.playing().then(|| self.link.trail.at(time)).flatten();
+        self.looks = now.map(|n| (last.filter(|l| *l < n).map_or(n, |l| l + 1), n));
     }
     /// Song position in ticks.
     pub fn position(&self) -> f64 {
+        if let Some((_, n)) = self.looks.filter(|_| self.playing()) {
+            return self.link.trail.moment(n).place.tick;
+        }
         f64::from_bits(self.link.position.load(Ordering::Relaxed))
     }
     pub fn playing(&self) -> bool {
@@ -466,6 +500,7 @@ impl Studio {
     // ---- live playing --------------------------------------------------------
 
     pub fn live(&self, track: u64, ev: Event) {
+        self.touch();
         self.push(Cmd::Live(track, ev));
     }
     /// Track that [`LiveSender`]s play; 0 = none.
@@ -492,6 +527,11 @@ impl Studio {
     /// Levels of a track. Peaks reset on reading, so read once per frame.
     pub fn meter(&self, track: u64) -> Meter {
         let Some(s) = self.strips.get(&track) else { return Meter::default() };
+        if let Some((from, to)) = self.looks {
+            let [_, _, l, r, gain, pan] = s.past.get(to);
+            let peak = |c: usize| (from..=to).rev().take(MOST_MISSED).map(|n| s.past.get(n)[c]).fold(0.0, f32::max);
+            return Meter { peak: [peak(0), peak(1)], rms: [l, r], gain, pan };
+        }
         Meter {
             peak: [0, 1].map(|c| f32::from_bits(s.peak[c].swap(0, Ordering::Relaxed))),
             rms: [0, 1].map(|c| load(&s.rms[c])),
@@ -504,12 +544,14 @@ impl Studio {
     pub fn focus(&self, track: u64) {
         self.push(Cmd::Focus(track));
     }
-    /// Latest master output, oldest first, up to [`TAP_LEN`] samples.
+    /// Latest master output, oldest first, up to [`crate::rig::TAP_LEN`] samples.
     pub fn master_scope(&self, left: &mut [f32], right: &mut [f32]) {
-        read_tap(&self.link.master, left, right);
+        let head = self.looks.map(|(_, n)| self.link.trail.moment(n).head);
+        read_tap(&self.link.master, head, left, right);
     }
     pub fn focus_scope(&self, left: &mut [f32], right: &mut [f32]) {
-        read_tap(&self.link.focus, left, right);
+        let head = self.looks.map(|(_, n)| self.link.trail.moment(n).focus);
+        read_tap(&self.link.focus, head, left, right);
     }
 
     /// The running device: probes, telemetry, compile info.
@@ -526,14 +568,18 @@ impl Studio {
     }
 }
 
-fn read_tap(t: &Tap, left: &mut [f32], right: &mut [f32]) {
-    let head = t.head.load(Ordering::Acquire) as usize;
-    for (ring, out) in t.data.iter().zip([left, right]) {
-        let n = out.len().min(TAP_LEN);
-        for (i, o) in out[..n].iter_mut().enumerate() {
-            *o = load(&ring[(head + TAP_LEN - n + i) % TAP_LEN]);
-        }
-    }
+fn read_tap(t: &Tap, head: Option<u32>, left: &mut [f32], right: &mut [f32]) {
+    t.read(head.unwrap_or_else(|| t.head.load(Ordering::Acquire)), left, right);
+}
+
+/// Would both sound the same, as far as can be told without looking closely?
+fn same_sound(a: &Project, b: &Project) -> bool {
+    let tracks = |p: &Project| p.all_tracks().map(Arc::as_ptr).collect::<Vec<_>>();
+    tracks(a) == tracks(b)
+        && a.tempo == b.tempo
+        && a.signature == b.signature
+        && (a.loop_on, a.loop_range) == (b.loop_on, b.loop_range)
+        && a.samples.same(&b.samples)
 }
 
 /// Mute and solo. Soloing a track keeps the buses it plays into and all
