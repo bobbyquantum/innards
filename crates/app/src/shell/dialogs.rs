@@ -1,6 +1,8 @@
 //! Dialogs and file panels.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::mpsc::{Receiver, channel};
 
 use innards_song::Project;
@@ -48,22 +50,29 @@ pub struct Dialogs {
     /// Decided, do it in the next frame.
     ready: Option<Ask>,
     panel: Option<Panel>,
+    /// What file panels say while there is nobody to ask (tests, pictures).
+    pub answers: VecDeque<PathBuf>,
 }
 
-/// Panels must be created on the main thread but may be awaited anywhere.
-fn wait_for(
-    panel: impl Future<Output = Option<rfd::FileHandle>> + Send + 'static,
-    waker: Waker,
-) -> Receiver<Option<PathBuf>> {
-    let (tx, answer) = channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(pollster::block_on(panel).map(|f| f.path().to_path_buf()));
-        waker.wake();
-    });
-    answer
-}
+type Answer = Pin<Box<dyn Future<Output = Option<rfd::FileHandle>> + Send>>;
 
 impl Dialogs {
+    /// Open a file panel. Panels must be created on the main thread but may
+    /// be awaited anywhere.
+    fn ask(&mut self, desk: &Desk, waker: Waker, purpose: Purpose, panel: impl FnOnce() -> Answer) {
+        let (tx, answer) = channel();
+        if desk.is_live() {
+            let panel = panel();
+            std::thread::spawn(move || {
+                let _ = tx.send(pollster::block_on(panel).map(|f| f.path().to_path_buf()));
+                waker.wake();
+            });
+        } else {
+            let _ = tx.send(self.answers.pop_front());
+        }
+        self.panel = Some(Panel { purpose, answer });
+    }
+
     /// Do `ask`, but offer to save first if there are changes.
     pub fn guard(&mut self, desk: &Desk, ask: Ask) {
         if desk.is_dirty() {
@@ -88,31 +97,31 @@ impl Dialogs {
     }
 
     pub fn save_as(&mut self, desk: &Desk, waker: Waker) {
-        let d = rfd::AsyncFileDialog::new()
-            .set_title("Save song")
-            .set_directory(desk.library.songs_dir())
-            .set_file_name(&desk.p.name);
-        self.panel = Some(Panel { purpose: Purpose::SaveAs, answer: wait_for(d.save_file(), waker) });
+        self.ask(desk, waker, Purpose::SaveAs, || {
+            let d = rfd::AsyncFileDialog::new().set_title("Save song").set_directory(desk.library.songs_dir());
+            Box::pin(d.set_file_name(&desk.p.name).save_file())
+        });
     }
 
     fn open(&mut self, desk: &Desk, waker: Waker) {
-        let d = rfd::AsyncFileDialog::new().set_title("Open song").set_directory(desk.library.songs_dir());
-        self.panel = Some(Panel { purpose: Purpose::Open, answer: wait_for(d.pick_folder(), waker) });
+        self.ask(desk, waker, Purpose::Open, || {
+            let d = rfd::AsyncFileDialog::new().set_title("Open song").set_directory(desk.library.songs_dir());
+            Box::pin(d.pick_folder())
+        });
     }
 
-    pub fn import(&mut self, waker: Waker) {
-        let d = rfd::AsyncFileDialog::new().set_title("Import audio").add_filter("WAV audio", &["wav"]);
-        self.panel = Some(Panel { purpose: Purpose::Import, answer: wait_for(d.pick_file(), waker) });
+    pub fn import(&mut self, desk: &Desk, waker: Waker) {
+        self.ask(desk, waker, Purpose::Import, || {
+            Box::pin(rfd::AsyncFileDialog::new().set_title("Import audio").add_filter("WAV audio", &["wav"]).pick_file())
+        });
     }
 
     fn export(&mut self, desk: &Desk, waker: Waker) {
-        let d = rfd::AsyncFileDialog::new()
-            .set_title("Export audio")
-            .set_file_name(format!("{}.wav", desk.p.name))
-            .add_filter("WAV audio", &["wav"]);
         let range = self.only_loop.then_some(desk.p.loop_range);
-        let purpose = Purpose::Export { stems: self.stems, range };
-        self.panel = Some(Panel { purpose, answer: wait_for(d.save_file(), waker) });
+        self.ask(desk, waker, Purpose::Export { stems: self.stems, range }, || {
+            let d = rfd::AsyncFileDialog::new().set_title("Export audio").add_filter("WAV audio", &["wav"]);
+            Box::pin(d.set_file_name(format!("{}.wav", desk.p.name)).save_file())
+        });
     }
 
     /// Act on an answered file panel.
