@@ -100,7 +100,7 @@ fn control(ui: &mut Ui, s: &ParamSpec, full: bool) -> (Control, f32, f32) {
         }
         _ => {
             let d = knob_size(full);
-            (Control::Knob, (label + 10.0).max(d + if full { 20.0 } else { 14.0 }), d + 18.0)
+            (Control::Knob, (label + 14.0).max(d + if full { 20.0 } else { 14.0 }), d + 18.0)
         }
     }
 }

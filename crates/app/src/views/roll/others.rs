@@ -3,9 +3,10 @@
 use std::sync::{Arc, Weak};
 
 use innards_song::{Project, Tick, Track};
-use innards_ui::theme::{self, Hue};
+use innards_ui::theme::Hue;
 
 use super::scene::Scene;
+use crate::parts::hue_of;
 
 pub struct Other {
     /// Song time.
@@ -37,7 +38,7 @@ impl Others {
         self.tracks = others().map(Arc::downgrade).collect();
         self.notes.clear();
         for t in others() {
-            let hue = theme::hue(t.hue);
+            let hue = hue_of(t);
             for c in t.clips.iter().filter(|c| !c.muted && c.start < clip.2 && c.end() > clip.1) {
                 let Some(notes) = c.notes() else { continue };
                 let key = |i: usize| (notes[i].key as i32 + c.transpose as i32).clamp(0, 127) as u8;

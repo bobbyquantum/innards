@@ -21,9 +21,10 @@ const GAP: f32 = 4.0;
 struct Rows(Rect);
 
 impl Rows {
-    fn new(ui: &mut Ui, area: &mut Rect, w: f32, title: &str) -> Self {
-        let mut r = area.take_left(w);
-        area.skip_left(20.0);
+    /// `w` is the usual width and the one in narrow windows.
+    fn new(ui: &mut Ui, area: &mut Rect, w: (f32, f32), tight: bool, title: &str) -> Self {
+        let mut r = area.take_left(if tight { w.1 } else { w.0 });
+        area.skip_left(if tight { 14.0 } else { 20.0 });
         section(&mut ui.p, r.take_top(20.0), title);
         r.skip_top(4.0);
         Self(r)
@@ -72,7 +73,7 @@ impl SampleView {
         }
         r.take_right(4.0);
         let spectrogram = Button::icon(Icon::Layers).id("spectrogram").ghost().on(self.prefs.spectrogram).hue(s.hue);
-        if spectrogram.tip_key("Spectrogram", "Show which frequencies sound when, behind the waveform.", "s").show(ui, r.take_right(h)).clicked {
+        if spectrogram.tip_key("Spectrogram", "Show which frequencies sound when, above the waveform.", "s").show(ui, r.take_right(h)).clicked {
             self.prefs.spectrogram = !self.prefs.spectrogram;
         }
         r.take_right(12.0);
@@ -137,25 +138,27 @@ impl SampleView {
         let hair = ui.p.hair();
         ui.p.fill(r, 0.0, theme::PLATE.alpha(0.5));
         ui.p.hline(r.x, r.right(), r.y, hair, theme::EDGE);
+        // Everything fits side by side, except in very narrow windows.
+        let tight = r.w < if s.clip.is_some() { 1290.0 } else { 1334.0 };
         ScrollArea::new("controls").horizontal().show(ui, r, |ui, content| {
             let mut area = rect(content.x + 16.0, content.y + 8.0, f32::MAX, r.h - 12.0);
             let from = area.x;
             if let Some(w) = &s.clip {
-                self.clip_section(ui, desk, w, &mut area);
+                self.clip_section(ui, desk, w, &mut area, tight);
             }
-            self.edit_section(ui, desk, s, &mut area);
-            self.time_section(ui, desk, s, &mut area);
+            self.edit_section(ui, desk, s, &mut area, tight);
+            self.time_section(ui, desk, s, &mut area, tight);
             if s.clip.is_none() {
-                self.loop_section(ui, desk, s, &mut area);
+                self.loop_section(ui, desk, s, &mut area, tight);
             }
-            self.slice_section(ui, desk, s, &mut area);
-            self.instrument_section(ui, desk, s, &mut area);
+            self.slice_section(ui, desk, s, &mut area, tight);
+            self.instrument_section(ui, desk, s, &mut area, tight);
             vec2(area.x - from + 8.0, r.h)
         });
     }
 
-    fn clip_section(&mut self, ui: &mut Ui, desk: &mut Desk, w: &Window, area: &mut Rect) {
-        let mut rows = Rows::new(ui, area, 236.0, "Clip");
+    fn clip_section(&mut self, ui: &mut Ui, desk: &mut Desk, w: &Window, area: &mut Rect, tight: bool) {
+        let mut rows = Rows::new(ui, area, (236.0, 236.0), tight, "Clip");
         let a = &w.audio;
         let mut row = rows.next();
         let halves = |r: &mut Rect| (r.take_left(114.0), r.take_right(114.0));
@@ -194,9 +197,9 @@ impl SampleView {
         }
     }
 
-    fn edit_section(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Subject, area: &mut Rect) {
+    fn edit_section(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Subject, area: &mut Rect, tight: bool) {
         let picked = self.pick.is_some();
-        let mut rows = Rows::new(ui, area, 288.0, if picked { "Edit the selection" } else { "Edit" });
+        let mut rows = Rows::new(ui, area, (288.0, 230.0), tight, if picked { "Edit the selection" } else { "Edit" });
         let grid = [
             [
                 ("Keep only", picked, Op::Trim, "Remove everything outside the selection.", "t"),
@@ -243,8 +246,8 @@ impl SampleView {
         }
     }
 
-    fn time_section(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Subject, area: &mut Rect) {
-        let mut rows = Rows::new(ui, area, 262.0, "Time and pitch");
+    fn time_section(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Subject, area: &mut Rect, tight: bool) {
+        let mut rows = Rows::new(ui, area, (262.0, 246.0), tight, "Time and pitch");
         let mut row = rows.labelled(ui, "Length", 48.0);
         let length = NumberField::new("Length").range(ValueRange::log(25.0, 400.0)).unit(Unit::Count(" %")).default(100.0);
         number(ui, row.take_left(64.0), length.tip("Longer or shorter at the same pitch."), &mut self.prefs.length);
@@ -304,14 +307,14 @@ impl SampleView {
         }
     }
 
-    fn loop_section(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Subject, area: &mut Rect) {
-        let mut rows = Rows::new(ui, area, 280.0, "Loop");
+    fn loop_section(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Subject, area: &mut Rect, tight: bool) {
+        let mut rows = Rows::new(ui, area, (280.0, 146.0), tight, "Loop");
         let looped = self.marks(s).looped;
-        let mut left = rows.0;
-        let seam = left.take_right(124.0);
-        left.take_right(10.0);
-        rows.0 = left;
-        draw_seam(ui, s, looped, rect(seam.x, seam.y, seam.w, ROW * 3.0 + GAP * 2.0));
+        if !tight {
+            let seam = rows.0.take_right(124.0);
+            rows.0.take_right(10.0);
+            draw_seam(ui, s, looped, rect(seam.x, seam.y, seam.w, ROW * 3.0 + GAP * 2.0));
+        }
 
         let row = rows.next();
         if Button::new("Find").id("find loop").framed().tip("Find a loop", "The stretch that repeats best.").show(ui, row.col(0, 2, GAP)).clicked {
@@ -332,8 +335,8 @@ impl SampleView {
         }
     }
 
-    fn slice_section(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Subject, area: &mut Rect) {
-        let mut rows = Rows::new(ui, area, 186.0, "Slices");
+    fn slice_section(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Subject, area: &mut Rect, tight: bool) {
+        let mut rows = Rows::new(ui, area, (186.0, 166.0), tight, "Slices");
         let row = rows.next();
         let slider = Slider::new("Sensitivity").range(ValueRange::UNIT).hue(s.hue);
         let released = slider.show(ui, row, &mut self.prefs.keen).edit.ended;
@@ -355,8 +358,8 @@ impl SampleView {
         ui.p.text_in(rows.next(), Align::Left, &text, &faint());
     }
 
-    fn instrument_section(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Subject, area: &mut Rect) {
-        let mut rows = Rows::new(ui, area, 200.0, "Play it");
+    fn instrument_section(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Subject, area: &mut Rect, tight: bool) {
+        let mut rows = Rows::new(ui, area, (200.0, 180.0), tight, "Play it");
         let mut row = rows.labelled(ui, "Root note", 64.0);
         let find = row.take_right(56.0);
         ui.p.text_in(row, Align::Left, &facts::root_name(s.sample.root), &theme::number().color(theme::BONE));

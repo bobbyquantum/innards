@@ -12,6 +12,7 @@ use innards_ui::theme::{self, Hue};
 
 use super::ops::Range;
 use crate::desk::Desk;
+use crate::parts::hue_of;
 use crate::versions;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -91,7 +92,7 @@ impl Subject {
                     start,
                     seconds: map.seconds((c.start + c.len) as f64) - start,
                 };
-                Some(Self { name: a.sample.clone(), sample, clip: Some(window), hue: theme::hue(t.hue), song_bpm: map.bpm_at(c.start as f64) })
+                Some(Self { name: a.sample.clone(), sample, clip: Some(window), hue: hue_of(t), song_bpm: map.bpm_at(c.start as f64) })
             }
         }
     }

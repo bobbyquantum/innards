@@ -22,6 +22,16 @@ struct Light {
 }
 
 impl SampleView {
+    /// The places of the spectrogram and the waveform. On top of each other
+    /// neither can be read.
+    fn share(&self, mut r: Rect) -> (Rect, Rect) {
+        if !self.prefs.spectrogram || self.prefs.pitch {
+            return (r, r);
+        }
+        let sound = r.take_bottom((r.h * 0.26).round());
+        (r, sound)
+    }
+
     pub(super) fn draw(&mut self, ui: &mut Ui, desk: &Desk, s: &Subject, geo: &Geo, tall: f32) {
         let (ruler, map, small) = (geo.ruler, geo.map, geo.small);
         let r = geo.wave;
@@ -29,18 +39,23 @@ impl SampleView {
         let patient = desk.is_offline();
         let marks = self.marks(s);
         ui.p.fill(rect(r.x, ruler.y, r.w, r.bottom() - ruler.y), 0.0, theme::FILM);
+        let (heat, sound) = self.share(r);
         ui.clip(r, 0.0, |ui| {
             self.ground(ui, s, geo, &marks);
             if self.prefs.spectrogram {
                 self.spectro.update(ui, &s.sample, s.flip(from), s.flip(to), patient);
-                self.spectro.draw(&mut ui.p, r, s.flip(from), s.flip(to), s.hue);
+                self.spectro.draw(&mut ui.p, heat, s.flip(from), s.flip(to), s.hue);
+                if sound != r {
+                    let hair = ui.p.hair();
+                    ui.p.hline(r.x, r.right(), sound.y, hair, theme::EDGE);
+                }
             }
             let behind = self.prefs.pitch;
             if behind {
                 self.curve.update(ui, &s.sample, desk.p.key, patient);
                 self.curve.grid(ui, r, desk.p.key);
             }
-            self.sound(ui, s, geo, tall, behind || self.prefs.spectrogram);
+            self.sound(ui, s, geo, sound, tall, behind);
             if behind {
                 let x = |seconds: f64| geo.px(s.flip(seconds * s.rate()));
                 self.curve.draw(ui, r, desk.p.key, s.hue, x);
@@ -89,18 +104,17 @@ impl SampleView {
                 ui.p.vline(geo.px(i as f64 * beat), r.y, r.bottom(), hair, theme::EDGE.alpha(if strong { 0.9 } else { 0.4 }));
             }
         }
-        for lane in lanes(r, s, self.prefs.pitch || self.prefs.spectrogram) {
+        for lane in lanes(self.share(r).1, s, self.prefs.pitch) {
             ui.p.hline(r.x, r.right(), lane.center().y, hair, theme::EDGE.alpha(0.8));
         }
     }
 
-    fn sound(&self, ui: &mut Ui, s: &Subject, geo: &Geo, tall: f32, dim: bool) {
+    fn sound(&self, ui: &mut Ui, s: &Subject, geo: &Geo, r: Rect, tall: f32, dim: bool) {
         let Some(outlines) = self.outlines_of(s) else { return };
         let hue = s.hue;
         let k = if dim { 0.3 } else { 1.0 };
         let bright = Light { body: hue.base.alpha(0.82 * k), core: hue.bright.alpha(k), glow: if dim { 0.0 } else { 0.55 } };
         let faint = Light { body: hue.dim.alpha(0.5 * k), core: hue.dim.alpha(0.8 * k), glow: 0.0 };
-        let r = geo.wave;
         let place = lanes(r, s, dim);
         // Behind other things, or in a flat strip, two channels are drawn as one.
         let shown = if place.len() == 1 { &outlines[outlines.len() - 1..] } else { outlines };
@@ -350,7 +364,7 @@ impl SampleView {
                 let cents = ((n - n.round()) * 100.0).round() as i32;
                 text = format!("{text}   {} {cents:+} cents", note_name(n.round().clamp(0.0, 127.0) as u8));
             }
-        } else if self.prefs.spectrogram {
+        } else if let Some(r) = Some(self.share(r).0).filter(|r| self.prefs.spectrogram && r.contains(p)) {
             let top = (0.499 * s.sample.sample_rate).min(20_000.0);
             let hz = 20.0 * (top / 20.0).powf((r.bottom() - p.y) / r.h);
             debug_assert!((spectro::height(hz, s.sample.sample_rate) - (p.y - r.y) / r.h).abs() < 1e-2);

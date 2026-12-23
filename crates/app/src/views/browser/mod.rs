@@ -316,7 +316,8 @@ impl Browser {
             }
             for n in names {
                 let on = slot.as_ref() == Some(n);
-                let chip = Chip::new(n).selected(on);
+                let name = innards_song::proper_name(n);
+                let chip = Chip::new(&name).selected(on);
                 let w = chip.width(ui);
                 if chip.show(ui, rect(at, c.y + 1.0, w, 22.0)).response.clicked {
                     *slot = (!on).then(|| n.clone());

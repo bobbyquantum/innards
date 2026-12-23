@@ -38,7 +38,7 @@ pub fn eq() -> Arc<Patch> {
     ]);
     let y = b.effect_with("eq", "eq8", mode(1), x, direct(knobs));
     b.stereo_out(y);
-    b.section("ends", View::Eq, &["low cut", "low freq", "low gain", "high freq", "high gain", "high cut"], Some("eq"));
+    b.section("Low and high", View::Eq, &["low cut", "low freq", "low gain", "high freq", "high gain", "high cut"], Some("eq"));
     b.section("bell 1", View::Knobs, &["freq 1", "gain 1", "q 1"], None);
     b.section("bell 2", View::Knobs, &["freq 2", "gain 2", "q 2"], None);
     b.section("bell 3", View::Knobs, &["freq 3", "gain 3", "q 3"], None);

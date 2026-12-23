@@ -232,7 +232,7 @@ fn pictures_can_be_grabbed() {
     }
     s.settle();
     let was = s.shell.desk.p.clone();
-    let r = s.h.find("Ends").or(s.h.find("ends")).expect("curve").inset(7.0);
+    let r = s.h.find("Low and high").expect("curve").inset(7.0);
     let x = |hz: f32| r.x + r.w * (hz / 20.0).ln() / 1000f32.ln();
     let at = vec2(x(s.param(id, "freq 2")), r.center().y);
     s.h.drag(at, at + vec2(20.0, -30.0));

@@ -857,7 +857,8 @@ impl Desk {
         self.cursor = 0;
         self.studio.sync(&self.p);
         self.studio.seek(0);
-        if let Some(t) = self.p.tracks.first().map(|t| t.id) {
+        let plays = |t: &&Arc<Track>| t.kind != TrackKind::Bus;
+        if let Some(t) = self.p.tracks.iter().find(plays).or(self.p.tracks.first()).map(|t| t.id) {
             self.select_track(t);
         }
         self.go([]);

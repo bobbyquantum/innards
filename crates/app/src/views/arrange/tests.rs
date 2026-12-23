@@ -566,6 +566,26 @@ fn a_flat_line_can_be_pulled() {
 }
 
 #[test]
+fn bends_go_to_whole_semitones() {
+    let mut p = fixture::song();
+    let id = p.tracks[0].id;
+    p.track_mut(id).unwrap().show_automation = true;
+    p.track_mut(id).unwrap().lane_mut(Target::Bend);
+    let mut t = Test::new(p);
+    let bent = |t: &Test| t.p().tracks[0].automation[0].points.last().map(|q| q.value);
+    let r = t.page.view.layout.row(id).unwrap().lanes[0];
+    let from = vec2(t.at(0, 2.0).x, r.center().y);
+    t.drag(from, from + vec2(0.0, -13.0));
+    let v = bent(&t).unwrap();
+    assert!(v >= 1.0 && v == v.round(), "{v}");
+    // Between the notes with cmd.
+    let from = from + vec2(t.bars(2.0), -13.0);
+    t.with(CMD, |t| t.drag(from, from + vec2(0.0, 5.3)));
+    let v = bent(&t).unwrap();
+    assert!((v - v.round()).abs() > 0.01, "{v}");
+}
+
+#[test]
 fn getting_around() {
     let mut t = Test::new(dense());
     let v = |t: &Test| (t.page.view.axis, t.page.view.scroll, t.page.view.zoom);

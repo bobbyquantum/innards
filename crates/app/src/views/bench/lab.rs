@@ -36,9 +36,12 @@ pub const SHAPES: [(&str, Shape); 3] = [("Sine", Shape::Sine), ("Saw", Shape::Sa
 enum Feed {
     /// Stays at this value.
     Level(f32),
-    /// Comes from the engine's probe of this number.
+    /// Comes from the song: a place among the [`Taps`].
     Probe(usize),
 }
+
+/// The signals inside the device that enter the circuit.
+type Taps = Vec<(u64, usize)>;
 
 /// Signals of the song on their way into a take.
 #[derive(Clone, Default)]
@@ -182,12 +185,12 @@ impl Lab {
     pub fn update(&mut self, ui: &mut Ui, desk: &mut Desk, s: &Setup) {
         let dt = ui.dt().min(0.1);
         let ports = s.circuit.inputs();
-        let feeds = self.listen(desk, s, &ports);
+        let (feeds, taps) = self.listen(desk, s, &ports);
         self.levels = feeds.iter().map(|f| if let Feed::Level(v) = f { Some(*v) } else { None }).collect();
         let patient = desk.is_offline();
         // A picture must be right at once, so work ordered now is awaited.
         self.receive(false, s);
-        self.gather(desk, s, &feeds, dt);
+        self.gather(desk, s, &taps, dt);
         self.order(ui, desk, s, &feeds, &ports);
         if patient {
             self.receive(true, s);
@@ -195,8 +198,8 @@ impl Lab {
         self.play(ui, s, dt);
     }
 
-    /// Point the engine's probes at everything that enters the circuit.
-    fn listen(&mut self, desk: &mut Desk, s: &Setup, ports: &[PortInfo]) -> Vec<Feed> {
+    /// Find everything that enters the circuit, and look at its state.
+    fn listen(&mut self, desk: &mut Desk, s: &Setup, ports: &[PortInfo]) -> (Vec<Feed>, Taps) {
         let level = level_key(&s.site.path);
         let knobs = desk.p.device(s.site.device).map(|d| d.1.params.clone()).unwrap_or_default();
         let mut taps = Vec::new();
@@ -209,32 +212,33 @@ impl Lab {
             }
         });
         let feeds = feeds.collect();
-        if let Some(host) = desk.studio.device_mut(s.site.device) {
-            host.probe(&taps);
-            host.watch(&[node_key(level, s.site.node)]);
-            self.raw_len = host.read_watch(0, &mut self.raw);
-        }
-        feeds
+        self.raw_len = desk.watch(s.site.device, node_key(level, s.site.node), &mut self.raw);
+        (feeds, taps)
     }
 
     /// Collect what the song sends into the circuit.
-    fn gather(&mut self, desk: &Desk, s: &Setup, feeds: &[Feed], dt: f32) {
+    fn gather(&mut self, desk: &mut Desk, s: &Setup, taps: &Taps, dt: f32) {
         let Some(host) = desk.studio.device(s.site.device) else { return };
-        let head = host.probe_head();
+        let (head, rate) = (host.probe_head(), host.sample_rate());
+        // Recording starts a moment after it is asked for.
+        let ready = taps.iter().fold(true, |all, t| desk.probe(s.site.device, *t, &mut []) && all);
+        if !ready {
+            (self.head, self.capture) = (None, None);
+            return;
+        }
         let len = innards_engine::PROBE_LEN;
         let new = self.head.replace(head).map_or(0, |h| (head + len - h) % len);
-        let probes: Vec<usize> = feeds.iter().filter_map(|f| if let Feed::Probe(i) = f { Some(*i) } else { None }).collect();
         // Too slow to have seen everything: start over.
-        if dt * host.sample_rate() > len as f32 * 0.9 {
+        if dt * rate > len as f32 * 0.9 {
             self.capture = None;
         }
-        let mut heard: Vec<Vec<f32>> = probes.iter().map(|_| vec![0.0; new]).collect();
+        let mut heard: Vec<Vec<f32>> = taps.iter().map(|_| vec![0.0; new]).collect();
         let mut loud = false;
-        for (i, x) in probes.iter().zip(&mut heard) {
-            loud |= host.read_probe(*i, x) && x.iter().any(|v| v.abs() > 1e-5);
+        for (t, x) in taps.iter().zip(&mut heard) {
+            loud |= desk.probe(s.site.device, *t, x) && x.iter().any(|v| v.abs() > 1e-5);
         }
         // Circuits without a signal input make sound by themselves.
-        let alive = if probes.is_empty() { desk.playing() && new > 0 } else { loud };
+        let alive = if taps.is_empty() { desk.playing() && new > 0 } else { loud };
         self.silence = if alive { 0.0 } else { self.silence + dt };
         let capture = self.capture.get_or_insert_with(|| {
             let nets = s.board.source.1;
@@ -243,10 +247,10 @@ impl Lab {
         });
         if capture.signals.is_empty() {
             // Signals that begin after the state was read.
-            capture.signals = vec![vec![]; probes.len().max(1)];
+            capture.signals = vec![vec![]; taps.len().max(1)];
             return;
         }
-        if probes.is_empty() {
+        if taps.is_empty() {
             capture.signals[0].extend(std::iter::repeat_n(0.0, new));
         } else if capture.signals.len() == heard.len() {
             capture.signals.iter_mut().zip(heard).for_each(|(c, x)| c.extend(x));

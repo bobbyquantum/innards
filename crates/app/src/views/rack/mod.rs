@@ -20,7 +20,7 @@ use crate::parts::catalogue::wants_instrument;
 use crate::parts::hand::Hand;
 use crate::parts::payload::{DevicePayload, UserDevicePayload};
 use crate::parts::plate::{Act, DeviceMove, Plates, Seat};
-use crate::parts::{dive, track_icon};
+use crate::parts::{dive, hue_of, track_icon};
 use add::{Adder, Purpose};
 use chain::Spot;
 
@@ -168,7 +168,7 @@ impl Rack {
     }
 
     fn cables(&mut self, ui: &mut Ui, desk: &mut Desk, t: &Track, placed: &[Placed], view: Rect) {
-        let hue = theme::hue(t.hue);
+        let hue = hue_of(t);
         let mut samples = [0.0f32; 512];
         for (k, pair) in placed.windows(2).enumerate() {
             let (a, b) = (&pair[0], &pair[1]);
@@ -270,6 +270,7 @@ impl Rack {
         let carrying = moving.is_some() || stock.is_some() || own.is_some();
         let across = |p: &Placed| rect(p.r.x, p.row.0, p.r.w, p.row.1);
         // (insert index, x, the plate's part of the row)
+        let mut turns = Vec::new();
         let mut spots: Vec<(usize, f32, Rect)> = Vec::new();
         let mut index = 0;
         for pair in placed.windows(2) {
@@ -278,6 +279,9 @@ impl Rack {
                 index += 1;
             }
             let x = if a.row.0 == b.row.0 { (a.r.right() + b.r.x) * 0.5 } else { a.r.right() + 22.0 };
+            if a.row.0 != b.row.0 {
+                turns.push(index);
+            }
             spots.push((index, x, across(a)));
             if carrying && a.row.0 != b.row.0 {
                 // The same place, seen from the start of the next row.
@@ -285,10 +289,11 @@ impl Rack {
             }
         }
         for (i, x, r) in &spots {
-            let c = vec2(*x, r.y + r.h * 0.5 + if carrying { 0.0 } else { 20.0 });
             if carrying {
-                continue;
+                break;
             }
+            // Beside the cable: at the end of a row it turns down.
+            let c = vec2(*x, r.y + r.h * 0.5 + if turns.contains(i) { -20.0 } else { 20.0 });
             let b = Rect::from_center(c, 22.0, 22.0);
             let button = Button::icon(Icon::Plus).id(("add", *i)).tip("Add an effect here", "");
             if button.show(ui, b).clicked {
@@ -399,7 +404,7 @@ impl Rack {
     pub fn head(&mut self, ui: &mut Ui, desk: &mut Desk, r: Rect, track: u64) {
         let p = desk.p.clone();
         let Some(t) = p.track(track) else { return };
-        let hue = theme::hue(t.hue);
+        let hue = hue_of(t);
         let mut x = r.inset_xy(10.0, 0.0);
         let big = x.take_right(24.0).centered(24.0, 22.0);
         if Button::icon(Icon::DiveIn).id("all devices").tip("All devices, larger", "Fills the window with this track's devices.").show(ui, big).clicked {
@@ -480,7 +485,7 @@ fn slot(ui: &mut Ui, r: Rect, name: &str, text: &str) -> innards_ui::Response {
 /// Where the sound of an audio track or bus comes from.
 fn source(ui: &mut Ui, desk: &Desk, t: &Track, r: Rect) {
     let r = Rect { y: r.y + r.h * 0.52 - 48.0, h: 96.0, ..r };
-    let hue: Hue = theme::hue(t.hue);
+    let hue: Hue = hue_of(t);
     let hair = ui.p.hair();
     ui.p.plate(r, theme::R_PLATE, theme::PLATE.alpha(0.55), hair.max(0.75), theme::EDGE);
     ui.p.with_glow(0.5, |p| p.icon(track_icon(t.kind), vec2(r.center().x, r.y + 28.0), 20.0, hue.base));

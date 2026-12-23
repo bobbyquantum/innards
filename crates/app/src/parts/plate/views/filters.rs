@@ -1,12 +1,12 @@
 //! Pictures over frequency: filter responses, equaliser, spectra.
 
 use innards_dsp::filter::{EQ_CURVE_POINTS, eq_curve_hz};
-use innards_engine::{NodeKind, Prim, Port, level_key, node_key, patch_at};
+use innards_engine::{NodeKind, ParamSpec, Prim, Port, Unit as Quantity, level_key, node_key, patch_at};
 use innards_ui::theme::{self, Hue};
-use innards_ui::widgets::{SpectrumView, spectrum, value_flag};
+use innards_ui::widgets::{SpectrumView, Unit, spectrum, value_flag};
 use innards_ui::{Cursor, Edit, Rect, Sense, Tip, Ui, Vec2, vec2};
 
-use super::super::anatomy::{Drive, Section, Source};
+use super::super::anatomy::{Chip, Drive, Section, Source};
 use super::super::controls::read;
 use super::super::curves::{Pass, Shape, response};
 use super::super::Cx;
@@ -61,7 +61,9 @@ fn shape(cx: &Cx, s: &Section) -> Shape {
         }
     };
     let names = || cx.a.specs.iter().filter(|s| !s.choices.is_empty()).filter_map(|s| cx.choice(&s.name));
-    let pass = names().find_map(pass_of).unwrap_or(Pass::Low);
+    // A choice on the plate says it, or the output that is used.
+    let used = || s.source.as_ref().and_then(|s| cx.a.output(s));
+    let pass = names().find_map(pass_of).or_else(|| pass_of(&used()?)).unwrap_or(Pass::Low);
     match names().find(|c| ["comb", "vowel", "clean"].contains(c)) {
         Some("comb") => return Shape::Comb,
         Some("vowel") => return Shape::Vowel,
@@ -76,26 +78,49 @@ fn shape(cx: &Cx, s: &Section) -> Shape {
     }
 }
 
-/// The cutoff as it arrives at the chip, with all modulation.
-fn moving_cutoff(desk: &mut Desk, cx: &Cx, s: &Section) -> Option<f32> {
-    let chip = s.source.as_ref()?.chip.as_ref()?;
-    let ports = ["cutoff", "freq", "hz"];
-    let drive = ports.iter().find_map(|p| cx.a.drive(chip, p))?;
+const CUTOFF: [&str; 3] = ["cutoff", "freq", "hz"];
+const RESONANCE: [&str; 2] = ["resonance", "res"];
+
+/// An input as it arrives at the chip, with all modulation; of several voices
+/// it is the one that sounds.
+fn moving(desk: &mut Desk, cx: &Cx, chip: Option<&Chip>, ports: &[&str]) -> Option<f32> {
+    let drive = ports.iter().find_map(|p| cx.a.drive(chip?, p))?;
     let Drive::Moving(signal) = drive else { return None };
     let mut x = [0.0; 8];
-    let there = desk.probe(cx.id, signal, &mut x);
-    Some(x[7]).filter(|v| there && *v > 1.0)
+    desk.probe(cx.id, signal, &mut x).then_some(x[7]).filter(|v| v.is_finite())
+}
+
+/// One of the two things that make the picture of a filter.
+struct Say {
+    /// The knob to turn it with.
+    knob: Option<usize>,
+    /// Where the knobs put it.
+    steady: f32,
+    /// The knob shows it itself.
+    own: bool,
+}
+
+/// Mostly a knob is the cutoff itself. Pedals and the like only have a say
+/// in it: then its value is worked out as the patch does.
+fn say(cx: &Cx, s: &Section, chip: Option<&Chip>, names: &[&str], ports: &[&str], is: fn(&ParamSpec) -> bool) -> Option<Say> {
+    let named = |i: &&usize| names.iter().any(|n| cx.a.specs[**i].name.contains(n)) && is(&cx.a.specs[**i]);
+    if let Some(i) = s.params.iter().find(named) {
+        return Some(Say { knob: Some(*i), steady: cx.now(*i), own: true });
+    }
+    let chip = chip?;
+    let port = ports.iter().find(|p| cx.a.drive(chip, p).is_some())?;
+    let steady = cx.a.at_rest(chip, port, &|i| cx.now(i))?;
+    Some(Say { knob: cx.a.behind(chip, port, &s.params).first().copied(), steady, own: false })
 }
 
 pub fn filter(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut State, r: Rect) {
     let area = screen(ui, r);
-    let find = |names: &[&str], or: usize| {
-        let by_name = s.params.iter().find(|i| names.iter().any(|n| cx.a.specs[**i].name.contains(n)));
-        by_name.or(s.params.get(or)).copied()
-    };
-    let (Some(cut), res) = (find(&["cutoff", "freq", "tone"], 0), find(&["res", "emphasis"], 1)) else {
+    let chip = s.source.as_ref().and_then(|s| s.chip.as_ref());
+    let is_hz = |s: &ParamSpec| s.unit == Quantity::Hz;
+    let Some(cut) = say(cx, s, chip, &["cutoff", "freq", "tone", "darkness"], &CUTOFF, is_hz) else {
         return name(ui, r, &s.title);
     };
+    let res = say(cx, s, chip, &["resonance", "emphasis"], &RESONANCE, |_| true);
     let view = SpectrumView { min_db: -36.0, max_db: 24.0, db_per_octave: 0.0, ..Default::default() };
     let shape = shape(cx, s);
     let heard = s.source.as_ref().map(|s| sound(s)[..1].to_vec()).unwrap_or_default();
@@ -120,25 +145,29 @@ pub fn filter(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut S
     let fine = if ui.mods().shift { 0.2 } else { 1.0 };
     let edit = Edit { began: resp.drag_started, changed: resp.dragging && resp.drag != Vec2::ZERO, ended: resp.drag_stopped };
     if edit.changed || edit.ended {
-        let spec = &cx.a.specs[cut];
-        let octaves = resp.drag.x / area.w * 1000f32.log2() * fine;
-        let hz = (cx.values[cut] * octaves.exp2()).clamp(spec.min, spec.max);
-        let res = res.map(|i| {
+        let turned = |knob: Option<usize>, by: f32| {
+            let i = knob?;
             let (spec, v) = (&cx.a.specs[i], cx.values[i]);
-            (spec.name.clone(), spec.from_unit(spec.to_unit(v) - resp.drag.y / area.h * fine))
-        });
-        let (id, cut) = (cx.id, spec.name.clone());
+            let to = match spec.unit {
+                // The picture is as wide as three decades.
+                Quantity::Hz => (v * (by * 1000f32.log2()).exp2()).clamp(spec.min, spec.max),
+                _ => spec.from_unit(spec.to_unit(v) + by),
+            };
+            Some((spec.name.clone(), to))
+        };
+        let set = [turned(cut.knob, resp.drag.x / area.w * fine), turned(res.as_ref().and_then(|r| r.knob), -resp.drag.y / area.h * fine)];
+        let id = cx.id;
         let key = crate::desk::id_of(&("filter", cx.id, &s.title));
         cx.hand.change(desk, "Move filter", key, edit, |p| {
             if let Some(d) = p.device_mut(id) {
-                d.params.insert(cut, hz);
-                d.params.extend(res);
+                d.params.extend(set.into_iter().flatten());
             }
         });
     }
-    let resonance = res.map_or(0.0, |i| cx.a.specs[i].to_unit(cx.now(i)));
-    let steady = cx.now(cut);
-    let live = moving_cutoff(desk, cx, s);
+    let steady = cut.steady.clamp(view.low_hz, view.high_hz);
+    let live = moving(desk, cx, chip, &CUTOFF).filter(|v| *v > 1.0);
+    let resonance = res.map_or(0.0, |r| r.knob.filter(|_| r.own).map_or(r.steady, |i| cx.a.specs[i].to_unit(r.steady)));
+    let hz = |v: f32| cut.knob.filter(|_| cut.own).map_or_else(|| Unit::Hz.format(v), |i| read(&cx.a.specs[i], v));
     let line = |cutoff: f32| -> Vec<Vec2> {
         let n = (area.w * 0.8) as usize + 2;
         (0..n)
@@ -164,12 +193,11 @@ pub fn filter(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut S
         let at = vec2(view.x(area, steady), view.y(area, response(shape, steady, resonance, steady)).clamp(area.y + 3.0, area.bottom() - 3.0));
         handle(ui, at, resp.hovered || resp.held, cx.hue);
         if resp.held {
-            let text = read(&cx.a.specs[cut], steady);
-            value_flag(ui, at - vec2(0.0, 8.0), &text);
+            value_flag(ui, at - vec2(0.0, 8.0), &hz(steady));
         }
     });
     name(ui, r, &s.title);
-    number(ui, r, &read(&cx.a.specs[cut], live.unwrap_or(steady)));
+    number(ui, r, &hz(live.unwrap_or(steady)));
     ui.tooltip(&resp, || Tip::new("Filter").text("Drag sideways for the cutoff, up for the resonance."));
 }
 
@@ -211,8 +239,6 @@ pub fn eq(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut State
         for hz in [100.0, 1000.0, 10_000.0] {
             let x = grid.x(area, hz);
             ui.p.vline(x, r.y, r.bottom(), hair, theme::EDGE.alpha(0.9));
-            let text = if hz < 1000.0 { "100".to_string() } else { format!("{}k", hz / 1000.0) };
-            ui.p.text(x + 4.0, r.bottom() - 5.0, &text, &theme::number().size(theme::T_TINY).color(theme::BONE_DIM));
         }
         for db in [-12.0, -6.0, 6.0, 12.0] {
             ui.p.hline(r.x, r.right(), grid.y(area, db), hair, theme::EDGE.alpha(0.5));
@@ -237,6 +263,7 @@ pub fn eq(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut State
             ui.p.with_glow(0.7, |p| p.polyline(&points, (1.75, cx.hue.base)));
         });
     }
+    view.numbers(&mut ui.p, Rect { h: r.h, y: r.y, ..area });
     name(ui, r, &s.title);
     bands(ui, desk, cx, s, st, r, area, &view, &curve);
 }
@@ -388,6 +415,7 @@ pub fn spectra(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut 
         if is {
             draw(ui, area, &st.after, nyquist, &view, cx.hue, 1.0);
         }
+        view.numbers(&mut ui.p, area);
     });
     name(ui, r, &s.title);
 }

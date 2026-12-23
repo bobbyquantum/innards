@@ -24,12 +24,13 @@ mod tests;
 
 use std::collections::BTreeSet;
 
-use innards_song::{MASTER, PPQ, Project, Tick};
+use innards_song::{PPQ, Project, Tick};
 use innards_ui::theme;
 use innards_ui::widgets::{Axis, Button, playhead};
 use innards_ui::{Align, Icon, Id, Key, Paint, Rect, Sense, Stroke, Ui, Vec2, ease_out_expo, rect, vec2};
 
 use crate::desk::{Desk, Grid, id_of};
+use crate::parts::hue_of;
 use clips::{Pictures, Scene};
 use gesture::{Gesture, Press};
 use input::Hit;
@@ -491,7 +492,7 @@ impl Arrange {
 
     fn draw_row(&mut self, ui: &mut Ui, desk: &Desk, s: &Scene, row: &Row, selected: &BTreeSet<u64>, any_solo: bool) {
         let Some(t) = s.p.track(row.track).cloned() else { return };
-        let hue = if row.class == Class::Master { theme::NEUTRAL } else { theme::hue(t.hue) };
+        let hue = hue_of(&t);
         let hair = ui.p.hair();
         if desk.sel.track == Some(t.id) {
             ui.p.fill(row.all(), 0.0, hue.base.alpha(0.035));
@@ -532,7 +533,7 @@ impl Arrange {
 
     #[allow(clippy::too_many_arguments)]
     fn draw_lane(&mut self, ui: &mut Ui, desk: &Desk, s: &Scene, t: &innards_song::Track, i: usize, r: Rect, heard: bool) {
-        let hue = if t.id == MASTER { theme::NEUTRAL } else { theme::hue(t.hue) };
+        let hue = hue_of(t);
         let hair = ui.p.hair();
         ui.p.fill(r, 0.0, theme::FILM.alpha(0.45));
         ui.p.hline(r.x, r.right(), r.y, hair, theme::EDGE.alpha(0.55));

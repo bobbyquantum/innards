@@ -1,4 +1,4 @@
-//! The spectrogram behind the waveform: one picture of the whole sample and
+//! The spectrogram above the waveform: one picture of the whole sample and
 //! a sharper one of what is on screen.
 
 use std::sync::Arc;

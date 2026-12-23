@@ -2,7 +2,7 @@
 //! heads of automation lanes.
 
 use innards_song::{MASTER, Project, Target, Track, TrackKind};
-use innards_ui::theme::{self, Hue};
+use innards_ui::theme;
 use innards_ui::widgets::{Button, HuePicker, Knob, Level, Meter, Slider, TextField, TextStatus, Unit, ValueRange};
 use innards_ui::{Align, Cursor, Icon, Id, Placement, Rect, Response, Sense, Tip, Ui, rect, vec2};
 
@@ -12,12 +12,7 @@ use super::lanes::{self, Grab};
 use super::layout::{Class, DEFAULT_H, Layout, Row};
 use super::{Arrange, Named, track_id};
 use crate::desk::{Desk, Dock, id_of};
-use crate::parts::track_icon;
-
-/// Hue of a track; the master belongs to none.
-pub fn hue_of(t: &Track) -> Hue {
-    if t.id == MASTER { theme::NEUTRAL } else { theme::hue(t.hue) }
-}
+use crate::parts::{hue_of, track_icon};
 
 fn icon_of(t: &Track) -> Icon {
     let drums = t.instrument.as_ref().is_some_and(|d| d.patch.meta.category == "drums");

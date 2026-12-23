@@ -8,11 +8,11 @@ use innards_ui::{Align, Cursor, Icon, Rect, Sense, Stroke, Tip, Ui, rect, vec2};
 
 use super::acts::{self, Act};
 use super::gesture::{Gesture, Part};
-use super::heads::hue_of;
 use super::layout::Time;
 use super::ops::set_tempo;
 use super::{Arrange, Named, song_end};
 use crate::desk::{Desk, id_of};
+use crate::parts::hue_of;
 
 const OVERVIEW: f32 = 28.0;
 const MARKS: f32 = 19.0;
@@ -360,7 +360,7 @@ impl Arrange {
             let x = time.px(q.tick);
             let left = x.max(r.x);
             // Many changes in a row are one curve, not a row of points.
-            let crowded = (x - before).min(next - x) < 7.0;
+            let crowded = (x - before).min(next - x) < 16.0;
             before = x;
             if next <= r.x || x > r.right() {
                 continue;
@@ -388,7 +388,7 @@ impl Arrange {
                     gone = Some(i);
                 }
             });
-            self.bpm(ui, desk, i, q.bpm, rect(left + 7.0, r.y + 1.0, next - left - 12.0, r.h - 2.0));
+            self.bpm(ui, desk, i, q.bpm, rect(left + 7.0, y(q.bpm).clamp(r.y + 8.0, r.bottom() - 8.0) - 7.0, next - left - 12.0, 14.0));
         }
         if let Some(i) = gone.filter(|i| *i > 0) {
             desk.edit("Delete tempo change", |p| {
@@ -407,7 +407,7 @@ impl Arrange {
         }
         // Written into the line, as heights are on maps.
         let r = rect(r.x, r.y, w, r.h);
-        ui.p.fill(r.inset_xy(0.0, 2.0), 2.0, theme::PLATE);
+        ui.p.fill(r, 2.0, theme::PLATE);
         let mut v = bpm as f32;
         let f = NumberField::new("").id(("bpm", i)).range(ValueRange::linear(20.0, 300.0)).unit(Unit::Bpm);
         let resp = f.align(Align::Left).style(st).tip("Tempo from here on, in beats per minute").show(ui, r, &mut v);

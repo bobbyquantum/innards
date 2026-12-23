@@ -130,6 +130,14 @@ pub fn unit_at(area: Rect, y: f32) -> f32 {
     ((area.bottom() - y) / area.h.max(1.0)).clamp(0.0, 1.0)
 }
 
+/// Bends are aimed at notes: whole semitones, unless asked for `free` ones.
+pub fn whole(target: &Target, spec: &ParamSpec, unit: f32, free: bool) -> f32 {
+    if *target != Target::Bend || free {
+        return unit;
+    }
+    spec.to_unit(spec.from_unit(unit.clamp(0.0, 1.0)).round())
+}
+
 /// Lowest and highest chosen value and the time they span.
 fn chosen_box(l: &Lane, spec: &ParamSpec, chosen: &BTreeSet<Tick>) -> Option<(f32, f32, Tick, Tick)> {
     let held: Vec<&Point> = l.points.iter().filter(|q| chosen.contains(&q.tick)).collect();
@@ -276,6 +284,9 @@ pub fn draw(ui: &mut Ui, t: &Track, l: &Lane, r: Rect, look: &Look) {
     let hair = ui.p.hair();
     let bipolar = spec.min < 0.0 && spec.max == -spec.min;
     let base = if bipolar { y_of(a, 0.5) } else { a.bottom() + 5.0 };
+    if l.target == Target::Bend {
+        semitones(ui, &spec, r);
+    }
     if bipolar {
         ui.p.hline(r.x, r.right(), base, hair, theme::EDGE.alpha(0.9));
     } else if matches!(l.target, Target::Gain | Target::Send(_)) {
@@ -286,6 +297,11 @@ pub fn draw(ui: &mut Ui, t: &Track, l: &Lane, r: Rect, look: &Look) {
         let y = y_of(a, spec.to_unit(resting(t, &l.target, &spec)));
         let c = hue.base.alpha(if look.hover == Some(Grab::Rest) { 0.9 } else { 0.45 });
         ui.p.line(vec2(r.x, y), vec2(r.right(), y), Stroke::new(1.25, c).dashed(5.0, 4.0));
+        if look.hover.is_some() && r.h >= 40.0 {
+            let below = if y < r.center().y { y + 14.0 } else { y - 14.0 };
+            let line = rect(r.x + 12.0, below - 8.0, r.w - 24.0, 16.0);
+            ui.p.text_in(line, innards_ui::Align::Left, "Click for a point, drag with \u{2325} to draw", &theme::small());
+        }
         return;
     }
     let line = outline(&l.points, &spec, time, a);
@@ -309,6 +325,21 @@ pub fn draw(ui: &mut Ui, t: &Track, l: &Lane, r: Rect, look: &Look) {
     if let Some((tick, u)) = look.flag {
         let value = spec.from_unit(u);
         value_flag(ui, vec2(time.px(tick), y_of(a, u) - 9.0), &format(&l.target, &spec, value));
+    }
+}
+
+/// Bends are aimed at notes: lines at the octave, the fifth and the whole
+/// tones, as far as they fit.
+fn semitones(ui: &mut Ui, spec: &ParamSpec, r: Rect) {
+    let a = area(r);
+    let hair = ui.p.hair();
+    let one = a.h / (spec.max - spec.min);
+    let every = if one >= 6.0 { 1 } else if one >= 3.0 { 2 } else { 12 };
+    for n in spec.min as i32..=spec.max as i32 {
+        let strong = n.abs() == 12 || n.abs() == 7;
+        if n != 0 && (strong || n % every == 0) {
+            ui.p.hline(r.x, r.right(), y_of(a, spec.to_unit(n as f32)), hair, theme::EDGE.alpha(if strong { 0.55 } else { 0.25 }));
+        }
     }
 }
 

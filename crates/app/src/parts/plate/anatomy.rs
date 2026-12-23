@@ -131,10 +131,36 @@ impl Anatomy {
 
     /// What feeds the input called `port` of a chip.
     pub fn drive(&self, chip: &Chip, port: &str) -> Option<Drive> {
+        let i = self.input(chip, port)?;
+        Some(drive(&self.patch, &self.specs, &chip.path, chip.node, i))
+    }
+
+    /// The knobs among `of` that have a say in an input of a chip.
+    pub fn behind(&self, chip: &Chip, port: &str, of: &[usize]) -> Vec<usize> {
+        let Some(i) = self.input(chip, port) else { return Vec::new() };
+        let has = |k: &usize| depends(&self.patch, &chip.path, chip.node, i, &self.specs[*k].name, &mut 400);
+        of.iter().copied().filter(has).collect()
+    }
+
+    /// What the knobs alone make of an input of a chip, while nothing plays.
+    pub fn at_rest(&self, chip: &Chip, port: &str, knob: &dyn Fn(usize) -> f32) -> Option<f32> {
+        let i = self.input(chip, port)?;
+        let v = at_rest(&self.patch, &self.specs, &chip.path, chip.node, i, knob, &mut 400);
+        Some(v).filter(|v| v.is_finite())
+    }
+
+    /// Name of the output of a chip that is listened to most.
+    pub fn output(&self, s: &Source) -> Option<String> {
+        let chip = s.chip.as_ref()?;
+        let NodeKind::Prim(prim) = &patch_at(&self.patch, &chip.path)?.node(chip.node)?.kind else { return None };
+        let port = s.outs.iter().find(|o| o.0 == chip.key)?.1;
+        prim.output_names().get(port).cloned()
+    }
+
+    fn input(&self, chip: &Chip, port: &str) -> Option<usize> {
         let p = patch_at(&self.patch, &chip.path)?;
         let NodeKind::Prim(prim) = &p.node(chip.node)?.kind else { return None };
-        let i = prim.input_names().iter().position(|n| n == port)?;
-        Some(drive(&self.patch, &self.specs, &chip.path, chip.node, i))
+        prim.input_names().iter().position(|n| n == port)
     }
 
     pub fn is_instrument(&self) -> bool {
@@ -286,6 +312,35 @@ fn depends(root: &Patch, path: &[NodeId], node: NodeId, input: usize, name: &str
     }
 }
 
+/// Chips and envelopes rest at 0, a voice at middle C.
+fn at_rest(root: &Patch, specs: &[ParamSpec], path: &[NodeId], node: NodeId, input: usize, knob: &dyn Fn(usize) -> f32, budget: &mut u32) -> f32 {
+    if *budget == 0 {
+        return f32::NAN;
+    }
+    *budget -= 1;
+    let Some((level, from)) = origin(root, path, node, input) else {
+        return match drive(root, specs, path, node, input) {
+            Drive::Fixed(v) => v,
+            _ => 0.0,
+        };
+    };
+    let Some(NodeKind::Prim(p)) = patch_at(root, &level).and_then(|p| p.node(from.node)).map(|n| &n.kind) else { return 0.0 };
+    match p {
+        Prim::Const(v) => *v,
+        Prim::Param(s) => specs.iter().position(|q| q.name == s.name).map_or(s.default, knob),
+        Prim::VoiceNote => 60.0,
+        Prim::VoiceVelocity => 0.8,
+        Prim::Kernel(_) => 0.0,
+        p => {
+            let mut x = [0.0; 3];
+            for (i, x) in x.iter_mut().enumerate().take(p.arity()) {
+                *x = at_rest(root, specs, &level, from.node, i, knob, budget);
+            }
+            p.eval(x[0], x[1], x[2]).unwrap_or(0.0)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,6 +358,21 @@ mod tests {
         let chip = a.sections[0].source.as_ref().and_then(|s| s.chip.clone()).expect("chip");
         assert_eq!(a.drive(&chip, "low cut"), a.spec("low cut").map(Drive::Knob));
         assert!(matches!(a.drive(&chip, "q 1"), Some(Drive::Fixed(_))));
+    }
+
+    #[test]
+    fn a_filter_moved_by_other_knobs_is_understood() {
+        let a = Anatomy::of(&Device::new(1, innards_devices::patch("clavi").expect("clavi")));
+        let s = a.sections.iter().find(|s| s.title == "Wah").expect("wah");
+        let src = s.source.as_ref().expect("source");
+        let chip = src.chip.as_ref().expect("chip");
+        let names = |v: Vec<usize>| v.iter().map(|i| a.specs[*i].name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(a.behind(chip, "cutoff", &s.params)), ["wah position"]);
+        assert_eq!(names(a.behind(chip, "resonance", &s.params)), ["wah peak"]);
+        assert_eq!(a.output(src).as_deref(), Some("band"));
+        let hz = |place: f32| a.at_rest(chip, "cutoff", &|i| if a.specs[i].name == "wah position" { place } else { a.specs[i].default });
+        let (heel, toe) = (hz(0.0).expect("hz"), hz(1.0).expect("hz"));
+        assert!((heel - 330.0).abs() < 2.0 && (toe - 2400.0).abs() < 10.0, "{heel} {toe}");
     }
 
     #[test]

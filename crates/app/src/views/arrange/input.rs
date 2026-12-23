@@ -342,7 +342,10 @@ impl Arrange {
         let r = *self.layout.row(track)?.lanes.get(lane)?;
         let t = time.tick(at.x).round().max(0.0) as Tick;
         let tick = if free { t } else { self.grid(desk).snap(t) };
-        Some(PointEdit::Add { tick, unit: lanes::unit_at(lanes::area(r), at.y) })
+        let track = desk.p.track(track)?;
+        let target = &track.automation.get(lane)?.target;
+        let unit = lanes::whole(target, &lanes::spec(track, target)?, lanes::unit_at(lanes::area(r), at.y), free);
+        Some(PointEdit::Add { tick, unit })
     }
 
     // ---- drags -------------------------------------------------------------------------
@@ -572,13 +575,16 @@ impl Arrange {
         time: &Time,
     ) {
         let Some(area) = lay.row(track).and_then(|r| r.lanes.get(lane)).map(|r| lanes::area(*r)) else { return };
-        let Some(l) = desk.p.track(track).and_then(|t| t.automation.get(lane)) else { return };
+        let Some(t) = desk.p.track(track) else { return };
+        let Some((l, spec)) = t.automation.get(lane).and_then(|l| Some((l, lanes::spec(t, &l.target)?))) else { return };
         let grid = self.grid(desk);
         let unit = lanes::unit_at(area, at.y);
         match edit {
             PointEdit::Move { lead, from, by, .. } => {
                 let Some(q) = l.points.get(*lead) else { return };
-                let mut d = (settle(grid, m.cmd, q.tick, now - from.0), unit - from.1);
+                let was = spec.to_unit(q.value);
+                let to = lanes::whole(&l.target, &spec, was + unit - from.1, m.cmd);
+                let mut d = (settle(grid, m.cmd, q.tick, now - from.0), to - was);
                 if m.shift {
                     // One direction only: the one that was moved more.
                     let dx = (now - from.0).abs() * time.scale();
@@ -588,7 +594,7 @@ impl Arrange {
             }
             PointEdit::Add { tick, unit: u } => {
                 let t = now.round().max(0.0) as Tick;
-                (*tick, *u) = (if m.cmd { t } else { grid.snap(t) }, unit);
+                (*tick, *u) = (if m.cmd { t } else { grid.snap(t) }, lanes::whole(&l.target, &spec, unit, m.cmd));
             }
             PointEdit::Bend { index, from, start, bend } => {
                 let rising = match (l.points.get(*index), l.points.get(*index + 1)) {

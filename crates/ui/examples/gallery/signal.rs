@@ -97,6 +97,7 @@ pub fn sheet(ui: &mut Ui, w: Rect, s: &mut State) {
         &view,
         theme::track_hue(2),
     );
+    view.numbers(&mut ui.p, sp);
     let sg = block(ui, right, "Spectrogram");
     if let Some(id) = s.heat {
         let h = theme::track_hue(1);
