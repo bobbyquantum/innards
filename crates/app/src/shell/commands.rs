@@ -19,12 +19,15 @@ impl Shell {
     fn file_commands(&mut self, ui: &mut Ui) {
         let file = |name| Command::new(name).category("File");
         if ui.command(file("New song").shortcut("cmd+n").icon(Icon::File)) {
-            self.dialogs.guard(&self.desk, Ask::New);
+            self.dialogs.guard(&mut self.desk, Ask::New);
         }
         if ui.command(file("Open…").shortcut("cmd+o").icon(Icon::Folder)) {
-            self.dialogs.guard(&self.desk, Ask::Open(Wish::Browse));
+            self.dialogs.guard(&mut self.desk, Ask::Open(Wish::Browse));
         }
         let app = |name| Command::new(name).category("App");
+        if ui.command(app("Quit").shortcut("cmd+q").icon(Icon::Close)) {
+            self.dialogs.guard(&mut self.desk, Ask::Quit);
+        }
         if ui.command(app("Settings").shortcut("cmd+,").icon(Icon::Settings)) {
             self.dialogs.settings_open = true;
         }
@@ -44,7 +47,7 @@ impl Shell {
             self.dialogs.export_open = true;
         }
         if ui.command(file("Import audio…").shortcut("cmd+shift+i").icon(Icon::Waveform)) {
-            self.dialogs.import(ui.waker());
+            self.dialogs.import(&self.desk, ui.waker());
         }
     }
 

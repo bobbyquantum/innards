@@ -482,7 +482,9 @@ impl Browser {
             Some(3) => {
                 if let Thing::Own { path, .. } | Thing::File(path) = thing {
                     // If that fails there is nothing useful to say.
-                    let _ = std::process::Command::new("open").arg("-R").arg(path).spawn();
+                    if !desk.is_offline() {
+                        let _ = std::process::Command::new("open").arg("-R").arg(path).spawn();
+                    }
                 }
             }
             _ => {}

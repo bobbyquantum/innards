@@ -62,7 +62,15 @@ impl Pool {
 
     /// Run all jobs and return when every one is done.
     pub fn run(&self, jobs: &dyn Jobs) {
-        let n = jobs.count().min(MAX_JOBS);
+        let n = jobs.count();
+        if n > MAX_JOBS {
+            // Too many to keep track of: one after the other, then.
+            for i in 0..n {
+                // SAFETY: each once, and dependencies have lower numbers.
+                unsafe { jobs.run(i) };
+            }
+            return;
+        }
         let s = &*self.shared;
         let round = s.round.load(Ordering::Relaxed).wrapping_add(1);
         // SAFETY: the pointer is only followed by helpers counted in
@@ -133,7 +141,7 @@ fn helper(s: &Round) {
             // SAFETY: non-null while `inside` is held means the caller is
             // still waiting for us.
             let jobs = unsafe { *p };
-            let n = jobs.count().min(MAX_JOBS);
+            let n = jobs.count();
             work(s, jobs, n, s.round.load(Ordering::Relaxed));
         }
         s.inside.fetch_sub(1, Ordering::SeqCst);

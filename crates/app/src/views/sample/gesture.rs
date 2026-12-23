@@ -6,6 +6,7 @@ use innards_ui::{Cursor, Icon, Id, Rect, Response, Sense, Tip, Ui, Vec2, vec2};
 use super::ops::{Op, Range, quiet_spot};
 use super::subject::{Subject, Window, set_window};
 use super::{Geo, Marks, SampleView, clock};
+use crate::views::arrange::ops;
 use crate::desk::{Desk, id_of};
 
 /// What a drag moves.
@@ -355,6 +356,9 @@ impl SampleView {
 
     fn drop(&mut self, desk: &mut Desk, s: &Subject, h: Hold) {
         if h.kind.changes_song() {
+            if let Some(id) = s.id().filter(|_| h.moved) {
+                desk.extend(|p| ops::settle(p, id));
+            }
             return desk.seal();
         }
         let Some(m) = self.marks.take() else { return };

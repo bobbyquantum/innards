@@ -1,0 +1,156 @@
+//! A copy of unsaved work, for when the program ends without being asked to:
+//! a crash, an empty battery. Written on a thread of its own, so that a big
+//! song or a slow disk never holds up the interface.
+//!
+//! Every running program has its own folder below `recovery/` in the user's
+//! library, with a locked file in it. A folder that isn't locked was left
+//! behind by a program that is gone.
+
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread::JoinHandle;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use innards_content::factory;
+use innards_song::{Project, file};
+
+const LOCK: &str = "lock";
+/// Holds the path of the project folder the work belongs to, if it has one.
+const ORIGIN: &str = "origin.txt";
+
+enum Order {
+    Keep(Box<Project>, Option<PathBuf>),
+    Clear,
+    /// Answer when everything before is done.
+    Tell(Sender<()>),
+}
+
+pub struct Recovery {
+    root: PathBuf,
+    /// The thread starts with the first copy.
+    worker: Option<(Sender<Order>, JoinHandle<()>)>,
+    trouble: (Sender<String>, Receiver<String>),
+    complained: bool,
+}
+
+impl Recovery {
+    pub fn new(library: &Path) -> Self {
+        Self { root: library.join("recovery"), worker: None, trouble: channel(), complained: false }
+    }
+
+    /// Replace the copy.
+    pub fn keep(&mut self, p: &Project, origin: Option<&Path>) {
+        let (root, trouble) = (self.root.clone(), self.trouble.0.clone());
+        let (orders, _) = self.worker.get_or_insert_with(|| {
+            let (tx, rx) = channel();
+            (tx, std::thread::spawn(move || work(&root, &rx, &trouble)))
+        });
+        let _ = orders.send(Order::Keep(Box::new(p.clone()), origin.map(Into::into)));
+    }
+
+    /// The work is safe or not wanted any more.
+    pub fn clear(&self) {
+        if let Some((orders, _)) = &self.worker {
+            let _ = orders.send(Order::Clear);
+        }
+    }
+
+    /// Wait until everything ordered so far is done.
+    pub fn finish(&self) {
+        let (tx, done) = channel();
+        if let Some((orders, _)) = &self.worker
+            && orders.send(Order::Tell(tx)).is_ok()
+        {
+            let _ = done.recv();
+        }
+    }
+
+    /// Why no copy can be made; told once.
+    pub fn trouble(&mut self) -> Option<String> {
+        let e = self.trouble.1.try_iter().last()?;
+        (!std::mem::replace(&mut self.complained, true)).then_some(e)
+    }
+
+    /// What other programs left behind, oldest first.
+    pub fn leftovers(&self) -> Vec<Leftover> {
+        let dirs = std::fs::read_dir(&self.root).into_iter().flatten().flatten().map(|e| e.path());
+        let mut dirs: Vec<PathBuf> = dirs.filter(|d| d.is_dir()).collect();
+        dirs.sort();
+        dirs.into_iter().filter_map(Leftover::at).collect()
+    }
+}
+
+fn work(root: &Path, orders: &Receiver<Order>, trouble: &Sender<String>) {
+    let mut mine: Option<(PathBuf, File)> = None;
+    while let Ok(order) = orders.recv() {
+        match order {
+            Order::Keep(p, origin) => {
+                if let Err(e) = keep(root, &mut mine, &p, origin.as_deref()) {
+                    let _ = trouble.send(e);
+                }
+            }
+            Order::Clear => {
+                if let Some((dir, _lock)) = mine.take() {
+                    let _ = std::fs::remove_dir_all(dir);
+                }
+            }
+            Order::Tell(done) => {
+                let _ = done.send(());
+            }
+        }
+    }
+}
+
+fn keep(root: &Path, mine: &mut Option<(PathBuf, File)>, p: &Project, origin: Option<&Path>) -> Result<(), String> {
+    let text = |e: std::io::Error| e.to_string();
+    if mine.is_none() {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let dir = root.join(format!("{now:020}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(text)?;
+        let lock = File::create(dir.join(LOCK)).map_err(text)?;
+        lock.try_lock().map_err(|e| e.to_string())?;
+        *mine = Some((dir, lock));
+    }
+    let Some((dir, _)) = mine else { return Ok(()) };
+    let name = origin.map_or(String::new(), |o| o.display().to_string());
+    file::write_text(&dir.join(ORIGIN), &name)?;
+    file::save_beside(p, dir, origin)
+}
+
+/// Unsaved work of a program that is gone.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Leftover {
+    dir: PathBuf,
+    /// The project folder it belongs to, if it was ever saved.
+    pub origin: Option<PathBuf>,
+}
+
+impl Leftover {
+    fn at(dir: PathBuf) -> Option<Self> {
+        let free = File::open(dir.join(LOCK)).is_ok_and(|f| f.try_lock().is_ok());
+        if !free {
+            return None;
+        }
+        if !dir.join("project.ron").exists() {
+            // It never got as far as having something in it.
+            let _ = std::fs::remove_dir_all(&dir);
+            return None;
+        }
+        let origin = std::fs::read_to_string(dir.join(ORIGIN)).ok().filter(|o| !o.is_empty()).map(PathBuf::from);
+        Some(Self { dir, origin })
+    }
+
+    /// When the copy was made.
+    pub fn age(&self) -> Option<std::time::Duration> {
+        std::fs::metadata(self.dir.join("project.ron")).ok()?.modified().ok()?.elapsed().ok()
+    }
+
+    pub fn load(&self) -> Result<Project, String> {
+        file::load_beside(&self.dir, self.origin.as_deref(), factory::get)
+    }
+
+    pub fn throw_away(&self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}

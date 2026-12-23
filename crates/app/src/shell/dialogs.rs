@@ -9,7 +9,7 @@ use innards_ui::widgets::{Button, Segmented, Switch, progress};
 use innards_ui::{Align, Key, Rect, Ui, Waker, rect, vec2};
 
 use super::Shell;
-use crate::desk::{Desk, Wish};
+use crate::desk::{Desk, Wish, title_of};
 use crate::parts::miniature::duration;
 use crate::parts::thumb;
 
@@ -65,7 +65,11 @@ fn wait_for(
 
 impl Dialogs {
     /// Do `ask`, but offer to save first if there are changes.
-    pub fn guard(&mut self, desk: &Desk, ask: Ask) {
+    pub fn guard(&mut self, desk: &mut Desk, ask: Ask) {
+        desk.stop_recording();
+        if matches!(ask, Ask::Quit) && desk.exporting().is_some() {
+            return desk.complain("Still exporting: wait for it, or cancel it");
+        }
         if desk.is_dirty() {
             self.guarded = Some(ask);
         } else {
@@ -73,21 +77,35 @@ impl Dialogs {
         }
     }
 
-    pub fn may_close(&mut self, desk: &Desk) -> bool {
-        if desk.is_dirty() {
-            self.guarded = Some(Ask::Quit);
+    /// The window or the program is about to be closed.
+    pub fn may_close(&mut self, desk: &mut Desk) -> bool {
+        self.guard(desk, Ask::Quit);
+        let now = matches!(self.ready, Some(Ask::Quit));
+        if now {
+            desk.farewell();
         }
-        !desk.is_dirty()
+        now
     }
 
     pub fn save(&mut self, desk: &mut Desk, waker: Waker) {
         match desk.path.clone() {
-            Some(dir) => desk.save(&dir),
+            Some(dir) => self.save_to(desk, &dir),
             None => self.save_as(desk, waker),
         }
     }
 
+    fn save_to(&mut self, desk: &mut Desk, dir: &Path) {
+        desk.save(dir);
+        if desk.is_dirty() {
+            // It failed: what waited for it must not happen at some later save.
+            self.after_save = None;
+        }
+    }
+
     pub fn save_as(&mut self, desk: &Desk, waker: Waker) {
+        if desk.is_offline() {
+            return;
+        }
         let d = rfd::AsyncFileDialog::new()
             .set_title("Save song")
             .set_directory(desk.library.songs_dir())
@@ -96,16 +114,25 @@ impl Dialogs {
     }
 
     fn open(&mut self, desk: &Desk, waker: Waker) {
+        if desk.is_offline() {
+            return;
+        }
         let d = rfd::AsyncFileDialog::new().set_title("Open song").set_directory(desk.library.songs_dir());
         self.panel = Some(Panel { purpose: Purpose::Open, answer: wait_for(d.pick_folder(), waker) });
     }
 
-    pub fn import(&mut self, waker: Waker) {
+    pub fn import(&mut self, desk: &Desk, waker: Waker) {
+        if desk.is_offline() {
+            return;
+        }
         let d = rfd::AsyncFileDialog::new().set_title("Import audio").add_filter("WAV audio", &["wav"]);
         self.panel = Some(Panel { purpose: Purpose::Import, answer: wait_for(d.pick_file(), waker) });
     }
 
     fn export(&mut self, desk: &Desk, waker: Waker) {
+        if desk.is_offline() {
+            return;
+        }
         let d = rfd::AsyncFileDialog::new()
             .set_title("Export audio")
             .set_file_name(format!("{}.wav", desk.p.name))
@@ -126,10 +153,8 @@ impl Dialogs {
         match panel.purpose {
             Purpose::Open => desk.open_file(&path),
             Purpose::SaveAs => {
-                if let Some(name) = path.file_stem() {
-                    desk.rename(&name.to_string_lossy());
-                }
-                desk.save(&path);
+                desk.rename(&title_of(&path));
+                self.save_to(desk, &path);
             }
             Purpose::Import => {
                 let (track, at) = (desk.sel.track, desk.cursor);
@@ -144,7 +169,7 @@ impl Shell {
     pub(super) fn dialogs(&mut self, ui: &mut Ui) {
         self.dialogs.collect(&mut self.desk);
         if let Some(w) = std::mem::take(&mut self.desk.wishes).pop() {
-            self.dialogs.guard(&self.desk, Ask::Open(w));
+            self.dialogs.guard(&mut self.desk, Ask::Open(w));
         }
         if self.dialogs.after_save.is_some() && !self.desk.is_dirty() {
             self.dialogs.ready = self.dialogs.after_save.take();
@@ -157,14 +182,52 @@ impl Shell {
                 Wish::File(path) => self.desk.open_file(&path),
                 Wish::Browse => self.dialogs.open(&self.desk, ui.waker()),
             },
-            Some(Ask::Quit) => ui.quit(),
+            Some(Ask::Quit) => {
+                self.desk.farewell();
+                ui.quit();
+            }
             None => {}
         }
+        self.leftovers(ui);
         self.unsaved(ui);
         self.export_dialog(ui);
         self.settings(ui);
         self.sheet(ui);
         self.exporting(ui);
+    }
+
+    /// The program ended without being asked to, and there was unsaved work.
+    fn leftovers(&mut self, ui: &mut Ui) {
+        let Some(l) = self.desk.leftovers.last().cloned() else { return };
+        let mut open = true;
+        let choice = ui.modal("Get your work back?", vec2(440.0, 190.0), &mut open, |ui, mut r| {
+            let mut buttons = r.take_bottom(30.0);
+            r.take_bottom(16.0);
+            let what = match &l.origin {
+                Some(dir) => format!("“{}” had changes that weren't saved", title_of(dir)),
+                None => "There was a song that had never been saved".into(),
+            };
+            let when = l.age().map_or(String::new(), |a| format!(" Its last copy was made {}.", ago(a)));
+            let text = format!("{what} when innards stopped.{when}");
+            ui.p.paragraph(r, Align::Left, &text, &theme::body().color(theme::BONE_DIM));
+            let enter = ui.key_pressed(Key::Enter);
+            let back = Button::new("Get it back").primary().show(ui, buttons.take_right(108.0)).clicked || enter;
+            buttons.take_right(8.0);
+            let later = Button::new("Not now").show(ui, buttons.take_right(88.0)).clicked;
+            let away = Button::new("Throw it away").ghost().show(ui, buttons.take_left(118.0)).clicked;
+            (back, later, away)
+        });
+        let (back, later, away) = choice.unwrap_or_default();
+        if back {
+            // The others can wait until the next start.
+            self.desk.leftovers.clear();
+            self.desk.recover(l);
+        } else if away {
+            l.throw_away();
+            self.desk.leftovers.pop();
+        } else if later || !open {
+            self.desk.leftovers.pop();
+        }
     }
 
     fn unsaved(&mut self, ui: &mut Ui) {
@@ -227,7 +290,7 @@ impl Shell {
             let map = p.tempo_map();
             let (a, b) = part.unwrap_or((0, p.end()));
             let seconds = map.seconds(b as f64) - map.seconds(a as f64);
-            let text = format!("{} of audio, WAV, 24 bit, {} kHz.", duration(seconds as f32), self.desk.studio.sample_rate() / 1000.0);
+            let text = format!("{} of audio, WAV, 24 bit, {} kHz.", duration(seconds as f32), self.desk.export_rate() / 1000.0);
             ui.p.text_in(r.take_top(18.0), Align::Left, &text, &theme::small().color(theme::BONE_DIM));
             let enter = ui.key_pressed(Key::Enter);
             let go = Button::new("Choose file…").primary().show(ui, buttons.take_right(122.0)).clicked;
@@ -275,7 +338,9 @@ impl Shell {
             let songs = desk.library.songs_dir();
             if Button::new("Show").tip("Show in Finder", "").show(ui, row.take_right(96.0)).clicked {
                 // If that fails there is nothing useful to say.
-                let _ = std::process::Command::new("open").arg(&songs).spawn();
+                if !desk.is_offline() {
+                    let _ = std::process::Command::new("open").arg(&songs).spawn();
+                }
             }
             line(ui, &mut row, "Songs folder", &short_path(&songs));
             let mut row = r.take_bottom(28.0);
@@ -306,6 +371,16 @@ impl Shell {
             }
         });
     }
+}
+
+fn ago(d: std::time::Duration) -> String {
+    let (n, unit) = match d.as_secs() / 60 {
+        0 => return "just before".into(),
+        m @ 1..60 => (m, "minute"),
+        m @ 60..2880 => (m / 60, "hour"),
+        m => (m / 1440, "day"),
+    };
+    format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
 }
 
 /// With `~` for the home folder.

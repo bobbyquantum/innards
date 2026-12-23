@@ -10,7 +10,8 @@ pub struct RenderOptions {
     pub sample_rate: f32,
     /// Range in ticks; `None` = whole song.
     pub range: Option<(Tick, Tick)>,
-    /// Longest tail after the end, in seconds; stops earlier once silent.
+    /// Longest tail after the end, in seconds; stops earlier once silent, and
+    /// fades out if something still sounds then.
     pub tail: f32,
     /// Also collect every track's post-fader output.
     pub stems: bool,
@@ -27,13 +28,16 @@ pub struct Rendered {
     pub sample_rate: f32,
     pub left: Vec<f32>,
     pub right: Vec<f32>,
-    /// (track id, left, right); not latency compensated against the mix.
+    /// (track id, left, right), as long as the mix and in time with it.
     pub stems: Vec<(u64, Vec<f32>, Vec<f32>)>,
     /// Devices whose patch failed to compile: (device id, why).
     pub errors: Vec<(u64, String)>,
     /// Wall-clock seconds spent.
     pub took: f32,
 }
+
+/// Seconds in which a tail without end fades out.
+const MOST_FADE: f32 = 4.0;
 
 /// Render a project. `progress` receives 0..=1 and may return `false` to
 /// stop early.
@@ -100,12 +104,36 @@ pub fn render(p: &Project, o: &RenderOptions, mut progress: impl FnMut(f32) -> b
     }
     out.left.drain(..skip.min(out.left.len()));
     out.right.drain(..skip.min(out.right.len()));
+    for (id, l, r) in &mut out.stems {
+        for x in [l, r] {
+            x.drain(..studio.track_latency(*id).min(x.len()));
+            x.resize(out.left.len(), 0.0);
+        }
+    }
+    if at >= total {
+        out.fade((o.tail * 0.5).min(MOST_FADE));
+    }
     progress(1.0);
     out.took = started.elapsed().as_secs_f32();
     out
 }
 
 impl Rendered {
+    fn fade(&mut self, seconds: f32) {
+        let stems = self.stems.iter_mut().flat_map(|(_, l, r)| [l, r]);
+        for x in [&mut self.left, &mut self.right].into_iter().chain(stems) {
+            let n = ((seconds * self.sample_rate) as usize).min(x.len());
+            for (i, y) in x.iter_mut().rev().take(n).enumerate() {
+                *y *= i as f32 / n as f32;
+            }
+        }
+    }
+
+    /// Loudest sample; above 1 a file can't hold it.
+    pub fn peak(&self) -> f32 {
+        self.left.iter().chain(&self.right).fold(0.0, |m, x| m.max(x.abs()))
+    }
+
     pub fn seconds(&self) -> f32 {
         self.left.len() as f32 / self.sample_rate
     }
@@ -118,13 +146,15 @@ impl Rendered {
             bits_per_sample: 24,
             sample_format: hound::SampleFormat::Int,
         };
-        let err = |e: hound::Error| e.to_string();
-        let mut w = hound::WavWriter::create(path, spec).map_err(err)?;
-        for (l, r) in self.left.iter().zip(&self.right) {
-            for x in [l, r] {
-                w.write_sample((x.clamp(-1.0, 1.0) * 8_388_607.0) as i32).map_err(err)?;
+        let write = |tmp: &Path| {
+            let mut w = hound::WavWriter::create(tmp, spec)?;
+            for (l, r) in self.left.iter().zip(&self.right) {
+                for x in [l, r] {
+                    w.write_sample((x.clamp(-1.0, 1.0) * 8_388_607.0) as i32)?;
+                }
             }
-        }
-        w.finalize().map_err(err)
+            w.finalize()
+        };
+        crate::file::replace(path, |tmp| write(tmp).map_err(|e: hound::Error| e.to_string()))
     }
 }

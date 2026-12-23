@@ -8,6 +8,7 @@ use innards_ui::{Align, Icon, Painter, Rect, Response, Sense, Stroke, Ui, rect, 
 
 use super::scene::{Geo, Scene, position};
 use super::{Face, Roll};
+use crate::views::arrange::ops;
 use crate::desk::Desk;
 use crate::notes::{Arp, Feel, Melody, Phrase, Pick, Strum, euclid, harmony};
 
@@ -421,6 +422,9 @@ impl Roll {
                 c.len = need - c.offset;
             }
         });
+        if need > s.clip.offset + s.clip.len {
+            desk.extend(|p| ops::settle(p, s.id));
+        }
     }
 
     // ---- chords ---------------------------------------------------------------------------

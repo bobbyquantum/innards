@@ -33,3 +33,5 @@ pub use tempo::{TempoMap, TempoPoint};
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod torture;

@@ -14,6 +14,10 @@ for state.
 * `views/*.rs` — one module per view. A view is a struct holding only view state
   (scroll, zoom, hover, drag in progress), `Default`, with
   `pub fn show(&mut self, ui: &mut Ui, desk: &mut Desk, r: Rect)`.
+* `recovery.rs` — a copy of unsaved work every 15 seconds, in `recovery/` of the
+  user's library, one locked folder per running program. Gone after saving or
+  quitting; what a crash leaves behind is offered at the next start.
+* `take.rs` — from recorded events or sound to clips: latency, loops.
 * `parts/*.rs` — pieces that several views share: faceplate, section
   views (envelope, filter, scope…), waveform cache, note thumbnails, meters.
 

@@ -93,9 +93,15 @@ impl Sample {
                     .map_err(|e| e.to_string())?
             }
         };
+        if spec.sample_rate == 0 {
+            return Err("it has no sample rate".into());
+        }
         let ch = spec.channels.max(1) as usize;
+        // Half a frame at the end of a cut-off file doesn't count, and
+        // samples that aren't numbers are silent.
+        let frames = data.len() / ch;
         let channels = (0..ch.min(2))
-            .map(|c| data.iter().skip(c).step_by(ch).copied().collect())
+            .map(|c| data[c.min(data.len())..].iter().step_by(ch).take(frames).map(|x| if x.is_finite() { *x } else { 0.0 }).collect())
             .collect::<Vec<Vec<f32>>>();
         let name = path
             .file_stem()

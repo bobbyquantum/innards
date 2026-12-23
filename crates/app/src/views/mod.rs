@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use innards_song::Content;
 use innards_ui::{Icon, Rect, Ui, Vec2, theme};
 
-use crate::desk::{Desk, Dock, Place};
+use crate::desk::{Desk, Dock, Place, Wish};
 
 #[derive(Default)]
 pub struct Views {
@@ -100,9 +100,14 @@ impl Views {
     pub fn files_dropped(&mut self, desk: &mut Desk, files: &[PathBuf], at: Vec2) {
         if desk.depth().len() < 2 {
             if let Some(f) = files.iter().find(|f| f.join("project.ron").exists()) {
-                return desk.open_file(f);
+                // Asks first if there is unsaved work.
+                return desk.wishes.push(Wish::File(f.clone()));
             }
-            desk.new_song();
+            if desk.has_song() {
+                desk.go([]);
+            } else {
+                desk.new_song();
+            }
         }
         let (track, mut tick) = self.arrange.at(desk, at).unwrap_or((desk.sel.track, desk.cursor));
         for f in files {

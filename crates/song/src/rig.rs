@@ -125,6 +125,13 @@ pub(crate) struct Link {
     pub position: AtomicU64,
     pub playing: AtomicBool,
     pub load: AtomicU32,
+    /// When the start of the song was or would have been heard, on the clock
+    /// given to [`AudioSide::set_clock`] (f64 bits); NaN = not known.
+    pub heard_from: AtomicU64,
+    /// Samples by which the mix is late to keep all tracks in time.
+    pub mix_delay: AtomicU32,
+    /// Track on which each key held live was struck; 0 = none.
+    pub struck: [AtomicU64; 128],
     pub master: Tap,
     pub focus: Tap,
 }
@@ -139,11 +146,18 @@ impl Link {
             position: AtomicU64::new(0),
             playing: AtomicBool::new(false),
             load: AtomicU32::new(0),
+            heard_from: AtomicU64::new(f64::NAN.to_bits()),
+            mix_delay: AtomicU32::new(0),
+            struck: std::array::from_fn(|_| AtomicU64::new(0)),
             master: Tap::new(),
             focus: Tap::new(),
         }
     }
 }
+
+/// Seconds. In a shorter loop the song would jump about more often than a
+/// buffer has room for.
+const SHORTEST_LOOP: f64 = 0.002;
 
 type Stereo = [Vec<f32>; 2];
 
@@ -160,11 +174,13 @@ pub(crate) struct Slot {
     pub side: Option<usize>,
     /// 1 = effect in, 0 = bypassed; glides.
     wet: f32,
+    /// Bypassed, and not running.
+    slept: bool,
 }
 
 impl Slot {
     pub fn new(id: u64, engine: Option<Box<Engine>>, bypass: bool, side: Option<usize>) -> Self {
-        Self { id, engine, bypass, side, wet: if bypass { 0.0 } else { 1.0 } }
+        Self { id, engine, bypass, side, wet: if bypass { 0.0 } else { 1.0 }, slept: false }
     }
 }
 
@@ -200,6 +216,8 @@ pub(crate) struct TrackRt {
     out: Stereo,
     send_out: Vec<Stereo>,
     events: Vec<Timed>,
+    /// Keys the song has struck and not let go yet, one bit each.
+    down: u128,
     /// (gain left, gain right, width) reached so far; NaN = start.
     now: [f32; 3],
     send_now: Vec<f32>,
@@ -228,6 +246,7 @@ impl TrackRt {
             out: stereo(),
             send_out: sends.iter().map(|_| stereo()).collect(),
             events: Vec::with_capacity(MAX_EVENTS),
+            down: 0,
             now: [f32::NAN; 3],
             send_now: vec![f32::NAN; sends.len()],
             sends,
@@ -261,6 +280,7 @@ impl Rig {
             if let Some(o) = old.iter_mut().find(|o| o.id == t.id) {
                 t.now = o.now;
                 t.rms = o.rms;
+                t.down = o.down;
                 for (n, v) in t.send_now.iter_mut().zip(&o.send_now) {
                     *n = *v;
                 }
@@ -269,6 +289,7 @@ impl Rig {
                 if let Some(o) = old.iter_mut().flat_map(|o| &mut o.slots).find(|o| o.id == s.id) {
                     std::mem::swap(&mut s.engine, &mut o.engine);
                     s.wet = o.wet;
+                    s.slept = o.slept;
                 }
             }
         }
@@ -295,8 +316,19 @@ struct Slice {
     seconds: f64,
     beat: f64,
     bpm: f32,
-    /// Playback starts here or jumped here: cut notes, pick up held ones.
-    jump: bool,
+    jump: Jump,
+}
+
+/// How the song got to where a slice starts.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Jump {
+    /// It went on.
+    #[default]
+    No,
+    /// The loop started over: end the song's notes, not the player's.
+    Loop,
+    /// Playback starts here or was moved here: end all notes.
+    Seek,
 }
 
 /// One buffer's worth of work.
@@ -307,6 +339,8 @@ struct Round<'a> {
     live: &'a [(u64, Event)],
     frames: usize,
     release: bool,
+    /// The song was edited: notes may have gone from under the playhead.
+    edited: bool,
     sr: f32,
 }
 
@@ -385,28 +419,51 @@ fn collect_events(t: &mut TrackRt, score: &TrackScore, r: &Round, s: &Slice) -> 
     if !t.has_instrument {
         return start..start;
     }
+    let id = t.id;
+    let TrackRt { events, down, .. } = t;
     let mut push = |frame: usize, event: Event| {
-        if t.events.len() < t.events.capacity() {
-            t.events.push(Timed { frame: frame as u32, event });
+        if events.len() < events.capacity() {
+            events.push(Timed { frame: frame as u32, event });
         }
     };
-    if s.jump || (s.at == 0 && r.release) {
+    if s.jump == Jump::Seek || (s.at == 0 && r.release) {
         push(0, Event::AllNotesOff);
+        *down = 0;
+    }
+    // Notes of the song that nothing will end any more.
+    let orphans = match s.jump {
+        Jump::Loop => *down,
+        _ if s.at == 0 && r.edited && s.playing => *down & !held_at(score, s.tick.0),
+        _ => 0,
+    };
+    if orphans != 0 {
+        for key in (0..128).filter(|k| orphans >> k & 1 == 1) {
+            push(0, Event::off(key));
+        }
+        *down &= !orphans;
     }
     if s.at == 0 {
-        for (_, ev) in r.live.iter().filter(|l| l.0 == t.id) {
+        for (_, ev) in r.live.iter().filter(|l| l.0 == id) {
             push(0, *ev);
         }
     }
     if s.playing {
         let (a, b) = s.tick;
-        if s.jump {
+        let mut strike = |frame: usize, ev: Event| {
+            match ev {
+                Event::NoteOn { key, .. } => *down |= 1 << (key & 127),
+                Event::NoteOff { key } => *down &= !(1 << (key & 127)),
+                _ => {}
+            }
+            push(frame, ev);
+        };
+        if s.jump != Jump::No {
             for (on, off, ev) in &score.held {
                 if *on as f64 >= a {
                     break;
                 }
                 if *off as f64 > a {
-                    push(0, *ev);
+                    strike(0, *ev);
                 }
             }
         }
@@ -417,10 +474,19 @@ fn collect_events(t: &mut TrackRt, score: &TrackScore, r: &Round, s: &Slice) -> 
                 break;
             }
             let f = ((at - a) / (b - a) * s.n as f64) as usize;
-            push(f.min(s.n - 1), *ev);
+            strike(f.min(s.n - 1), *ev);
         }
     }
     start..t.events.len()
+}
+
+/// Keys the song holds down at `tick`, one bit each.
+fn held_at(score: &TrackScore, tick: f64) -> u128 {
+    let begun = score.held.iter().take_while(|h| (h.0 as f64) < tick);
+    begun.filter(|h| h.1 as f64 > tick).fold(0, |keys, h| match h.2 {
+        Event::NoteOn { key, .. } => keys | 1 << (key & 127),
+        _ => keys,
+    })
 }
 
 fn play_region(g: &Region, s: &Slice, out: &mut Stereo, sr: f32) {
@@ -487,7 +553,12 @@ fn run_slot<'t>(
     let Some(engine) = slot.engine.as_mut() else { return };
     let goal = if slot.bypass { 0.0 } else { 1.0 };
     if slot.wet == goal && goal == 0.0 {
+        slot.slept = true;
         return;
+    }
+    if std::mem::take(&mut slot.slept) {
+        // It missed the ends of its notes, and its echoes are long over.
+        engine.reset();
     }
     let w = s.at..s.at + s.n;
     let [tl, tr] = &mut t.tmp;
@@ -569,7 +640,7 @@ fn strip(t: &mut TrackRt, score: &TrackScore, r: &Round) {
     let k = 1.0 - (-(r.frames as f32) / (0.12 * r.sr)).exp();
     for (c, peak) in peak.iter().enumerate() {
         let ms = t.out[c][..r.frames].iter().map(|x| x * x).sum::<f32>() / r.frames.max(1) as f32;
-        t.rms[c] += (ms - t.rms[c]) * k;
+        t.rms[c] += (if ms.is_finite() { ms } else { 0.0 } - t.rms[c]) * k;
         store(&sh.rms[c], t.rms[c].sqrt());
         sh.peak[c].fetch_max(peak.to_bits(), Ordering::Relaxed); // ordered like the floats, since ≥ 0
     }
@@ -599,8 +670,13 @@ pub struct AudioSide {
     score: Box<Score>,
     sr: f32,
     playing: bool,
-    jump: bool,
+    jump: Jump,
     release: bool,
+    edited: bool,
+    /// (when this buffer is being made, when it will be heard), in seconds.
+    clock: Option<(f64, f64)>,
+    /// Where playback began or was moved to; NaN once the loop started over.
+    began: f64,
     seconds: f64,
     tick: f64,
     /// Beat clock that also runs while stopped.
@@ -626,8 +702,11 @@ impl AudioSide {
             score,
             sr,
             playing: false,
-            jump: false,
+            jump: Jump::No,
             release: false,
+            edited: false,
+            clock: None,
+            began: 0.0,
             seconds: 0.0,
             tick: 0.0,
             free_beat: 0.0,
@@ -653,10 +732,14 @@ impl AudioSide {
                 Cmd::Score(next) => {
                     self.seconds = next.tempo.seconds(self.tick);
                     self.rig.bind(&next);
+                    self.edited = true;
                     self.discard(|s| Trash::Score(std::mem::replace(&mut s.score, next)));
                 }
                 Cmd::Play => {
-                    self.jump = !self.playing || self.jump;
+                    if !self.playing {
+                        self.jump = Jump::Seek;
+                        self.began = self.seconds;
+                    }
                     self.playing = true;
                 }
                 Cmd::Stop => {
@@ -668,7 +751,8 @@ impl AudioSide {
                 Cmd::Seek(t) => {
                     self.tick = t;
                     self.seconds = self.score.tempo.seconds(t);
-                    self.jump = true;
+                    self.jump = Jump::Seek;
+                    self.began = self.seconds;
                 }
                 Cmd::Loop(l) => self.looping = l.filter(|l| l.1 - l.0 > 1.0),
                 Cmd::Click(on) => self.click = on,
@@ -676,7 +760,7 @@ impl AudioSide {
                 Cmd::Focus(t) => self.focus = t,
                 Cmd::Live(track, ev) => {
                     if self.record && self.playing {
-                        let _ = self.link.recorded.push((track, self.tick, ev));
+                        let _ = self.link.recorded.push((track, self.heard_tick(), ev));
                     }
                     if self.live.len() < self.live.capacity() {
                         self.live.push((track, ev));
@@ -693,6 +777,27 @@ impl AudioSide {
                 }
             }
         }
+    }
+
+    /// The song position the player hears while this buffer is being made.
+    fn heard_tick(&self) -> f64 {
+        let late = load(&self.link.mix_delay) as f64 / self.sr as f64 + self.clock.map_or(0.0, |(now, heard)| heard - now);
+        let tempo = &self.score.tempo;
+        let at = self.seconds - late.max(0.0);
+        match self.looping {
+            // Still the end of the round before.
+            Some((a, b)) if self.began.is_nan() && at < tempo.seconds(a) => {
+                tempo.tick(tempo.seconds(b) - (tempo.seconds(a) - at)).max(a)
+            }
+            _ if at < self.began => tempo.tick(self.began),
+            _ => tempo.tick(at),
+        }
+    }
+
+    /// Tell when the next buffer is made and when it will be heard, in
+    /// seconds on one clock. Recording needs both to put things in time.
+    pub fn set_clock(&mut self, now: f64, heard: f64) {
+        self.clock = Some((now, heard));
     }
 
     fn end_audition(&mut self) {
@@ -744,7 +849,7 @@ impl AudioSide {
                     seconds: self.seconds,
                     beat: self.free_beat,
                     bpm: bpm as f32,
-                    jump: false,
+                    jump: Jump::No,
                 });
                 self.free_beat += n as f64 * bpm / 60.0 / sr;
                 at += n;
@@ -753,7 +858,7 @@ impl AudioSide {
             let mut wrap = None;
             if let Some((a, b)) = self.looping {
                 let end = self.score.tempo.seconds(b);
-                if self.seconds < end {
+                if self.seconds < end && end - self.score.tempo.seconds(a) >= SHORTEST_LOOP {
                     let left = ((end - self.seconds) * sr).ceil().max(1.0) as usize;
                     if left <= n {
                         n = left;
@@ -781,7 +886,8 @@ impl AudioSide {
                     self.seconds = start + (next - end);
                     self.tick = self.looping.map_or(0.0, |l| l.0);
                     self.seconds = self.seconds.max(start);
-                    self.jump = true;
+                    self.jump = Jump::Loop;
+                    self.began = f64::NAN;
                 }
                 None => {
                     self.seconds = next;
@@ -809,6 +915,12 @@ impl AudioSide {
     fn chunk(&mut self, left: &mut [f32], right: &mut [f32]) {
         self.poll();
         let frames = left.len();
+        if self.playing && let Some((now, heard)) = &mut self.clock {
+            let late = load(&self.link.mix_delay) as f64 / self.sr as f64;
+            self.link.heard_from.store((*heard + late - self.seconds).to_bits(), Ordering::Relaxed);
+            let on = frames as f64 / self.sr as f64;
+            (*now, *heard) = (*now + on, *heard + on);
+        }
         self.plan(frames);
         let round = Round {
             rig: &self.rig,
@@ -817,6 +929,7 @@ impl AudioSide {
             live: &self.live,
             frames,
             release: std::mem::take(&mut self.release),
+            edited: std::mem::take(&mut self.edited),
             sr: self.sr,
         };
         self.pool.run(&round);
@@ -829,7 +942,8 @@ impl AudioSide {
         if let Some(m) = self.rig.tracks.last_mut().map(|t| t.get_mut()) {
             for (dst, src) in [(&mut *left, &m.out[0]), (&mut *right, &m.out[1])] {
                 for (d, s) in dst.iter_mut().zip(src) {
-                    *d = s.clamp(-1.0, 1.0);
+                    // Not a number passes through `clamp`, and into the speakers.
+                    *d = if s.is_nan() { 0.0 } else { s.clamp(-1.0, 1.0) };
                 }
             }
         } else {

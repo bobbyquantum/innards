@@ -10,8 +10,10 @@ pub mod history;
 pub mod library;
 pub mod notes;
 pub mod parts;
+pub mod recovery;
 pub mod shell;
 pub mod shot;
+mod take;
 pub mod versions;
 pub mod views;
 

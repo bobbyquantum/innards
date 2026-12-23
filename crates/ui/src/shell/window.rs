@@ -143,6 +143,8 @@ pub fn run_window(app: &mut dyn App, options: WindowOptions) -> Result<()> {
         // Fails only when the window is already gone.
         let _ = proxy.send_event(());
     }));
+    #[cfg(target_os = "macos")]
+    crate::shell::quit::catch(waker.clone());
     let mut driver = Driver::new(Box::<SystemClipboard>::default(), waker)?;
     driver.ui.p.text_scale = options.text_scale;
     let mut shell = Shell {
@@ -190,6 +192,16 @@ impl Shell<'_> {
         window.request_redraw();
         self.window = Some(window);
         Ok(())
+    }
+
+    /// Leave, unless the app has something to ask first.
+    fn close(&mut self, el: &ActiveEventLoop) {
+        if self.app.close_requested() {
+            el.exit();
+        } else if let Some(w) = &self.window {
+            w.set_minimized(false);
+            w.request_redraw();
+        }
     }
 
     fn redraw(&mut self, el: &ActiveEventLoop) {
@@ -326,13 +338,7 @@ impl ApplicationHandler for Shell<'_> {
             _ => None,
         };
         match e {
-            WindowEvent::CloseRequested => {
-                if self.app.close_requested() {
-                    el.exit();
-                } else if let Some(w) = &self.window {
-                    w.request_redraw();
-                }
-            }
+            WindowEvent::CloseRequested => self.close(el),
             WindowEvent::Resized(s) => {
                 if let Some(g) = &mut self.surface {
                     g.resize(s.width, s.height);
@@ -393,7 +399,11 @@ impl ApplicationHandler for Shell<'_> {
         }
     }
 
-    fn user_event(&mut self, _: &ActiveEventLoop, _: ()) {
+    fn user_event(&mut self, el: &ActiveEventLoop, _: ()) {
+        #[cfg(target_os = "macos")]
+        if crate::shell::quit::wanted() {
+            self.close(el);
+        }
         if let Some(w) = &self.window {
             w.request_redraw();
         }

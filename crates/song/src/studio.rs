@@ -41,7 +41,23 @@ pub struct LiveSender {
 impl LiveSender {
     pub fn send(&self, ev: Event) -> bool {
         self.link.heard.force_push(ev);
-        let t = self.target.load(Ordering::Relaxed);
+        let mut t = self.target.load(Ordering::Relaxed);
+        // A key ends on the track where it began, whatever was selected since.
+        match ev {
+            Event::NoteOn { key, velocity, .. } if velocity > 0.0 => {
+                let before = self.link.struck[key as usize & 127].swap(t, Ordering::Relaxed);
+                if before != 0 && before != t {
+                    let _ = self.link.cmds.push(Cmd::Live(before, Event::off(key)));
+                }
+            }
+            Event::NoteOn { key, .. } | Event::NoteOff { key } => {
+                match self.link.struck[key as usize & 127].swap(0, Ordering::Relaxed) {
+                    0 => {}
+                    began => t = began,
+                }
+            }
+            _ => {}
+        }
         t != 0 && self.link.cmds.push(Cmd::Live(t, ev)).is_ok()
     }
 }
@@ -52,6 +68,8 @@ struct Running {
     voice: VoiceMode,
     params: BTreeMap<String, f32>,
     error: Option<String>,
+    /// New samples haven't reached it yet.
+    resample: bool,
 }
 
 pub struct Studio {
@@ -62,7 +80,10 @@ pub struct Studio {
     last: Option<Project>,
     shape: Vec<TrackShape>,
     live_target: Arc<AtomicU64>,
-    latency: usize,
+    /// How late each track's own output is, in samples.
+    late: HashMap<u64, usize>,
+    /// A device was too busy to take its latest patch.
+    behind: bool,
 }
 
 /// The parts of a track that decide how the rig is wired.
@@ -95,7 +116,8 @@ impl Studio {
             last: None,
             shape: Vec::new(),
             live_target: Arc::new(AtomicU64::new(0)),
-            latency: 0,
+            late: HashMap::new(),
+            behind: false,
         };
         let p = Project::default();
         let score = Score::build(&p, &|_, _| None);
@@ -112,6 +134,12 @@ impl Studio {
 
     // ---- keeping up with the project ---------------------------------------
 
+    /// Edits came faster than the audio thread could take them: call
+    /// [`Studio::sync`] again soon.
+    pub fn behind(&self) -> bool {
+        self.behind
+    }
+
     /// Make the engine match `p`. Cheap when little changed; call it after
     /// every edit, undo and load. Problems are reported per device by
     /// [`Studio::error`]; everything else keeps playing.
@@ -121,8 +149,9 @@ impl Studio {
         let stale = changed_samples(&last.samples, &p.samples);
         let mut fresh: HashMap<u64, Box<Engine>> = HashMap::new();
         let mut alive = HashSet::new();
+        let behind = std::mem::take(&mut self.behind);
         for t in p.all_tracks() {
-            let same = stale.is_empty() && last.track(t.id).is_some_and(|o| Arc::ptr_eq(o, t));
+            let same = stale.is_empty() && !behind && last.track(t.id).is_some_and(|o| Arc::ptr_eq(o, t));
             for d in t.devices() {
                 alive.insert(d.id);
                 if same && self.devices.contains_key(&d.id) {
@@ -169,13 +198,19 @@ impl Studio {
                 host.set_param(k, *v);
             }
             fresh.insert(d.id, Box::new(engine));
-            let run = Running { host, patch: d.patch.clone(), voice: d.voice, params: d.params.clone(), error };
+            let run = Running { host, patch: d.patch.clone(), voice: d.voice, params: d.params.clone(), error, resample: false };
             self.devices.insert(d.id, run);
             return;
         };
-        let resample = !stale.is_empty() && uses_samples(&d.patch, stale);
-        r.host.set_samples(p.samples.clone(), resample);
-        if !Arc::ptr_eq(&r.patch, &d.patch) || resample {
+        r.resample |= !stale.is_empty() && uses_samples(&d.patch, stale);
+        r.host.set_samples(p.samples.clone(), r.resample);
+        let changed = !Arc::ptr_eq(&r.patch, &d.patch) || r.resample || r.voice != d.voice;
+        if changed && r.host.is_busy() {
+            self.behind = true;
+            return;
+        }
+        if !Arc::ptr_eq(&r.patch, &d.patch) || r.resample {
+            r.resample = false;
             r.error = r.host.load(&d.patch).err().map(|e| e.0);
             r.patch = d.patch.clone();
             // Knobs new to this version of the patch start at their settings.
@@ -248,11 +283,8 @@ impl Studio {
                 }
             }
         }
+        let sides = side_chains(&tracks, &index, &hears);
         // Depth-first order; an edge that would close a loop is dropped.
-        let sides: Vec<Vec<(u64, usize)>> = tracks
-            .iter()
-            .map(|t| t.devices().filter_map(|d| Some((d.id, *index.get(&d.sidechain?)?))).collect())
-            .collect();
         let mut order = Vec::new();
         let mut mark = vec![0u8; tracks.len()];
         let mut dropped = HashSet::new();
@@ -325,7 +357,8 @@ impl Studio {
             rts.push(TrackRt::new(t.id, shared, t.instrument.is_some(), slots, sources, sends));
             deps.push(dep);
         }
-        self.latency = late[master];
+        self.link.mix_delay.store((late[master] as f32).to_bits(), Ordering::Relaxed);
+        self.late = tracks.iter().zip(&late).map(|(t, l)| (t.id, *l)).collect();
         Rig::new(rts, deps)
     }
 
@@ -383,7 +416,16 @@ impl Studio {
     }
     /// Total latency compensation in samples.
     pub fn latency(&self) -> usize {
-        self.latency
+        self.track_latency(MASTER)
+    }
+    /// The same up to the output of one track.
+    pub fn track_latency(&self, track: u64) -> usize {
+        self.late.get(&track).copied().unwrap_or(0)
+    }
+    /// When the start of the song was heard, or would have been, on the clock
+    /// of the sound card. `None` before anything was played.
+    pub fn heard_from(&self) -> Option<f64> {
+        Some(f64::from_bits(self.link.heard_from.load(Ordering::Relaxed))).filter(|t| !t.is_nan())
     }
 
     // ---- live playing --------------------------------------------------------
@@ -525,4 +567,39 @@ fn score_changed(a: &Project, b: &Project) -> bool {
                 || (!b.automation.is_empty()
                     && a.devices().map(|d| (d.id, Arc::as_ptr(&d.patch))).ne(b.devices().map(|d| (d.id, Arc::as_ptr(&d.patch))))))
     })
+}
+
+/// (device, track it listens to) for every track, without those that would
+/// close a loop: they give way, not the tracks that are heard.
+fn side_chains(
+    tracks: &[&Arc<Track>],
+    index: &HashMap<u64, usize>,
+    hears: &[Vec<(usize, Option<usize>)>],
+) -> Vec<Vec<(u64, usize)>> {
+    let mut all: Vec<Vec<usize>> = hears.iter().map(|h| h.iter().map(|x| x.0).collect()).collect();
+    let mut out = vec![Vec::new(); tracks.len()];
+    for (i, t) in tracks.iter().enumerate() {
+        for d in t.devices() {
+            let from = d.sidechain.and_then(|s| index.get(&s).copied());
+            if let Some(from) = from.filter(|&f| !is_heard_by(&all, i, f)) {
+                all[i].push(from);
+                out[i].push((d.id, from));
+            }
+        }
+    }
+    out
+}
+
+/// Does what `a` plays arrive at `b`, directly or through others?
+fn is_heard_by(hears: &[Vec<usize>], a: usize, b: usize) -> bool {
+    let (mut seen, mut next) = (vec![false; hears.len()], vec![b]);
+    while let Some(i) = next.pop() {
+        if i == a {
+            return true;
+        }
+        if !std::mem::replace(&mut seen[i], true) {
+            next.extend(&hears[i]);
+        }
+    }
+    false
 }

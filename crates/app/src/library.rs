@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use innards_engine::file;
 use innards_song::Device;
+use innards_song::file::write_text;
 
 const RECENT: usize = 12;
 
@@ -31,6 +32,10 @@ impl Library {
     /// Somewhere else (tests).
     pub fn at(root: &Path) -> Self {
         Self { root: root.into() }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 
     /// Where new songs are saved unless the user picks another folder.
@@ -78,7 +83,7 @@ impl Library {
         p.meta.voice = Some(d.voice);
         std::fs::create_dir_all(self.devices_dir()).map_err(|e| e.to_string())?;
         let path = self.devices_dir().join(format!("{name}.device"));
-        std::fs::write(&path, file::save(&patch)).map_err(|e| e.to_string())?;
+        write_text(&path, &file::save(&patch))?;
         Ok(Saved { name: name.into(), path })
     }
 
@@ -94,7 +99,7 @@ impl Library {
     /// Keep a small text file. Only for things that may get lost.
     pub fn write(&self, name: &str, text: &str) {
         let _ = std::fs::create_dir_all(&self.root);
-        let _ = std::fs::write(self.root.join(name), text);
+        let _ = write_text(&self.root.join(name), text);
     }
 
     /// Recently opened projects that still exist, latest first.
@@ -111,7 +116,7 @@ impl Library {
         let text: Vec<String> = v.iter().map(|p| p.display().to_string()).collect();
         // Losing this list is harmless.
         let _ = std::fs::create_dir_all(&self.root);
-        let _ = std::fs::write(self.root.join("recent.txt"), text.join("\n"));
+        let _ = write_text(&self.root.join("recent.txt"), &text.join("\n"));
     }
 }
 

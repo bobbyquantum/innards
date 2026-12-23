@@ -121,7 +121,8 @@ impl ParamSpec {
     /// Value → knob position 0..1.
     pub fn to_unit(&self, v: f32) -> f32 {
         let (lo, hi) = (self.min, self.max);
-        if hi <= lo {
+        // Also when a damaged file has no numbers here.
+        if hi.partial_cmp(&lo) != Some(std::cmp::Ordering::Greater) {
             return 0.0;
         }
         let v = v.clamp(lo, hi);

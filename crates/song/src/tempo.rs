@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{PPQ, Tick};
+use crate::model::{FASTEST, PPQ, SLOWEST, Tick};
 
 /// Tempo from `tick` onwards.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -23,12 +23,12 @@ impl TempoMap {
         let mut p: Vec<TempoPoint> = points.to_vec();
         p.sort_by_key(|p| p.tick);
         let first = p.iter().rfind(|p| p.tick <= 0).or(p.first()).map_or(120.0, |p| p.bpm);
-        let mut segs = vec![(0.0, 0.0, first.clamp(5.0, 999.0))];
+        let mut segs = vec![(0.0, 0.0, first.clamp(SLOWEST, FASTEST))];
         for t in p.iter().filter(|p| p.tick > 0) {
             let (tick0, sec0, bpm0) = segs[segs.len() - 1];
             let tick = t.tick as f64;
             let sec = sec0 + (tick - tick0) * 60.0 / (bpm0 * PPQ as f64);
-            segs.push((tick, sec, t.bpm.clamp(5.0, 999.0)));
+            segs.push((tick, sec, t.bpm.clamp(SLOWEST, FASTEST)));
         }
         Self { segs }
     }

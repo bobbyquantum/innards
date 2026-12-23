@@ -1,6 +1,6 @@
 //! The frame, start screen and browser, used the way a person would.
 
-use innards_ui::{Headless, Rect, Vec2};
+use innards_ui::{App, Headless, Rect, Vec2};
 
 use super::Shell;
 use crate::desk::{Desk, Place};
@@ -92,6 +92,84 @@ fn unsaved_work_is_asked_about_before_another_song_opens() {
     h.click_on("Don't save").frame(&mut shell);
     arrive(&mut shell, &mut h);
     assert_ne!(shell.desk.p.name, "Mine");
+}
+
+#[test]
+fn closing_asks_about_unsaved_work() {
+    let (mut nothing, _) = home("close", 0);
+    assert!(nothing.close_requested());
+    let (mut shell, mut h) = song("close-song");
+    shell.desk.rename("Mine");
+    assert!(!shell.close_requested());
+    h.frame(&mut shell).wait(300).frame(&mut shell);
+    h.key("escape").wait(300).frame(&mut shell).frame(&mut shell);
+    assert!(!h.quit_requested());
+    // The same by key.
+    h.key("cmd+q").frame(&mut shell).wait(300).frame(&mut shell);
+    assert!(!h.quit_requested());
+    h.click_on("Don't save").frame(&mut shell).frame(&mut shell);
+    assert!(h.quit_requested());
+}
+
+#[test]
+fn a_failed_save_does_not_quit_later() {
+    let (mut shell, mut h) = song("failed");
+    let dir = std::env::temp_dir().join(format!("innards-failed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp");
+    // A file is in the way of the song's folder.
+    std::fs::write(dir.join("song"), "").expect("temp");
+    shell.desk.path = Some(dir.join("song"));
+    shell.desk.rename("Mine");
+    assert!(!shell.close_requested());
+    h.frame(&mut shell).wait(300).frame(&mut shell);
+    h.click_on("Save").frame(&mut shell).wait(300).frame(&mut shell).frame(&mut shell);
+    assert!(shell.desk.is_dirty() && !h.quit_requested());
+    std::fs::remove_file(dir.join("song")).expect("temp");
+    h.key("cmd+s").frame(&mut shell).wait(300).frame(&mut shell).frame(&mut shell);
+    assert!(!shell.desk.is_dirty() && !h.quit_requested());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn dropping_files_at_home_loses_nothing() {
+    let (mut shell, mut h) = song("drop");
+    shell.desk.rename("Mine");
+    let dir = std::env::temp_dir().join(format!("innards-drop-{}", std::process::id()));
+    innards_song::file::save(&fixture::groove(), &dir.join("other")).expect("temp");
+    shell.desk.surface_to(0);
+    h.wait(600).frame(&mut shell);
+    shell.files_dropped(&[dir.join("other")], innards_ui::vec2(700.0, 400.0));
+    h.frame(&mut shell).wait(300).frame(&mut shell);
+    assert!(h.ui().any_popup_open());
+    h.key("escape").wait(300).frame(&mut shell).wait(300).frame(&mut shell);
+    assert_eq!((shell.desk.opening(), shell.desk.p.name.as_str()), (None, "Mine"));
+    let wav = std::fs::read_dir(dir.join("other/samples")).expect("samples").flatten().next().expect("one").path();
+    let clips = |s: &Shell| s.desk.p.tracks.iter().map(|t| t.clips.len()).sum::<usize>();
+    let n = clips(&shell);
+    shell.files_dropped(&[wav], innards_ui::vec2(700.0, 400.0));
+    assert_eq!(shell.desk.p.name, "Mine");
+    assert!(clips(&shell) > n);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn unsaved_work_of_a_crashed_run_is_offered() {
+    let lib = library("crashed", 0);
+    let mut before = Desk::offline_at(lib.clone());
+    before.open(fixture::song(), None);
+    before.rename("Almost lost");
+    before.autosave_now();
+    before.finish_copy();
+    drop(before);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let mut shell = Shell::new(Desk::offline_at(lib));
+    let mut h = Headless::new(1440, 900, 1.0).expect("headless");
+    h.wait(300).frame(&mut shell).wait(300).frame(&mut shell);
+    h.click_on("Get it back").frame(&mut shell);
+    arrive(&mut shell, &mut h);
+    assert_eq!(shell.desk.p.name, "Almost lost");
+    assert!(shell.desk.is_dirty());
 }
 
 /// A shell with the fixture song open.
@@ -211,4 +289,70 @@ fn cost_of_frames() {
     time(&mut shell, &mut h, "song and browser, searching");
     h.key("escape").frame(&mut shell).key("escape").frame(&mut shell).key("cmd+k");
     time(&mut shell, &mut h, "song and palette");
+}
+
+const KEYS: [&str; 58] = [
+    "space", "enter", "escape", "tab", "backspace", "delete", "left", "right", "up", "down", "shift+left", "shift+right",
+    "alt+left", "alt+right", "alt+up", "shift+up", "shift+down", "cmd+left", "cmd+right", "home", "end", "cmd+z", "cmd+z", "shift+cmd+z", "cmd+a",
+    "cmd+c", "cmd+x", "cmd+v", "cmd+v", "cmd+d", "cmd+e", "cmd+k", "cmd+j", "cmd+l", "cmd+t", "cmd+g", "cmd+u", "cmd+i",
+    "cmd+b", "cmd+up", "cmd+down", "r", "l", "m", "s", "q", "a", "b", "c", "d", "e", "x", "1", "2", "3", "shift+t", "?", "/",
+];
+
+/// Somebody's cat on the trackpad and the keyboard.
+fn monkey(seed: u64, steps: usize) {
+    use crate::desk::torture::{Dice, check};
+    let mut r = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let mut desk = Desk::offline_at(library(&format!("monkey-{seed}"), 3));
+    desk.open(fixture::groove(), None);
+    let mut shell = Shell::new(desk);
+    shell.show_demos(fixture::demos(5));
+    let mut h = Headless::new(1280, 800, 1.0).expect("headless");
+    h.wait(300).frame(&mut shell);
+    let mut log: Vec<String> = Vec::new();
+    for i in 0..steps {
+        let mut at = || innards_ui::vec2(r.below(1280) as f32, r.below(800) as f32);
+        let (a, b) = (at(), at());
+        let near = a + (b - a) * 0.1;
+        let key = r.pick(&KEYS).unwrap_or("space");
+        let what = r.below(20);
+        log.push(format!("{what} {a:?} {b:?} {key}"));
+        println!("{i}: {}", log[i]);
+        match what {
+            0..=5 => h.click(a),
+            6 | 7 => h.double_click(a),
+            8 => h.right_click(a),
+            9 => h.drag(a, b),
+            10 | 11 => h.drag(a, near),
+            12 => h.drag_hold(a, b).key("escape").release(innards_ui::MouseButton::Primary),
+            13 => h.move_to(a).scroll(b.x - 640.0, b.y - 400.0),
+            14 => h.move_to(a).pinch(0.5 + b.x / 1280.0),
+            15 => h.type_text(["12", "-9999999", "1e30", "名", ""][r.below(5)]).key("enter"),
+            _ => h.key(key),
+        };
+        h.frame(&mut shell);
+        if r.chance(4) {
+            h.wait(200).frame(&mut shell);
+        }
+        shell.desk.run(0.01);
+        shell.desk.finish_jobs();
+        check(&shell.desk.p, &format!("seed {seed}, step {i}: {:?}", &log[i.saturating_sub(5)..]));
+        if h.quit_requested() {
+            break;
+        }
+    }
+}
+
+#[test]
+fn a_cat_on_the_keyboard_breaks_nothing() {
+    for seed in 1..=3 {
+        monkey(seed, 700);
+    }
+}
+
+#[test]
+#[ignore = "takes minutes; look for new trouble with this"]
+fn many_cats() {
+    for seed in 100..=130 {
+        monkey(seed, 1500);
+    }
 }
