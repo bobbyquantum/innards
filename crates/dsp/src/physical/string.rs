@@ -1,7 +1,7 @@
 //! Plucked string: a waveguide loop with separate control of the decay of the
 //! fundamental and of the highs, stiffness, plucking point and body.
 
-use super::line::{Line, Loss, MIN_DELAY, allpass_delay};
+use super::line::{Doze, Line, Loss, MIN_DELAY, allpass_delay};
 use super::modes::{Modes, Strike, fall};
 use crate::kernel::{Config, Kernel, KernelDef, MakeCtx, Rng, port};
 use crate::osc::LEVEL;
@@ -180,6 +180,7 @@ struct PluckedString {
     trig: Edge,
     body: BodyFilter,
     dc: DcBlock,
+    doze: Doze,
 }
 
 impl PluckedString {
@@ -212,6 +213,7 @@ impl PluckedString {
             trig: Edge::default(),
             body: BodyFilter::new(cfg.mode as usize, sr),
             dc: DcBlock::new(sr),
+            doze: Doze::default(),
         }
     }
 
@@ -257,6 +259,21 @@ impl PluckedString {
         }
     }
 
+    /// Forget everything that moves.
+    fn silence(&mut self) {
+        self.line.clear();
+        self.lp = 0.0;
+        self.ap = [0.0; STAGES];
+        self.count = 0;
+        self.fresh = true;
+        self.fade = 0.0;
+        self.strike = Strike::default();
+        self.burst = 0.0;
+        self.burst_lp = [0.0; 2];
+        self.body.clear();
+        self.dc.clear();
+    }
+
     fn pluck(&mut self, inp: &[&[f32]], i: usize) {
         let vel = fin(inp[2][i], 0.0, 1.0);
         let hard = fin(inp[6][i], 0.0, 1.0);
@@ -287,6 +304,10 @@ impl Kernel for PluckedString {
         let most = self.line.max_delay();
         for i in 0..out[0].len() {
             let hit = self.trig.rise(inp[1][i]);
+            if self.doze.sleeps(hit || inp[4][i] != 0.0) {
+                out[0][i] = 0.0;
+                continue;
+            }
             if self.count == 0 || hit {
                 self.control(inp, i);
                 self.count = HOP;
@@ -341,24 +362,19 @@ impl Kernel for PluckedString {
                 self.line.add(1.0 + point.clamp(0.01, 0.99) * d, -x);
             }
             let v = self.dc.next(y);
-            out[0][i] = self.body.next(v, fin(inp[12][i], 0.0, 1.0));
+            let v = self.body.next(v, fin(inp[12][i], 0.0, 1.0));
+            out[0][i] = v;
+            if self.doze.hear(v.abs().max(y.abs()), d) {
+                self.silence();
+            }
         }
     }
 
     fn reset(&mut self) {
         self.rng = Rng::new(self.seed);
-        self.line.clear();
-        self.lp = 0.0;
-        self.ap = [0.0; STAGES];
-        self.count = 0;
-        self.fresh = true;
-        self.fade = 0.0;
-        self.strike = Strike::default();
-        self.burst = 0.0;
-        self.burst_lp = [0.0; 2];
+        self.silence();
         self.trig = Edge::default();
-        self.body.clear();
-        self.dc.clear();
+        self.doze = Doze::default();
     }
 
     fn telemetry(&self, out: &mut [f32]) -> usize {
@@ -479,6 +495,23 @@ mod tests {
         assert!(ring > -45.0);
         println!("vibrato hiss {:.0} dB", db(hiss));
         assert!(db(hiss) < -75.0);
+    }
+
+    #[test]
+    fn sleeps_in_silence_and_wakes_unchanged() {
+        let n = 96_000;
+        let (mut t, mut late) = (vec![0.0; n], vec![0.0; n]);
+        (t[0], t[90_000], late[90_000]) = (1.0, 1.0, 1.0);
+        let gate: Vec<f32> = (0..n).map(|i| !(4000..80_000).contains(&i) as u8 as f32).collect();
+        // No randomness, or the second pluck could not equal a first one.
+        let play = |t: &[f32]| {
+            let mut k = make("string", &Config::default(), SR, &SamplePool::default());
+            run("string", k.as_mut(), &[("trig", t), ("gate", &gate), ("noise", &[0.0])], n).remove(0)
+        };
+        let (x, fresh) = (play(&t), play(&late));
+        assert!(peak(&x[..4000]) > 0.05);
+        assert!(x[60_000..90_000].iter().all(|v| *v == 0.0), "still computing");
+        assert!(x[90_000..].iter().zip(&fresh[90_000..]).all(|(a, b)| a == b));
     }
 
     #[test]
