@@ -111,6 +111,8 @@ enum Sound {
 
 pub struct Desk {
     pub p: Project,
+    /// Counts opened projects, for views that start afresh with each.
+    pub songs: u64,
     history: History,
     saved: u64,
     pub path: Option<PathBuf>,
@@ -172,6 +174,7 @@ impl Desk {
     fn with(studio: Studio, sound: Sound, library: Library) -> Self {
         Self {
             p: Project::default(),
+            songs: 0,
             history: History::default(),
             saved: 0,
             path: None,
@@ -475,6 +478,11 @@ impl Desk {
         self.recording.is_some()
     }
 
+    /// The track being recorded on and where the recording began.
+    pub fn recording_on(&self) -> Option<(u64, Tick)> {
+        self.recording.as_ref().map(|t| (t.track, t.from))
+    }
+
     /// Record notes into the selected instrument track, or the microphone
     /// into the selected audio track, from the cursor on.
     pub fn record(&mut self) {
@@ -558,20 +566,22 @@ impl Desk {
     }
 
     /// Read a WAV file and put it on an audio track at `at`; makes a new
-    /// track if `track` isn't an audio track.
-    pub fn import(&mut self, file: &Path, track: Option<u64>, at: Tick) {
+    /// track if `track` isn't an audio track. Returns the clip.
+    pub fn import(&mut self, file: &Path, track: Option<u64>, at: Tick) -> Option<u64> {
         let s = match Sample::load_wav(file) {
             Ok(s) => s,
-            Err(e) => return self.complain(format!("Can't read {}: {e}", file.display())),
+            Err(e) => {
+                self.complain(format!("Can't read {}: {e}", file.display()));
+                return None;
+            }
         };
         let stem = file.file_stem().map_or("audio".into(), |s| s.to_string_lossy().to_string());
         let name = if self.p.samples.get(&stem).is_some() { self.fresh_sample_name(&stem) } else { stem.clone() };
-        let audio = track.filter(|t| self.p.track(*t).is_some_and(|t| t.kind == TrackKind::Audio));
-        let track = audio.unwrap_or_else(|| {
-            let hue = self.next_hue();
-            self.edit("Add track", |p| p.add_track(&stem, TrackKind::Audio, hue))
-        });
-        self.place_sample(track, at, &name, Arc::new(s));
+        let (s, hue) = (Arc::new(s), self.next_hue());
+        let (track, clip) = self.edit("Add audio", |p| crate::views::arrange::add_sample(p, track, at, &name, &s, hue));
+        self.select_track(track);
+        self.sel.clips = [clip].into();
+        Some(clip)
     }
 
     pub fn toggle_loop(&mut self) {
@@ -631,6 +641,7 @@ impl Desk {
     pub fn open(&mut self, p: Project, path: Option<PathBuf>) {
         self.studio.stop();
         self.p = p;
+        self.songs += 1;
         if let Some(dir) = &path {
             self.library.remember(dir);
         }

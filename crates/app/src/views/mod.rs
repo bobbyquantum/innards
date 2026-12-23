@@ -90,9 +90,15 @@ impl Views {
             }
             desk.new_song();
         }
-        let (track, tick) = self.arrange.at(desk, at).unwrap_or((desk.sel.track, desk.cursor));
+        let (track, mut tick) = self.arrange.at(desk, at).unwrap_or((desk.sel.track, desk.cursor));
         for f in files {
-            desk.import(f, track, tick);
+            let clip = desk.import(f, track, tick);
+            // Several files on one track follow each other.
+            if let Some((t, c)) = clip.and_then(|c| desk.p.clip(c))
+                && Some(t.id) == track
+            {
+                tick = c.end();
+            }
         }
     }
 }
