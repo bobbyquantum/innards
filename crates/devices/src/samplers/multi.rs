@@ -315,13 +315,13 @@ fn common(held: bool) -> Vec<Preset> {
     let (short, late) = if held { (0.22, 0.35) } else { (0.0, 0.03) };
     vec![
         p("under water", &["dark", "soft"], &[("cutoff", 520.0), ("resonance", 0.3), ("key follow", 0.7), ("chorus", 0.6), ("hall", 0.4), ("level", 1.0)]),
-        p("slow swell", &["pad", "ambient"], &[("attack", 1.2), ("release", 2.5), ("bite", -0.35), ("bite decay", 2.5), ("chorus", 0.4), ("hall", 0.6), ("level", 1.0)]),
-        p("short and dry", &["pluck", "tight"], &[("start", short), ("attack", 0.002), ("decay", 0.4), ("sustain", 0.0), ("release", 0.12), ("bite", 0.4), ("bite decay", 0.12), ("cutoff", 2500.0), ("hall", 0.0), ("chorus", 0.0), ("level", if held { 2.0 } else { -0.5 })]),
+        p("slow swell", &["pad", "ambient"], &[("attack", 1.2), ("release", 2.5), ("bite", -0.35), ("bite decay", 2.5), ("chorus", 0.4), ("hall", 0.6), ("level", 2.0)]),
+        p("short and dry", &["pluck", "tight"], &[("start", short), ("attack", 0.002), ("decay", 0.4), ("sustain", 0.0), ("release", 0.12), ("bite", 0.4), ("bite decay", 0.12), ("cutoff", 2500.0), ("hall", 0.0), ("chorus", 0.0), ("level", if held { 3.5 } else { 1.0 })]),
         p("slow wah", &["moving", "funky"], &[("lfo rate", 0.9), ("wah", 0.8), ("cutoff", 1400.0), ("resonance", 0.55), ("vibrato", 0.0), ("level", -2.5)]),
         p("giant", &["low", "cinematic"], &[("tune", -12.0), ("cutoff", 5000.0), ("release", 1.2), ("hall", 0.55), ("width", 1.6), ("level", -4.0)]),
         p("miniature", &["high", "bright"], &[("tune", 12.0), ("cutoff", 14_000.0), ("release", 0.4), ("hall", 0.3), ("chorus", 0.2), ("level", -1.0)]),
         p("torn speaker", &["distorted", "lo-fi"], &[("dirt", 0.9), ("cutoff", 2200.0), ("resonance", 0.45), ("width", 0.2), ("touch", 0.8), ("hall", 0.05), ("level", -2.0)]),
-        p("ghost", &["ambient", "eerie"], &[("start", late), ("attack", 0.15), ("release", 3.0), ("vibrato", 0.35), ("lfo rate", 3.4), ("chorus", 0.8), ("hall", 0.8), ("width", 1.8), ("level", if held { -3.0 } else { -1.5 })]),
+        p("ghost", &["ambient", "eerie"], &[("start", late), ("attack", 0.15), ("release", 3.0), ("vibrato", 0.35), ("lfo rate", 3.4), ("chorus", 0.8), ("hall", 0.8), ("width", 1.8), ("level", if held { -3.0 } else { 0.0 })]),
     ]
 }
 
