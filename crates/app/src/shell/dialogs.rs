@@ -174,7 +174,11 @@ impl Shell {
             r.take_bottom(16.0);
             film(ui, &self.desk.p, r.take_top(64.0), None);
             r.take_top(10.0);
-            let text = format!("“{}” has changes that aren't saved. Without them it goes back to how it was.", self.desk.p.name);
+            let name = &self.desk.p.name;
+            let text = match self.desk.path {
+                Some(_) => format!("“{name}” has changes that aren't saved. Without them it goes back to how it was."),
+                None => format!("“{name}” has never been saved. If you don't save it now, it is gone."),
+            };
             ui.p.paragraph(r, Align::Left, &text, &theme::body().color(theme::BONE_DIM));
             let enter = ui.key_pressed(Key::Enter);
             let save = Button::new("Save").primary().show(ui, buttons.take_right(88.0)).clicked || enter;
