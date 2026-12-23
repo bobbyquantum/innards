@@ -1,17 +1,77 @@
 //! Everything that can be added or opened, by name: stock devices, presets,
 //! the user's own devices, songs, tracks.
 
+use std::sync::OnceLock;
+
 use innards_content::songs;
 use innards_song::TrackKind;
 use innards_ui::Icon;
 use innards_ui::widgets::PaletteItem;
 
-use crate::desk::{Desk, Place};
+use crate::desk::{Desk, Place, Wish};
+
+/// A stock device as it stands on the shelf.
+#[derive(Clone, Debug)]
+pub struct Product {
+    pub id: &'static str,
+    pub name: String,
+    pub category: String,
+    pub blurb: String,
+    pub hue: f32,
+    pub effect: bool,
+    /// Name and tags.
+    pub presets: Vec<(&'static str, &'static [&'static str])>,
+}
+
+/// Names on the shelf begin with a capital.
+fn capital(s: &str) -> String {
+    // The dot is for ids.
+    let s = s.replace('.', " ");
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+}
+
+static SHELF: OnceLock<Vec<Product>> = OnceLock::new();
+
+/// All stock devices. The first call builds every one of them, which takes a
+/// moment: see [`ready`].
+pub fn stock() -> &'static [Product] {
+    SHELF.get_or_init(|| {
+        let product = |d: &'static innards_devices::DeviceDef| {
+            let p = innards_devices::patch(d.id)?;
+            Some(Product {
+                id: d.id,
+                name: capital(&p.name),
+                category: p.meta.category.clone(),
+                blurb: p.meta.blurb.clone(),
+                hue: p.meta.hue,
+                effect: !p.inputs.is_empty(),
+                presets: (d.presets)().iter().map(|q| (q.name, q.tags)).collect(),
+            })
+        };
+        innards_devices::devices().filter_map(product).collect()
+    })
+}
+
+/// [`stock`] without waiting: `None` while it is being built elsewhere.
+pub fn ready() -> Option<&'static [Product]> {
+    static ASKED: OnceLock<()> = OnceLock::new();
+    ASKED.get_or_init(|| {
+        std::thread::spawn(stock);
+    });
+    SHELF.get().map(Vec::as_slice)
+}
+
+pub fn product(id: &str) -> Option<&'static Product> {
+    stock().iter().find(|p| p.id == id)
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Entry {
     /// Stock device, optionally with a preset.
-    Device { id: &'static str, name: String, category: String, preset: Option<&'static str> },
+    Device { id: &'static str, name: &'static str, category: &'static str, preset: Option<&'static str> },
+    /// Saved by the user.
+    Own(crate::library::Saved),
     Demo(&'static str),
     Track { id: u64, name: String },
 }
@@ -21,8 +81,9 @@ impl Entry {
         let (name, category, icon) = match self {
             Entry::Device { name, category, preset, .. } => match preset {
                 Some(p) => (format!("{p} ({name})"), "Preset".into(), super::category_icon(category)),
-                None => (name.clone(), "Add device".into(), super::category_icon(category)),
+                None => (name.to_string(), "Add device".into(), super::category_icon(category)),
             },
+            Entry::Own(s) => (s.name.clone(), "Add my device".into(), Icon::Star),
             Entry::Demo(id) => (songs::find(id).map_or("", |s| s.title).into(), "Open demo".into(), Icon::Waveform),
             Entry::Track { name, .. } => (name.clone(), "Go to track".to_string(), Icon::Mixer),
         };
@@ -32,11 +93,8 @@ impl Entry {
     pub fn run(&self, desk: &mut Desk) {
         match self {
             Entry::Device { id, preset, .. } => desk.add_stock(id, *preset),
-            Entry::Demo(id) => {
-                if let Some(s) = songs::find(id) {
-                    desk.open_demo(s, true);
-                }
-            }
+            Entry::Own(s) => desk.add_own(s),
+            Entry::Demo(id) => desk.wishes.extend(songs::find(id).map(Wish::Demo)),
             Entry::Track { id, .. } => {
                 desk.select_track(*id);
                 desk.go([Place::Track(*id)]);
@@ -46,15 +104,11 @@ impl Entry {
 }
 
 /// All stock devices and presets.
-pub fn devices() -> Vec<Entry> {
-    let mut out = Vec::new();
-    for d in innards_devices::devices() {
-        let Some(p) = innards_devices::patch(d.id) else { continue };
-        let entry = |preset| Entry::Device { id: d.id, name: p.name.clone(), category: p.meta.category.clone(), preset };
-        out.push(entry(None));
-        out.extend((d.presets)().into_iter().map(|q| entry(Some(q.name))));
-    }
-    out
+pub fn devices() -> impl Iterator<Item = Entry> {
+    stock().iter().flat_map(|d| {
+        let entry = |preset| Entry::Device { id: d.id, name: &d.name, category: &d.category, preset };
+        std::iter::once(entry(None)).chain(d.presets.iter().map(move |q| entry(Some(q.0))))
+    })
 }
 
 pub fn entries(desk: &Desk) -> Vec<Entry> {
@@ -62,6 +116,7 @@ pub fn entries(desk: &Desk) -> Vec<Entry> {
     let mut out: Vec<Entry> = songs::SONGS.iter().map(|s| Entry::Demo(s.id)).collect();
     if open {
         out.extend(desk.p.all_tracks().map(|t| Entry::Track { id: t.id, name: t.name.clone() }));
+        out.extend(desk.library.devices().into_iter().map(Entry::Own));
         out.extend(devices());
     }
     out

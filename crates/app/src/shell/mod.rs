@@ -4,15 +4,20 @@
 mod commands;
 mod dialogs;
 mod keys;
+mod sheet;
+mod steps;
+#[cfg(test)]
+mod tests;
 mod top;
 
 use std::cell::RefCell;
 
 use innards_ui::theme;
-use innards_ui::widgets::{Depth, Dive, Palette, RAIL_W, Tabs, depth_rail, splitter};
+use innards_ui::widgets::{Depth, Dive, Palette, PaletteItem, RAIL_W, Tabs, depth_rail, splitter};
 use innards_ui::{App, Icon, Rect, Toast, ToastKind, Ui, ease_out_expo, vec2};
 
 use crate::desk::{Desk, Dock, Place};
+use crate::parts::catalogue::Entry;
 use crate::parts::ear::Ear;
 use crate::views::Views;
 
@@ -28,8 +33,16 @@ pub struct Shell {
     pub dock_open: bool,
     dock_h: f32,
     pub browser_open: bool,
-    browser_w: f32,
+    pub browser_w: f32,
     travel: Travel,
+    pub steps: steps::Steps,
+    /// Times of the taps that set the tempo.
+    taps: Vec<f64>,
+    /// What the open palette offers besides commands.
+    found: Option<(Vec<Entry>, Vec<PaletteItem>)>,
+    /// Where the play and search buttons were drawn.
+    play_at: Option<Rect>,
+    search_at: Option<Rect>,
 }
 
 /// The way through the depths as last seen, and the move being animated.
@@ -95,6 +108,11 @@ fn middle(stage: Rect) -> Rect {
 impl Shell {
     pub fn new(desk: Desk) -> Self {
         Self {
+            steps: steps::Steps::new(desk.is_live()),
+            taps: Vec::new(),
+            found: None,
+            play_at: None,
+            search_at: None,
             desk,
             views: Views::default(),
             ear: Ear::default(),
@@ -113,6 +131,18 @@ impl Shell {
         self.travel.moving = None;
     }
 
+    /// Offer other demos than the real ones (pictures, tests).
+    pub fn show_demos(&mut self, songs: &'static [innards_content::songs::Song]) {
+        self.views.home.songs = songs;
+        self.views.browser.songs = songs;
+    }
+
+    /// Nothing that is on screen is still being made (pictures).
+    pub fn settled(&self) -> bool {
+        let shelf = !self.browser_open || crate::parts::catalogue::ready().is_some();
+        shelf && (*self.desk.place() != Place::Home || self.views.home.is_ready())
+    }
+
     fn stage(&mut self, ui: &mut Ui, stage: Rect) {
         let now = ui.time();
         self.travel.update(&mut self.desk, stage, now);
@@ -127,7 +157,9 @@ impl Shell {
             );
         } else {
             let here = self.desk.place().clone();
-            ui.clip(stage, 0.0, |ui| self.place(ui, stage, &here));
+            // Home has the whole window behind it.
+            let visible = if here == Place::Home { ui.window() } else { stage };
+            ui.clip(visible, 0.0, |ui| self.place(ui, stage, &here));
         }
     }
 
@@ -164,11 +196,14 @@ impl Shell {
         if b.show(ui, close).clicked {
             self.dock_open = false;
         }
-        ui.clip(r, 0.0, |ui| self.views.dock(ui, &mut self.desk, r, head));
+        ui.clip(r.union(head), 0.0, |ui| self.views.dock(ui, &mut self.desk, r, head));
     }
 
     fn rail(&mut self, ui: &mut Ui, r: Rect) {
         let depth: Vec<Place> = self.desk.depth().to_vec();
+        if depth.len() < 2 {
+            return;
+        }
         let names: Vec<String> = depth.iter().map(|p| crate::parts::place_name(&self.desk, p)).collect();
         let levels: Vec<Depth> = depth
             .iter()
@@ -187,6 +222,18 @@ impl Shell {
         }
         let hair = ui.p.hair();
         ui.p.vline(r.right(), r.y, r.bottom(), hair, theme::EDGE);
+    }
+
+    fn first_steps(&mut self, ui: &mut Ui, stage: Rect) {
+        let scene = steps::Scene {
+            playing: self.desk.playing(),
+            depth: self.desk.depth().len(),
+            palette: Palette::is_open(ui),
+            play: self.play_at,
+            stage,
+            search: self.search_at,
+        };
+        self.steps.show(ui, &self.desk.library, &scene);
     }
 
     fn notices(&mut self, ui: &mut Ui) {
@@ -213,7 +260,7 @@ impl App for Shell {
         ui.p.film(r);
         let top = r.take_top(TOP_H);
         let rail = r.take_left(RAIL_W);
-        if self.browser_open {
+        if self.browser_open && self.desk.depth().len() > 1 {
             let drawer = r.take_right(self.browser_w);
             let gap = r.take_right(5.0);
             splitter(ui, "browser", gap, &mut self.browser_w, 220.0..=520.0, true);
@@ -224,6 +271,7 @@ impl App for Shell {
         self.top(ui, top);
         self.dialogs(ui);
         self.palette(ui);
+        self.first_steps(ui, r);
         self.notices(ui);
         self.title(ui);
 
@@ -247,12 +295,21 @@ impl App for Shell {
 impl Shell {
     fn palette(&mut self, ui: &mut Ui) {
         if !Palette::is_open(ui) {
+            self.found = None;
             return;
         }
-        let entries = crate::parts::catalogue::entries(&self.desk);
-        let items: Vec<_> = entries.iter().map(|e| e.item()).collect();
-        if let Some(i) = Palette::show(ui, &items) {
-            entries[i].run(&mut self.desk);
+        // Made once when it opens: nothing changes behind it.
+        let found = match self.found.take() {
+            Some(f) => f,
+            None => {
+                let entries = crate::parts::catalogue::entries(&self.desk);
+                let items = entries.iter().map(|e| e.item()).collect();
+                (entries, items)
+            }
+        };
+        if let Some(i) = Palette::show(ui, &found.1) {
+            found.0[i].run(&mut self.desk);
         }
+        self.found = Some(found);
     }
 }

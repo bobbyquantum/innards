@@ -23,6 +23,18 @@ pub fn fuzzy(query: &str, text: &str) -> Option<(i32, Vec<usize>)> {
     let word_start = |i: usize| {
         i == 0 || !t[i - 1].is_alphanumeric() || (t[i].is_uppercase() && t[i - 1].is_lowercase())
     };
+    // Among equals, short names first.
+    let rank = |score: i32| score * 8 - (t.len() as i32).min(60) / 4;
+    // What was typed, in one piece at the start of a word, beats any
+    // scattered letters.
+    let whole: Vec<char> = query.trim().chars().map(lower).collect();
+    let starts = |i: &usize| word_start(*i) && t[*i..].iter().zip(&whole).all(|(a, b)| lower(*a) == *b);
+    if whole.len() > 1
+        && let Some(i) = (0..(t.len() + 1).saturating_sub(whole.len())).find(starts)
+    {
+        let score = 14 * whole.len() as i32 - (i as i32).min(6);
+        return Some((rank(score), (i..i + whole.len()).collect()));
+    }
     // best[i] = best score of matching q[..=j] with q[j] at t[i].
     const NO: i32 = i32::MIN / 2;
     let mut from: Vec<Vec<usize>> = Vec::with_capacity(q.len());
@@ -70,8 +82,7 @@ pub fn fuzzy(query: &str, text: &str) -> Option<(i32, Vec<usize>)> {
         hits[j] = i;
         i = from[j][i];
     }
-    // Among equals, short names first.
-    Some((score * 8 - (t.len() as i32).min(60) / 4, hits))
+    Some((rank(score), hits))
 }
 
 /// Something to pick besides the commands: devices, presets, tracks.
@@ -327,6 +338,7 @@ mod tests {
         assert!(score("rev", "Reverb") > score("rev", "Forever"));
         assert!(score("ad", "Add device") > score("ad", "Load"));
         assert!(score("sp", "Save project") > score("sp", "Display"));
+        assert!(score("warm", "low, warm coil") > score("warm", "warehouse (metal)"));
         assert_eq!(score("xyz", "Save"), None);
         assert_eq!(fuzzy("sp", "Save project").unwrap().1, vec![0, 5]);
         assert_eq!(fuzzy("", "x").unwrap(), (0, vec![]));

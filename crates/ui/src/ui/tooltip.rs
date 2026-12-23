@@ -16,6 +16,7 @@ pub struct Tip {
     value: String,
     text: String,
     shortcut: String,
+    beside: bool,
 }
 
 impl Tip {
@@ -36,6 +37,14 @@ impl Tip {
     pub fn text(self, text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
+            ..self
+        }
+    }
+    /// Left or right of the widget instead of below, for rows of a list:
+    /// the next ones stay readable.
+    pub fn beside(self) -> Self {
+        Self {
+            beside: true,
             ..self
         }
     }
@@ -138,6 +147,13 @@ fn draw(ui: &mut Ui, tip: &Tip, anchor: Rect) {
     let x = (anchor.center().x - w * 0.5)
         .min(win.right() - w)
         .max(win.x);
+    let (x, y) = if tip.beside {
+        let left = anchor.x - 8.0 - w;
+        let x = if left < win.x { anchor.right() + 8.0 } else { left };
+        (x.min(win.right() - w), anchor.y.min(win.bottom() - h))
+    } else {
+        (x, y)
+    };
     let r = rect(x.round(), y.round(), w, h);
     super::popup_plate(ui, r);
     let mut inside = r.inset_xy(PAD, 7.0);

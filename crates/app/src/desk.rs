@@ -105,6 +105,19 @@ enum Job {
     Export { result: Receiver<Result<PathBuf, String>>, progress: Arc<AtomicU32>, cancel: Arc<AtomicBool> },
 }
 
+/// Something that replaces the open song. The shell asks about unsaved
+/// changes first: push it to [`Desk::wishes`] instead of opening directly.
+#[derive(Clone)]
+pub enum Wish {
+    /// Build a new song, titled for the time that takes.
+    New(&'static str, fn() -> Project),
+    Demo(&'static songs::Song),
+    /// A project folder.
+    File(PathBuf),
+    /// Let the user find one.
+    Browse,
+}
+
 /// Message for the user, shown as a toast by the shell.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notice {
@@ -121,6 +134,8 @@ enum Sound {
 
 pub struct Desk {
     pub p: Project,
+    /// Counts opened projects, for views that start afresh with each.
+    pub songs: u64,
     history: History,
     saved: u64,
     pub path: Option<PathBuf>,
@@ -145,13 +160,26 @@ pub struct Desk {
     pub dive_from: Option<Rect>,
     levels: HashMap<u64, Meter>,
     listen: Option<Listen>,
+    /// Live events (MIDI, letter keys) of this frame.
+    pub heard: Vec<Event>,
+    /// Velocity of each key held down live.
+    pub held: [f32; 128],
+    auditions: Vec<Audition>,
     /// Smoothed playhead.
     now: f64,
 
     recording: Option<Take>,
     pub notices: Vec<Notice>,
+    pub wishes: Vec<Wish>,
     jobs: Vec<Job>,
     autosaved: (Instant, u64),
+}
+
+/// A note played by the interface, with the seconds it still has.
+struct Audition {
+    track: u64,
+    key: u8,
+    left: f32,
 }
 
 struct Take {
@@ -183,6 +211,7 @@ impl Desk {
     fn with(studio: Studio, sound: Sound, library: Library) -> Self {
         Self {
             p: Project::default(),
+            songs: 0,
             history: History::default(),
             saved: 0,
             path: None,
@@ -202,9 +231,13 @@ impl Desk {
             dive_from: None,
             levels: HashMap::new(),
             listen: None,
+            heard: Vec::new(),
+            held: [0.0; 128],
+            auditions: Vec::new(),
             now: 0.0,
             recording: None,
             notices: Vec::new(),
+            wishes: Vec::new(),
             jobs: Vec::new(),
             autosaved: (Instant::now(), 0),
         }
@@ -222,10 +255,15 @@ impl Desk {
         }
     }
 
+    /// With a person in front of it, not a test or a picture.
+    pub fn is_live(&self) -> bool {
+        !matches!(self.sound, Sound::Offline(_))
+    }
+
     pub fn output_name(&self) -> &str {
         match &self.sound {
             Sound::Live(s) => &s.device,
-            _ => "no output",
+            _ => "No output",
         }
     }
     pub fn midi_names(&self) -> &[String] {
@@ -240,6 +278,8 @@ impl Desk {
         }
         self.follow_clock(dt);
         self.check_listening();
+        self.listen();
+        self.end_auditions(dt);
         if let Some(t) = &mut self.recording {
             t.notes.extend(self.studio.recorded());
             if let Some(m) = &mut t.mic {
@@ -270,6 +310,57 @@ impl Desk {
         let ahead = map.tick(map.seconds(self.now) + dt as f64);
         let off = real - ahead;
         self.now = if self.playing() && off.abs() < PPQ as f64 / 5.0 { ahead + off * 0.15 } else { real };
+    }
+
+    /// Take in what is played live.
+    fn listen(&mut self) {
+        self.heard = self.studio.heard();
+        for e in &self.heard {
+            match e {
+                Event::NoteOn { key, velocity, .. } => self.held[*key as usize & 127] = *velocity,
+                Event::NoteOff { key } => self.held[*key as usize & 127] = 0.0,
+                Event::AllNotesOff => self.held = [0.0; 128],
+                _ => {}
+            }
+        }
+    }
+
+    /// Play a note on a track for `seconds`, to hear what is being edited.
+    /// Its end always comes, even if whoever asked for it is gone.
+    pub fn strike(&mut self, track: u64, note: Event, seconds: f32) {
+        let Event::NoteOn { key, .. } = note else { return };
+        self.let_go(track, key);
+        self.studio.live(track, note);
+        self.auditions.push(Audition { track, key, left: seconds });
+    }
+
+    /// Keep a note begun with [`Self::strike`] for at least `seconds` more:
+    /// call it every frame while a button is held.
+    pub fn sustain(&mut self, track: u64, key: u8, seconds: f32) {
+        for a in self.auditions.iter_mut().filter(|a| a.track == track && a.key == key) {
+            a.left = a.left.max(seconds);
+        }
+    }
+
+    pub fn let_go(&mut self, track: u64, key: u8) {
+        if let Some(i) = self.auditions.iter().position(|a| a.track == track && a.key == key) {
+            self.auditions.swap_remove(i);
+            self.studio.live(track, Event::off(key));
+        }
+    }
+
+    /// Keys sounding on a track through [`Self::strike`].
+    pub fn auditions(&self, track: u64) -> impl Iterator<Item = u8> {
+        self.auditions.iter().filter(move |a| a.track == track).map(|a| a.key)
+    }
+
+    fn end_auditions(&mut self, dt: f32) {
+        for a in &mut self.auditions {
+            a.left -= dt;
+        }
+        while let Some(a) = self.auditions.iter().find(|a| a.left <= 0.0) {
+            self.let_go(a.track, a.key);
+        }
     }
 
     /// Reconnect to the (new) default output and look for MIDI devices.
@@ -542,6 +633,11 @@ impl Desk {
         self.recording.is_some()
     }
 
+    /// The track being recorded on and where the recording began.
+    pub fn recording_on(&self) -> Option<(u64, Tick)> {
+        self.recording.as_ref().map(|t| (t.track, t.from))
+    }
+
     /// Record notes into the selected instrument track, or the microphone
     /// into the selected audio track, from the cursor on.
     pub fn record(&mut self) {
@@ -625,20 +721,22 @@ impl Desk {
     }
 
     /// Read a WAV file and put it on an audio track at `at`; makes a new
-    /// track if `track` isn't an audio track.
-    pub fn import(&mut self, file: &Path, track: Option<u64>, at: Tick) {
+    /// track if `track` isn't an audio track. Returns the clip.
+    pub fn import(&mut self, file: &Path, track: Option<u64>, at: Tick) -> Option<u64> {
         let s = match Sample::load_wav(file) {
             Ok(s) => s,
-            Err(e) => return self.complain(format!("Can't read {}: {e}", file.display())),
+            Err(e) => {
+                self.complain(format!("Can't read {}: {e}", file.display()));
+                return None;
+            }
         };
         let stem = file.file_stem().map_or("audio".into(), |s| s.to_string_lossy().to_string());
         let name = if self.p.samples.get(&stem).is_some() { self.fresh_sample_name(&stem) } else { stem.clone() };
-        let audio = track.filter(|t| self.p.track(*t).is_some_and(|t| t.kind == TrackKind::Audio));
-        let track = audio.unwrap_or_else(|| {
-            let hue = self.next_hue();
-            self.edit("Add track", |p| p.add_track(&stem, TrackKind::Audio, hue))
-        });
-        self.place_sample(track, at, &name, Arc::new(s));
+        let (s, hue) = (Arc::new(s), self.next_hue());
+        let (track, clip) = self.edit("Add audio", |p| crate::views::arrange::add_sample(p, track, at, &name, &s, hue));
+        self.select_track(track);
+        self.sel.clips = [clip].into();
+        Some(clip)
     }
 
     pub fn toggle_loop(&mut self) {
@@ -682,6 +780,54 @@ impl Desk {
         self.aim_live();
     }
 
+    /// Add a device the user saved: like [`Self::add_stock`].
+    pub fn add_own(&mut self, s: &crate::library::Saved) {
+        let patch = match self.library.load_device(s) {
+            Ok(p) => p,
+            Err(e) => return self.complain(format!("Can't read {}: {e}", s.name)),
+        };
+        let effect = !patch.inputs.is_empty();
+        let hue = self.next_hue();
+        let track = self.sel.track.and_then(|t| self.p.track(t)).filter(|t| effect || t.kind == TrackKind::Instrument);
+        let track = track.map(|t| t.id);
+        let (track, device) = self.edit(&format!("Add {}", s.name), |p| {
+            let track = track.unwrap_or_else(|| {
+                if effect { MASTER } else { p.add_track(&s.name, TrackKind::Instrument, hue) }
+            });
+            (track, if effect { p.add_insert(track, &patch) } else { p.set_instrument(track, &patch) })
+        });
+        self.select_track(track);
+        self.sel.device = Some(device);
+        self.aim_live();
+    }
+
+    /// Put a sample on an audio track at the cursor: the selected one, or a
+    /// new one. Factory samples come from their recipes.
+    pub fn add_sample(&mut self, name: &str) {
+        let Some(s) = self.p.samples.get(name).cloned().or_else(|| factory::get(name)) else {
+            return self.complain(format!("There is no sample {name}"));
+        };
+        let (track, at, hue) = (self.sel.track, self.cursor, self.next_hue());
+        let (track, clip) = self.edit("Add audio", |p| crate::views::arrange::add_sample(p, track, at, name, &s, hue));
+        self.select_track(track);
+        self.sel.clips = [clip].into();
+    }
+
+    /// A clip or device plays this sample of the pool.
+    pub fn uses_sample(&self, name: &str) -> bool {
+        fn within(p: &Patch, name: &str) -> bool {
+            p.nodes.iter().any(|n| match &n.kind {
+                innards_engine::NodeKind::Prim(innards_engine::Prim::Kernel(k)) => {
+                    k.config.sample.as_deref() == Some(name) || k.config.zones.iter().any(|z| z.sample == name)
+                }
+                innards_engine::NodeKind::Sub(s) => within(s, name),
+                _ => false,
+            })
+        }
+        let in_clip = |c: &Arc<Clip>| matches!(&c.content, Content::Audio(a) if a.sample == name);
+        self.p.tracks.iter().any(|t| t.clips.iter().any(in_clip)) || self.p.devices().any(|d| within(&d.patch, name))
+    }
+
     /// A hue away from the last track's.
     pub fn next_hue(&self) -> f32 {
         let last = self.p.tracks.last().map_or(0.0, |t| t.hue);
@@ -698,6 +844,7 @@ impl Desk {
     pub fn open(&mut self, p: Project, path: Option<PathBuf>) {
         self.studio.stop();
         self.p = p;
+        self.songs += 1;
         if let Some(dir) = &path {
             self.library.remember(dir);
         }
@@ -719,6 +866,16 @@ impl Desk {
         let mut p = Project::new("Untitled", 120.0);
         p.key = Key { root: 9, scale: 2 };
         self.open(p, None);
+    }
+
+    /// Build a new song in the background, then show it.
+    pub fn open_new(&mut self, title: &str, build: fn() -> Project) {
+        self.open_later(title.into(), None, false, move || Ok(build()));
+    }
+
+    /// A song has been opened or made since the program started.
+    pub fn has_song(&self) -> bool {
+        self.history.revision > 0
     }
 
     /// Build a demo song in the background, then show it.
@@ -935,6 +1092,21 @@ mod tests {
         d.redo();
         assert_eq!(d.p.track(t).unwrap().strip.gain_db, -9.0);
         assert!(d.is_dirty());
+    }
+
+    #[test]
+    fn auditions_always_end() {
+        let mut d = Desk::offline();
+        d.strike(7, Event::on(60, 0.8), 0.1);
+        d.strike(7, Event::on(60, 0.8), 0.1);
+        d.strike(7, Event::on(64, 0.8), 0.1);
+        d.tick(0.06);
+        d.sustain(7, 64, 0.1);
+        assert_eq!(d.auditions(7).count(), 2);
+        d.tick(0.06);
+        assert_eq!(d.auditions(7).collect::<Vec<_>>(), [64]);
+        d.tick(0.06);
+        assert_eq!(d.auditions(7).count(), 0);
     }
 
     #[test]

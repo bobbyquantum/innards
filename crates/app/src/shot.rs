@@ -5,7 +5,7 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow, bail};
 use innards_engine::{NodeKind, Prim, patch_at};
 use innards_song::Tick;
-use innards_ui::{App, Headless};
+use innards_ui::{App, Event, Headless, vec2};
 
 use crate::cli::load_song;
 use crate::desk::{Desk, Dock, Place};
@@ -25,6 +25,14 @@ innards shot PLACE OUT.png [options]
   --dock devices|clip|mixer|none     dock under the arrangement
   --browser                          with the browser open
   --track NAME                       select this track
+  --stand-ins N                      N made-up demo songs on the start screen
+  --recent N                         and N made-up recent songs
+  --pointer X,Y                      where the pointer is
+  --browser-width N                  220 to 520
+  --first-steps                      with the notes for beginners
+  --do ACTION                        click:NAME, double:NAME, right:NAME, hover:NAME,
+                                     key:cmd+k, type:TEXT or drag:NAME>X,Y (stays
+                                     held) before the picture; repeatable
 ";
 
 struct Options {
@@ -34,7 +42,13 @@ struct Options {
     seconds: f32,
     dock: String,
     browser: bool,
+    browser_w: f32,
     track: Option<String>,
+    stand_ins: usize,
+    recent: usize,
+    pointer: Option<(f32, f32)>,
+    actions: Vec<String>,
+    first_steps: bool,
 }
 
 pub fn command(args: &[String]) -> Result<()> {
@@ -49,7 +63,13 @@ pub fn command(args: &[String]) -> Result<()> {
         seconds: 1.5,
         dock: "devices".into(),
         browser: false,
+        browser_w: 300.0,
         track: None,
+        stand_ins: 0,
+        recent: 0,
+        pointer: None,
+        actions: Vec::new(),
+        first_steps: false,
     };
     let mut it = args[2..].iter();
     while let Some(a) = it.next() {
@@ -65,6 +85,16 @@ pub fn command(args: &[String]) -> Result<()> {
             "--seconds" => o.seconds = value()?.parse()?,
             "--dock" => o.dock = value()?,
             "--browser" => o.browser = true,
+            "--stand-ins" => o.stand_ins = value()?.parse()?,
+            "--recent" => o.recent = value()?.parse()?,
+            "--first-steps" => o.first_steps = true,
+            "--do" => o.actions.push(value()?),
+            "--pointer" => {
+                let v = value()?;
+                let (x, y) = v.split_once(',').context("a pointer is X,Y")?;
+                o.pointer = Some((x.parse()?, y.parse()?));
+            }
+            "--browser-width" => o.browser_w = value()?.parse()?,
             "--track" => o.track = Some(value()?),
             _ => bail!("unknown option {a}"),
         }
@@ -72,18 +102,69 @@ pub fn command(args: &[String]) -> Result<()> {
     let mut shell = Shell::new(open(&args[0], &o)?);
     shell.dock_open = o.dock != "none";
     shell.browser_open = o.browser;
-    picture(&mut shell, o.size, o.seconds, Path::new(&args[1]))
+    shell.browser_w = o.browser_w;
+    if o.first_steps {
+        shell.steps.again(&shell.desk.library);
+    }
+    if o.stand_ins > 0 {
+        shell.show_demos(crate::fixture::demos(o.stand_ins));
+    }
+    if o.recent > 0 {
+        let dir = std::env::temp_dir().join("innards-stand-ins");
+        let _ = std::fs::remove_dir_all(&dir);
+        shell.desk.library = crate::fixture::library(&dir, o.recent);
+    }
+    let mut view = Headless::new(o.size.0, o.size.1, 2.0)?;
+    if let Some((x, y)) = o.pointer {
+        view.event(Event::PointerMoved(vec2(x, y)));
+    }
+    run(&mut shell, &mut view, o.seconds);
+    for a in &o.actions {
+        act(&mut view, a)?;
+        run(&mut shell, &mut view, 0.5);
+    }
+    view.screenshot(Path::new(&args[1]))
 }
 
-/// Let the interface run for a while with sound, then save what it shows.
-pub fn picture(shell: &mut Shell, (w, h): (u32, u32), seconds: f32, to: &Path) -> Result<()> {
-    let mut view = Headless::new(w, h, 2.0)?;
+/// One thing a user might do.
+fn act(view: &mut Headless, what: &str) -> Result<()> {
+    let (verb, rest) = what.split_once(':').context("an action is VERB:WHAT")?;
+    let at = view.find(rest).map(|r| r.center());
+    let there = || at.with_context(|| format!("there is no `{rest}` to {verb}"));
+    match verb {
+        "click" => view.click(there()?),
+        "double" => view.double_click(there()?),
+        "right" => view.right_click(there()?),
+        "hover" => view.move_to(there()?),
+        "key" => view.key(rest),
+        "type" => view.type_text(rest),
+        "drag" => {
+            let (from, to) = rest.split_once('>').context("a drag is NAME>X,Y")?;
+            let (x, y) = to.split_once(',').context("a drag is NAME>X,Y")?;
+            let from = view.find(from).with_context(|| format!("there is no `{from}` to drag"))?;
+            view.drag_hold(from.center(), vec2(x.parse()?, y.parse()?))
+        }
+        _ => bail!("unknown action {verb}"),
+    };
+    Ok(())
+}
+
+/// Let the interface run for a while with sound.
+fn run(shell: &mut Shell, view: &mut Headless, seconds: f32) {
     let frames = ((seconds * 60.0) as usize).max(30);
     for _ in 0..frames {
         shell.desk.run(1.0 / 60.0);
         view.frame(shell as &mut dyn App);
     }
-    view.screenshot(to)
+    // The start screen makes its pictures in the background.
+    while !shell.settled() {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        view.frame(shell as &mut dyn App);
+    }
+    for _ in 0..frames {
+        shell.desk.run(1.0 / 60.0);
+        view.frame(shell as &mut dyn App);
+    }
 }
 
 fn open(place: &str, o: &Options) -> Result<Desk> {

@@ -98,6 +98,13 @@ impl<'a> TextField<'a> {
             ..Self::new(id)
         }
     }
+    /// With a button to clear it.
+    pub fn clearable(self) -> Self {
+        Self {
+            clearable: true,
+            ..self
+        }
+    }
     pub fn placeholder(self, placeholder: &'a str) -> Self {
         Self {
             placeholder,

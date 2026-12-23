@@ -235,6 +235,9 @@ pub struct Note {
     /// Bend from the previous note instead of striking.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub slide: bool,
+    /// Stays on the page but doesn't sound.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub muted: bool,
     /// Word or syllable for singing instruments; `-` holds the vowel.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub lyric: String,
@@ -242,7 +245,7 @@ pub struct Note {
 
 impl Default for Note {
     fn default() -> Self {
-        Self { start: 0, len: PPQ / 4, key: 60, vel: 0.8, slide: false, lyric: String::new() }
+        Self { start: 0, len: PPQ / 4, key: 60, vel: 0.8, slide: false, muted: false, lyric: String::new() }
     }
 }
 
@@ -601,7 +604,7 @@ impl Clip {
         for r in reps {
             let shift = r * period.unwrap_or(0);
             for (i, n) in notes.iter().enumerate() {
-                if period.is_some_and(|p| n.start >= p) {
+                if n.muted || period.is_some_and(|p| n.start >= p) {
                     continue;
                 }
                 let mut end = n.end() + shift;

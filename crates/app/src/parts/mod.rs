@@ -3,7 +3,11 @@
 pub mod catalogue;
 pub mod ear;
 pub mod nodeface;
+pub mod miniature;
+pub mod payload;
+pub mod peaks;
 pub mod thumb;
+pub mod xray;
 
 use innards_song::TrackKind;
 use innards_ui::theme::{self, Hue, NEUTRAL};
@@ -80,8 +84,23 @@ pub fn category_icon(category: &str) -> Icon {
         "keys" => Icon::Piano,
         "acoustic" | "physical" => Icon::Sine,
         "voice" | "vocal" => Icon::Voice,
+        "strings" | "guitar" => Icon::Sine,
+        "brass" | "winds" => Icon::Speaker,
+        "bells" | "mallets" => Icon::Envelope,
         "circuit" => Icon::Circuit,
         "synth" => Icon::Synth,
+        "bass" => Icon::Saw,
+        "eq" | "filter" => Icon::Fader,
+        "dynamics" => Icon::Envelope,
+        "colour" => Icon::Diode,
+        "delay" => Icon::Steps,
+        "reverb" => Icon::Layers,
+        "movement" => Icon::Sine,
+        "pitch" => Icon::Note,
+        "performance" => Icon::Pads,
+        "spectral" => Icon::Waveform,
+        "mixing" => Icon::Mixer,
+        "utility" => Icon::Knob,
         _ => Icon::Fx,
     }
 }

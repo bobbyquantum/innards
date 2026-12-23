@@ -6,7 +6,7 @@ use innards_ui::{Command, Icon, Key, Ui};
 
 use super::Shell;
 use super::dialogs::Ask;
-use crate::desk::{Dock, Place};
+use crate::desk::{Dock, Place, Wish};
 
 impl Shell {
     pub(super) fn commands(&mut self, ui: &mut Ui) {
@@ -22,7 +22,14 @@ impl Shell {
             self.dialogs.guard(&self.desk, Ask::New);
         }
         if ui.command(file("Open…").shortcut("cmd+o").icon(Icon::Folder)) {
-            self.dialogs.guard(&self.desk, Ask::Open);
+            self.dialogs.guard(&self.desk, Ask::Open(Wish::Browse));
+        }
+        let app = |name| Command::new(name).category("App");
+        if ui.command(app("Settings").shortcut("cmd+,").icon(Icon::Settings)) {
+            self.dialogs.settings_open = true;
+        }
+        if ui.command(app("Keyboard shortcuts").shortcut("?").icon(Icon::Keyboard)) {
+            self.dialogs.sheet_open = true;
         }
         if self.desk.depth().len() < 2 {
             return;
@@ -38,9 +45,6 @@ impl Shell {
         }
         if ui.command(file("Import audio…").shortcut("cmd+shift+i").icon(Icon::Waveform)) {
             self.dialogs.import(ui.waker());
-        }
-        if ui.command(Command::new("Settings").category("App").shortcut("cmd+,").icon(Icon::Settings)) {
-            self.dialogs.settings_open = true;
         }
     }
 
@@ -89,13 +93,15 @@ impl Shell {
             return;
         }
         let t = |name| Command::new(name).category("Transport");
+        // There, Enter adds what is chosen.
+        let busy = self.browser_open && self.views.browser.wants_keys(ui);
         if ui.command(t("Play / stop").shortcut("space").icon(Icon::Play)) {
             self.desk.toggle_play();
         }
         if ui.command(t("Record").shortcut("r").icon(Icon::Record)) {
             self.desk.record();
         }
-        if ui.command(t("Go to start").shortcut("enter").icon(Icon::Rewind)) {
+        if ui.command(t("Go to start").shortcut("enter").icon(Icon::Rewind).enabled(!busy)) {
             self.desk.locate(0);
         }
         if ui.command(t("Loop on / off").shortcut("l").icon(Icon::Loop)) {
@@ -103,6 +109,9 @@ impl Shell {
         }
         if ui.command(t("Metronome").shortcut("k").icon(Icon::Metronome)) {
             self.desk.set_metronome(!self.desk.metronome);
+        }
+        if ui.command(t("Tap tempo").shortcut("shift+t").icon(Icon::Tempo)) {
+            self.tap(ui.time());
         }
         if ui.command(t("Follow playhead").shortcut("f").icon(Icon::Automation)) {
             self.desk.follow = !self.desk.follow;
@@ -126,6 +135,7 @@ impl Shell {
         let v = |name| Command::new(name).category("View");
         if ui.command(v("Browser").shortcut("cmd+b").icon(Icon::Search)) {
             self.browser_open = !self.browser_open;
+            self.views.browser.find = self.browser_open;
         }
         if ui.command(v("Dock").shortcut("cmd+j").icon(Icon::ChevronDown)) {
             self.dock_open = !self.dock_open;
