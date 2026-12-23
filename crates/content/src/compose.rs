@@ -161,6 +161,13 @@ impl Composer {
         self.lane(track, Target::Param { device, name: knob.into() }, points);
     }
 
+    /// Automate a knob in jumps: every value holds until the next point.
+    pub fn switch(&mut self, track: u64, device: u64, knob: &str, points: &[(f64, f32)]) {
+        self.automate(track, device, knob, points);
+        let l = self.track(track).lane_mut(Target::Param { device, name: knob.into() });
+        l.points.iter_mut().for_each(|p| p.hold = true);
+    }
+
     /// Automate a fader, pan or send; points are (bar, value).
     pub fn lane(&mut self, track: u64, target: Target, points: &[(f64, f32)]) {
         let bar = self.bar_beats();
