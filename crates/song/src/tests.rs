@@ -350,3 +350,33 @@ fn projects_survive_saving() {
     // Two devices with the same patch still share it.
     assert!(Arc::ptr_eq(&q.track(t).unwrap().inserts[0].patch, &q.master.inserts[0].patch));
 }
+
+#[test]
+fn latent_effects_stay_in_time_with_the_rest() {
+    use innards_engine::dsp::Config;
+    // A limiter with look-ahead on one of two identical tracks.
+    let mut b = PatchBuilder::new("late");
+    let (l, r) = (b.input("left"), b.input("right"));
+    let k = b.kernel("limit", "limiter", Config { mode: 2, ..Default::default() }, &[("left", l), ("right", r)]);
+    b.output("left", k.out("left"));
+    b.output("right", k.out("right"));
+    let late = b.build();
+
+    let mut p = Project::new("t", 120.0);
+    let bus = p.add_track("bus", TrackKind::Bus, 0.0);
+    for i in 0..2 {
+        let t = p.add_track("a", TrackKind::Instrument, 0.0);
+        p.set_instrument(t, &gate());
+        p.add_notes(t, 0, 2 * PPQ, "", vec![Note::new(1.0, 0.5, 60, 1.0)]);
+        if i == 0 {
+            p.add_insert(t, &late);
+            p.track_mut(t).unwrap().output = Some(bus);
+        }
+    }
+    let r = bounce(&p);
+    // One edge, straight to the sum of both, where the note is.
+    let at = onsets(&r.left);
+    assert_eq!(at.len(), 1);
+    assert!(at[0].abs_diff(BEAT) < 40, "{at:?}");
+    assert!((r.left[BEAT + 40] - 0.5).abs() < 0.03, "{}", r.left[BEAT + 40]);
+}
