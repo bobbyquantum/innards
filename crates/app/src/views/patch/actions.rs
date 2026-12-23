@@ -88,7 +88,6 @@ impl PatchView {
                 let id = here.edit(desk, l, "Insert part", |p| {
                     let id = edits::insert(p, e, &label, kind, at);
                     make_room(p, l, id, e);
-                    step_aside(p, l, id);
                     id
                 });
                 l.expect = id.map(|i| [i].into());
@@ -428,6 +427,7 @@ impl PatchView {
             let p = innards_engine::patch_at_mut(&mut d.patch, path)?;
             edits::settle(p, &places);
             let id = edits::add_knob(p, to, spec, [(at.x - 240.0).round(), (at.y - 17.0).round()]);
+            step_aside(p, l, id);
             edits::show_on_front(Arc::make_mut(&mut d.patch), &name, &section);
             Some(id)
         });
@@ -644,6 +644,7 @@ fn make_room(p: &mut Patch, l: &Level, id: NodeId, e: Edge) {
     if let Some(n) = p.node_mut(id) {
         n.pos = Some([x.round(), at[1].round()]);
     }
+    step_aside(p, l, id);
 }
 
 /// Move a new part to the nearest place where it covers nothing.

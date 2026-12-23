@@ -68,7 +68,12 @@ pub fn arrange(parts: &[Part], links: &[Link]) -> Vec<Vec2> {
     let mut best: Option<(f32, Vec<usize>, Air, Vec<Vec2>)> = None;
     let attempt = |rows: Vec<usize>, air: Air, best: &mut Option<(f32, Vec<usize>, Air, Vec<Vec2>)>| {
         let at = g.compose(&rows, air);
-        let score = g.score(&at, &rows);
+        let looks = g.looks(&at, &rows);
+        // Finding streets takes time: not for what can't win any more.
+        if best.as_ref().is_some_and(|b| looks <= b.0) {
+            return;
+        }
+        let score = looks - g.lost(&at);
         if best.as_ref().is_none_or(|b| score > b.0 + 1e-3) {
             *best = Some((score, rows, air, at));
         }
@@ -101,7 +106,7 @@ pub fn arrange(parts: &[Part], links: &[Link]) -> Vec<Vec2> {
         return at;
     };
     let wide = g.compose(&rows, more);
-    if g.score(&wide, &rows) > score - 0.03 { wide } else { at }
+    if g.looks(&wide, &rows) - g.lost(&wide) > score - 0.03 { wide } else { at }
 }
 
 struct Graph<'a> {
@@ -311,11 +316,12 @@ impl<'a> Graph<'a> {
         (at[l.from] + vec2(a.size.x, a.outs[l.out]), at[l.to] + vec2(0.0, b.ins[l.input]))
     }
 
-    /// How good a picture it is: large on the screen, and easy to follow.
-    fn score(&self, at: &[Vec2], rows: &[usize]) -> f32 {
-        let size = self.bounds(at).size();
-        let zoom = (VIEW.x / size.x).min(VIEW.y / size.y).min(1.15);
-        let boxes: Vec<Rect> = at.iter().zip(self.parts).map(|(q, p)| rect(q.x, q.y, p.size.x, p.size.y)).collect();
+    fn boxes(&self, at: &[Vec2]) -> Vec<Rect> {
+        at.iter().zip(self.parts).map(|(q, p)| rect(q.x, q.y, p.size.x, p.size.y)).collect()
+    }
+
+    /// What it costs that cables run behind boxes.
+    fn lost(&self, at: &[Vec2]) -> f32 {
         let wires: Vec<route::Wire> = self
             .links
             .iter()
@@ -324,7 +330,15 @@ impl<'a> Graph<'a> {
                 route::Wire { a, b, from: l.from, to: l.to, out: l.out }
             })
             .collect();
-        let (_, hidden) = route::lanes(&boxes, &wires);
+        let (_, hidden) = route::lanes(&self.boxes(at), &wires);
+        (hidden / 2500.0).min(0.6)
+    }
+
+    /// How good a picture it is: large on the screen, and easy to follow.
+    fn looks(&self, at: &[Vec2], rows: &[usize]) -> f32 {
+        let size = self.bounds(at).size();
+        let zoom = (VIEW.x / size.x).min(VIEW.y / size.y).min(1.15);
+        let boxes = self.boxes(at);
         let count = rows.iter().max().map_or(1, |m| m + 1);
         let mut folds = 0.0;
         let mut thin = 0.0;
@@ -340,7 +354,7 @@ impl<'a> Graph<'a> {
         let small = (0.6 - zoom).max(0.0) * 1.2;
         // A thread or a tower leaves most of the screen empty.
         let empty = (((size.x / size.y) / (VIEW.x / VIEW.y)).ln().abs() - 0.25).max(0.0) * 0.16;
-        zoom.ln() - small - empty - folds * price - (count - 1) as f32 * 0.07 - thin - (hidden / 2500.0).min(0.6)
+        zoom.ln() - small - empty - folds * price - (count - 1) as f32 * 0.07 - thin
     }
 
     /// Place everything, row by row.

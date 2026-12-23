@@ -1,9 +1,10 @@
 //! Where everything in a patch is.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
 use innards_engine::{Edge, NodeId, NodeKind, Patch, Port, Prim};
 use innards_ui::theme::Hue;
@@ -256,17 +257,46 @@ type Key = (usize, usize, usize, String);
 
 thread_local! {
     static OUTLINES: RefCell<HashMap<Key, Rc<Outline>>> = RefCell::default();
+    /// When the last one was drawn up, and the time spent without a pause.
+    static SPENT: Cell<Option<(Instant, f32)>> = const { Cell::new(None) };
+}
+
+/// The outline of a patch, unless enough of them were drawn up just now: a
+/// device with many sub-patches opens at once and their insides follow within
+/// a few frames.
+pub fn outline_soon(p: &Patch) -> Option<Rc<Outline>> {
+    /// Milliseconds of work in one go, and the pause that ends it.
+    const MOST: f32 = 7.0;
+    const PAUSE: f32 = 4.0;
+    let known = OUTLINES.with_borrow(|all| all.get(&key(p)).cloned());
+    if known.is_some() {
+        return known;
+    }
+    let ms = |t: Instant| t.elapsed().as_secs_f32() * 1000.0;
+    let (last, spent) = SPENT.get().filter(|s| ms(s.0) < PAUSE).unwrap_or((Instant::now(), 0.0));
+    if spent > MOST {
+        // Only the pause since the last one counts.
+        SPENT.set(Some((last, spent)));
+        return None;
+    }
+    let begun = Instant::now();
+    let out = outline(p);
+    SPENT.set(Some((Instant::now(), spent + ms(begun))));
+    Some(out)
+}
+
+fn key(p: &Patch) -> Key {
+    let place = p.nodes.iter().filter_map(|n| n.pos).map(|p| p[0].to_bits() as usize ^ p[1].to_bits() as usize).sum();
+    (p as *const Patch as usize, p.nodes.len() * 1000 + p.edges.len(), place, p.name.clone())
 }
 
 /// Cached; works for patches that have never been laid out.
 pub fn outline(p: &Patch) -> Rc<Outline> {
-    let place: usize = p.nodes.iter().filter_map(|n| n.pos).map(|p| p[0].to_bits() as usize ^ p[1].to_bits() as usize).sum();
-    let key = (p as *const Patch as usize, p.nodes.len() * 1000 + p.edges.len(), place, p.name.clone());
     OUTLINES.with_borrow_mut(|all| {
         if all.len() > 300 {
             all.clear();
         }
-        all.entry(key)
+        all.entry(key(p))
             .or_insert_with(|| {
                 let s = Scene::new(p, &mut HashMap::new());
                 let boxes = s.items.iter().map(|i| (i.rect(), i.face.shape.is_plate())).collect();
@@ -284,7 +314,9 @@ pub fn outline(p: &Patch) -> Rc<Outline> {
 /// The inside of a patch, faintly: as if seen through its case. `light` is
 /// how much runs through a cable, 0..1, by the output it comes from.
 pub fn xray(p: &mut Painter, patch: &Arc<Patch>, r: Rect, hue: Hue, strength: f32, light: &dyn Fn(Port) -> f32) {
-    outline(patch).draw(p, r, hue, strength, light);
+    if let Some(o) = outline_soon(patch) {
+        o.draw(p, r, hue, strength, light);
+    }
 }
 
 /// How much smaller an outline of `world` is drawn in `r`.

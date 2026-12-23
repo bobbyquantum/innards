@@ -14,7 +14,7 @@ mod tests;
 
 pub use draw::{Live, Style, Turned, brief, capital, draw, glass, mini, socket, symbol};
 pub use pictures::unit_curve;
-pub use scene::{Scene, Wire, outline, outline_scale, xray};
+pub use scene::{Scene, Wire, outline, outline_scale, outline_soon, xray};
 pub use schematic::schematic;
 
 use std::collections::HashMap;

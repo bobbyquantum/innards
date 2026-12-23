@@ -413,8 +413,9 @@ impl PatchView {
                 let inner = level_key(&[here.path, &[id]].concat());
                 if let NodeKind::Sub(s) = &n.kind
                     && zoom > 0.2
+                    && let Some(o) = nodeface::outline_soon(s)
                 {
-                    for q in nodeface::outline(s).signals() {
+                    for q in o.signals() {
                         self.probes.want((node_key(inner, q.node), q.port), 0.5);
                     }
                 }
