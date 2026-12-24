@@ -78,15 +78,24 @@ fill the memory or write anywhere else than where it was told to:
 
 A pack has a card: name, maker, words, colour, and what others may do with it.
 **"I'm an organ donor."** gives it to everybody under
-[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/); otherwise the
-maker says it in their own words. The donation covers what the maker made. The
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). "Free, if they
+name me and share alike" is
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), which open
+hardware often uses; the card then also says what it is based on. Otherwise the
+maker says it in their own words. A donation covers what the maker made. The
 stock wiring and factory sounds of innards that may be part of it come under
 the licence of innards.
 
 innards remembers whose something is. What comes out of a pack that isn't a
-donation has that in its wiring (`Meta::from`), wherever it goes, and sounds are
-recognised by what is in them. Such things can still be shared, but nobody can
-donate them for somebody else. This is a reminder between friends, not a lock.
+donation has that in its wiring (`Meta::from`: the work, its maker, and what has
+to be said with it), wherever it goes. Sounds are recognised by what is in them.
+A pack with such things in it names them all on its card (`credits`). If all of
+them are shared alike, so is the pack; if anybody wants to be asked, it can still
+be made, but not given away in either of the two ways. This is a reminder between
+friends, not a lock.
+
+Circuits modelled on real hardware belong into packs and not into innards itself:
+there they can keep the licence of their design.
 
 Packs in the library (`packs/`) are only a shelf. A song has copies of all it
 uses, so removing a pack harms no song.

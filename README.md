@@ -135,7 +135,9 @@ sounds. *Make a pack…* (`⌘K`) puts several into a `.transplant`.
 Each has a card with a name, a maker and what others may do with it. Tick **"I'm
 an organ donor."** to give it to everybody for good
 ([CC0](https://creativecommons.org/publicdomain/zero/1.0/)), or say in your own
-words what you would like. Drop somebody else's on the window to see their card;
+words what you would like. In between is "share alike"
+([CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/)): free for everybody who
+names you and passes it on in the same way. Drop somebody else's on the window to see their card;
 what you keep is in the browser under *Packs*. A song has copies of all it uses,
 so it never needs the pack again.
 

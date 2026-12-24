@@ -985,7 +985,64 @@ fn nobody_donates_the_organs_of_others() {
     let o = innards_song::pack::Opened::at(&dir.join("Mine.organ")).expect("opens");
     assert!(!o.card.donor);
     assert_eq!(o.organs[0].chain.len(), 2);
-    assert_eq!(o.organs[0].chain[0].patch.meta.from, "“House” by Kim");
+    assert_eq!(o.organs[0].chain[0].patch.meta.from[0].work, "“House” by Kim");
+}
+
+/// Some licences ask to be named and kept wherever their work goes.
+#[test]
+fn what_is_shared_alike_stays_so_and_names_everybody() {
+    use innards_song::pack::{Opened, Pack};
+    let (mut shell, mut h) = home("alike", 0);
+    shell.desk.open(fixture::song(), None);
+    let dir = shell.desk.library.root().to_path_buf();
+    let file = crate::packs::tests::someone_elses(&dir, false);
+    let mut theirs: Pack = Opened::at(&file).expect("opens").whole();
+    (theirs.card.alike, theirs.card.terms) = (true, "A design by Lee, CC BY-SA 3.0".into());
+    theirs.save(&file).expect("saved");
+    shell.desk.arrived.push_back(file.clone());
+    settle(&mut shell, &mut h);
+    picture(&mut h, "pack-alike-card");
+    h.click_on("Not now");
+    settle(&mut shell, &mut h);
+    let at = shell.desk.packs.keep(&shell.desk.library, &file).expect("kept");
+    shell.desk.sel.track = None;
+    shell.desk.put_organ(&at, 0, crate::desk::Room::Free);
+    let id = shell.desk.p.tracks.last().and_then(|t| t.instrument.as_ref()).expect("instrument").id;
+    shell.desk.giving = Some(crate::desk::Giving::One(id));
+    settle(&mut shell, &mut h);
+    // There is nothing to choose.
+    h.click_on("I'm an organ donor.");
+    settle(&mut shell, &mut h);
+    picture(&mut h, "pack-alike");
+    shell.answer(dir.join("Mine"));
+    h.click_on("Save it…");
+    settle(&mut shell, &mut h);
+    let o = Opened::at(&dir.join("Mine.organ")).expect("opens");
+    assert!(o.card.alike && !o.card.donor);
+    let lee = |o: &innards_engine::graph::Origin| o.work == "“House” by Kim" && o.alike && o.words.contains("Lee");
+    assert!(o.card.credits.iter().all(lee) && o.card.credits.len() == 1);
+    assert!(o.organs[0].chain[0].patch.meta.from.iter().all(lee));
+}
+
+#[test]
+fn sharing_alike_can_be_chosen() {
+    let (mut shell, mut h) = home("choose-alike", 0);
+    shell.desk.open(fixture::song(), None);
+    let id = shell.desk.p.tracks.iter().find_map(|t| t.instrument.as_ref()).expect("instrument").id;
+    let dir = shell.desk.library.root().to_path_buf();
+    shell.desk.giving = Some(crate::desk::Giving::One(id));
+    settle(&mut shell, &mut h);
+    h.click_on("I'm an organ donor.");
+    settle(&mut shell, &mut h);
+    // One takes the other's place.
+    h.click_on("Free, if they name me and share alike.");
+    settle(&mut shell, &mut h);
+    picture(&mut h, "pack-choose-alike");
+    shell.answer(dir.join("Free"));
+    h.click_on("Save it…");
+    settle(&mut shell, &mut h);
+    let card = innards_song::pack::Opened::at(&dir.join("Free.organ")).expect("opens").card;
+    assert!(card.alike && !card.donor && card.terms.is_empty() && card.credits.is_empty(), "{card:?}");
 }
 
 #[test]

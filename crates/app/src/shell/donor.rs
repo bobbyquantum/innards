@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use innards_engine::Patch;
+use innards_engine::graph::Origin;
 use innards_host::fs;
 use innards_song::file::FACTORY;
-use innards_song::pack::{self, Card, DONATED, LICENCE, Opened, Organ, Pack, USUAL_TERMS};
+use innards_song::pack::{self, ALIKE, ALIKE_LICENCE, Card, DONATED, LICENCE, Opened, Organ, Pack, USUAL_TERMS};
 use innards_song::{Device, Project, TrackKind};
 use innards_ui::theme::{self, Hue};
 use innards_ui::widgets::{Button, HuePicker, ScrollArea, Switch, TextArea, TextField};
@@ -34,6 +35,19 @@ struct Making {
     items: Vec<Item>,
     /// Instruments go along with the effects behind them.
     effects: bool,
+    /// What it is based on, for those who share alike.
+    based: String,
+}
+
+/// What the work of others in a pack leaves to its maker.
+#[derive(Clone, Copy, PartialEq)]
+enum Leaves {
+    /// There is none.
+    All,
+    /// All of it is shared alike, so this has to be, too.
+    Alike,
+    /// Somebody wants to be asked.
+    Ask,
 }
 
 enum What {
@@ -52,7 +66,7 @@ struct Item {
     hue: Hue,
     on: bool,
     /// Whose it is, if not only the user's; the second one with the effects.
-    from: [Vec<String>; 2],
+    from: [Vec<Origin>; 2],
 }
 
 struct Shown {
@@ -142,15 +156,24 @@ impl Making {
         } else {
             card.name = desk.p.name.clone();
         }
-        Self { card, items, effects: true }
+        Self { card, items, effects: true, based: String::new() }
     }
 
     /// Whose work is in it, besides the user's.
-    fn from(&self) -> Vec<&String> {
-        let mut all: Vec<&String> = self.items.iter().filter(|i| i.on).flat_map(|i| &i.from[self.effects as usize]).collect();
+    fn from(&self) -> Vec<&Origin> {
+        let mut all: Vec<&Origin> = self.items.iter().filter(|i| i.on).flat_map(|i| &i.from[self.effects as usize]).collect();
         all.sort();
         all.dedup();
         all
+    }
+
+    fn leaves(&self) -> Leaves {
+        let from = self.from();
+        match from.iter().all(|o| o.alike) {
+            _ if from.is_empty() => Leaves::All,
+            true => Leaves::Alike,
+            false => Leaves::Ask,
+        }
     }
 
     fn pack(&self, desk: &Desk) -> Pack {
@@ -176,9 +199,14 @@ impl Making {
             }
         }
         let mut card = self.card.clone();
-        card.donor &= self.from().is_empty();
+        let leaves = self.leaves();
+        card.donor &= leaves == Leaves::All;
+        card.alike = leaves == Leaves::Alike || card.alike && !card.donor && leaves == Leaves::All;
+        card.credits = self.from().into_iter().cloned().collect();
         if card.donor {
             card.terms.clear();
+        } else if card.alike {
+            card.terms = self.based.clone();
         }
         card.name = card.name.trim().to_string();
         card.maker = card.maker.trim().to_string();
@@ -189,7 +217,7 @@ impl Making {
     }
 }
 
-fn origins(desk: &Desk, theirs: &[(String, Opened)], what: &What, effects: bool) -> Vec<String> {
+fn origins(desk: &Desk, theirs: &[(Vec<Origin>, Opened)], what: &What, effects: bool) -> Vec<Origin> {
     let chain = chain(desk, what, effects);
     let mut from = Vec::new();
     chain.iter().for_each(|d| packs::origins(&d.patch, &mut from));
@@ -205,7 +233,7 @@ fn origins(desk: &Desk, theirs: &[(String, Opened)], what: &What, effects: bool)
     names.sort();
     names.dedup();
     for s in names.iter().filter(|n| !n.starts_with(FACTORY)).filter_map(|n| own.get(n)) {
-        for (who, _) in theirs.iter().filter(|(_, pack)| pack.has(s)) {
+        for who in theirs.iter().filter(|(_, pack)| pack.has(s)).flat_map(|t| &t.0) {
             if !from.contains(who) {
                 from.push(who.clone());
             }
@@ -250,7 +278,7 @@ impl Shell {
     fn make(&mut self, ui: &mut Ui) {
         let mut open = self.donor.making.is_some();
         let w = ui.window().w;
-        let size = if w < WIDE + 80.0 { vec2(420.0, 844.0) } else { vec2(780.0, 560.0) };
+        let size = if w < WIDE + 80.0 { vec2(420.0, 860.0) } else { vec2(780.0, 560.0) };
         let mut making = self.donor.making.take();
         let done = ui.modal("Make a pack", size, &mut open, |ui, r| making.as_mut().map(|m| making_dialog(ui, m, r)));
         let (save, cancel) = done.flatten().unwrap_or_default();
@@ -319,7 +347,7 @@ fn making_dialog(ui: &mut Ui, m: &mut Making, mut r: Rect) -> (bool, bool) {
         r.take_left(24.0);
         (left, r)
     } else {
-        let top = r.take_top(404.0);
+        let top = r.take_top(420.0);
         (top, r)
     };
 
@@ -338,37 +366,7 @@ fn making_dialog(ui: &mut Ui, m: &mut Making, mut r: Rect) -> (bool, bool) {
     HuePicker::new("pack colour").show(ui, left.take_top(22.0), &mut m.card.hue);
     left.take_top(12.0);
 
-    let from: Vec<String> = m.from().into_iter().cloned().collect();
-    let hue = theme::hue(m.card.hue);
-    let mut donor = m.card.donor && from.is_empty();
-    let row = left.take_top(28.0);
-    ui.disabled(!from.is_empty(), |ui| {
-        Switch::new("I'm an organ donor.").show(ui, row, &mut donor);
-    });
-    if from.is_empty() {
-        m.card.donor = donor;
-    }
-    left.take_top(6.0);
-    if donor {
-        let text = "Everybody may use it, change it and pass it on, also in music they sell, and nobody has to ask you or name you. \
-                    You can't take that back later. Only give away what you made yourself.";
-        let h = ui.p.paragraph(left, Align::Left, text, &theme::small());
-        left.take_top(h + 8.0);
-        let mut row = left.take_top(18.0);
-        ui.p.icon(Icon::Organ, vec2(row.x + 8.0, row.center().y), 15.0, hue.bright);
-        row.take_left(24.0);
-        ui.p.text_in(row, Align::Left, &format!("In the words of lawyers: {}", LICENCE.split(" (").next().unwrap_or(LICENCE)), &small);
-    } else {
-        if !from.is_empty() {
-            let text = format!("Not this one: {} has a say in it. Ask before you share it, or leave it out.", from.join(" and "));
-            let h = ui.p.paragraph(left, Align::Left, &text, &theme::small().color(theme::WARN));
-            left.take_top(h + 8.0);
-        }
-        ui.p.text_in(left.take_top(20.0), Align::Left, "What may others do with it?", &small);
-        ui.name("pack terms", Rect { h: 64.0f32.min(left.h), ..left });
-        let h = 64.0f32.min(left.h);
-        TextArea::new("pack terms").placeholder("In your own words").show(ui, left.take_top(h), &mut m.card.terms);
-    }
+    terms(ui, m, left);
 
     let mut head = right.take_top(28.0);
     Switch::new("With their effects").tip("Instruments bring the effects behind them on their tracks.").show(ui, head.take_right(156.0), &mut m.effects);
@@ -402,6 +400,65 @@ fn making_dialog(ui: &mut Ui, m: &mut Making, mut r: Rect) -> (bool, bool) {
     let text = ui.p.ellipsize(&text, &small, buttons.w - 8.0);
     ui.p.text_in(buttons, Align::Left, &text, &small);
     (save, cancel)
+}
+
+/// What others may do with it: two ways that everybody knows, or the maker's
+/// own words.
+fn terms(ui: &mut Ui, m: &mut Making, mut r: Rect) {
+    let small = theme::small().color(theme::BONE_DIM);
+    let hue = theme::hue(m.card.hue);
+    let leaves = m.leaves();
+    let mut donor = m.card.donor && leaves == Leaves::All;
+    let mut alike = leaves == Leaves::Alike || m.card.alike && !donor && leaves == Leaves::All;
+    let was = (donor, alike);
+    let rows = [r.take_top(26.0), r.take_top(26.0)];
+    ui.disabled(leaves != Leaves::All, |ui| {
+        Switch::new("I'm an organ donor.").show(ui, rows[0], &mut donor);
+        Switch::new("Free, if they name me and share alike.").show(ui, rows[1], &mut alike);
+    });
+    if (donor, alike) != was {
+        // One or the other.
+        (m.card.donor, m.card.alike) = (donor && !was.0, alike && !was.1);
+        ui.request_redraw();
+    }
+    r.take_top(6.0);
+    let lawyers = |ui: &mut Ui, r: &mut Rect, licence: &str| {
+        let mut row = r.take_top(18.0);
+        ui.p.icon(Icon::Organ, vec2(row.x + 8.0, row.center().y), 15.0, hue.bright);
+        row.take_left(24.0);
+        ui.p.text_in(row, Align::Left, &format!("In the words of lawyers: {}", licence.split(" (").next().unwrap_or(licence)), &small);
+        r.take_top(6.0);
+    };
+    if was.0 {
+        let text = "Everybody may use it, change it and pass it on, also in music they sell, and nobody has to ask you or name you. \
+                    You can't take that back later. Only give away what you made yourself.";
+        let h = ui.p.paragraph(r, Align::Left, text, &theme::small());
+        r.take_top(h + 8.0);
+        return lawyers(ui, &mut r, LICENCE);
+    }
+    let from = || m.from().iter().map(|o| o.work.as_str()).collect::<Vec<_>>().join(" and ");
+    let (text, st) = match leaves {
+        Leaves::Ask => (format!("{} has a say in it. Ask before you share it, or leave it out.", from()), theme::small().color(theme::WARN)),
+        Leaves::Alike => (format!("It has to be like this, because {} is in it, who will be named along with you.", from()), theme::small()),
+        Leaves::All if was.1 => ("Everybody may use and change it, and their music is theirs. Who passes it on names you and does it in the same way.".into(), theme::small()),
+        Leaves::All => (String::new(), theme::small()),
+    };
+    if !text.is_empty() {
+        let h = ui.p.paragraph(r, Align::Left, &text, &st);
+        r.take_top(h + 6.0);
+    }
+    if was.1 {
+        lawyers(ui, &mut r, ALIKE_LICENCE);
+    }
+    let label = if was.1 { "Is it based on something of others?" } else { "What may others do with it?" };
+    ui.p.text_in(r.take_top(20.0), Align::Left, label, &small);
+    let r = Rect { h: 64.0f32.min(r.h), ..r };
+    ui.name("pack terms", r);
+    if was.1 {
+        TextArea::new("pack based on").placeholder("Whose, what, where it is, and its licence").show(ui, r, &mut m.based);
+    } else {
+        TextArea::new("pack terms").placeholder("In your own words").show(ui, r, &mut m.card.terms);
+    }
 }
 
 /// A line of the list, with a box to tick.
@@ -449,12 +506,17 @@ fn card_dialog(ui: &mut Ui, s: &mut Shown, mut r: Rect, song: bool) -> Option<Do
     r.take_top(12.0);
     let small = theme::small().color(theme::BONE_DIM);
     let hue = theme::hue(s.card.hue);
-    let text = if s.card.donor { DONATED } else { s.card.may() };
-    let lines = ui.p.wrap(text, &theme::small(), r.w - 26.0);
+    let free = s.card.donor || s.card.alike;
+    let text = match (s.card.donor, s.card.alike) {
+        (true, _) => DONATED.to_string(),
+        (_, true) => format!("{ALIKE} {ALIKE_LICENCE}"),
+        _ => s.card.may().to_string(),
+    };
+    let lines = ui.p.wrap(&text, &theme::small(), r.w - 26.0);
     let h = (lines.len().min(4) as f32 * 17.0).max(18.0);
     let mut row = r.take_top(h);
-    let icon = if s.card.donor { Icon::Organ } else { Icon::Info };
-    ui.p.icon(icon, vec2(row.x + 8.0, row.y + 9.0), 15.0, if s.card.donor { hue.bright } else { theme::BONE_DIM });
+    let icon = if free { Icon::Organ } else { Icon::Info };
+    ui.p.icon(icon, vec2(row.x + 8.0, row.y + 9.0), 15.0, if free { hue.bright } else { theme::BONE_DIM });
     row.take_left(26.0);
     for l in lines.iter().take(4) {
         ui.p.text_in(row.take_top(17.0), Align::Left, l, &theme::small());
@@ -467,9 +529,10 @@ fn card_dialog(ui: &mut Ui, s: &mut Shown, mut r: Rect, song: bool) -> Option<Do
 
     // What is in it.
     ui.p.plate(r, theme::R_CONTROL, theme::FILM.alpha(0.6), ui.p.hair(), theme::EDGE);
-    let words = ui.p.wrap(&s.card.words, &small, r.w - 32.0);
+    let said = said(&s.card);
+    let words = ui.p.wrap(&said, &small, r.w - 32.0);
     let tall = |l: &String| if l.is_empty() { 8.0 } else { 17.0 };
-    let above = if s.card.words.is_empty() { 0.0 } else { words.iter().map(tall).sum::<f32>() + 10.0 };
+    let above = if said.is_empty() { 0.0 } else { words.iter().map(tall).sum::<f32>() + 10.0 };
     let height = above + ROW * (s.organs.len() + s.sounds.len()) as f32;
     ScrollArea::new("pack contents").show(ui, r.inset(6.0), |ui, at| {
         let mut x = Rect { h: height, ..at }.inset_xy(8.0, 0.0);
@@ -531,6 +594,18 @@ fn card_dialog(ui: &mut Ui, s: &mut Shown, mut r: Rect, song: bool) -> Option<Do
     act
 }
 
+/// The maker's words, and who else has to be named.
+fn said(c: &Card) -> String {
+    let mut all = vec![c.words.clone()];
+    if c.alike && !c.terms.is_empty() {
+        all.push(format!("Based on: {}", c.terms));
+    }
+    let more = |o: &Origin| if o.words.is_empty() { String::new() } else { format!(". {}", o.words) };
+    all.extend(c.credits.iter().map(|o| format!("With work from {}{}", o.work, more(o))));
+    all.retain(|t| !t.is_empty());
+    all.join("\n\n")
+}
+
 /// The donor card: whose it is, over the insides of what is in it.
 fn face(ui: &mut Ui, r: Rect, c: &Card, organs: &[Organ]) {
     let hue = theme::hue(c.hue);
@@ -571,8 +646,9 @@ fn face(ui: &mut Ui, r: Rect, c: &Card, organs: &[Organ]) {
         let by = ui.p.ellipsize(&format!("by {}", c.maker), &theme::body(), x.w);
         ui.p.text_in(x.take_top(20.0), Align::Left, &by, &theme::body().color(theme::BONE_DIM));
     }
-    if c.donor {
+    if c.donor || c.alike {
+        let text = if c.donor { "I'm an organ donor." } else { "Share alike" };
         ui.p.with_glow(0.5, |p| p.icon(Icon::Organ, vec2(foot.x + 9.0, foot.center().y), 18.0, hue.bright));
-        ui.p.text_in(foot.translate(vec2(26.0, 0.0)), Align::Left, "I'm an organ donor.", &theme::strong().color(hue.bright));
+        ui.p.text_in(foot.translate(vec2(26.0, 0.0)), Align::Left, text, &theme::strong().color(hue.bright));
     }
 }

@@ -162,10 +162,23 @@ pub struct Meta {
     pub sections: Vec<Section>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub voice: Option<VoiceMode>,
-    /// The pack it came from, and by whom, if that person kept a say in what
-    /// becomes of it.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub from: String,
+    /// Whose work is in it, if they kept a say in what becomes of it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub from: Vec<Origin>,
+}
+
+/// Somebody's work that something is made of. It stays with it wherever it
+/// goes, as some licences ask for.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Origin {
+    /// What it was, and by whom.
+    pub work: String,
+    /// It may be passed on by everybody who names it and does so in the same
+    /// way, under CC BY-SA 4.0. Otherwise its maker wants to be asked.
+    pub alike: bool,
+    /// What it is based on itself, or the maker's own terms.
+    pub words: String,
 }
 
 #[derive(Clone, Debug, Default)]

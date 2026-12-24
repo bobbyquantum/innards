@@ -229,6 +229,12 @@ pub fn device_menu(m: &mut Menu, desk: &Desk, id: u64) -> Option<Act> {
     item(m, Icon::Loop, "Replace…", "", Act::Replace);
     m.separator();
     item(m, Icon::Organ, "Share it as a file…", "", Act::Give);
+    let mut from = Vec::new();
+    if let Some((_, d)) = desk.p.device(id) {
+        crate::packs::origins(&d.patch, &mut from);
+    }
+    // Who made it is there to see, as far as it fits.
+    from.iter().take(4).for_each(|o| m.heading(&format!("From {}", o.work.chars().take(60).collect::<String>())));
     m.separator();
     item(m, Icon::Trash, "Delete", "backspace", Act::Remove);
     act

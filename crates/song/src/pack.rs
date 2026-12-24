@@ -15,6 +15,7 @@ use innards_dsp::words::plain;
 use innards_dsp::{Sample, SamplePool};
 use innards_engine::file::{self as wiring, DeviceDef};
 use innards_engine::tree::Step;
+use innards_engine::graph::Origin;
 use innards_engine::{NodeKind, Patch, Prim};
 use innards_host::fs;
 use serde::{Deserialize, Serialize};
@@ -42,8 +43,14 @@ pub struct Card {
     pub words: String,
     /// Given to everybody for good, under CC0 1.0.
     pub donor: bool,
-    /// The maker's own terms, if it isn't.
+    /// Free for everybody who names the maker and passes it on in the same way,
+    /// under CC BY-SA 4.0.
+    pub alike: bool,
+    /// The maker's own terms, if it is neither. If it is shared alike: what it
+    /// is based on, and who has to be named for that.
     pub terms: String,
+    /// Work of others in it, who have a say in it, too.
+    pub credits: Vec<Origin>,
     /// 0..1
     pub hue: f32,
 }
@@ -52,16 +59,21 @@ pub struct Card {
 pub const DONATED: &str = "A free donation: use it, change it and pass it on, also in music that is sold. Nobody has to ask, or to name the maker.";
 /// The licence that says the same to lawyers.
 pub const LICENCE: &str = "CC0 1.0 (creativecommons.org/publicdomain/zero/1.0)";
+/// What somebody agrees to who shares alike. Music is no copy of the
+/// instrument it is played on; with sounds that has to be said.
+pub const ALIKE: &str = "Free to use and to change. Music made with it belongs to whoever makes it. Who passes it on names the maker and does it in the same way.";
+pub const ALIKE_LICENCE: &str = "CC BY-SA 4.0 (creativecommons.org/licenses/by-sa/4.0)";
 /// What a maker who isn't a donor may want to say.
 pub const USUAL_TERMS: &str = "Use it in your own music. Please ask me before you pass it on.";
 
 impl Card {
     /// What others may do with it.
     pub fn may(&self) -> &str {
-        match (self.donor, self.terms.trim()) {
-            (true, _) => DONATED,
-            (false, "") => "The maker says nothing about what you may do with it. Better ask before you use or share it.",
-            (false, t) => t,
+        match self.terms.trim() {
+            _ if self.donor => DONATED,
+            _ if self.alike => ALIKE,
+            "" => "The maker says nothing about what you may do with it. Better ask before you use or share it.",
+            t => t,
         }
     }
 }
@@ -199,6 +211,11 @@ fn tame(s: &mut String, most: usize) {
     *s = s.trim().chars().filter(fine).take(most).collect();
 }
 
+pub fn tame_origin(o: &mut Origin) {
+    tame(&mut o.work, 2 * NAME);
+    tame(&mut o.words, WORDS);
+}
+
 impl Opened {
     pub fn at(at: &Path) -> Result<Self, String> {
         let mut file = Packed::with(at, FILE)?.ok_or("there is no pack in it")?;
@@ -208,6 +225,10 @@ impl Opened {
         for (s, most) in [(&mut card.name, NAME), (&mut card.maker, NAME), (&mut card.words, WORDS), (&mut card.terms, WORDS)] {
             tame(s, most);
         }
+        // Giving it away says more.
+        card.alike &= !card.donor;
+        card.credits.truncate(MOST);
+        card.credits.iter_mut().for_each(tame_origin);
         card.hue = if card.hue.is_finite() { card.hue.clamp(0.0, 1.0) } else { 0.0 };
         organs.retain(|o| !o.chain.is_empty());
         organs.truncate(MOST);

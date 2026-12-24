@@ -6,10 +6,11 @@ use std::sync::Arc;
 
 use innards_dsp::words::plain;
 use innards_dsp::{Sample, SamplePool};
+use innards_engine::graph::Origin;
 use innards_engine::{NodeKind, Patch};
 use innards_host::fs;
 use innards_host::time::SystemTime;
-use innards_song::pack::{Card, ORGAN, Opened, Organ, TRANSPLANT};
+use innards_song::pack::{self, Card, ORGAN, Opened, Organ, TRANSPLANT};
 
 use crate::library::{Library, Saved};
 
@@ -121,10 +122,10 @@ impl Packs {
     }
 
     /// Packs whose makers did not give them away, other than the user.
-    pub fn not_ours(&self, l: &Library) -> Vec<(String, Opened)> {
+    pub fn not_ours(&self, l: &Library) -> Vec<(Vec<Origin>, Opened)> {
         let me = maker(l);
         let theirs = self.kept.iter().filter(|k| !k.card.donor && !is_me(&k.card.maker, &me));
-        theirs.filter_map(|k| Some((whose(&k.card), Opened::at(&k.path).ok()?))).collect()
+        theirs.filter_map(|k| Some((origins_of(&k.card), Opened::at(&k.path).ok()?))).collect()
     }
 }
 
@@ -154,6 +155,13 @@ pub fn whose(c: &Card) -> String {
     if c.maker.is_empty() { format!("“{}”", c.name) } else { format!("“{}” by {}", c.name, c.maker) }
 }
 
+/// Who has to be named or asked for what comes out of this pack.
+fn origins_of(c: &Card) -> Vec<Origin> {
+    let mut all = vec![Origin { work: whose(c), alike: c.alike, words: c.terms.clone() }];
+    all.extend(c.credits.iter().filter(|o| o.work != all[0].work).cloned().collect::<Vec<_>>());
+    all
+}
+
 /// It is as innards came with it, so it belongs to nobody.
 pub fn is_stock(p: &Arc<Patch>) -> bool {
     let same = |d: &innards_devices::DeviceDef| {
@@ -163,9 +171,13 @@ pub fn is_stock(p: &Arc<Patch>) -> bool {
 }
 
 /// Whose work is in this wiring, going by what [`graft`] wrote into it.
-pub fn origins(p: &Patch, out: &mut Vec<String>) {
-    if !p.meta.from.is_empty() && !out.contains(&p.meta.from) {
-        out.push(p.meta.from.clone());
+pub fn origins(p: &Patch, out: &mut Vec<Origin>) {
+    for o in &p.meta.from {
+        let mut o = o.clone();
+        pack::tame_origin(&mut o);
+        if !out.contains(&o) {
+            out.push(o);
+        }
     }
     for n in &p.nodes {
         if let NodeKind::Sub(c) = &n.kind {
@@ -192,10 +204,15 @@ pub fn graft(l: &Library, path: &Path, i: usize) -> Result<Graft, String> {
         }
     }
     if !o.card.donor && !is_me(&o.card.maker, &maker(l)) {
-        let from = whose(&o.card);
+        let mut from = origins_of(&o.card);
+        // The wiring knows whose it is; sounds don't, only the card does.
+        if samples.names().is_empty() {
+            from.truncate(1);
+        }
         for d in &mut organ.chain {
-            if d.patch.meta.from.is_empty() && !is_stock(&d.patch) {
-                Arc::make_mut(&mut d.patch).meta.from = from.clone();
+            if !is_stock(&d.patch) {
+                let has = &mut Arc::make_mut(&mut d.patch).meta.from;
+                from.iter().for_each(|o| if !has.contains(o) { has.push(o.clone()) });
             }
         }
     }
@@ -289,12 +306,12 @@ pub mod tests {
 
         let g = graft(&l, &at, 0).expect("comes out");
         assert_eq!(g.samples.names(), ["knock"]);
-        assert_eq!(g.organ.chain[0].patch.meta.from, "“House” by Kim");
-        assert_eq!(g.organ.chain[1].patch.meta.from, "", "that one is ours");
+        assert_eq!(g.organ.chain[0].patch.meta.from[0].work, "“House” by Kim");
+        assert!(g.organ.chain[1].patch.meta.from.is_empty(), "that one is ours");
         assert_eq!(packs.not_ours(&l).len(), 1);
         // To Kim it is their own.
         sign_as(&l, " Kim ");
-        assert_eq!(graft(&l, &at, 0).expect("comes out").organ.chain[0].patch.meta.from, "");
+        assert!(graft(&l, &at, 0).expect("comes out").organ.chain[0].patch.meta.from.is_empty());
         assert!(packs.not_ours(&l).is_empty());
 
         std::fs::write(l.root().join("packs/Broken.organ"), "no").expect("write");
