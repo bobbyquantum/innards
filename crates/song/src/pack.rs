@@ -242,6 +242,7 @@ impl Opened {
                 d.params.retain(|_, v| v.is_finite());
                 // That was in another song.
                 d.sidechain = None;
+                d.links.clear();
             }
         }
         sounds.retain(|n| samples.iter().any(|d| d.name == *n));
@@ -329,7 +330,8 @@ pub fn take_in(p: &mut Project, organ: &Organ, mut sound: impl FnMut(&str) -> Op
     }
     names.retain(|a, b| a != b);
     let device = |d: &Device| {
-        let mut d = Device { id: p.fresh_id(), sidechain: None, ..d.clone() };
+        // The controllers on a stranger's desk are not those on this one.
+        let mut d = Device { id: p.fresh_id(), sidechain: None, links: BTreeMap::new(), ..d.clone() };
         if !names.is_empty() {
             rename(&mut d.patch, &names);
         }

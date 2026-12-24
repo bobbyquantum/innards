@@ -12,6 +12,7 @@ use crossbeam_queue::ArrayQueue;
 use innards_engine::Event;
 use innards_song::{AudioSide, EarSender, LiveSender, MAX_FRAMES, Studio};
 
+use crate::midi::{Access, Hub, Plugs, Wire};
 use crate::tape::{Heard, Tape};
 
 /// The running output stream.
@@ -278,22 +279,13 @@ pub struct Midi {
     pub names: Vec<String>,
 }
 
-/// What was plugged in or out.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Plugs {
-    /// All inputs that are connected now.
-    pub names: Vec<String>,
-    pub came: Vec<String>,
-    pub gone: Vec<String>,
-}
-
 impl Midi {
-    pub fn open(live: LiveSender) -> Midi {
+    pub fn open(live: LiveSender, hub: Arc<Hub>) -> Midi {
         let live = Arc::new(Mutex::new(live));
         let to = Arc::downgrade(&live);
         let (tx, news) = channel();
         std::thread::spawn(move || {
-            let mut inputs = Inputs { system: System { list: None, to: to.clone() }, open: Vec::new() };
+            let mut inputs = Inputs { system: System { list: None, to: to.clone(), hub }, open: Vec::new() };
             let mut first = true;
             while to.strong_count() > 0 {
                 let mut plugs = inputs.look();
@@ -315,6 +307,11 @@ impl Midi {
     /// Play another studio from now on.
     pub fn aim(&self, live: LiveSender) {
         *self.live.lock().unwrap_or_else(PoisonError::into_inner) = live;
+    }
+
+    /// Nobody has to be asked.
+    pub fn access(&self) -> Access {
+        Access::On
     }
 
     /// What has changed since the last call.
@@ -352,7 +349,7 @@ trait Ports {
     type Port: PartialEq;
     type Connection;
     fn list(&mut self) -> Vec<(Self::Port, String)>;
-    fn connect(&mut self, port: &Self::Port) -> Option<Self::Connection>;
+    fn connect(&mut self, port: &Self::Port, name: &str) -> Option<Self::Connection>;
     /// End it, and let go of the keys that are still down.
     fn close(&mut self, c: Self::Connection);
 }
@@ -375,7 +372,7 @@ impl<P: Ports> Inputs<P> {
         }
         for (port, name) in there {
             if self.open.iter().all(|o| o.0 != port)
-                && let Some(c) = self.system.connect(&port)
+                && let Some(c) = self.system.connect(&port, &name)
             {
                 plugs.came.push(name.clone());
                 self.open.push((port, name, c));
@@ -393,6 +390,7 @@ struct System {
     /// Only for asking what there is.
     list: Option<midir::MidiInput>,
     to: Weak<Mutex<LiveSender>>,
+    hub: Arc<Hub>,
 }
 
 fn play_live(to: &Weak<Mutex<LiveSender>>, ev: Event) {
@@ -403,7 +401,7 @@ fn play_live(to: &Weak<Mutex<LiveSender>>, ev: Event) {
 
 impl Ports for System {
     type Port = midir::MidiInputPort;
-    type Connection = midir::MidiInputConnection<Pedal>;
+    type Connection = midir::MidiInputConnection<Wire>;
 
     fn list(&mut self) -> Vec<(Self::Port, String)> {
         if self.list.is_none() {
@@ -413,90 +411,22 @@ impl Ports for System {
         m.ports().into_iter().map(|p| (m.port_name(&p).unwrap_or_default(), p)).map(|(n, p)| (p, n)).collect()
     }
 
-    fn connect(&mut self, port: &Self::Port) -> Option<Self::Connection> {
+    fn connect(&mut self, port: &Self::Port, name: &str) -> Option<Self::Connection> {
         let to = self.to.clone();
-        let hear = move |_, msg: &[u8], pedal: &mut Pedal| pedal.follow(msg, |ev| play_live(&to, ev));
-        midir::MidiInput::new("innards").ok()?.connect(port, "innards-in", hear, Pedal::default()).ok()
+        let hear = move |_, msg: &[u8], wire: &mut Wire| wire.hear(msg, |ev| play_live(&to, ev));
+        midir::MidiInput::new("innards").ok()?.connect(port, "innards-in", hear, self.hub.wire(name)).ok()
     }
 
     fn close(&mut self, c: Self::Connection) {
-        let (_, mut pedal) = c.close();
-        pedal.let_go(|ev| play_live(&self.to, ev));
+        let (_, mut wire) = c.close();
+        wire.let_go(|ev| play_live(&self.to, ev));
     }
-}
-
-/// The sustain pedal: while it is down, keys that are let go sound on.
-#[derive(Default)]
-struct Pedal {
-    down: bool,
-    /// Keys let go meanwhile, one bit each.
-    waiting: u128,
-    /// Keys that sound, whether held or only by the pedal.
-    sounding: u128,
-    bent: bool,
-}
-
-impl Pedal {
-    fn follow(&mut self, msg: &[u8], mut send: impl FnMut(Event)) {
-        if let [s, 64, v] = *msg
-            && s & 0xf0 == 0xb0
-        {
-            self.down = v >= 64;
-            if !self.down {
-                let keys = std::mem::take(&mut self.waiting);
-                self.sounding &= !keys;
-                (0..128).filter(|k| keys >> k & 1 == 1).for_each(|k| send(Event::off(k)));
-            }
-            return;
-        }
-        let Some(ev) = parse(msg) else { return };
-        match ev {
-            Event::NoteOff { key } if self.down => {
-                self.waiting |= 1 << (key & 127);
-                return;
-            }
-            Event::NoteOff { key } => self.sounding &= !(1 << (key & 127)),
-            Event::NoteOn { key, .. } => {
-                self.waiting &= !(1 << (key & 127));
-                self.sounding |= 1 << (key & 127);
-            }
-            Event::AllNotesOff => (self.waiting, self.sounding) = (0, 0),
-            Event::Bend(x) => self.bent = x != 0.0,
-            _ => {}
-        }
-        send(ev);
-    }
-
-    /// The keyboard is gone: nobody will let go of its keys any more.
-    fn let_go(&mut self, mut send: impl FnMut(Event)) {
-        let was = std::mem::take(self);
-        (0..128).filter(|k| was.sounding >> k & 1 == 1).for_each(|k| send(Event::off(k)));
-        if was.bent {
-            send(Event::Bend(0.0));
-        }
-    }
-}
-
-fn parse(msg: &[u8]) -> Option<Event> {
-    let unit = |v: u8| v as f32 / 127.0;
-    Some(match *msg {
-        [s, k, 0] if s & 0xf0 == 0x90 => Event::off(k),
-        [s, k, v] if s & 0xf0 == 0x90 => Event::on(k, unit(v)),
-        [s, k, _] if s & 0xf0 == 0x80 => Event::off(k),
-        [s, 1, v] if s & 0xf0 == 0xb0 => Event::ModWheel(unit(v)),
-        [s, 120 | 123, _] if s & 0xf0 == 0xb0 => Event::AllNotesOff,
-        [s, v] if s & 0xf0 == 0xd0 => Event::Pressure(unit(v)),
-        [s, lo, hi] if s & 0xf0 == 0xe0 => {
-            let v = (hi as i32) << 7 | lo as i32;
-            Event::Bend((v - 8192) as f32 / 8192.0 * 2.0)
-        }
-        _ => return None,
-    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::midi::Pedal;
 
     #[test]
     fn dropouts_do_not_stop_the_music() {
@@ -520,32 +450,6 @@ mod tests {
         assert_eq!(heard(&|i| vec![x(i), x(i + 1)]).channels().len(), 2);
     }
 
-    #[test]
-    fn midi_messages() {
-        assert_eq!(parse(&[0x93, 60, 127]), Some(Event::on(60, 1.0)));
-        assert_eq!(parse(&[0x90, 60, 0]), Some(Event::off(60)));
-        assert_eq!(parse(&[0xe0, 0, 64]), Some(Event::Bend(0.0)));
-        assert_eq!(parse(&[0xf8]), None);
-    }
-
-    #[test]
-    fn the_pedal_holds_notes() {
-        let (mut p, mut out) = (Pedal::default(), Vec::new());
-        let mut send = |m: &[u8]| {
-            p.follow(m, |e| out.push(e));
-            std::mem::take(&mut out)
-        };
-        send(&[0x90, 60, 100]);
-        assert_eq!(send(&[0xb0, 64, 127]), []);
-        send(&[0x90, 64, 100]);
-        assert_eq!(send(&[0x80, 60, 0]), []);
-        assert_eq!(send(&[0x90, 64, 0]), []);
-        // Struck again and held: this one isn't let go by the pedal.
-        assert_eq!(send(&[0x90, 64, 127]), [Event::on(64, 1.0)]);
-        assert_eq!(send(&[0xb0, 64, 0]), [Event::off(60)]);
-        assert_eq!(send(&[0x80, 64, 0]), [Event::off(64)]);
-    }
-
     /// Ports by name; a connection is a pedal whose keys are pressed here.
     #[derive(Default)]
     struct Fake {
@@ -560,7 +464,7 @@ mod tests {
         fn list(&mut self) -> Vec<(&'static str, String)> {
             self.there.iter().map(|n| (*n, n.to_string())).collect()
         }
-        fn connect(&mut self, _: &&'static str) -> Option<Pedal> {
+        fn connect(&mut self, _: &&'static str, _: &str) -> Option<Pedal> {
             (!self.broken).then(Pedal::default)
         }
         fn close(&mut self, mut c: Pedal) {
@@ -609,7 +513,7 @@ mod tests {
             return;
         }
         let (studio, _audio) = Studio::new(48_000.0, 0);
-        let mut midi = Midi::open(studio.live_sender());
+        let mut midi = Midi::open(studio.live_sender(), Arc::default());
         std::thread::sleep(Duration::from_millis(1500));
         midi.news();
         let me = std::env::current_exe().unwrap();

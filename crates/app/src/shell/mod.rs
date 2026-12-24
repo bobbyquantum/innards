@@ -427,6 +427,7 @@ impl App for Shell {
         self.ear.listen(&self.desk, ui.dt());
         self.keys.play(ui, &self.desk);
         self.show.keys(ui, &self.desk);
+        crate::parts::links::escape(ui, &mut self.desk);
         self.commands(ui);
 
         let r = ui.window();
@@ -446,6 +447,7 @@ impl App for Shell {
         self.bouncer.show(ui, &mut self.desk, up);
         self.dialogs(ui);
         self.donor(ui);
+        crate::parts::links::card(ui, &mut self.desk, TOP_H);
         self.palette(ui);
         self.about(ui);
         // One thing at a time.
@@ -458,7 +460,7 @@ impl App for Shell {
         self.notices(ui);
         self.title(ui);
 
-        if self.desk.playing() || self.ear.hears() || self.desk.exporting().is_some() || self.desk.opening().is_some() || self.desk.saving().is_some() || self.desk.hearing().is_some() {
+        if self.desk.playing() || self.ear.hears() || self.desk.exporting().is_some() || self.desk.opening().is_some() || self.desk.saving().is_some() || self.desk.hearing().is_some() || self.desk.is_turned() {
             ui.request_redraw();
         } else {
             // Notice MIDI playing and unplugged sound cards.

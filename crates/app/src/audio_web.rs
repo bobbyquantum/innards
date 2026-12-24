@@ -4,12 +4,14 @@
 //! [`fill`] and everything beside it, and others help the engine.
 
 use std::cell::{Cell, RefCell};
+use std::sync::Arc;
 
 use anyhow::{Result, bail};
 use crossbeam_queue::SegQueue;
 use innards_song::{AudioSide, EarSender, LiveSender, MAX_FRAMES, Studio};
 
 use crate::library::Library;
+use crate::midi::{Access, Hub, Plugs, Sockets};
 use crate::tape::{Heard, Tape};
 
 /// How finely sound is made. Less often per second means less work, and
@@ -162,27 +164,80 @@ impl Ears {
     }
 }
 
-/// Not in a browser yet.
+/// Keyboards and controllers, where the browser has them and the user wants
+/// them. The page tells what happens; asking is up to it, too.
 pub struct Midi {
+    live: RefCell<LiveSender>,
+    sockets: Sockets,
+    news: Vec<Plugs>,
     pub names: Vec<String>,
-}
-
-/// What was plugged in or out.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Plugs {
-    pub names: Vec<String>,
-    pub came: Vec<String>,
-    pub gone: Vec<String>,
+    access: Access,
+    /// What the user has just wished for.
+    wish: Option<bool>,
+    /// Somebody has pressed the button, and wants to hear what came of it.
+    asked: bool,
 }
 
 impl Midi {
-    pub fn open(_: LiveSender) -> Midi {
-        Midi { names: Vec::new() }
+    const FILE: &str = "midi.txt";
+
+    pub fn open(live: LiveSender, hub: Arc<Hub>) -> Midi {
+        let live = RefCell::new(live);
+        Midi { live, sockets: Sockets::new(hub), news: Vec::new(), names: Vec::new(), access: Access::Missing, wish: None, asked: false }
     }
 
-    pub fn aim(&self, _: LiveSender) {}
+    pub fn aim(&self, live: LiveSender) {
+        *self.live.borrow_mut() = live;
+    }
 
     pub fn news(&mut self) -> Vec<Plugs> {
-        Vec::new()
+        std::mem::take(&mut self.news)
+    }
+
+    pub fn access(&self) -> Access {
+        self.access
+    }
+
+    /// The user has allowed it once before.
+    pub fn remembered(library: &Library) -> bool {
+        library.read(Self::FILE).trim() == "on"
+    }
+
+    /// Ask the browser for them, or do without from now on.
+    pub fn want(&mut self, on: bool, library: &Library) {
+        library.write(Self::FILE, if on { "on" } else { "off" });
+        self.access = if on { Access::Asking } else { Access::Off };
+        (self.wish, self.asked) = (Some(on), on);
+    }
+
+    /// For the page, once.
+    pub fn wish(&mut self) -> Option<bool> {
+        self.wish.take()
+    }
+
+    /// What the browser has said.
+    pub fn answer(&mut self, access: Access) {
+        self.access = access;
+    }
+
+    /// These are connected now, by id and name.
+    pub fn plugged(&mut self, there: &[(String, String)]) {
+        let live = self.live.get_mut();
+        let mut plugs = self.sockets.look(there, |e| {
+            live.send(e);
+        });
+        self.names.clone_from(&plugs.names);
+        if !std::mem::replace(&mut self.asked, true) {
+            // They have been there all the time.
+            plugs.came.clear();
+        }
+        self.news.push(plugs);
+    }
+
+    pub fn hear(&mut self, id: &str, msg: &[u8]) {
+        let live = self.live.get_mut();
+        self.sockets.hear(id, msg, |e| {
+            live.send(e);
+        });
     }
 }

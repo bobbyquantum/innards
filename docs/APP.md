@@ -30,6 +30,23 @@ isn't urgent goes through `innards_host::work`, in pieces of some milliseconds.
   notes of a recording are one undo step. More than three knobs of a device at
   once is a preset and not a hand. Mod wheel, pitch bend and pressure of a
   keyboard are written the same way.
+* `midi.rs` — what keyboards and controllers say, whoever brings it: `audio.rs`
+  on a computer, `audio_web.rs` on a page. Notes, pedal and wheels go straight to
+  the engine; knobs wait in the `Hub`, without locks, until the desk's next frame.
+* `desk/links.rs` — controllers that move knobs (`parts/links.rs` is what one sees of
+  it). The links are in the song (`innards_song::links`): those of a device's
+  knobs in the device, so that they are copied, moved and removed with it. When
+  one is made, the messages of a second tell what the hardware is: a knob with
+  128 or 16384 places, one without ends (three ways of counting), or a button. Values go through
+  `moves.rs` like those of a hand and are let go after 0.8 seconds of silence;
+  that is also the end of the undo step. A control that is linked loses its
+  other meaning, even wheel (1) and pedal (64). Names of controllers only count
+  when several are connected.
+* `desk/midi_file.rs` — MIDI files in and out; the format is `innards_song::smf`.
+  `gm.rs` has the device for each of the 128 standard instruments and drum kits,
+  and the number for each device. A file joins an open song at the playhead (or
+  where it was dropped) as one undo step and leaves its tempo alone; the notes
+  then follow the song's bars.
 * `take.rs` — from recorded events or sound to clips: latency, loops, count-in.
 * `tape.rs` — the way of the microphone's sound: the audio callback fills a
   queue, a thread empties it into memory and the recovery folder, and keeps the
@@ -40,7 +57,7 @@ isn't urgent goes through `innards_host::work`, in pieces of some milliseconds.
   when that was asked for. Quitting and opening wait for it. Before the project
   file is replaced it has to be the one that was read or written last;
   otherwise, or if the folder is gone, nothing is written and the shell asks.
-* `audio.rs` — speakers, microphone, MIDI keyboards. A thread looks for
+* `audio.rs` — speakers, microphone, MIDI inputs. A thread looks for
   keyboards that come and go, and lets go of the keys of those that went.
 * `desk/ears.rs` — hearing yourself. `audio::Ears` opens the microphone a second
   time, with short buffers, and fills the queue of `innards_song::ear`. The
@@ -228,7 +245,8 @@ drag); tests are in `shell/fingers.rs`.
 
 `innards shot <place> <file.png> [--demo ID] [--size WxH] [--at BAR]` renders any
 place headlessly with audio running so that signals are alive. Look at the
-pictures. Drive interactions with `innards_ui::Headless` in tests.
+pictures. `--do "cc:21>40,41,42"` turns a knob on a controller that isn't there.
+Drive interactions with `innards_ui::Headless` in tests.
 
 ## Rules for views
 

@@ -718,7 +718,12 @@ fn go_in(p: &mut Project, id: u64, places: Option<&Places>) -> Outcome {
     if let Some(d) = &mut track.instrument {
         d.patch = root;
     }
+    let links = track.inserts.iter_mut().find(|d| d.id == id).map(|d| std::mem::take(&mut d.links));
     track.inserts.retain(|d| d.id != id);
+    if let Some(d) = &mut track.instrument {
+        let renamed = links.into_iter().flatten().map(|(n, c)| (names.get(&n).cloned().unwrap_or(n), c));
+        d.links.extend(renamed);
+    }
     for l in &mut track.automation {
         if let Target::Param { device, name } = &mut l.target
             && *device == id
@@ -733,6 +738,7 @@ fn go_in(p: &mut Project, id: u64, places: Option<&Places>) -> Outcome {
     let left: HashSet<String> = p.device(synth.id).map(|d| d.1.param_specs().into_iter().map(|s| s.name).collect()).unwrap_or_default();
     if let Some(track) = p.track_mut(t) {
         track.automation.retain(|l| !matches!(&l.target, Target::Param { device, name } if *device == synth.id && !left.contains(name)));
+        track.instrument.iter_mut().for_each(|d| d.links.retain(|name, _| left.contains(name)));
     }
 
     let mut text = format!("Every key has its own “{label}” now");

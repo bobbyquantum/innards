@@ -8,7 +8,7 @@ use innards_ui::{Align, Cursor, Edit, Icon, Rect, Sense, Tip, Ui, rect, vec2};
 
 use crate::desk::{Desk, Place, id_of};
 use crate::parts::hand::Hand;
-use crate::parts::{dive, hue_of, lanes, tight_name};
+use crate::parts::{dive, hue_of, lanes, links, tight_name};
 
 /// Quietest and loudest a fader goes.
 const FADER: (f32, f32) = (-60.0, 6.0);
@@ -60,6 +60,8 @@ pub fn level(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, group: &[
     }
     lanes::offer(ui, desk, &resp, t.id, &Target::Gain);
     lanes::mark(ui, desk, t.id, &Target::Gain, resp.id, vec2(r.right() - 5.0, r.y + 4.0));
+    let down = if t.lane(&Target::Gain).is_some() { 20.0 } else { 4.0 };
+    links::mark(ui, desk, t.id, &Target::Gain, resp.id, vec2(r.right() - 5.0, r.y + down));
     let m = desk.level(t.id);
     let levels = [0, 1].map(|i| Level { peak: m.peak[i], rms: m.rms[i] });
     Meter::new("meter").hue(hue).show(ui, meter, &levels);
@@ -117,6 +119,8 @@ pub fn pan(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, r: Rect) {
     change(desk, hand, t.id, "Pan", resp.edit, |s| s.pan = v);
     lanes::offer(ui, desk, &resp, t.id, &Target::Pan);
     lanes::mark(ui, desk, t.id, &Target::Pan, resp.id, vec2(r.x + 32.0, r.y + 7.0));
+    let aside = if t.lane(&Target::Pan).is_some() { 47.0 } else { 32.0 };
+    links::mark(ui, desk, t.id, &Target::Pan, resp.id, vec2(r.x + aside, r.y + 7.0));
 }
 
 pub fn width(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, r: Rect) {
@@ -291,6 +295,11 @@ fn send(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, i: usize, s: &
     if mark.w > 0.0 {
         text.take_right(4.0);
     }
+    let target = Target::Send(i);
+    if t.link(&target).is_some() {
+        let at = text.take_left(13.0).center();
+        links::mark(ui, desk, t.id, &target, resp.id, vec2(at.x - 1.5, at.y));
+    }
     ui.p.text_in(text, Align::Left, &name, &theme::small().color(theme::BONE.alpha(0.9)));
     if resp.hovered || resp.held {
         ui.set_cursor(Cursor::ResizeX);
@@ -311,12 +320,11 @@ fn send(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, i: usize, s: &
             }
         });
     }
-    let target = Target::Send(i);
     if let Some(now) = lanes::moved(desk, t, &target) {
         let x = r.x + r.w * range.position(now);
         ui.p.with_glow(1.2, |p| p.vline(x, r.y + 2.0, r.bottom() - 2.0, 1.5, hue.bright));
     }
-    let (mut pre, mut remove, mut automation) = (false, false, None);
+    let (mut pre, mut remove, mut automation, mut link) = (false, false, None, None);
     if mark.w > 0.0 {
         let q = mark.centered(mark.w, 13.0);
         let m = ui.interact(ui.id(("pre", t.id, i)), q, Sense::CLICK);
@@ -334,12 +342,16 @@ fn send(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, i: usize, s: &
     ui.context_menu(&resp, |m| {
         m.heading(&format!("Send to {name}"));
         automation = lanes::knob_rows(m, t.lane(&target));
+        link = links::rows(m, t.link(&target));
         m.separator();
         pre |= m.check("Before the fader", s.pre);
         remove = m.item_with(Icon::Trash, "Remove send", "");
     });
     if let Some(act) = automation {
         lanes::knob_act(desk, id, &target, act);
+    }
+    if let Some(act) = link {
+        links::act(desk, id, &target, act);
     }
     if pre {
         desk.edit("Change send", |p| {
@@ -350,19 +362,8 @@ fn send(ui: &mut Ui, desk: &mut Desk, hand: &mut Hand, t: &Track, i: usize, s: &
     }
     if remove {
         desk.edit("Remove send", |p| {
-            if let Some(t) = p.track_mut(id)
-                && i < t.sends.len()
-            {
-                t.sends.remove(i);
-                // Lanes point at sends by their place.
-                t.automation.retain(|l| l.target != Target::Send(i));
-                for l in &mut t.automation {
-                    if let Target::Send(k) = &mut l.target
-                        && *k > i
-                    {
-                        *k -= 1;
-                    }
-                }
+            if let Some(t) = p.track_mut(id) {
+                t.remove_send(i);
             }
         });
     }

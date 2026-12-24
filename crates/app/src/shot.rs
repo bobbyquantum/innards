@@ -45,6 +45,7 @@ innards shot PLACE OUT.png [options]
                                       (stays held) lift
           drop:FILE>NAME              files from outside
           answer:PATH                 what the next file panel will say
+          cc:NUMBER>VALUE,VALUE…      turn a knob of a MIDI controller
           shot:FILE.png               a picture now
           names[:PART] state          what is there to click; where we are
 ";
@@ -232,6 +233,14 @@ fn act(shell: &mut Shell, view: &mut Headless, what: &str) -> Result<f32> {
             view.move_to(spot(view, at)?).event(Event::FilesDropped(vec![file.into()]));
         }
         "answer" => shell.answer(rest.into()),
+        "cc" => {
+            let (number, values) = rest.split_once('>').context("cc:NUMBER>VALUE,VALUE…")?;
+            for v in values.split(',') {
+                shell.desk.pretend_turn(number.parse()?, v.parse()?);
+                shell.desk.run(1.0 / 60.0);
+                view.frame(shell as &mut dyn App);
+            }
+        }
         "shot" => {
             view.screenshot(Path::new(rest))?;
             return Ok(0.0);

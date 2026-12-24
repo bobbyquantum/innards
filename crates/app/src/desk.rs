@@ -6,6 +6,8 @@
 //! sync, so what you see is what plays.
 
 mod ears;
+pub mod links;
+pub mod midi_file;
 mod moves;
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -32,6 +34,7 @@ use crate::handover;
 use crate::parts::lanes::blocks::Held;
 use crate::history::History;
 use crate::library::Library;
+use crate::midi::Access;
 use crate::packs::{self, Packs};
 use crate::recovery::{Leftover, Recovery};
 use crate::saving::{Order, Saver};
@@ -141,6 +144,8 @@ struct Opening {
     demo: bool,
     /// Unsaved work that is being brought back.
     leftover: Option<Leftover>,
+    /// What to tell the user once it is there.
+    said: Option<String>,
     /// State of the open song when this was asked for.
     revision: u64,
 }
@@ -235,6 +240,8 @@ pub struct Desk {
     pub supply: Supply,
     sound: Sound,
     midi: Option<Midi>,
+    /// Knobs that controllers move.
+    links: links::Links,
 
     pub sel: Selection,
     pub dock: Dock,
@@ -323,7 +330,7 @@ impl Desk {
             }
         };
         let mut d = Self::with(studio, sound, Library::user());
-        d.midi = Some(Midi::open(d.studio.live_sender()));
+        d.midi = Some(Midi::open(d.studio.live_sender(), d.links.hub.clone()));
         d.notices.extend(notice.map(|text| Notice { text, bad: true }));
         d.leftovers = d.recovery.leftovers();
         d.count_in = d.library.read(COUNT_IN).trim().parse().map_or(1, |n: u8| n.min(2));
@@ -376,6 +383,7 @@ impl Desk {
             supply: Supply::default(),
             sound,
             midi: None,
+            links: links::Links::default(),
             sel: Selection::default(),
             dock: Dock::default(),
             grid: Grid { step: PPQ / 4, on: true },
@@ -441,6 +449,25 @@ impl Desk {
             _ => "No output",
         }
     }
+    /// Whether keyboards can be used.
+    pub fn midi_access(&self) -> Access {
+        self.midi.as_ref().map_or(Access::On, Midi::access)
+    }
+
+    /// Ask the browser for keyboards, or do without.
+    #[cfg(target_family = "wasm")]
+    pub fn use_midi(&mut self, on: bool) {
+        if let Some(m) = &mut self.midi {
+            m.want(on, &self.library);
+        }
+    }
+
+    /// For the page, which knows what is plugged in.
+    #[cfg(target_family = "wasm")]
+    pub fn midi(&mut self) -> Option<&mut Midi> {
+        self.midi.as_mut()
+    }
+
     pub fn midi_names(&self) -> &[String] {
         self.midi.as_ref().map_or(&[], |m| &m.names)
     }
@@ -467,6 +494,7 @@ impl Desk {
         self.listen();
         self.end_auditions(dt);
         self.follow_recording();
+        self.follow_controllers(dt);
         self.follow_moves(dt);
         self.follow_microphone();
         self.follow_ears(dt);
@@ -1495,6 +1523,9 @@ impl Desk {
     }
 
     pub fn open_file(&mut self, dir: &Path) {
+        if midi_file::is_midi(dir) {
+            return self.open_midi(dir);
+        }
         let d = dir.to_path_buf();
         fs::want(dir);
         let title = title_of(dir);
@@ -1520,7 +1551,7 @@ impl Desk {
         });
         self.jobs.retain(|j| !matches!(j, Job::Open(_)));
         let revision = self.history.revision;
-        self.jobs.push(Job::Open(Opening { title, result, path, play, demo: false, leftover: None, revision }));
+        self.jobs.push(Job::Open(Opening { title, result, path, play, demo: false, leftover: None, said: None, revision }));
     }
 
     /// Bring back the unsaved work of an earlier run.
@@ -1604,6 +1635,9 @@ impl Desk {
         self.open(p, o.path);
         self.stamp = stamp;
         self.demo = o.demo;
+        if let Some(s) = o.said {
+            self.notice(s);
+        }
         if o.play {
             self.studio.play();
         }

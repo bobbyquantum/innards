@@ -3,7 +3,7 @@
 //! entirely from the patch, so every device has one, also the user's own.
 
 pub mod anatomy;
-mod controls;
+pub mod controls;
 mod curves;
 mod head;
 pub mod layout;
@@ -360,10 +360,12 @@ pub fn replace(desk: &mut Desk, id: u64, patch: &Arc<Patch>, preset: Option<&inn
 pub fn exchange(p: &mut Project, id: u64, patch: &Arc<Patch>, preset: Option<&innards_devices::Preset>) {
     let key = p.key;
     if let Some(d) = p.device_mut(id) {
-        let side = d.sidechain;
+        let (side, links) = (d.sidechain, std::mem::take(&mut d.links));
         *d = innards_song::Device::new(id, patch.clone());
         d.sidechain = side.filter(|_| d.has_sidechain());
         super::dress(d, preset, key);
+        let knobs = d.param_specs();
+        d.links = links.into_iter().filter(|(name, _)| knobs.iter().any(|s| s.name == *name)).collect();
     }
     super::listen(p, id);
     // Knobs of the old one are gone, and so is their automation.

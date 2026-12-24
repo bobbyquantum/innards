@@ -13,6 +13,7 @@ import { hire, share } from './threads.js';
 import { Pace } from './pace.js';
 import { Store } from './store.js';
 import { Fingers } from './touch.js';
+import { Keyboards } from './midi.js';
 
 const $ = (id) => document.getElementById(id);
 const [film, typed, cover] = [$('film'), $('typed'), $('cover')];
@@ -127,6 +128,7 @@ class Program {
       this.queued = false;
       this.turn();
     };
+    this.keyboards = new Keyboards(this);
     this.listen();
     setInterval(() => this.keep(), 1000);
     setInterval(() => this.sound.tell(), 250);
@@ -258,6 +260,7 @@ class Program {
       this.soon();
     }
     this.light(this.studio.stay_awake());
+    this.keyboards.wish();
     const title = this.studio.title();
     if (title !== undefined) document.title = title === 'innards' ? title : `${title} – innards`;
     const at = this.studio.typing();

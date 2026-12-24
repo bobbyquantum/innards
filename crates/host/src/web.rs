@@ -12,6 +12,8 @@ pub enum Kind {
     Audio,
     /// A song that was downloaded before, as one file.
     Song,
+    /// Notes from another music program.
+    Midi,
 }
 
 /// The services of the page.

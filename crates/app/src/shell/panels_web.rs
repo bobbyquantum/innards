@@ -13,6 +13,8 @@ pub enum Panel {
     SaveAudio { name: String },
     OpenPack,
     SavePack { name: String },
+    OpenMidi,
+    SaveMidi { name: String },
 }
 
 pub fn open(_: Panel, tell: Sender<Option<PathBuf>>, _: Waker) {

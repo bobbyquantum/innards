@@ -47,6 +47,7 @@ pub struct Knob<'a> {
     bipolar: bool,
     modulated: Option<f32>,
     mod_range: Option<(f32, f32)>,
+    waiting: Option<f32>,
     tip: &'a str,
     always_value: bool,
     display: Option<String>,
@@ -67,6 +68,7 @@ impl<'a> Knob<'a> {
             bipolar: false,
             modulated: None,
             mod_range: None,
+            waiting: None,
             tip: "",
             always_value: false,
             display: None,
@@ -116,6 +118,11 @@ impl<'a> Knob<'a> {
             mod_range: Some((low, high)),
             ..self
         }
+    }
+    /// Where a hardware knob stands that hasn't met this one yet: a hollow
+    /// dot at that value.
+    pub fn waiting(self, at: Option<f32>) -> Self {
+        Self { waiting: at, ..self }
     }
     /// What it does, in one sentence, for the tooltip.
     pub fn tip(self, tip: &'a str) -> Self {
@@ -243,6 +250,10 @@ impl<'a> Knob<'a> {
             });
             let dot = c + Vec2::polar(at(m), radius);
             p.with_glow(1.3, |p| p.circle(dot, w * 0.62, self.hue.bright));
+        }
+        if let Some(v) = self.waiting {
+            let dot = c + Vec2::polar(at(self.range.position(v)), radius);
+            p.disc(dot, w * 0.5 + 1.0, theme::PLATE, 1.0, theme::BONE);
         }
         let (from, to) = (radius * 0.36, radius - w * 0.5 - 2.5);
         let dir = |r: f32| c + Vec2::polar(at(t), r);

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use innards::library::Library;
+use innards::midi::Access;
 use innards::{Desk, Shell, audio, early};
 use innards_host::fs::{self, disk};
 use innards_host::time::{Duration, Instant};
@@ -371,6 +372,40 @@ impl Studio {
 
     pub fn files_dropped(&mut self, paths: Vec<String>, x: f32, y: f32) {
         self.page.files_dropped(paths.into_iter().map(PathBuf::from).collect(), vec2(x, y));
+    }
+
+    // ---- keyboards and controllers ----
+
+    /// They were allowed once: they may be used without asking.
+    pub fn midi_remembered(&self) -> bool {
+        audio::Midi::remembered(&self.page.app.desk.library)
+    }
+
+    /// The wish to use them (true) or to stop that (false), once.
+    pub fn midi_wish(&mut self) -> Option<bool> {
+        self.page.app.desk.midi()?.wish()
+    }
+
+    /// What the browser says: it has nothing of the kind (0), nobody has asked
+    /// (1), they may be used (2), they may not (3).
+    pub fn midi_is(&mut self, what: u8) {
+        let access = [Access::Missing, Access::Off, Access::On, Access::Refused][what.min(3) as usize];
+        if let Some(m) = self.page.app.desk.midi() {
+            m.answer(access);
+        }
+    }
+
+    /// All that are connected, by id and name.
+    pub fn midi_ports(&mut self, ids: Vec<String>, names: Vec<String>) {
+        if let Some(m) = self.page.app.desk.midi() {
+            m.plugged(&ids.into_iter().zip(names).collect::<Vec<_>>());
+        }
+    }
+
+    pub fn midi_message(&mut self, id: &str, msg: &[u8]) {
+        if let Some(m) = self.page.app.desk.midi() {
+            m.hear(id, msg);
+        }
     }
 
     // ---- the page is going away ----

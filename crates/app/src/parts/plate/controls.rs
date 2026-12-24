@@ -8,7 +8,7 @@ use innards_ui::{Align, Edit, Icon, Paint, Placement, Rect, Response, Sense, Ui,
 use super::Cx;
 use super::layout::{Control, Item, is_note, knob_size};
 use crate::desk::Desk;
-use crate::parts::lanes;
+use crate::parts::{lanes, links};
 
 pub fn range(s: &ParamSpec) -> ValueRange {
     match s.curve {
@@ -85,17 +85,20 @@ pub fn show(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, item: &Item, r: Rect) {
     let tip = format!("{} {}", s.doc, lanes::note(lane));
     let tip = tip.trim();
     let mut sign = vec2(r.right() - 6.0, r.y + 6.0);
+    let mut hard = vec2(sign.x - if cx.lanes[i].is_some() { 15.0 } else { 0.0 }, sign.y);
+    let waiting = desk.p.track(cx.track).and_then(|t| desk.waiting(t, &target));
     let (resp, edit) = match item.control {
         Control::Knob => {
             let d = knob_size(cx.full);
             sign = vec2(r.center().x + d * 0.5 + 5.0, r.y + 4.0);
+            hard = vec2(r.center().x - d * 0.5 - 1.0, r.y + 2.0);
             clear(ui, vec2(r.center().x, r.y + d * 0.5), d * 0.8);
             let w = ui.p.text_width(&s.name, &theme::engraved()).max(40.0) + 10.0;
             pill(ui, Rect::from_center(vec2(r.center().x, r.y + d + 10.0), w, 15.0));
             let cell = r.centered(r.w - 12.0, r.h);
             let cell = rect(cell.x, r.y, cell.w, d + Knob::LABEL_H);
             let mut k = Knob::new(&s.name).range(range(s)).unit(unit(s)).default(s.default).hue(cx.hue).tip(tip);
-            k = k.display(read(s, v));
+            k = k.display(read(s, v)).waiting(waiting.map(|w| w.value));
             if let Some(a) = &cx.lanes[i] {
                 k = k.mod_range(a.lo, a.hi);
                 if let Some(now) = a.now {
@@ -156,6 +159,7 @@ pub fn show(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, item: &Item, r: Rect) {
     };
     cx.turn(desk, i, v, edit);
     menu(ui, desk, cx, i, &resp, r);
+    links::mark(ui, desk, cx.track, &target, resp.id, hard);
     if cx.lanes[i].is_some() {
         // Something else is turning this.
         lanes::mark(ui, desk, cx.track, &target, resp.id, sign);
@@ -172,7 +176,7 @@ pub fn menu(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, i: usize, resp: &Response
     let s = &cx.a.specs[i];
     let typing = resp.id.with("type a value");
     let target = Target::Param { device: cx.id, name: s.name.clone() };
-    let (mut entry, mut reset, mut automation) = (false, false, None);
+    let (mut entry, mut reset, mut automation, mut link) = (false, false, None, None);
     let default = read(s, s.default);
     ui.context_menu(resp, |m| {
         m.heading(&s.name);
@@ -181,8 +185,9 @@ pub fn menu(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, i: usize, resp: &Response
         }
         reset = m.item_with(Icon::Undo, &format!("Back to {default}"), "");
         m.separator();
-        let lane = desk.p.track(cx.track).and_then(|t| t.lane(&target));
-        automation = lanes::knob_rows(m, lane);
+        let t = desk.p.track(cx.track);
+        automation = lanes::knob_rows(m, t.and_then(|t| t.lane(&target)));
+        link = links::rows(m, t.and_then(|t| t.link(&target)));
     });
     if entry {
         *ui.state::<String>(typing) = read(s, cx.values[i]).replace('−', "-");
@@ -195,6 +200,9 @@ pub fn menu(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, i: usize, resp: &Response
     }
     if let Some(act) = automation {
         lanes::knob_act(desk, cx.track, &target, act);
+    }
+    if let Some(act) = link {
+        links::act(desk, cx.track, &target, act);
     }
 }
 

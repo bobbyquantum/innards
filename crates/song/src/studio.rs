@@ -627,7 +627,7 @@ fn same_sound(a: &Project, b: &Project) -> bool {
 
 /// Mute and solo. Soloing a track keeps the buses it plays into and all
 /// effect returns open; soloing a bus keeps everything that feeds it.
-fn audible(t: &Track, p: &Project) -> bool {
+pub(crate) fn audible(t: &Track, p: &Project) -> bool {
     if t.strip.mute {
         return false;
     }

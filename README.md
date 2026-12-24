@@ -74,6 +74,10 @@ sounds come from this program, including the samples and the singers.
   changes, recording with a count-in, 500 steps of undo.
 * **Automation** of any fader or knob: drawn under the track or under the notes,
   or recorded by turning the knob while the song runs.
+* **Your own knobs**: right-click any knob, fader or send, "Move it with a
+  controller…", and turn something on your MIDI controller.
+* **MIDI files**: drop one on the window and it is a song with instruments that
+  fit; "Export MIDI file…" writes one for other programs.
 * **Notes**: piano roll, drum grid, step input, scales and chords, humanise,
   swing, bends and slides per note, and lyrics written on the notes.
 * **126 devices** (listed by `innards devices`): synths, electric pianos,
@@ -149,6 +153,19 @@ what you do. Wear headphones. If the speakers feed the microphone and it howls,
 innards switches it off. Recording keeps your voice as it was, and the devices
 stay changeable. The browser version has no microphone.
 
+## MIDI
+
+Keyboards work as soon as they are plugged in, with pedal, mod wheel, pitch bend
+and pressure. A knob that is linked with a controller doesn't jump: it waits until
+the hardware comes past it, and a small arrow says which way to turn. What you
+turn while recording becomes automation. Links are saved with the song and do no
+harm while the controller is away. Motor faders, pitch bend as a fader and NRPN
+aren't understood.
+
+A MIDI file has notes, tempo, volume, pan, wheels and words, but no sounds. Coming
+in, its 128 standard instruments become the nearest devices here. Going out, a
+song loses its sounds, audio clips and the automation of devices.
+
 ## Limits
 
 * A recording is held in memory: an hour at 48 kHz takes 0.7 GB in mono and
@@ -163,6 +180,7 @@ stay changeable. The browser version has no microphone.
 
 ```bash
 ./target/release/innards render synthwave out.wav --report
+./target/release/innards midi synthwave out.mid
 ./target/release/innards devices prism
 ./target/release/innards shot song out.png --demo funk --at 30
 ```

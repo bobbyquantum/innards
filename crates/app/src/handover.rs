@@ -47,6 +47,13 @@ pub fn choose_audio(tell: Tell) {
     let _ = tell.send(None);
 }
 
+pub fn choose_midi(tell: Tell) {
+    #[cfg(target_family = "wasm")]
+    innards_host::web::choose(innards_host::web::Kind::Midi, tell);
+    #[cfg(not(target_family = "wasm"))]
+    let _ = tell.send(None);
+}
+
 pub fn choose_song(tell: Tell) {
     #[cfg(target_family = "wasm")]
     innards_host::web::choose(innards_host::web::Kind::Song, tell);
