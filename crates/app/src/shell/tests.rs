@@ -866,4 +866,7 @@ fn a_wish_for_the_full_screen_survives_a_quick_key() {
     // Pressed and let go before the next picture.
     h.key("f").frame(&mut Asks);
     assert_eq!(h.wants_full_screen(), Some(true));
+    // Once: who says no isn't asked again and again.
+    h.frame(&mut Asks);
+    assert_eq!(h.wants_full_screen(), None);
 }

@@ -93,6 +93,22 @@ fn face(y: f32, z: f32) -> P3 {
     P3 { x: mid + (f - mid) * (1.0 - u.powf(e)).powf(1.0 / e) + features(y, z), y, z }
 }
 
+/// How far the front is out at a height and a place to the side, for what is
+/// drawn on it: from a table, as this is asked for hundreds of times.
+fn skin(y: f32, z: f32) -> f32 {
+    const ROWS: usize = 78;
+    const COLUMNS: usize = 53;
+    const STEP: f32 = 0.005;
+    const FROM: f32 = 0.32;
+    static TABLE: OnceLock<Vec<f32>> = OnceLock::new();
+    let table = TABLE.get_or_init(|| (0..ROWS * COLUMNS).map(|i| face(FROM + (i / COLUMNS) as f32 * STEP, (i % COLUMNS) as f32 * STEP).x).collect());
+    let (row, column) = (((y - FROM) / STEP).clamp(0.0, ROWS as f32 - 1.01), (z.abs() / STEP).clamp(0.0, COLUMNS as f32 - 1.01));
+    let i = row as usize * COLUMNS + column as usize;
+    let (t, u) = (row.fract(), column.fract());
+    let along = |i: usize| table[i] + (table[i + 1] - table[i]) * u;
+    along(i) + (along(i + COLUMNS) - along(i)) * t
+}
+
 /// The widest place of a slice: more to the back where there is a jaw.
 fn middle(f: f32, b: f32) -> f32 {
     b + (f - b) * 0.47
@@ -140,7 +156,7 @@ impl Shape {
             })
             .collect();
         let tops = [TOP, 0.036, 0.042, 0.055, 0.075, 0.10];
-        let crown = tops.iter().flat_map(|y| (0..36).map(|i| around(*y, i as f32 / 36.0 * std::f32::consts::TAU))).collect();
+        let crown = tops.iter().flat_map(|y| (0..28).map(|i| around(*y, i as f32 / 28.0 * std::f32::consts::TAU))).collect();
         Self { angles, slices, crown }
     }
 
@@ -155,6 +171,9 @@ impl Shape {
 /// What moves with the jaw, which `drop`s by an angle: all below the mouth,
 /// and the cheeks some of the way.
 fn hang(q: P3, drop: f32, mouth: f32) -> P3 {
+    if q.y < 0.57 || q.x < 0.34 {
+        return q;
+    }
     let lower = if q.y > MOUTH { 1.0 } else { 0.0 };
     let cheek = smoothstep(0.57, 0.84, q.y);
     let part = lower + (cheek - lower) * smoothstep(mouth * 0.75, mouth * 1.35, q.z.abs());
@@ -186,7 +205,7 @@ impl View {
         let (s, c) = self.lift;
         let (x, y) = (q.x - AXIS, q.y - 0.86);
         // The neck stays where it is.
-        let loose = 1.0 - smoothstep(0.86, 1.0, q.y);
+        let loose = if q.y < 0.86 { 1.0 } else { 1.0 - smoothstep(0.86, 1.0, q.y) };
         let (x, y) = (x + (x * c + y * -s - x) * loose, y + (y * c - x * s - y) * loose);
         let (s, c) = self.turn;
         P3 { x: x * s + q.z * c, y: y + 0.86, z: x * c - q.z * s }
@@ -243,7 +262,7 @@ pub fn draw(p: &mut Painter, r: Rect, pose: &Pose, look: &Look, hue: Hue, time: 
     let (left, right): (Vec<Vec2>, Vec<Vec2>) = edge[first..=last].iter().copied().unzip();
     let mut crown: Vec<Vec2> = vec![edge[first].0, edge[first].1];
     crown.extend(shape.crown.iter().map(|q| v.see(*q)));
-    let mut chin: Vec<Vec2> = slices[last..].iter().flatten().copied().collect();
+    let mut chin: Vec<Vec2> = slices[last..].iter().flat_map(|s| s.iter().step_by(2)).copied().collect();
     chin.extend([edge[last].0, edge[last].1]);
     let (crown, chin) = (enclose(crown, -1.0), enclose(chin, 1.0));
     // Clockwise from the left end of the crown.
@@ -259,20 +278,23 @@ pub fn draw(p: &mut Painter, r: Rect, pose: &Pose, look: &Look, hue: Hue, time: 
     // Light falls from above, and out of the mouth.
     let mut colors: Vec<Color> = Vec::with_capacity(some);
     let faint = 1.0 - 0.55 * through;
+    let (mut few, mut tints) = (Vec::with_capacity(some), Vec::with_capacity(some));
     for ((s, y), (a, b)) in slices.iter().zip(&heights).zip(&edge) {
         let wide = (b.x - a.x).max(1.0);
         colors.clear();
+        let heard = level * 0.42 * bell(y - 0.73, 0.13);
         for (i, q) in s.iter().enumerate() {
             let next = s[(i + 1).min(s.len() - 1)];
             let last = s[i.saturating_sub(1)];
             // Seen from the back it runs the other way.
             let on = if next.x - last.x > 0.0 { 1.0 } else { 0.0 };
             let across = ((q.x - a.x) / wide * 2.0 - 1.0).abs();
-            let voice = level * 0.42 * bell(y - 0.73, 0.13) * (1.0 - across * across);
+            let voice = heard * (1.0 - across * across);
             let c = hue.base.mix(hue.bright, voice).alpha(on * faint * (0.17 + 0.26 * across.powi(4) + voice));
             colors.push(c);
         }
-        p.polyline_colored(s, &colors, if v.k > 150.0 { 1.1 } else { 0.9 });
+        thin(s, &colors, &mut few, &mut tints);
+        p.polyline_colored(&few, &tints, if v.k > 150.0 { 1.1 } else { 0.9 });
     }
 
     ears(p, &v, line, hue, n);
@@ -292,6 +314,36 @@ pub fn draw(p: &mut Painter, r: Rect, pose: &Pose, look: &Look, hue: Hue, time: 
         eye(p, &v, z, look, line, hue, n);
     }
     lips(p, &v, pose, drop, mouth, line, hue);
+}
+
+/// Leave out what one would not see: points on an almost straight stretch, and
+/// the unlit ends. Every piece of a line costs, and there are many.
+fn thin(q: &[Vec2], colors: &[Color], few: &mut Vec<Vec2>, tints: &mut Vec<Color>) {
+    few.clear();
+    tints.clear();
+    let lit = |c: &Color| c.a > 0.004;
+    let (Some(first), Some(last)) = (colors.iter().position(lit), colors.iter().rposition(lit)) else { return };
+    let (first, last) = (first.saturating_sub(1), (last + 1).min(q.len() - 1));
+    let mut i = first;
+    loop {
+        few.push(q[i]);
+        tints.push(colors[i]);
+        if i == last {
+            return;
+        }
+        // As far as all between is close to the straight line.
+        let near = |j: &usize| {
+            let (way, tint) = (q[*j] - q[i], colors[*j].a - colors[i].a);
+            let long = (way.x * way.x + way.y * way.y).max(1e-6);
+            (i + 1..*j).all(|m| {
+                let d = q[m] - q[i];
+                let t = (d.x * way.x + d.y * way.y) / long;
+                let off = (d.x * way.y - d.y * way.x).powi(2) / long;
+                off < 0.22 * 0.22 && (0.0..=1.0).contains(&t) && (colors[m].a - colors[i].a - tint * t).abs() < 0.025
+            })
+        };
+        i = (i + 2..=(i + 7).min(last)).take_while(near).last().unwrap_or(i + 1);
+    }
 }
 
 /// The upper (`way` −1) or lower (1) half of what encloses all points, from
@@ -367,7 +419,7 @@ fn nose(p: &mut Painter, v: &View, line: f32, hue: Hue, n: usize) {
     }
     let on = |q: &[(f32, f32)], out: f32| -> Vec<Vec2> {
         let flat: Vec<Vec2> = q.iter().map(|q| vec2(q.0, q.1)).collect();
-        let lift = |q: &Vec2| P3 { x: face(q.y, q.x).x + out, y: q.y, z: q.x };
+        let lift = |q: &Vec2| P3 { x: skin(q.y, q.x) + out, y: q.y, z: q.x };
         soft(&flat, n.min(8)).iter().map(|q| v.see(lift(q))).collect()
     };
     let ink = |k: f32| (line * 0.9, hue.base.alpha(k * seen));
@@ -394,7 +446,7 @@ fn eye(p: &mut Painter, v: &View, z: f32, look: &Look, line: f32, hue: Hue, n: u
     let at = |u: f32, y: f32, out: f32| {
         // From the inner corner to the outer one.
         let side = 0.068 + 0.118 * u;
-        P3 { x: face(0.43, z * side).x + 0.012 + out, y, z: z * side }
+        P3 { x: skin(0.43, z * side) + 0.012 + out, y, z: z * side }
     };
     // The lids by the way from corner to corner.
     let round = |u: f32| (1.0 - (2.0 * u - 1.0).powi(2)).max(0.0).powf(0.7);
@@ -436,7 +488,7 @@ fn eye(p: &mut Painter, v: &View, z: f32, look: &Look, line: f32, hue: Hue, n: u
     }
     let up = 0.024 * look.brow;
     let brow = [vec2(0.050, 0.372 - up * 0.7), vec2(0.105, 0.349 - up), vec2(0.165, 0.345 - up), vec2(0.215, 0.368 - up * 0.6)];
-    let brow: Vec<Vec2> = soft(&brow, n.min(8)).iter().map(|q| v.see(P3 { x: face(q.y, q.x).x + 0.008, y: q.y, z: z * q.x })).collect();
+    let brow: Vec<Vec2> = soft(&brow, n.min(8)).iter().map(|q| v.see(P3 { x: skin(q.y, q.x) + 0.008, y: q.y, z: z * q.x })).collect();
     p.polyline(&brow, (line * 1.7, hue.base.alpha(0.8 * seen)));
 }
 
@@ -452,9 +504,9 @@ fn lips(p: &mut Painter, v: &View, pose: &Pose, drop: f32, mouth: f32, line: f32
     let round = |u: f32| (1.0 - u * u).max(0.0);
     // `down`: how far this place goes with the jaw.
     let at = |u: f32, y: f32, down: f32, out: f32| {
-        let q = face(MOUTH - 0.022, u * mouth);
-        let to = swing(vec2(q.x + purse * round(u) + out, y), drop * down);
-        v.see(P3 { x: to.x, y: to.y, z: q.z })
+        let side = u * mouth;
+        let to = swing(vec2(skin(MOUTH - 0.022, side) + purse * round(u) + out, y), drop * down);
+        v.see(P3 { x: to.x, y: to.y, z: side })
     };
     // Turned away, one corner is behind the middle.
     let place = |i: usize| i as f32 / 20.0 * 2.0 - 1.0;
@@ -535,6 +587,14 @@ mod tests {
         // Turned to the right, the nose is on the right.
         let v = View::new(rect(0.0, 0.0, 400.0, 400.0), &Look { turn: 1.0, ..Look::default() });
         assert!(v.see(around(0.575, 0.0)).x > 250.0);
+    }
+
+    #[test]
+    fn the_table_is_the_skin() {
+        for i in 0..400 {
+            let (y, z) = (0.33 + 0.36 * (i % 20) as f32 / 20.0, 0.22 * (i / 20) as f32 / 20.0);
+            assert!((skin(y, -z) - face(y, z).x).abs() < 0.003, "{y} {z}: {} {}", skin(y, -z), face(y, z).x);
+        }
     }
 
     #[test]

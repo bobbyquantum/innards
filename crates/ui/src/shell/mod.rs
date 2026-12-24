@@ -163,6 +163,8 @@ impl Driver {
     pub fn run(&mut self, app: &mut dyn App, size: Vec2, scale: f32, now: f64) {
         let size = vec2(size.x.max(LEAST.x), size.y.max(LEAST.y));
         self.ticked = false;
+        // What was asked last time is done or refused.
+        (self.ui.out.zoom_window, self.ui.out.full_screen) = (false, None);
         loop {
             let events = self.next_events(now);
             // Requests of frames that aren't shown must not get lost.
