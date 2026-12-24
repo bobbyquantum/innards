@@ -17,6 +17,7 @@ use super::{Arrange, Named, ops, song_end};
 use crate::desk::luggage::rename;
 use crate::desk::{Clipboard, Desk, Place, id_of};
 use crate::parts::bounce::Order;
+use crate::shell::pins::menu_row;
 use crate::sung::{Recording, Wanted};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -70,6 +71,8 @@ pub enum Act {
     SelectTrackClips,
     Open,
     OpenTrack,
+    PinClip(u64),
+    PinTrack,
     Output(Option<u64>),
     Shell(&'static str),
     /// A first track with this device and an empty clip.
@@ -319,6 +322,8 @@ impl Arrange {
                 let r = self.layout.row(track).map(|r| r.main).unwrap_or(self.layout.lanes);
                 crate::parts::dive(ui, desk, Place::Track(track), r);
             }
+            Act::PinTrack => desk.toggle_pin(&Place::Track(track)),
+            Act::PinClip(c) => desk.toggle_pin(&Place::Clip(c)),
             Act::Open => {
                 if let Some(&c) = ids.first() {
                     let r = self.clip_rect(desk, c).unwrap_or(self.layout.lanes);
@@ -657,6 +662,9 @@ impl Arrange {
         let cuts = c.start < at && at < c.end();
         row(m, out, Act::Open, if notes { "Open notes" } else { "Open audio" }, true);
         row(m, out, Act::RenameClip, "Rename", true);
+        if menu_row(m, desk, &Place::Clip(id)) {
+            *out = Some(Act::PinClip(id));
+        }
         m.separator();
         for (act, text) in [(Act::Cut, "Cut"), (Act::Copy, "Copy"), (Act::Duplicate, "Duplicate"), (Act::Delete, "Delete")] {
             row(m, out, act, text, true);
@@ -733,6 +741,9 @@ impl Arrange {
         let master = t.id == MASTER;
         let mut colour = false;
         row(m, out, Act::OpenTrack, "Open devices", true);
+        if menu_row(m, desk, &Place::Track(t.id)) {
+            *out = Some(Act::PinTrack);
+        }
         if !master {
             row(m, out, Act::RenameTrack, "Rename", true);
             colour = m.row(MenuRow { text: "Colour…", hue: Some(theme::hue(t.hue)), ..Default::default() });

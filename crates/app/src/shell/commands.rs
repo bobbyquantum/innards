@@ -199,6 +199,7 @@ impl Shell {
         if ui.command(v("Up one level").shortcut("cmd+up").icon(Icon::ChevronUp)) {
             self.desk.surface();
         }
+        self.pin_commands(ui);
         // Views use Esc first, to let go of a selection.
         let deep = self.desk.depth().len() > 2;
         if deep && !ui.any_popup_open() && !ui.is_typing() && ui.key_pressed(Key::Escape) && !self.views.wants_escape(&self.desk) {

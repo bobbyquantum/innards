@@ -130,6 +130,15 @@ A view never opens another one directly; it calls `desk.dive(Place::…)`,
 * **Depth rail** (left, 52 px): one tile per level from Home down to here; each
   tile is a tiny live drawing of that level (arrangement as coloured strips,
   device in its hue, patch as dots and lines). Click to surface.
+* **Pins** (bottom of the rail, `shell/pins.rs`): places kept at hand: the
+  mixer, a track's devices, a clip, any wiring or circuit, a sound. The small
+  pin at the corner of the tile one is at pins it, and so do the menus of
+  tracks, clips, devices and tiles. A click goes straight there, with the
+  places it is in on the way up. Drag to sort; alt+1 to alt+9 are the first
+  nine. They are saved with the song (`innards_song::pins`) and are edits like
+  any other. A pin whose place was deleted isn't shown, as undo may bring it
+  back; opening a song lets go of it. What doesn't fit is in a menu, and phones
+  have them all in theirs.
 * **Dive**: the target view grows out of the rectangle that was double-clicked;
   surfacing reverses it.
 * **Browser drawer** (right, toggled by ⌘B): devices, presets, samples, demos;

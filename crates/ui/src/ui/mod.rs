@@ -938,7 +938,7 @@ impl Ui {
         steps
     }
     /// Enter was pressed on a focused control.
-    pub(crate) fn activated(&mut self, resp: &Response) -> bool {
+    pub fn activated(&mut self, resp: &Response) -> bool {
         let hit = resp.focused && self.key_pressed(Key::Enter);
         if hit {
             self.consume_key(Key::Enter);

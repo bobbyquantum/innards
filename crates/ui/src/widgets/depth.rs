@@ -3,7 +3,7 @@
 use crate::geom::{Rect, Transform, ease_out_expo, lerp, rect, smoothstep, vec2};
 use crate::gfx::{Align, Icon};
 use crate::theme::{self, Hue};
-use crate::ui::{Cursor, Sense, Tip, Ui};
+use crate::ui::{Cursor, Response, Sense, Tip, Ui};
 
 /// Seconds a dive takes.
 const DIVE_SECONDS: f64 = 0.32;
@@ -152,20 +152,101 @@ pub struct Depth<'a> {
 /// Width of the [`depth_rail`].
 pub const RAIL_W: f32 = 56.0;
 
+/// Height of the picture on a tile, and of a line of its name.
+const H: f32 = 28.0;
+const LINE: f32 = 12.0;
+
+/// Height of a [`rail_tile`] with its name.
+pub const TILE_H: f32 = H + 4.0 + LINE;
+
+/// What the [`depth_rail`] tells.
+pub struct Rail {
+    /// The depth that was clicked.
+    pub picked: Option<usize>,
+    /// Each level, and where its picture is.
+    pub tiles: Vec<(Response, Rect)>,
+    /// Below here is room for other things.
+    pub end: f32,
+}
+
+/// One more tile like those of the [`depth_rail`], with its name in one line:
+/// `r` is as wide as the rail and [`TILE_H`] high. Returns where the picture is.
+pub fn rail_tile(
+    ui: &mut Ui,
+    resp: &Response,
+    r: Rect,
+    l: &Depth,
+    here: bool,
+    thumb: impl FnMut(&mut Ui, Rect) -> bool,
+) -> Rect {
+    let box_ = rect(r.center().x - 20.0, r.y, 40.0, H);
+    let tiny = theme::small().size(theme::T_TINY);
+    let name = ui.p.ellipsize(l.label, &tiny, r.w - 2.0);
+    tile(ui, resp, box_, l, here, &[name], thumb);
+    if resp.hovered {
+        ui.set_cursor(Cursor::Pointer);
+    }
+    box_
+}
+
+fn tile(
+    ui: &mut Ui,
+    resp: &Response,
+    box_: Rect,
+    l: &Depth,
+    here: bool,
+    name: &[String],
+    mut thumb: impl FnMut(&mut Ui, Rect) -> bool,
+) {
+    let id = resp.id;
+    let hair = ui.p.hair();
+    let hover = ui.animate_bool(id.with("hover"), resp.hovered);
+    let born = ui.animate_with(id.with("born"), 0.0, 1.0, 26.0);
+    ui.opacity(born, |ui| {
+        let edge = if here {
+            l.hue.base
+        } else {
+            theme::BONE_FAINT.mix(theme::BONE_DIM, hover)
+        };
+        ui.p.fill(box_, theme::R_CONTROL, theme::FILM);
+        let fill = if here {
+            l.hue.base.alpha(0.12)
+        } else {
+            theme::PLATE.alpha(0.9)
+        };
+        ui.p.plate(box_, theme::R_CONTROL, fill, hair.max(0.75), edge);
+        let drawn = ui.clip(box_.inset(1.0), theme::R_CONTROL, |ui| {
+            ui.inert(|ui| ui.scope(("thumb", id), |ui| thumb(ui, box_.inset(2.0))))
+        });
+        let c = if here {
+            l.hue.base
+        } else {
+            theme::BONE_DIM.mix(theme::BONE, hover)
+        };
+        if !drawn {
+            ui.p.icon(l.icon, box_.center(), 16.0, c);
+        }
+        let text = theme::small().size(theme::T_TINY).color(if here { theme::BONE } else { c });
+        for (k, name) in name.iter().enumerate() {
+            let y = box_.bottom() + 4.0 + LINE * k as f32;
+            let line = rect(box_.center().x - RAIL_W * 0.5 + 1.0, y, RAIL_W - 2.0, LINE);
+            ui.p.fill(line, 0.0, theme::FILM.alpha(0.85));
+            ui.p.text_in(line, Align::Center, name, &text);
+        }
+    });
+}
+
 /// Where you are, from the song at the top down to the current depth: a
 /// stack of thumbnails on a wire. `thumb` may draw a tiny picture into the
-/// given rectangle; return false to show the icon. Returns the depth that
-/// was clicked.
+/// given rectangle; return false to show the icon.
 pub fn depth_rail(
     ui: &mut Ui,
     r: Rect,
     levels: &[Depth],
     mut thumb: impl FnMut(&mut Ui, usize, Rect) -> bool,
-) -> Option<usize> {
-    const H: f32 = 28.0;
+) -> Rail {
     const STEP: f32 = 58.0;
-    const LINE: f32 = 12.0;
-    let mut picked = None;
+    let mut rail = Rail { picked: None, tiles: Vec::with_capacity(levels.len()), end: r.y };
     let cx = r.center().x;
     let last = levels.len().saturating_sub(1);
     // Longer names go on in a second line.
@@ -186,7 +267,6 @@ pub fn depth_rail(
     }
     tops.push(y);
     let end = tops[last];
-    let hair = ui.p.hair();
     ui.p.vline(
         cx,
         r.y + H,
@@ -194,6 +274,7 @@ pub fn depth_rail(
         1.0,
         theme::BONE_FAINT.alpha(0.7),
     );
+    rail.end = y;
     for (i, l) in levels.iter().enumerate() {
         let id = ui.id(("rail", i));
         let here = i == last;
@@ -201,40 +282,8 @@ pub fn depth_rail(
         let hit = rect(r.x, box_.y, r.w, tops[i + 1] - box_.y - 6.0);
         let resp = ui.interact(id, hit, Sense::CLICK | Sense::TAB);
         ui.name(&format!("depth {}", l.label), hit);
-        let hover = ui.animate_bool(id.with("hover"), resp.hovered);
-        let born = ui.animate_with(id.with("born"), 0.0, 1.0, 26.0);
-        ui.opacity(born, |ui| {
-            let edge = if here {
-                l.hue.base
-            } else {
-                theme::BONE_FAINT.mix(theme::BONE_DIM, hover)
-            };
-            ui.p.fill(box_, theme::R_CONTROL, theme::FILM);
-            let fill = if here {
-                l.hue.base.alpha(0.12)
-            } else {
-                theme::PLATE.alpha(0.9)
-            };
-            ui.p.plate(box_, theme::R_CONTROL, fill, hair.max(0.75), edge);
-            let drawn = ui.clip(box_.inset(1.0), theme::R_CONTROL, |ui| {
-                ui.inert(|ui| ui.scope(("thumb", i), |ui| thumb(ui, i, box_.inset(2.0))))
-            });
-            let c = if here {
-                l.hue.base
-            } else {
-                theme::BONE_DIM.mix(theme::BONE, hover)
-            };
-            if !drawn {
-                ui.p.icon(l.icon, box_.center(), 16.0, c);
-            }
-            let text = tiny.color(if here { theme::BONE } else { c });
-            for (k, name) in names[i].iter().enumerate() {
-                let y = box_.bottom() + 4.0 + LINE * k as f32;
-                let line = rect(r.x + 1.0, y, r.w - 2.0, LINE);
-                ui.p.fill(line, 0.0, theme::FILM.alpha(0.85));
-                ui.p.text_in(line, Align::Center, name, &text);
-            }
-        });
+        tile(ui, &resp, box_, l, here, &names[i], |ui, r| thumb(ui, i, r));
+        rail.tiles.push((resp.clone(), box_));
         if here {
             continue;
         }
@@ -243,10 +292,10 @@ pub fn depth_rail(
         }
         ui.tooltip(&resp, || Tip::new(l.label).text("Go back up to here."));
         if resp.clicked || ui.activated(&resp) {
-            picked = Some(i);
+            rail.picked = Some(i);
         }
     }
-    picked
+    rail
 }
 
 /// The path as text: `Song › Bass › Filter`. Returns the clicked index.

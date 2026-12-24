@@ -118,7 +118,7 @@ pub fn sheet(ui: &mut Ui, w: Rect, s: &mut State) {
             i == 0
         },
     );
-    if s.inside && (up.is_some() || ui.key_pressed(Key::Escape)) {
+    if s.inside && (up.picked.is_some() || ui.key_pressed(Key::Escape)) {
         s.diver.surface();
     }
     match s.diver.update(ui, r) {

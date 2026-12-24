@@ -267,7 +267,11 @@ impl Shell {
         let commands: Vec<(String, innards_ui::Id)> = ui.commands().iter().map(|c| (c.name.clone(), c.id)).collect();
         let there = |name: &str| commands.iter().find(|c| c.0 == name).map(|c| c.1);
         // On a computer a song is a folder already, and the strip has redo.
-        let entries: Vec<_> = ENTRIES.into_iter().filter(|e| (e.0 != "Download song" || innards_host::WEB) && (e.0 != "Redo" || !ui.is_touch())).collect();
+        let entries = ENTRIES.into_iter().filter(|e| (e.0 != "Download song" || innards_host::WEB) && (e.0 != "Redo" || !ui.is_touch()));
+        let mut entries: Vec<(String, String, Icon)> = entries.map(|(c, t, i)| (c.into(), t.into(), i)).collect();
+        // There is no bar at the side with the pins.
+        let room = ((ui.window().h - 60.0 - 142.0 - 24.0) / ROW).max(0.0) as usize * 2;
+        entries.extend(self.pin_entries().into_iter().take(room.saturating_sub(entries.len())));
         let rows = entries.len().div_ceil(2);
         let size = vec2(354.0f32.min(ui.window().w - 16.0), 24.0 + 2.0 * 46.0 + 26.0 + rows as f32 * ROW);
         let mut chosen = None;
@@ -285,9 +289,9 @@ impl Shell {
             let w = r.w * 0.5;
             for (i, (command, text, icon)) in entries.into_iter().enumerate() {
                 let at = rect(r.x + (i % 2) as f32 * w, r.y + (i / 2) as f32 * ROW, w, ROW).inset(2.0);
-                let does = there(command);
+                let does = there(&command);
                 let find = command.is_empty();
-                let b = Button::new(text).id(("menu", text)).with_icon(icon).ghost().align(Align::Left).enabled(find || does.is_some());
+                let b = Button::new(&text).id(("menu", &text)).with_icon(icon).ghost().align(Align::Left).enabled(find || does.is_some());
                 if b.show(ui, at).clicked {
                     chosen = Some(does);
                 }

@@ -30,7 +30,7 @@ pub use curve::{
     Adsr, AdsrEditor, CurveEditor, CurvePoint, StepBars, bend, curve_value, draw_curve,
     step_numbers,
 };
-pub use depth::{Depth, Dive, Diver, RAIL_W, beneath, breadcrumbs, depth_rail};
+pub use depth::{Depth, Dive, Diver, RAIL_W, Rail, TILE_H, beneath, breadcrumbs, depth_rail, rail_tile};
 pub use dial::Dial;
 pub use knob::Knob;
 pub use menu::{Dropdown, Menu, MenuRow};

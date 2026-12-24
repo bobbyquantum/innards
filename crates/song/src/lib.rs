@@ -17,6 +17,7 @@ pub mod file;
 mod joints;
 pub mod links;
 pub mod model;
+pub mod pins;
 mod pool;
 pub mod pack;
 pub mod render;

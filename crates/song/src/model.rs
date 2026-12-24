@@ -42,6 +42,9 @@ pub struct Project {
     pub tracks: Vec<Arc<Track>>,
     /// The master channel: a bus with no output.
     pub master: Arc<Track>,
+    /// Places kept at hand; see [`crate::pins`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<crate::pins::Pin>,
     #[serde(skip)]
     pub samples: SamplePool,
     /// Samples the file mentions that couldn't be found.
@@ -458,6 +461,7 @@ impl Default for Project {
                 kind: TrackKind::Bus,
                 ..Default::default()
             }),
+            pins: Vec::new(),
             samples: SamplePool::default(),
             missing: Vec::new(),
             made_with: String::new(),

@@ -12,6 +12,7 @@ mod keys;
 mod news;
 #[cfg_attr(target_family = "wasm", path = "panels_web.rs")]
 mod panels;
+pub(crate) mod pins;
 mod sheet;
 mod small;
 mod steps;
@@ -352,9 +353,10 @@ impl Shell {
             .collect();
         let inner = Rect { y: r.y + 14.0, h: r.h - 14.0, ..r };
         let desk = &self.desk;
-        let picked = depth_rail(ui, inner, &levels, |ui, i, r| crate::parts::thumb::place(ui, desk, &depth[i], r));
-        if let Some(i) = picked {
-            self.desk.surface_to(i);
+        let rail = depth_rail(ui, inner, &levels, |ui, i, r| crate::parts::thumb::place(ui, desk, &depth[i], r));
+        match rail.picked {
+            Some(i) => self.desk.surface_to(i),
+            None => ui.scope("pins", |ui| self.pins(ui, r, &rail, &depth)),
         }
         let hair = ui.p.hair();
         ui.p.vline(r.right(), r.y, r.bottom(), hair, theme::EDGE);

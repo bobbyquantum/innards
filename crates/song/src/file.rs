@@ -430,6 +430,8 @@ pub fn from_text(
         let s = if d.file.is_some() { Arc::new(d.dress((*s).clone())) } else { s };
         p.samples.insert(d.name.clone(), s);
     }
+    // Only now is it known which sounds there are.
+    p.repair_pins();
     Ok(p)
 }
 
