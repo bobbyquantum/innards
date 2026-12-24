@@ -1532,11 +1532,16 @@ impl Desk {
         let d = dir.to_path_buf();
         fs::want(dir);
         let title = title_of(dir);
-        self.open_later(title, Some(d.clone()), false, || early::for_file(dir), move || {
+        let own = file::has_place(dir);
+        self.open_later(title, own.then(|| d.clone()), false, || early::for_file(dir), move || {
             // First, so that whatever is written from now on is noticed.
-            let stamp = Stamp::of(&d);
+            let stamp = Stamp::of(&d).filter(|_| own);
             Ok((file::load(&d, factory::get)?, stamp))
         });
+        if let Some(Job::Open(o)) = self.jobs.last_mut().filter(|_| !own) {
+            // There may be other things in it, which saving would remove.
+            o.said = Some("This song came in a zip file, which stays as it is. Save the song to give it a file of its own".into());
+        }
     }
 
     fn open_later(
@@ -1649,7 +1654,7 @@ impl Desk {
             self.saved = u64::MAX;
             self.autosave_now();
             self.recovery.finish();
-            if self.recovery_trouble().is_none() {
+            if self.recovery_trouble().is_none() && !l.has_more(&self.p) {
                 l.throw_away();
             }
         }
@@ -2075,6 +2080,70 @@ pub mod tests {
             drop(d);
             assert!(Desk::offline_at(Library::at(&dir)).leftovers.is_empty());
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The disk with the song is connected only after the work was brought back.
+    #[test]
+    fn sounds_on_a_disk_that_was_away_are_not_lost() {
+        let dir = folder("away");
+        let (song, away) = (dir.join("disk/Song.innards"), dir.join("elsewhere"));
+        let sound = |x: f32, name: &str| take::named(Sample::mono("x", 48_000.0, vec![x; 480]), name);
+        let mut d = Desk::offline_at(Library::at(&dir.join("library")));
+        d.open(crate::fixture::song(), None);
+        d.edit("Record audio", |p| p.samples.insert("take 1", sound(0.25, "take 1")));
+        d.save(&song);
+        d.finish_jobs();
+        assert!(!d.is_dirty());
+        d.edit("Record audio", |p| p.samples.insert("take 2", sound(0.5, "take 2")));
+        d.edit("Record audio", |p| p.samples.insert("take 3", sound(0.75, "take 3")));
+        d.autosave_now();
+        d.recovery.finish();
+        drop(d);
+        std::fs::rename(dir.join("disk"), &away).unwrap();
+        let mut d = restart(&dir.join("library"));
+        let l = d.leftovers.pop().unwrap();
+        // One that only the copy has can't be read.
+        let samples = std::fs::read_dir(dir.join("library/recovery")).unwrap().flatten().map(|e| e.path().join("samples"));
+        let files = samples.flat_map(|s| std::fs::read_dir(s).into_iter().flatten().flatten()).map(|f| f.path());
+        let bad = files.into_iter().find(|f| f.file_name().unwrap().to_string_lossy().starts_with("take 3")).unwrap();
+        std::fs::write(&bad, "RIFF").unwrap();
+        d.recover(l);
+        d.finish_jobs();
+        assert_eq!(d.p.missing.len(), 2);
+        assert!(bad.exists());
+        std::fs::rename(&away, dir.join("disk")).unwrap();
+        d.save_again();
+        d.finish_jobs();
+        assert!(!d.is_dirty(), "{:?}", d.notices);
+        let p = file::load(&song, factory::get).unwrap();
+        let level = |n: &str| p.samples.get(n).map(|s| s.left()[7]);
+        assert_eq!((level("take 1"), level("take 2"), p.missing.len()), (Some(0.25), Some(0.5), 1));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_zip_file_that_a_song_came_in_stays_as_it_is() {
+        let dir = folder("band");
+        let mut d = Desk::offline_at(Library::at(&dir.join("library")));
+        let one = innards_song::zip::read(&file::pack(&crate::fixture::song()).unwrap()).unwrap();
+        let mut all: Vec<_> = one.into_iter().map(|(n, b)| (format!("Band/Song/{n}"), b)).collect();
+        all.push(("Band/lyrics.pdf".into(), b"la la la".to_vec()));
+        let at = dir.join("band.zip");
+        let bytes = innards_song::zip::write(&all).unwrap();
+        std::fs::write(&at, &bytes).unwrap();
+        d.open_file(&at);
+        d.finish_jobs();
+        assert!(!d.has_place() && d.p.tracks.len() == crate::fixture::song().tracks.len());
+        assert!(d.notices.iter().any(|n| !n.bad && n.text.contains("zip file")), "{:?}", d.notices);
+        d.rename("Mine");
+        d.save_again();
+        d.finish_jobs();
+        assert!(d.is_dirty() && std::fs::read(&at).unwrap() == bytes);
+        let own = dir.join("Mine.innards");
+        d.save(&own);
+        d.finish_jobs();
+        assert!(!d.is_dirty() && d.path.as_ref() == Some(&own) && std::fs::read(&at).unwrap() == bytes);
         let _ = std::fs::remove_dir_all(dir);
     }
 
