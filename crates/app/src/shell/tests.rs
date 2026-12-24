@@ -851,3 +851,19 @@ fn a_tap_brings_the_controls_of_the_visualiser() {
     play(&mut shell, &mut h, 0.3);
     assert!(!shell.show.is_on(&shell.desk));
 }
+
+#[test]
+fn a_wish_for_the_full_screen_survives_a_quick_key() {
+    struct Asks;
+    impl App for Asks {
+        fn frame(&mut self, ui: &mut innards_ui::Ui) {
+            if ui.key_pressed(innards_ui::Key::Char('f')) {
+                ui.request_full_screen(true);
+            }
+        }
+    }
+    let mut h = Headless::new(400, 300, 1.0).expect("headless");
+    // Pressed and let go before the next picture.
+    h.key("f").frame(&mut Asks);
+    assert_eq!(h.wants_full_screen(), Some(true));
+}

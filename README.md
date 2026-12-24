@@ -84,8 +84,8 @@ sounds come from this program, including the samples and the singers.
   recording can be turned into notes and words for a singer, and `puppet` lets
   another singer follow your voice as you sing.
 * **A visualiser**: the song as a stage. Every track is a ring of light in its
-  colour, singers are heads that move their mouths, and the words light up as
-  they are sung.
+  colour, singers are heads that sing to the audience, and the words light up
+  as they are sung.
 * **Circuits**: amplifiers, pedals, filters and drums simulated from schematics.
   Swap a capacitor or a transistor while the song plays and probe any wire.
 * **Samples**: record, trim, slice, stretch, loop, or turn into an instrument.

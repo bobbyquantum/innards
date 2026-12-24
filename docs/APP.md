@@ -207,8 +207,11 @@ drag); tests are in `shell/fingers.rs`.
   along both sides, sound at the side, and go out towards the front; the beam
   there is the track's level, left and right, with its real waveform in it;
   behind the floor stands the spectrum of the mix. `cast.rs` shows every voice
-  as a head (`parts/head.rs`) whose mouth follows its chip; whoever has the words
-  stands in the middle. `words.rs` sets the lyrics. When nobody sings, the
+  as a head in space (`parts/bust.rs`) whose mouth follows its chip; whoever has
+  the words stands in the middle and turns to another angle with every line. From
+  the side the cut through the mouth (`parts/head.rs`) shines through.
+  `cargo run --release -p innards --example heads OUT.png` draws heads from all
+  sides. `words.rs` sets the lyrics. When nobody sings, the
   instrument with the tune is there with its live wiring. The controls go away
   after a while without the pointer; a tap brings them or sends them away. It
   leaves by itself when a command goes elsewhere.

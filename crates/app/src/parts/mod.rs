@@ -5,6 +5,7 @@ pub mod catalogue;
 pub mod drums;
 pub mod ear;
 pub mod hand;
+pub mod bust;
 pub mod head;
 pub mod jobs;
 pub mod lanes;

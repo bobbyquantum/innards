@@ -233,7 +233,10 @@ impl Show {
             true => [rect(r.x + 10.0, r.y + r.h * 0.055, r.w - 20.0, r.h * 0.12); 2],
         };
         let levels = &self.beams;
-        self.cast.show(ui, desk, &score, now, &cast::Room { middle, sides, row: tall }, |t| levels.get(&t).map_or(0.0, |b| b[0].max(b[1]) * 1.4));
+        // They nod along.
+        let into = (map.tick(now as f64) / beat).rem_euclid(1.0) as f32;
+        let nod = if desk.playing() { -0.030 * (-5.0 * into).exp() } else { 0.0 };
+        self.cast.show(ui, desk, &score, now, &cast::Room { middle, sides, row: tall, nod }, |t| levels.get(&t).map_or(0.0, |b| b[0].max(b[1]) * 1.4));
 
         // Words are read against the dark.
         let ground_h = r.h * if tall { 0.30 } else { 0.26 };

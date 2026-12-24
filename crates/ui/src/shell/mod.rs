@@ -186,6 +186,8 @@ impl Driver {
             self.ui.end();
             let out = &mut self.ui.out;
             out.quit |= before.quit;
+            out.zoom_window |= before.zoom_window;
+            out.full_screen = out.full_screen.or(before.full_screen);
             out.title = out.title.take().or(before.title);
             if self.queue.is_empty() && self.inner.is_empty() && self.ticked {
                 break;

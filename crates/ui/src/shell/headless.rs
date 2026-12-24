@@ -318,6 +318,11 @@ impl Headless {
     pub fn find(&self, name: &str) -> Option<Rect> {
         self.driver.ui.names().get(name).copied()
     }
+    /// What the last picture asked of the window: to fill the screen, or no
+    /// longer.
+    pub fn wants_full_screen(&self) -> Option<bool> {
+        self.driver.ui.out.full_screen
+    }
     /// Labels and places of all widgets of the last frame.
     pub fn names(&self) -> impl Iterator<Item = (&str, Rect)> {
         self.driver.ui.names().iter().map(|(n, r)| (n.as_str(), *r))

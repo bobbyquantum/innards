@@ -4,11 +4,12 @@
 use std::collections::HashMap;
 
 use innards_ui::theme;
-use innards_ui::{Align, Paint, Rect, Ui, rect, smoothstep, vec2};
+use innards_ui::{Align, Rect, Ui, rect, smoothstep, vec2};
 
 use super::score::{Lane, Score};
 use crate::desk::Desk;
-use crate::parts::head::{self, Face, Pose};
+use crate::parts::bust::{self, Look};
+use crate::parts::head::Pose;
 
 /// Somebody comes this much before their first note, and leaves after the
 /// last one, in seconds.
@@ -22,8 +23,7 @@ struct Person {
     pose: Pose,
     at: Option<Rect>,
     seen: f32,
-    lids: f32,
-    brow: f32,
+    look: Look,
 }
 
 #[derive(Default)]
@@ -37,6 +37,8 @@ pub struct Room {
     /// Left and right; or, on a phone, one row that both share.
     pub sides: [Rect; 2],
     pub row: bool,
+    /// How far all nod with the beat, in radians.
+    pub nod: f32,
 }
 
 /// Who stands in the middle now.
@@ -115,16 +117,20 @@ impl Cast {
             to.level = to.level.min(1.0) * loud.min(1.0).sqrt();
             who.pose.follow(to, 1.0 - (-28.0 * dt).exp());
             let (lids, brow) = look(lane, now);
-            who.lids += (lids - who.lids) * (1.0 - (-16.0 * dt).exp());
-            who.brow += (brow - who.brow) * (1.0 - (-9.0 * dt).exp());
+            let turn = if middle { angle(score, i, now) } else { aside(score, i, at.center().x - room.middle.center().x, now) };
+            let to = Look { turn, lift: 0.07 * brow + room.nod, lids, brow };
+            let l = &mut who.look;
+            if who.seen < 0.05 {
+                *l = to;
+            }
+            for (v, to, k) in [(&mut l.turn, to.turn, 2.6), (&mut l.lift, to.lift, 7.0), (&mut l.lids, to.lids, 16.0), (&mut l.brow, to.brow, 9.0)] {
+                *v += (to - *v) * (1.0 - (-k * dt).exp());
+            }
 
-            let face = Face { turned: !middle && at.center().x > room.middle.center().x + 1.0, lids: who.lids, brow: who.brow };
-            let (pose, seen) = (who.pose, who.seen);
+            let (pose, seen, look) = (who.pose, who.seen, who.look);
             ui.opacity(seen, |ui| {
-                let shine = lane.hue.base.alpha(0.05 + 0.13 * pose.level);
-                let glow = at.w * 0.62;
-                ui.p.circle(at.center(), glow, Paint::radial(shine, lane.hue.base.alpha(0.0), glow));
-                head::draw_face(&mut ui.p, at, &pose, &face, lane.hue, time);
+                bust::shine(&mut ui.p, at, lane.hue, pose.level);
+                bust::draw(&mut ui.p, at, &pose, &look, lane.hue, time);
                 if !middle && at.w > 66.0 {
                     let label = rect(at.x, at.bottom() - 2.0, at.w, 13.0);
                     let st = theme::engraved().color(lane.hue.base.alpha(0.55 + 0.45 * pose.level));
@@ -135,6 +141,25 @@ impl Cast {
             });
         }
     }
+}
+
+/// Where the one in the middle looks, by line of the lyrics: mostly at the
+/// audience, and now and then to the side, where one sees the tongue at work.
+fn angle(score: &Score, lane: usize, now: f32) -> f32 {
+    const ANGLES: [f32; 10] = [0.12, -0.42, 0.34, -0.10, 0.62, -0.30, 1.42, 0.06, -0.62, 0.40];
+    let mine = score.lines.iter().filter(|l| l.lane == lane);
+    let line = mine.take_while(|l| l.start - 0.35 <= now).count();
+    if let Some(i) = line.checked_sub(1) {
+        return ANGLES[i % ANGLES.len()];
+    }
+    0.0
+}
+
+/// Those at the sides look past the middle at the audience, and right at it
+/// while they have words of their own.
+fn aside(score: &Score, lane: usize, from: f32, now: f32) -> f32 {
+    let own = score.others.iter().chain(&score.lines).any(|l| l.lane == lane && now > l.start - 0.3 && now < l.end + 0.3);
+    -from.signum() * if own { 0.18 } else { 0.60 }
 }
 
 /// What the eye does: it closes on long notes, blinks before a phrase, and
