@@ -1008,6 +1008,7 @@ fn what_is_shared_alike_stays_so_and_names_everybody() {
     shell.desk.sel.track = None;
     shell.desk.put_organ(&at, 0, crate::desk::Room::Free);
     let id = shell.desk.p.tracks.last().and_then(|t| t.instrument.as_ref()).expect("instrument").id;
+    crate::packs::sign_as(&shell.desk.library, "Robin");
     shell.desk.giving = Some(crate::desk::Giving::One(id));
     settle(&mut shell, &mut h);
     // There is nothing to choose.
@@ -1030,6 +1031,7 @@ fn sharing_alike_can_be_chosen() {
     shell.desk.open(fixture::song(), None);
     let id = shell.desk.p.tracks.iter().find_map(|t| t.instrument.as_ref()).expect("instrument").id;
     let dir = shell.desk.library.root().to_path_buf();
+    crate::packs::sign_as(&shell.desk.library, "Robin");
     shell.desk.giving = Some(crate::desk::Giving::One(id));
     settle(&mut shell, &mut h);
     h.click_on("I'm an organ donor.");

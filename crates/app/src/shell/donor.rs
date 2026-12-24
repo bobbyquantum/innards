@@ -387,13 +387,17 @@ fn making_dialog(ui: &mut Ui, m: &mut Making, mut r: Rect) -> (bool, bool) {
 
     let on = m.items.iter().filter(|i| i.on);
     let (sounds, organs): (Vec<&Item>, Vec<&Item>) = on.partition(|i| matches!(i.what, What::Sound(_)));
-    let ok = !(sounds.is_empty() && organs.is_empty()) && !m.card.name.trim().is_empty();
+    let leaves = m.leaves();
+    // Who wants to be named needs a name.
+    let nameless = m.card.maker.trim().is_empty() && (leaves == Leaves::Alike || leaves == Leaves::All && m.card.alike && !m.card.donor);
+    let ok = !(sounds.is_empty() && organs.is_empty()) && !m.card.name.trim().is_empty() && !nameless;
     let save = Button::new("Save it…").primary().enabled(ok).show(ui, buttons.take_right(96.0)).clicked;
     buttons.take_right(8.0);
     let cancel = Button::new("Cancel").show(ui, buttons.take_right(88.0)).clicked;
     let single = organs.len() == 1 && sounds.is_empty();
     let text = match (organs.len() + sounds.len(), single) {
         (0, _) => "Nothing is ticked yet.".to_string(),
+        _ if nameless => "Say who made it, to be named.".to_string(),
         (_, true) => format!("One organ: {}.{}", packs::file_name(&m.card.name), pack::ORGAN),
         (n, _) => format!("{n} things: {}.{}", packs::file_name(&m.card.name), pack::TRANSPLANT),
     };
@@ -545,7 +549,7 @@ fn card_dialog(ui: &mut Ui, s: &mut Shown, mut r: Rect, song: bool) -> Option<Do
         }
         let organ = |o: &Organ| {
             let meta = o.chain.first().map(|d| &d.patch.meta);
-            let kind = meta.map_or("", |m| m.category.as_str());
+            let kind = meta.map(|m| m.category.as_str()).filter(|c| !c.is_empty()).unwrap_or("device");
             let detail = match o.chain.len() {
                 0 | 1 => kind.to_string(),
                 2 => format!("{kind}, with an effect"),
