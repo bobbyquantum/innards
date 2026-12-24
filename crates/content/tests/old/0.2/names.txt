@@ -1,0 +1,437 @@
+kernel	delay	in=0	time=0.25	->	out
+kernel	noise	->	white	pink
+kernel	sample.read	position=0	->	left	right	length
+kernel	osc	hz=220	shape=2	width=0.5	fm=0	pm=0	sync=0	drift=0.1	->	out	sine	triangle	saw	pulse	phase
+kernel	supersaw	hz=220	detune=0.35	mix=0.75	spread=0.8	fm=0	trig=0	->	left	right
+kernel	wavetable	hz=220	position=0.3	warp=0	warp mode=0	pm=0	trig=0	bank=0	->	out
+kernel	op	hz=220	pm=0	feedback=0	level=1	trig=0	->	out
+kernel	fm4	hz=220	ratio 1=1	ratio 2=1	ratio 3=2	ratio 4=1	level 1=1	level 2=0.3	level 3=0.2	level 4=0.15	feedback=0	detune=0.1	pm=0	trig=0	->	out
+kernel	additive	hz=220	partials=32	tilt=-6	odd even=0	stretch=0	comb=0	comb width=5	comb phase=0	shimmer=0	spread=0.5	->	left	right
+kernel	chaos	hz=110	chaos=0.6	force=0	->	x	y
+kernel	pulse.train	hz=8	jitter=0	chance=1	reset=0	->	click	trig
+kernel	click	trig=0	level=1	tone=2500	length=0.006	noise=0.3	->	out
+kernel	lfo	hz=1	beats=0	cycle=0	shape=0	phase=0	trig=0	fade=0	smooth=0.001	->	out	unipolar	phase
+kernel	adsr	gate=0	trig=0	attack=0.005	decay=0.3	sustain=0.7	release=0.2	curve=0.7	->	out
+kernel	ahd	trig=0	attack=0.001	hold=0	decay=0.3	curve=0.7	level=1	->	out
+kernel	env.points	gate=0	trig=0	time=1	curve=0	loop=0	->	out
+kernel	steps	beats=0	rate=4	length=0	shift=0	swing=0	gate=1	chance=1	slide=0.06	->	value	gate	trig	step	phase
+kernel	s&h	in=0	trig=0	->	held	track
+kernel	slew	in=0	up=0.05	down=0.05	curve=1	->	out
+kernel	quantize	note=60	root=0	steps=0	hold=0.1	glide=0	->	note	trig	hz
+kernel	string	hz=220	trig=0	velocity=0.8	gate=1	in=0	position=0.18	hardness=0.55	noise=0.25	decay=4	damping=0.5	stiffness=0.1	release=0.12	body=0.4	->	out
+kernel	bow	hz=220	bow=0.7	pressure=0.5	position=0.4	damping=0.4	noise=0.2	body=0.5	->	out
+kernel	reed	hz=220	breath=0.7	bore=0.25	reed=0.4	damping=0.35	noise=0.15	growl=0	->	out
+kernel	flute	hz=440	breath=0.6	jet=0.4	damping=0.4	noise=0.25	->	out
+kernel	modal	hz=440	trig=0	velocity=0.8	gate=1	in=0	model=0	position=0.3	hardness=0.4	decay=1.5	damping=0.3	release=0.3	width=0.7	->	left	right
+kernel	membrane	hz=110	trig=0	velocity=0.8	in=0	position=0.35	hardness=0.5	decay=0.8	damping=0.4	loaded=0	bend=2	bend time=0.06	wires=0	mute=0	width=0.4	->	left	right
+kernel	piano	hz=261.63	trig=0	velocity=0.7	gate=1	pedal=0	hardness=0.35	decay=9	detune=0.2	stretch=1	release=0.25	knock=0.35	width=0.7	->	left	right
+kernel	epiano	hz=220	trig=0	velocity=0.7	gate=1	bark=0.5	align=0.45	bell=0.4	hardness=0.5	decay=7	release=0.18	->	out
+kernel	fingers	note=60	slide=0	trig=0	velocity=0.8	how=0	time=0.12	->	note	pluck	tap	speed
+kernel	soundbox	in=0	model=0	size=1	ring=1	width=0.5	->	left	right
+kernel	sampler	trig=0	gate=1	note=60	velocity=0.8	pitch=0	start=0	release=0.15	dynamics=1	loop fade=0.02	->	left	right	playing	position
+kernel	slicer	trig=0	gate=1	note=36	base=36	shift=0	velocity=0.8	pitch=0	start=0	release=0.01	dynamics=1	->	left	right	playing	position	slice
+kernel	granular	trig=0	gate=1	note=60	pitch=0	position=0.25	speed=0	spray=0.03	size=0.12	density=25	jitter=0.5	pitch spray=0	reverse=0	spread=0.6	shape=0.5	in left=0	in right=0	freeze=0	->	left	right	position
+kernel	tapedeck	speed=1	inertia=0.15	scrub=0	place=0	trig=0	start=0	end=1	loop fade=0.01	wow=0	->	left	right	position
+kernel	singer	note=60	gate=0	trig=0	velocity=0.8	syllable=0	breath=0.2	vibrato=0.3	vibrato rate=5.6	vibrato delay=0.35	tension=0.45	gender=0	brightness=0	growl=0	consonants=1	drift=0.35	ring=0.3	scoop=0.35	mouth=3	phrasing=0	attack=0	register=0	breaths=0	other=0	->	out	pitch
+kernel	words	note=60	gate=0	trig=0	velocity=0.8	syllable=0	vibrato=0.3	vibrato rate=5.6	vibrato delay=0.35	tension=0.45	gender=0	consonants=1	drift=0.35	scoop=0.35	mouth=3	phrasing=0	attack=0	register=0	breaths=0	other=0	->	note	voice	press	breath	jaw	tongue	lips	nose	shut	consonants	creak
+kernel	cords	note=60	voice=1	press=0.5	breath=0	airy=0.15	growl=0	unrest=0.1	creak=0	->	out	open
+kernel	throat	in=0	open=0	note=0	jaw=0.5	tongue=0.66	lips=0.64	nose=0	shut=0	consonants=0	size=-0.5	ring=0.3	bright=0	focus=0	->	out
+kernel	svf	in=0	cutoff=1000	resonance=0.2	drive=0	->	low	band	high	notch
+kernel	ladder	in=0	cutoff=1000	resonance=0.3	drive=0	bass=0.5	->	lp4	lp2	bp	hp
+kernel	acid	in=0	cutoff=600	resonance=0.7	drive=0.3	bass=0.5	->	out
+kernel	comb	in=0	freq=220	feedback=0.8	feedforward=0	damp=0.2	->	out	tap
+kernel	formant	in=0	vowel=0	size=1	focus=0.5	->	out
+kernel	eq8	left=0	right=0	low cut=10	low freq=100	low gain=0	freq 1=200	gain 1=0	q 1=0.7	freq 2=600	gain 2=0	q 2=0.7	freq 3=2000	gain 3=0	q 3=0.7	freq 4=5000	gain 4=0	q 4=0.7	high freq=8000	high gain=0	high cut=22000	output=0	->	left	right
+kernel	eqband	in=0	freq=1000	gain=0	q=0.707	->	out
+kernel	tilt	in=0	tilt=0	pivot=700	->	out
+kernel	crossover	left=0	right=0	low split=200	high split=2500	->	low l	low r	mid l	mid r	high l	high r
+kernel	dcblock	in=0	freq=8	->	out
+kernel	allpass	in=0	freq=800	->	out
+kernel	comp	left=0	right=0	side l=0	side r=0	use side=0	threshold=-18	ratio=4	knee=6	attack=0.01	release=0.12	makeup=0	mix=1	side hp=20	rms=0.3	auto=0.5	->	left	right	gain
+kernel	glue	left=0	right=0	side l=0	side r=0	use side=0	threshold=-16	ratio=2	attack=0.01	release=0.1	auto=1	makeup=0	mix=1	side hp=60	color=0.2	->	left	right	gain
+kernel	limiter	left=0	right=0	gain=0	ceiling=-1	release=0.08	->	left	right
+kernel	gate	left=0	right=0	side l=0	side r=0	use side=0	threshold=-40	hysteresis=4	ratio=50	range=80	attack=0.0005	hold=0.03	release=0.1	side hp=20	->	left	right	open
+kernel	transient	left=0	right=0	attack=0	sustain=0	speed=0.02	output=0	->	left	right
+kernel	multiband	left=0	right=0	depth=0.4	up=1	down=1	time=1	input=0	low=0	mid=0	high=0	low split=120	high split=2500	output=0	->	left	right
+kernel	clipper	left=0	right=0	drive=0	ceiling=-0.3	soft=0.5	tone=0	mix=1	->	left	right
+kernel	sat	left=0	right=0	drive=12	curve=0	bias=0	tone=0	mix=1	auto=1	output=0	->	left	right
+kernel	duck	left=0	right=0	beat=0	every=1	offset=0	depth=0.8	length=0.6	curve=0	trigger=0	release=0.25	->	left	right	gain
+kernel	follow	in=0	attack=0.005	release=0.1	rms=0	->	env	db
+kernel	echo	left=0	right=0	time l=0.375	time r=0.375	feedback=0.45	cross=1	low cut=140	high cut=5500	drive=0.3	wow=0.15	flutter=0.1	glide=0.15	digital=0	duck=0	mix=0.3	->	left	right
+kernel	multitap	left=0	right=0	step=0.125	taps=8	curve=0	ramp=-0.5	scatter=0.1	spread=0.8	feedback=0.25	low cut=120	high cut=8000	mix=0.35	->	left	right
+kernel	chorus	left=0	right=0	rate=0.45	depth=0.45	delay=9	voices=4	spread=0.85	feedback=0	warmth=0.3	tone=9000	low cut=90	mix=0.5	->	left	right
+kernel	ensemble	left=0	right=0	slow rate=0.6	slow depth=0.6	fast rate=5.8	fast depth=0.4	warmth=0.35	tone=8500	width=0.9	mix=0.85	->	left	right
+kernel	flanger	left=0	right=0	rate=0.18	depth=0.8	delay=1.6	feedback=0.55	through zero=0	spread=0.25	mod=0	tone=12000	mix=0.5	->	left	right
+kernel	phaser	left=0	right=0	rate=0.35	depth=0.7	centre=700	feedback=0.45	stages=6	spread=0.35	mod=0	mix=0.5	->	left	right
+kernel	rotary	left=0	right=0	speed=0	brake=0	inertia=1	drive=0.3	horn=0.5	distance=0.35	width=0.8	mix=1	->	left	right
+kernel	tremolo	left=0	right=0	rate=4.5	depth=0.6	shape=0.2	phase=0	harmonic=0	split=750	->	left	right
+kernel	tape	left=0	right=0	speed=15	drive=0.32	wow=0.15	flutter=0.15	bump=0.5	hiss=0.15	age=0.15	mix=1	->	left	right
+kernel	vinyl	left=0	right=0	crackle=0.3	scratch=0.15	noise=0.25	rumble=0.2	warp=0.2	wear=0.25	mono bass=150	rpm=33.3	mix=1	->	left	right
+kernel	lofi	left=0	right=0	rate=11000	bits=8	compand=0.4	jitter=0.05	anti-alias=0.3	smooth=0.4	mix=1	->	left	right
+kernel	stutter	left=0	right=0	gate=0	length=0.125	pitch=0	decay=0	shrink=0	reverse=0	->	left	right
+kernel	instep	left=0	right=0	->	left	right
+kernel	tapestop	left=0	right=0	stop=0	stop time=0.8	start time=0.35	curve=0.35	->	left	right
+kernel	looper	left=0	right=0	record=0	play=1	clear=0	speed=1	keep=1	level=1	->	left	right
+kernel	plate	left=0	right=0	predelay=0	size=0.5	decay=1.9	bass=0.85	damping=0.32	damp freq=6500	zing=0.5	motion=0.4	width=1	low cut=110	high cut=15000	freeze=0	mix=0.3	->	left	right
+kernel	hall	left=0	right=0	predelay=0.022	size=0.6	decay=2.8	bass=1.2	damping=0.55	damp freq=4500	diffusion=0.8	motion=0.45	early=0.4	width=1	low cut=60	high cut=12000	freeze=0	mix=0.3	->	left	right
+kernel	room	left=0	right=0	size=6	decay=0.55	distance=0.45	bass=1	damping=0.45	damp freq=4000	motion=0.2	width=1	low cut=80	high cut=11000	mix=0.3	->	left	right
+kernel	shimmer	left=0	right=0	predelay=0.03	size=0.65	decay=5	shimmer=0.5	pitch=12	fifth=0.2	fifth pitch=7	tone=5500	bass=0.9	damping=0.4	motion=0.6	width=1.1	low cut=120	freeze=0	mix=0.35	->	left	right
+kernel	spring	left=0	right=0	decay=2.2	tension=0.5	drip=0.6	drive=0.25	tone=3800	low cut=130	shake=0	width=0.7	mix=0.35	->	left	right
+kernel	nonlin	left=0	right=0	length=0.32	shape=0.12	release=0.08	predelay=0	diffusion=0.75	width=1	low cut=90	high cut=8500	mix=0.35	->	left	right
+kernel	convolve	left=0	right=0	predelay=0	decay=1	width=1	low cut=70	high cut=14000	mix=0.3	->	left	right
+kernel	cloud	left=0	right=0	grain=0.22	density=0.6	scatter=0.4	pitch=0	sparkle=0.2	feedback=0.35	decay=3.5	damping=0.45	blur=0.7	width=1	low cut=100	high cut=11000	freeze=0	mix=0.4	->	left	right
+kernel	mimic	in=0	size=0	learn=1	sensitivity=0.5	smooth=0.2	->	note	voice	press	breath	jaw	tongue	lips	nose	shut	consonants	gate
+kernel	autotune	left=0	right=0	key=0	scale=0	note=0	speed=15	humanize=0.15	amount=1	transpose=0	formant=0	sensitivity=0.5	mix=1	->	left	right	pitch	voiced	correction
+kernel	harmony	in=0	key=0	scale=1	steps 1=2	steps 2=4	steps 3=-3	level 1=0.5	level 2=0.5	level 3=0.4	tight=0.5	humanize=0.4	spread=0.7	formant=0	dry=1	->	left	right	note 1	note 2	note 3
+kernel	pitch.track	in=0	sensitivity=0.5	->	note	hz	voiced	confidence	level
+kernel	pitch.shift	left=0	right=0	shift=12	keep formants=0	formant=0	mix=1	->	left	right
+kernel	octaver	in=0	dry=1	sub 1=0.7	sub 2=0	up=0	tone=2000	->	mix	sub 1	sub 2	up
+kernel	freqshift	in=0	shift=100	->	up	down
+kernel	vocoder	voice=0	carrier l=0	carrier r=0	formant=0	attack=2	release=30	tilt=1.5	flatten=0.5	noise=0.6	sibilance=0.3	hold=0	->	left	right
+kernel	spectral.freeze	left=0	right=0	freeze=0	drift=0.3	level=1	dry=1	->	left	right
+kernel	spectral.blur	left=0	right=0	time=0.5	spread=0	mix=0.5	->	left	right
+kernel	spectral.gate	left=0	right=0	learn=0	threshold=10	reduction=24	release=80	->	left	right
+kernel	spectral.shift	left=0	right=0	shift=0	stretch=0.1	tilt=0	mix=1	->	left	right
+kernel	morph	a left=0	a right=0	b left=0	b right=0	partials=0	body=1	->	left	right
+kernel	robot	in=0	note=45	whisper=0	formant=0	->	out
+scale	chromatic	[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+scale	major	[0, 2, 4, 5, 7, 9, 11]
+scale	minor	[0, 2, 3, 5, 7, 8, 10]
+scale	harmonic minor	[0, 2, 3, 5, 7, 8, 11]
+scale	melodic minor	[0, 2, 3, 5, 7, 9, 11]
+scale	dorian	[0, 2, 3, 5, 7, 9, 10]
+scale	phrygian	[0, 1, 3, 5, 7, 8, 10]
+scale	lydian	[0, 2, 4, 6, 7, 9, 11]
+scale	mixolydian	[0, 2, 4, 5, 7, 9, 10]
+scale	major pentatonic	[0, 2, 4, 7, 9]
+scale	minor pentatonic	[0, 3, 5, 7, 10]
+scale	blues	[0, 3, 5, 6, 7, 10]
+scale	whole tone	[0, 2, 4, 6, 8, 10]
+sound	drums/tight/kick	0.444	-16.1	60
+sound	drums/tight/kick soft	0.451	-16.0	60
+sound	drums/tight/snare	0.279	-18.7	60
+sound	drums/tight/snare 2	0.268	-19.5	60
+sound	drums/tight/snare soft	0.280	-17.6	60
+sound	drums/tight/rim	0.191	-27.7	60
+sound	drums/tight/clap	0.226	-21.5	60
+sound	drums/tight/hat closed	0.108	-25.3	60
+sound	drums/tight/hat closed 2	0.112	-22.3	60
+sound	drums/tight/hat soft	0.116	-23.3	60
+sound	drums/tight/hat pedal	0.118	-20.6	60
+sound	drums/tight/hat open	0.869	-24.7	60
+sound	drums/tight/ride	1.740	-27.6	60
+sound	drums/tight/ride bell	1.484	-26.6	60
+sound	drums/tight/crash	2.088	-24.3	60
+sound	drums/tight/tom low	0.679	-14.8	60
+sound	drums/tight/tom mid	0.595	-15.0	60
+sound	drums/tight/tom high	0.518	-14.6	60
+sound	drums/tight/cowbell	0.246	-21.5	60
+sound	drums/tight/shaker	0.140	-22.4	60
+sound	drums/tight/tambourine	0.206	-23.8	60
+sound	drums/room/kick	1.283	-23.3	60
+sound	drums/room/kick soft	1.280	-22.4	60
+sound	drums/room/snare	1.481	-25.4	60
+sound	drums/room/snare 2	1.435	-26.2	60
+sound	drums/room/snare soft	1.422	-26.1	60
+sound	drums/room/rim	1.218	-29.4	60
+sound	drums/room/clap	1.179	-28.4	60
+sound	drums/room/hat closed	0.614	-28.2	60
+sound	drums/room/hat closed 2	0.639	-27.6	60
+sound	drums/room/hat soft	0.730	-27.8	60
+sound	drums/room/hat pedal	0.694	-28.1	60
+sound	drums/room/hat open	1.281	-26.1	60
+sound	drums/room/ride	2.974	-26.1	60
+sound	drums/room/ride bell	2.671	-26.0	60
+sound	drums/room/crash	3.387	-23.9	60
+sound	drums/room/tom low	1.551	-20.5	60
+sound	drums/room/tom mid	1.518	-20.2	60
+sound	drums/room/tom high	1.626	-22.2	60
+sound	drums/room/cowbell	1.327	-28.1	60
+sound	drums/room/shaker	0.786	-29.7	60
+sound	drums/room/tambourine	0.630	-28.7	60
+sound	drums/dusty/kick	0.396	-13.1	60
+sound	drums/dusty/kick soft	0.392	-13.7	60
+sound	drums/dusty/snare	0.341	-17.0	60
+sound	drums/dusty/snare 2	0.341	-16.7	60
+sound	drums/dusty/snare soft	0.341	-16.7	60
+sound	drums/dusty/rim	0.275	-22.8	60
+sound	drums/dusty/clap	0.299	-21.0	60
+sound	drums/dusty/hat closed	0.168	-23.2	60
+sound	drums/dusty/hat closed 2	0.177	-23.0	60
+sound	drums/dusty/hat soft	0.187	-23.1	60
+sound	drums/dusty/hat pedal	0.179	-23.0	60
+sound	drums/dusty/hat open	0.554	-24.6	60
+sound	drums/dusty/ride	1.190	-27.5	60
+sound	drums/dusty/ride bell	0.936	-23.0	60
+sound	drums/dusty/crash	1.486	-22.8	60
+sound	drums/dusty/tom low	0.484	-12.9	60
+sound	drums/dusty/tom mid	0.427	-13.3	60
+sound	drums/dusty/tom high	0.391	-13.4	60
+sound	drums/dusty/cowbell	0.317	-22.4	60
+sound	drums/dusty/shaker	0.210	-23.9	60
+sound	drums/dusty/tambourine	0.231	-24.4	60
+sound	drums/eight/kick	1.920	-15.3	60
+sound	drums/eight/kick soft	1.902	-15.6	60
+sound	drums/eight/snare	0.219	-20.9	60
+sound	drums/eight/snare 2	0.219	-19.7	60
+sound	drums/eight/snare soft	0.211	-19.6	60
+sound	drums/eight/rim	0.051	-19.0	60
+sound	drums/eight/clap	0.330	-20.2	60
+sound	drums/eight/hat closed	0.104	-22.9	60
+sound	drums/eight/hat closed 2	0.104	-22.5	60
+sound	drums/eight/hat soft	0.102	-21.1	60
+sound	drums/eight/hat pedal	0.165	-23.1	60
+sound	drums/eight/hat open	0.806	-26.3	60
+sound	drums/eight/ride	1.247	-28.0	60
+sound	drums/eight/ride bell	0.719	-22.8	60
+sound	drums/eight/crash	2.435	-25.4	60
+sound	drums/eight/tom low	0.624	-15.2	60
+sound	drums/eight/tom mid	0.536	-14.8	60
+sound	drums/eight/tom high	0.445	-14.6	60
+sound	drums/eight/cowbell	0.391	-24.9	60
+sound	drums/eight/shaker	0.070	-19.4	60
+sound	drums/eight/tambourine	0.167	-23.8	60
+sound	drums/nine/kick	0.651	-12.2	60
+sound	drums/nine/kick soft	0.650	-13.0	60
+sound	drums/nine/snare	0.275	-14.8	60
+sound	drums/nine/snare 2	0.273	-14.7	60
+sound	drums/nine/snare soft	0.254	-14.6	60
+sound	drums/nine/rim	0.051	-19.6	60
+sound	drums/nine/clap	0.249	-19.0	60
+sound	drums/nine/hat closed	0.107	-20.8	60
+sound	drums/nine/hat closed 2	0.113	-19.7	60
+sound	drums/nine/hat soft	0.103	-19.9	60
+sound	drums/nine/hat pedal	0.105	-19.8	60
+sound	drums/nine/hat open	0.660	-23.6	60
+sound	drums/nine/ride	1.184	-27.2	60
+sound	drums/nine/ride bell	1.680	-26.6	60
+sound	drums/nine/crash	1.709	-22.1	60
+sound	drums/nine/tom low	0.512	-12.9	60
+sound	drums/nine/tom mid	0.509	-13.8	60
+sound	drums/nine/tom high	0.511	-14.3	60
+sound	drums/nine/cowbell	0.127	-18.7	60
+sound	drums/nine/shaker	0.058	-18.5	60
+sound	drums/nine/tambourine	0.214	-23.8	60
+sound	drums/break/kick	0.621	-19.0	60
+sound	drums/break/kick soft	0.622	-16.5	60
+sound	drums/break/snare	0.608	-21.1	60
+sound	drums/break/snare 2	0.608	-21.6	60
+sound	drums/break/snare soft	0.608	-21.0	60
+sound	drums/break/rim	0.489	-26.8	60
+sound	drums/break/clap	0.517	-23.1	60
+sound	drums/break/hat closed	0.320	-25.8	60
+sound	drums/break/hat closed 2	0.293	-25.9	60
+sound	drums/break/hat soft	0.350	-26.0	60
+sound	drums/break/hat pedal	0.329	-25.9	60
+sound	drums/break/hat open	0.608	-24.7	60
+sound	drums/break/ride	1.710	-26.8	60
+sound	drums/break/ride bell	1.429	-25.8	60
+sound	drums/break/crash	1.901	-23.0	60
+sound	drums/break/tom low	0.656	-17.1	60
+sound	drums/break/tom mid	0.628	-17.8	60
+sound	drums/break/tom high	0.620	-19.7	60
+sound	drums/break/cowbell	0.563	-25.1	60
+sound	drums/break/shaker	0.333	-26.1	60
+sound	drums/break/tambourine	0.307	-25.8	60
+sound	drums/metal/kick	0.466	-14.1	60
+sound	drums/metal/kick soft	0.466	-14.6	60
+sound	drums/metal/snare	0.554	-16.0	60
+sound	drums/metal/snare 2	0.552	-16.1	60
+sound	drums/metal/snare soft	0.540	-16.4	60
+sound	drums/metal/rim	0.355	-27.7	60
+sound	drums/metal/clap	0.404	-20.0	60
+sound	drums/metal/hat closed	0.349	-25.1	60
+sound	drums/metal/hat closed 2	0.355	-25.1	60
+sound	drums/metal/hat soft	0.359	-24.7	60
+sound	drums/metal/hat pedal	0.358	-25.2	60
+sound	drums/metal/hat open	1.253	-23.5	60
+sound	drums/metal/ride	1.937	-25.0	60
+sound	drums/metal/ride bell	1.737	-23.7	60
+sound	drums/metal/crash	2.487	-22.5	60
+sound	drums/metal/tom low	0.710	-13.6	60
+sound	drums/metal/tom mid	0.668	-14.1	60
+sound	drums/metal/tom high	0.645	-14.0	60
+sound	drums/metal/cowbell	0.447	-23.7	60
+sound	drums/metal/shaker	0.364	-26.4	60
+sound	drums/metal/tambourine	0.396	-26.0	60
+sound	drums/glitch/kick	0.217	-15.6	60
+sound	drums/glitch/kick soft	0.219	-15.0	60
+sound	drums/glitch/snare	0.080	-17.1	60
+sound	drums/glitch/snare 2	0.079	-15.8	60
+sound	drums/glitch/snare soft	0.072	-15.6	60
+sound	drums/glitch/rim	0.030	-16.5	60
+sound	drums/glitch/clap	0.157	-19.7	60
+sound	drums/glitch/hat closed	0.023	-17.7	60
+sound	drums/glitch/hat closed 2	0.021	-19.2	60
+sound	drums/glitch/hat soft	0.022	-19.3	60
+sound	drums/glitch/hat pedal	0.036	-16.4	60
+sound	drums/glitch/hat open	0.180	-20.3	60
+sound	drums/glitch/ride	0.500	-21.2	60
+sound	drums/glitch/ride bell	0.652	-22.7	60
+sound	drums/glitch/crash	0.603	-20.1	60
+sound	drums/glitch/tom low	0.165	-14.7	60
+sound	drums/glitch/tom mid	0.159	-14.6	60
+sound	drums/glitch/tom high	0.160	-14.7	60
+sound	drums/glitch/cowbell	0.089	-18.9	60
+sound	drums/glitch/shaker	0.044	-21.5	60
+sound	drums/glitch/tambourine	0.076	-19.7	60
+sound	drums/perc/cajon low	0.327	-16.3	60
+sound	drums/perc/cajon low soft	0.328	-15.2	60
+sound	drums/perc/cajon slap	0.284	-24.8	60
+sound	drums/perc/cajon slap 2	0.284	-25.4	60
+sound	drums/perc/cajon tap	0.288	-24.1	60
+sound	drums/perc/surdo	1.009	-15.8	60
+sound	drums/perc/surdo mute	0.314	-16.0	60
+sound	drums/perc/conga low	0.563	-17.5	60
+sound	drums/perc/conga low soft	0.444	-16.7	60
+sound	drums/perc/conga high	0.484	-17.3	60
+sound	drums/perc/conga high soft	0.403	-16.6	60
+sound	drums/perc/conga mute	0.305	-18.9	60
+sound	drums/perc/conga slap	0.297	-22.1	60
+sound	drums/perc/bongo low	0.345	-17.5	60
+sound	drums/perc/bongo high	0.356	-17.2	60
+sound	drums/perc/bongo high soft	0.340	-17.6	60
+sound	drums/perc/timbale low	0.470	-19.5	60
+sound	drums/perc/timbale high	0.416	-19.0	60
+sound	drums/perc/agogo low	0.459	-20.1	60
+sound	drums/perc/agogo high	0.362	-19.5	60
+sound	drums/perc/cowbell	0.323	-21.0	60
+sound	drums/perc/cowbell mute	0.283	-24.5	60
+sound	drums/perc/triangle	2.253	-25.8	60
+sound	drums/perc/triangle mute	0.206	-21.5	60
+sound	drums/perc/tambourine	0.219	-22.2	60
+sound	drums/perc/tambourine soft	0.209	-22.2	60
+sound	drums/perc/shaker	0.211	-24.3	60
+sound	drums/perc/shaker back	0.201	-23.3	60
+sound	drums/perc/shaker long	0.249	-21.8	60
+sound	drums/perc/cabasa	0.168	-25.5	60
+sound	drums/perc/maracas	0.152	-26.8	60
+sound	drums/perc/guiro short	0.308	-24.6	60
+sound	drums/perc/guiro long	0.620	-24.1	60
+sound	drums/perc/vibraslap	1.190	-30.5	60
+sound	drums/perc/clave	0.251	-20.4	60
+sound	drums/perc/block high	0.288	-23.6	60
+sound	drums/perc/block low	0.264	-24.0	60
+sound	drums/perc/whistle short	0.374	-19.0	60
+sound	drums/perc/whistle long	0.655	-16.3	60
+sound	drums/perc/snap	0.229	-25.8	60
+sound	drums/perc/clap	0.262	-23.4	60
+sound	tones/choir/ah c3	3.953	-14.6	48
+sound	tones/choir/ah g3	3.949	-16.3	55
+sound	tones/choir/ah d4	3.951	-15.4	62
+sound	tones/choir/ah a4	3.950	-15.9	69
+sound	tones/choir/ah e5	3.951	-15.1	76
+sound	tones/choir/oo c3	3.953	-15.3	48
+sound	tones/choir/oo g3	3.949	-18.0	55
+sound	tones/choir/oo d4	3.951	-16.4	62
+sound	tones/choir/oo a4	3.950	-18.6	69
+sound	tones/choir/oo e5	3.951	-15.2	76
+sound	tones/strings/g1	3.750	-11.7	31
+sound	tones/strings/d2	3.747	-12.4	38
+sound	tones/strings/a2	3.750	-15.3	45
+sound	tones/strings/e3	3.747	-14.2	52
+sound	tones/strings/b3	3.751	-15.7	59
+sound	tones/strings/f#4	3.750	-16.9	66
+sound	tones/strings/c#5	3.750	-18.3	73
+sound	tones/strings/g#5	3.750	-16.3	80
+sound	tones/brass/sustain c2	2.952	-13.5	36
+sound	tones/brass/sustain g2	2.954	-13.7	43
+sound	tones/brass/sustain d3	2.950	-14.2	50
+sound	tones/brass/sustain a3	2.950	-14.0	57
+sound	tones/brass/sustain e4	2.949	-13.8	64
+sound	tones/brass/sustain b4	2.951	-14.7	71
+sound	tones/brass/stab c3	0.744	-14.7	48
+sound	tones/brass/stab g3	0.750	-14.4	55
+sound	tones/brass/stab d4	0.750	-14.7	62
+sound	tones/brass/stab a4	0.749	-15.8	69
+sound	tones/flute/e4	3.750	-12.8	64
+sound	tones/flute/a4	3.750	-13.5	69
+sound	tones/flute/d5	3.750	-13.5	74
+sound	tones/flute/g5	3.750	-13.9	79
+sound	tones/flute/c6	3.750	-14.2	84
+sound	tones/upright/e1	3.181	-18.1	28
+sound	tones/upright/a1	3.183	-17.5	33
+sound	tones/upright/d2	3.185	-17.9	38
+sound	tones/upright/g2	3.183	-18.4	43
+sound	tones/upright/c3	3.181	-18.5	48
+sound	tones/upright/f3	3.185	-18.0	53
+sound	tones/muted guitar/e2	0.518	-21.7	40
+sound	tones/muted guitar/a2	0.548	-22.2	45
+sound	tones/muted guitar/d3	0.530	-21.9	50
+sound	tones/muted guitar/g3	0.469	-23.0	55
+sound	tones/muted guitar/c4	0.512	-22.7	60
+sound	tones/muted guitar/f4	0.546	-21.6	65
+sound	tones/muted guitar/b4	0.527	-21.0	71
+sound	tones/mellow keys/e2	3.398	-17.0	40
+sound	tones/mellow keys/b2	3.394	-15.4	47
+sound	tones/mellow keys/f#3	3.380	-16.0	54
+sound	tones/mellow keys/c#4	3.383	-17.9	61
+sound	tones/mellow keys/g#4	3.380	-20.4	68
+sound	tones/mellow keys/d#5	3.263	-21.4	75
+sound	tones/mellow keys/a#5	3.154	-21.6	82
+sound	chops/ah	1.219	-16.5	60
+sound	chops/oh	1.316	-15.7	58
+sound	chops/hey	1.138	-16.8	63
+sound	chops/yeah	1.373	-16.9	60
+sound	chops/wo	1.268	-16.2	55
+sound	chops/wow	1.483	-15.4	62
+sound	chops/da	0.980	-17.8	60
+sound	chops/hoo	1.212	-17.1	67
+sound	chops/ooh together	1.752	-14.8	56
+sound	chops/ah together	1.627	-15.2	53
+sound	chops/run down	1.636	-14.8	60
+sound	chops/breath	0.570	-17.4	60
+sound	textures/vowels	7.996	-17.6	60
+sound	textures/bow travel	7.993	-19.9	48
+sound	textures/glass garden	7.995	-19.5	60
+sound	hits/orchestra	1.850	-17.6	48
+sound	hits/brass chord	1.273	-18.4	48
+sound	hits/strings short	1.609	-18.9	48
+sound	hits/choir shout	2.059	-17.0	48
+sound	hits/organ stab	1.080	-16.0	48
+sound	hits/piano octave	2.580	-18.3	48
+sound	hits/rave chord	1.300	-15.6	48
+sound	hits/bell choir	2.940	-17.9	60
+sound	loops/break/cellar 90	5.333	-15.2	60
+sound	loops/break/brickwork 96	5.000	-17.1	60
+sound	loops/break/night bus 80	6.000	-17.1	60
+sound	loops/break/runaway 160	3.000	-12.6	60
+sound	loops/break/warehouse 125	3.840	-15.3	60
+sound	loops/break/arena 100	4.800	-16.9	60
+sound	loops/break/pocket 120	4.000	-20.8	60
+sound	loops/break/half moon 75	6.400	-15.5	60
+sound	loops/percussion/plaza 100	4.800	-21.5	60
+sound	loops/percussion/carnival 120	4.000	-15.0	60
+sound	loops/percussion/shaker sway 96	5.000	-28.5	60
+sound	loops/percussion/shaker steady 120	2.000	-23.7	60
+sound	loops/melody/rain keys 80	6.000	-13.2	60
+sound	loops/melody/felt letters 90	5.333	-16.9	60
+sound	loops/melody/glasshouse 120	4.000	-14.9	60
+sound	loops/melody/sunday stabs 96	5.000	-13.5	60
+sound	loops/melody/slow tide 75	6.400	-14.3	60
+sound	loops/melody/corner bass 90	5.333	-14.8	60
+sound	loops/melody/cane flute 96	5.000	-12.1	60
+sound	fx/riser air 4s	4.000	-19.0	60
+sound	fx/riser air 8s	8.000	-20.1	60
+sound	fx/riser tone 4s	4.000	-19.7	60
+sound	fx/riser tone 2s	2.000	-18.9	60
+sound	fx/reverse crash	1.900	-23.4	60
+sound	fx/reverse crash long	3.200	-26.3	60
+sound	fx/reverse pad	2.500	-20.5	60
+sound	fx/whoosh short	0.500	-16.9	60
+sound	fx/whoosh	1.400	-16.4	60
+sound	fx/impact deep	4.000	-18.6	60
+sound	fx/impact metal	3.600	-18.9	60
+sound	fx/impact wide	2.758	-18.1	60
+sound	fx/sub drop	1.591	-11.8	60
+sound	fx/sub drop long	3.176	-11.8	60
+sound	fx/downer air	2.994	-21.1	60
+sound	fx/downer tone	2.400	-15.6	60
+sound	fx/tape stop	1.050	-10.5	60
+sound	fx/glitch fill	1.008	-18.1	60
+sound	fx/laser	1.298	-21.2	60
+sound	fx/vinyl crackle	6.000	-30.4	60
+sound	fx/rain	7.000	-24.2	60
+sound	fx/room tone	6.000	-17.3	60
+sound	fx/tape hiss	4.200	-21.2	60
+sound	fx/night air	7.000	-21.9	60

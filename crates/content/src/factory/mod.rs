@@ -12,8 +12,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use innards_dsp::Sample;
-use innards_engine::{NodeKind, Patch, Prim};
 use innards_song::file::FACTORY;
+pub use innards_song::pack::mentioned;
 use innards_song::{Content, Project};
 
 pub mod drum;
@@ -148,20 +148,6 @@ pub fn make_all(names: &[String]) -> Vec<(String, Arc<Sample>)> {
         }
     });
     done.into_inner().unwrap_or_else(|e| e.into_inner())
-}
-
-/// Names of all samples a patch plays.
-pub fn mentioned(p: &Patch, out: &mut Vec<String>) {
-    for n in &p.nodes {
-        match &n.kind {
-            NodeKind::Prim(Prim::Kernel(k)) => {
-                out.extend(k.config.sample.clone());
-                out.extend(k.config.zones.iter().map(|z| z.sample.clone()));
-            }
-            NodeKind::Sub(c) => mentioned(c, out),
-            _ => {}
-        }
-    }
 }
 
 #[cfg(test)]
