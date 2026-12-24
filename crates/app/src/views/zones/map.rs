@@ -306,7 +306,7 @@ impl Zones {
             zones::put(desk, &seat(self), &[sound]);
             done = true;
         }
-        let files = ui.files_dropped_on(g.r);
+        let files = ui.files_dropped_on(g.r, zones::may_be_sound);
         if !files.is_empty() {
             zones::put_files(desk, &seat(self), &files);
             done = true;

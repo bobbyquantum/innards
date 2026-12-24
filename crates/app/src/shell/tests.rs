@@ -1258,3 +1258,42 @@ fn letter_keys_let_go_when_something_else_gets_the_keys() {
     h.key_event(Key::Char('d'), false, Mods::NONE);
     assert_eq!(held(&mut shell, &mut h), 0);
 }
+
+#[test]
+fn a_sampler_takes_sounds_and_leaves_packs_and_tunes_to_others() {
+    use innards_ui::Event;
+    let dir = std::env::temp_dir().join(format!("innards-dropped-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp");
+    let pack = crate::packs::tests::someone_elses(&dir, true);
+    let mut desk = Desk::offline();
+    desk.library = library("dropped", 0);
+    desk.open(fixture::groove(), None);
+    let (midi, wav) = (dir.join("Tune.mid"), dir.join("Knock.wav"));
+    desk.export_midi(&midi);
+    let knock = innards_dsp::Sample::mono("Knock", 48_000.0, vec![0.5; 4800]);
+    knock.save_wav(&wav).expect("temp");
+    // The first sampler with zones of its own.
+    let zones = desk.p.tracks.iter().flat_map(|t| &t.instrument).find_map(|d| {
+        let node = d.patch.nodes.iter().find(|n| matches!(&n.kind, innards_engine::NodeKind::Prim(innards_engine::Prim::Kernel(k)) if k.kind == "sampler"))?;
+        Some(Place::Zones { device: d.id, path: vec![], node: node.id })
+    });
+    desk.go([Place::Song, zones.expect("a sampler")]);
+    let mut shell = Shell::new(desk);
+    let mut h = Headless::new(1440, 900, 1.0).expect("headless");
+    h.wait(600).frame(&mut shell);
+    let map = at(&h, "zone map").center();
+    let tracks = shell.desk.p.tracks.len();
+    let mut drop = |shell: &mut Shell, f: &std::path::Path| {
+        h.move_to(map).frame(shell);
+        h.event(Event::FilesDropped(vec![f.into()])).frame(shell);
+        h.wait(50).frame(shell);
+    };
+    drop(&mut shell, &wav);
+    assert!(shell.desk.p.samples.get("Knock").is_some() && shell.desk.p.tracks.len() == tracks, "a sound is taken");
+    drop(&mut shell, &midi);
+    assert!(shell.desk.p.tracks.len() > tracks, "a tune becomes tracks");
+    drop(&mut shell, &pack);
+    assert!(h.ui().any_popup_open(), "a pack is looked into");
+    let _ = std::fs::remove_dir_all(dir);
+}

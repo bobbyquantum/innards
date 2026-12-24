@@ -350,8 +350,12 @@ impl Plates {
 
 /// Load a stock or saved patch into an existing device, keeping its place.
 pub fn replace(desk: &mut Desk, id: u64, patch: &Arc<Patch>, preset: Option<&innards_devices::Preset>) {
+    let brought = desk.brought_by(id);
     desk.edit(&format!("Replace with {}", patch.name), |p| {
-        let track = p.device(id).map_or(0, |d| d.0.id);
+        let (track, same) = p.device(id).map_or((0, true), |d| (d.0.id, d.1.patch.name == patch.name));
+        if let Some(t) = p.track_mut(track).filter(|_| !same) {
+            crate::desk::leave(t, &brought);
+        }
         name_after_sound(p, track, |p| exchange(p, id, patch, preset));
     });
 }

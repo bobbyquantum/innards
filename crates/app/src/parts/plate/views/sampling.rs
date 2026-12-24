@@ -42,7 +42,7 @@ fn takes_sounds(ui: &mut Ui, desk: &mut Desk, to: &Seat, r: Rect) {
     if let Some(sound) = target.dropped.and_then(|p| zones::known(desk, &p.0)) {
         zones::put(desk, to, &[sound]);
     }
-    let files = ui.files_dropped_on(r);
+    let files = ui.files_dropped_on(r, zones::may_be_sound);
     if !files.is_empty() {
         zones::put_files(desk, to, &files);
     }

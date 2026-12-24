@@ -403,7 +403,7 @@ impl PatchView {
             Do::Keep(id) => {
                 let Some(n) = p.node(id) else { return };
                 let NodeKind::Sub(s) = &n.kind else { return };
-                match desk.library.save_part(s, &n.label) {
+                match desk.library.save_part(s, &n.label, &desk.p.samples) {
                     Ok(name) => desk.notice(format!("“{name}” is among the parts now, for every device")),
                     Err(e) => desk.complain(format!("Couldn't keep it: {e}")),
                 }
@@ -635,6 +635,11 @@ impl PatchView {
             Pick::Stock(id) => match innards_devices::patch(id) {
                 Some(p) => NodeKind::Sub(p),
                 None => return,
+            },
+            // Its sounds come into the song with it.
+            Pick::Own(saved, _) => match desk.load_own(&saved) {
+                Ok(p) => NodeKind::Sub(p),
+                Err(e) => return desk.complain(format!("Can't read “{}”: {e}", saved.name)),
             },
         };
         let kind = match kind {

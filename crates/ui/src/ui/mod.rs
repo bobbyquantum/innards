@@ -16,7 +16,7 @@ mod touch;
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::hash::Hash;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use anyhow::Result;
@@ -1051,14 +1051,15 @@ impl Ui {
     pub fn files_hovering(&self) -> bool {
         self.files_hovering
     }
-    /// Files dropped on `r` this frame.
-    pub fn files_dropped_on(&mut self, r: Rect) -> Vec<PathBuf> {
-        let inside = self.pointer().is_some_and(|p| r.contains(p));
-        if inside {
-            std::mem::take(&mut self.files_dropped)
-        } else {
-            Vec::new()
+    /// Files dropped on `r` this frame that are `wanted` there. The others go
+    /// on to whoever takes them.
+    pub fn files_dropped_on(&mut self, r: Rect, wanted: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
+        if !self.pointer().is_some_and(|p| r.contains(p)) {
+            return Vec::new();
         }
+        let (taken, left) = std::mem::take(&mut self.files_dropped).into_iter().partition(|f| wanted(f));
+        self.files_dropped = left;
+        taken
     }
 
     /// Files that nobody took this frame.

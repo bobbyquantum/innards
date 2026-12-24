@@ -235,6 +235,8 @@ pub struct Desk {
     pub giving: Option<Giving>,
     /// Sounds of saved devices that may have found a place in the song.
     guests: Vec<String>,
+    /// Effects that an instrument out of a pack brought with it, by its id.
+    brought: HashMap<u64, Vec<u64>>,
     pub studio: Studio,
     /// What views look at inside devices.
     pub looks: Looks,
@@ -370,6 +372,7 @@ impl Desk {
             wants_pack: false,
             giving: None,
             guests: Vec::new(),
+            brought: HashMap::new(),
             leftovers: Vec::new(),
             news: crate::news::News::look(&library),
             scratch: None,
@@ -1355,6 +1358,11 @@ impl Desk {
         }
     }
 
+    /// What came with this instrument, to go with it: see [`leave`].
+    pub fn brought_by(&self, instrument: u64) -> Vec<u64> {
+        self.brought.get(&instrument).cloned().unwrap_or_default()
+    }
+
     fn put_graft(&mut self, g: &packs::Graft, room: Room) {
         let effect = !g.organ.is_instrument();
         let Some(first) = g.organ.chain.first() else { return };
@@ -1368,7 +1376,8 @@ impl Desk {
         };
         let hue = self.next_hue();
         let name = if g.organ.name.is_empty() { first.name.clone() } else { g.organ.name.clone() };
-        let (track, device) = self.edit(&format!("Add {name}"), |p| {
+        let old = track.and_then(|t| self.p.track(t)).and_then(|t| t.instrument.as_ref()).map_or(Vec::new(), |d| self.brought_by(d.id));
+        let (track, ids) = self.edit(&format!("Add {name}"), |p| {
             let mut devices = pack::take_in(p, &g.organ, |n| g.samples.get(n).cloned());
             let ids: Vec<u64> = devices.iter().map(|d| d.id).collect();
             for d in &mut devices {
@@ -1387,6 +1396,7 @@ impl Desk {
                     if let Some(old) = t.instrument.take() {
                         t.automation.retain(|l| !matches!(&l.target, Target::Param { device, .. } if *device == old.id));
                     }
+                    leave(t, &old);
                     t.instrument = devices.next();
                 }
                 at = at.min(t.inserts.len());
@@ -1395,9 +1405,12 @@ impl Desk {
             for id in &ids {
                 crate::parts::listen(p, *id);
             }
-            (track, ids.first().copied())
+            (track, ids)
         });
-        self.show_added(track, device, effect);
+        if let Some((instrument, others)) = ids.split_first().filter(|_| !effect) {
+            self.brought.insert(*instrument, others.to_vec());
+        }
+        self.show_added(track, ids.first().copied(), effect);
     }
 
     /// The track an instrument of this name goes on when it is added, `None`
@@ -1419,6 +1432,7 @@ impl Desk {
             _ => self.seat(&patch.name),
         };
         let hue = self.next_hue();
+        let brought = track.and_then(|t| self.p.track(t)).and_then(|t| t.instrument.as_ref()).map_or(Vec::new(), |d| self.brought_by(d.id));
         let title = settings.map_or(name.to_string(), |s| proper_name(s.name));
         let (track, device) = self.edit(&format!("Add {name}"), |p| {
             let track = track.unwrap_or_else(|| p.add_track(&title, TrackKind::Instrument, hue));
@@ -1434,6 +1448,9 @@ impl Desk {
             let id = name_after_sound(p, track, |p| {
                 let old = p.track(track).and_then(|t| t.instrument.as_ref()).map(|d| (d.id, d.patch.name == patch.name));
                 let (id, same) = old.unwrap_or_else(|| (p.set_instrument(track, patch), true));
+                if let Some(t) = p.track_mut(track).filter(|_| !same) {
+                    leave(t, &brought);
+                }
                 let key = p.key;
                 match (settings, p.device_mut(id)) {
                     // The same instrument keeps what was rewired in it.
@@ -1538,6 +1555,7 @@ impl Desk {
         pin_sounds(&mut self.p);
         self.demo = false;
         self.forget_hands();
+        self.brought.clear();
         self.songs += 1;
         if let Some(dir) = &path {
             self.library.remember(dir);
@@ -2008,6 +2026,14 @@ fn device_title(d: &Device) -> String {
 fn has_plain_name(t: &Track) -> bool {
     let number = t.name.strip_prefix("Track ").is_some_and(|n| n.parse::<u32>().is_ok());
     number || t.instrument.as_ref().is_some_and(|d| t.name == device_title(d) || t.name == d.name)
+}
+
+/// Take away the effects that came with an instrument, which goes. Those that
+/// were put on another track since are the user's.
+pub fn leave(t: &mut Track, brought: &[u64]) {
+    let gone: Vec<u64> = t.inserts.iter().map(|d| d.id).filter(|d| brought.contains(d)).collect();
+    t.inserts.retain(|d| !gone.contains(&d.id));
+    t.automation.retain(|l| !matches!(&l.target, Target::Param { device, .. } if gone.contains(device)));
 }
 
 /// Change the instrument of a track. If nobody named the track, it is called

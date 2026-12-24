@@ -2,7 +2,7 @@
 //! another one there. The pads, the picture of the samples and the zone
 //! editor all go through here.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use innards_dsp::{Config, Sample, Zone};
@@ -258,6 +258,12 @@ pub fn taken(c: &Config, at: At) -> bool {
 pub fn known(desk: &Desk, name: &str) -> Option<Sound> {
     let s = desk.p.samples.get(name).cloned().or_else(|| innards_content::factory::get(name))?;
     Some((name.to_string(), s))
+}
+
+/// Whether a file that is dropped here is meant as a sound. Packs, MIDI files
+/// and songs are taken in elsewhere, wherever they are dropped.
+pub fn may_be_sound(f: &Path) -> bool {
+    !innards_song::pack::is_pack(f) && !crate::desk::midi_file::is_midi(f) && !innards_song::file::is_song(f)
 }
 
 /// Files dropped on a place in a sampler. What can't be read is complained
