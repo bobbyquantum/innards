@@ -11,19 +11,28 @@ use innards_ui::{Align, Icon, Key, Rect, Ui, rect, theme};
 use super::Roll;
 use super::scene::{Geo, Scene};
 use crate::desk::Desk;
-use crate::notes::{Phrase, Pick, harmony};
+use crate::notes::{Line, Phrase, Pick, harmony};
 
 #[derive(Default)]
 pub struct Words {
     /// The line in the strip below.
     line: String,
-    /// Undo step of the line being typed.
+    /// The words before anything was typed, and the notes they were on.
+    before: Option<Before>,
+    /// Undo step of the line being typed, once it changed something.
     key: Option<u64>,
     /// Syllable being typed on its note.
     on: Option<(usize, String)>,
     fresh: bool,
     said: Said,
     intent: Intent,
+}
+
+struct Before {
+    line: Line,
+    of: Phrase,
+    /// The notes as they have to be now, or someone else changed them.
+    now: Arc<Vec<Note>>,
 }
 
 /// How the notes' words are pronounced.
@@ -47,7 +56,7 @@ pub(super) struct Intent {
 
 impl Words {
     pub fn leave(&mut self) {
-        (self.key, self.on) = (None, None);
+        (self.key, self.on, self.before) = (None, None, None);
     }
     /// Type on this note.
     pub fn edit(&mut self, note: usize, s: &Scene) {
@@ -69,14 +78,7 @@ impl Words {
     pub fn phones(&mut self, notes: &Arc<Vec<Note>>) -> &[String] {
         if !std::ptr::eq(self.said.of.as_ptr(), Arc::as_ptr(notes)) {
             self.said.of = Arc::downgrade(notes);
-            let order = all(notes).order();
-            let words: Vec<&str> = order.iter().map(|i| notes[*i].lyric.as_str()).collect();
-            self.said.phones = vec![String::new(); notes.len()];
-            for (i, syl) in order.iter().zip(singer::assign(&words)) {
-                if !notes[*i].lyric.is_empty() {
-                    self.said.phones[*i] = syl.phones().map(|p| p.name().to_lowercase()).collect::<Vec<_>>().join(" ");
-                }
-            }
+            self.said.phones = phones(notes);
         }
         &self.said.phones
     }
@@ -96,8 +98,53 @@ pub(super) fn ways(m: &mut Menu, p: &Phrase) -> Option<(&'static Sign, bool)> {
     chosen
 }
 
+/// What each note with words on it sings. A chord is one place in the line,
+/// see [`innards_song::score::chords`].
+fn phones(notes: &[Note]) -> Vec<String> {
+    let mut out = vec![String::new(); notes.len()];
+    let chords = innards_song::score::chords(notes);
+    let shared = |c: &Vec<usize>| c.iter().map(|i| notes[*i].lyric.as_str()).find(|l| !l.is_empty()).unwrap_or("");
+    let mut line: Vec<&str> = chords.iter().map(shared).collect();
+    let read = |s: &singer::Syllable| s.phones().map(|p| p.name().to_lowercase()).collect::<Vec<_>>().join(" ");
+    let together = singer::assign(&line);
+    for (at, chord) in chords.iter().enumerate() {
+        for &i in chord.iter().filter(|i| !notes[**i].lyric.is_empty()) {
+            let own = notes[i].lyric.as_str();
+            out[i] = if own == line[at] {
+                read(&together[at])
+            } else {
+                let others = std::mem::replace(&mut line[at], own);
+                let text = read(&singer::assign(&line)[at]);
+                line[at] = others;
+                text
+            };
+        }
+    }
+    out
+}
+
 fn all(notes: &[Note]) -> Phrase {
     Phrase::new(notes.to_vec(), (0..notes.len()).collect())
+}
+
+/// Where typing went on to the next note: at a space or a hyphen after some
+/// text, if it was typed just now, at the end, and not among sounds in
+/// brackets.
+fn next_begins(before: &str, now: &str) -> Option<usize> {
+    let same = |(a, b): &(char, char)| a == b;
+    let front: usize = before.chars().zip(now.chars()).take_while(same).map(|(c, _)| c.len_utf8()).sum();
+    // Something of the old text comes after what was typed.
+    if front < before.len() && now[front..].ends_with(before[front..].chars().next_back()?) {
+        return None;
+    }
+    let mut open = false;
+    for (at, c) in now.char_indices() {
+        open = c == '[' || open && c != ']';
+        if at >= front && !open && (c == ' ' || c == '-' && at > 0) {
+            return Some(at);
+        }
+    }
+    None
 }
 
 impl Roll {
@@ -136,28 +183,35 @@ impl Roll {
         let field = TextField::new("words").icon(Icon::Voice).keep_focus();
         let field = field.placeholder("Type the words: one syllable for each note, - holds the vowel");
         let typing = ui.has_focus(field.id(ui));
-        // On a phone the line needs the room, unless there is news.
-        let more = singer::split_line(&self.words.line).len() > p.pick.len();
-        let count = if r.w > 420.0 || typing && more { r.take_right(130.0) } else { rect(r.right(), r.y, 0.0, r.h) };
-        if !typing {
-            self.words.line = p.words();
+        let mut before = self.words.before.take().filter(|b| {
+            let same = Arc::ptr_eq(&b.now, &s.notes) || b.now == s.notes;
+            same && b.of.pick == p.pick && (typing || self.words.key.is_none())
+        });
+        let fresh = before.is_none();
+        let begun = before.get_or_insert_with(|| Before { line: p.line(), of: p.clone(), now: s.notes.clone() });
+        begun.now = s.notes.clone();
+        if !typing || fresh && self.words.key.is_none() {
+            self.words.line.clone_from(&begun.line.text);
         }
+        let m = begun.line.count();
+        // On a phone the line needs the room, unless there is news.
+        let more = singer::split_line(&self.words.line).len() > m;
+        let count = if r.w > 420.0 || typing && more { r.take_right(130.0) } else { rect(r.right(), r.y, 0.0, r.h) };
         let mut line = std::mem::take(&mut self.words.line);
         let out = field.show(ui, r, &mut line);
         ui.name("words", r);
-        let syllables = singer::split_line(&line);
+        let lyrics = begun.line.changed(&line);
         if out.changed() && typing {
-            let key = match self.words.key {
-                Some(k) => k,
-                None => self.next_gesture(),
-            };
-            self.words.key = Some(key);
-            let choice = self.pick().clone();
-            let mut q = p.clone();
-            q.sing(&syllables);
+            let key = self.words.key.unwrap_or_else(|| self.next_gesture());
+            let mut q = begun.of.clone();
+            q.sing(&begun.line, &lyrics);
             // Typing over all notes doesn't choose them.
-            q.pick = choice;
-            self.put(desk, "Edit words", Some(key), q);
+            q.pick = self.pick().clone();
+            let now = Arc::new(q.notes.clone());
+            if self.put(desk, "Edit words", Some(key), q) {
+                self.words.key = Some(key);
+                begun.now = now;
+            }
         }
         match out.status {
             TextStatus::Cancelled if self.words.key.take().is_some() && desk.can_undo() == Some("Edit words") => {
@@ -169,20 +223,23 @@ impl Roll {
             }
             _ => {}
         }
-        let (n, m) = (syllables.len(), p.pick.len());
+        let n = lyrics.len();
+        let (over, whole) = (n > m, p.pick.len() == s.notes.len());
         if out.status == TextStatus::Submitted {
             ui.clear_focus();
-            if n > m && m == s.notes.len() {
-                self.write_tune(desk, &s, p, &syllables);
+            if over && whole && line != begun.line.text {
+                self.write_tune(desk, &lyrics[m..]);
             }
         }
-        self.words.line = line;
-        let over = n > m;
         let text = match (over, m) {
-            (true, m) if m == s.notes.len() => format!("Enter adds {} {}", n - m, if n - m == 1 { "note" } else { "notes" }),
-            (_, 1) => format!("{n} on 1 note"),
-            _ => format!("{n} on {m} notes"),
+            (true, _) if whole => format!("Enter adds {} {}", n - m, if n - m == 1 { "note" } else { "notes" }),
+            (_, 1) => format!("{n} on 1 {}", if begun.line.chords { "chord" } else { "note" }),
+            _ => format!("{n} on {m} {}", if begun.line.chords { "chords" } else { "notes" }),
         };
+        self.words.line = line;
+        if !matches!(out.status, TextStatus::Submitted | TextStatus::Cancelled | TextStatus::Left) {
+            self.words.before = before;
+        }
         let st = theme::small().color(if over { theme::BONE } else { theme::BONE_DIM });
         if count.w > 0.0 {
             ui.p.text_in(count, Align::Right, &text, &st);
@@ -190,16 +247,16 @@ impl Roll {
     }
 
     /// Words without notes get some, one beat each, to be moved into a tune.
-    fn write_tune(&mut self, desk: &mut Desk, s: &Scene, mut p: Phrase, syllables: &[String]) {
+    fn write_tune(&mut self, desk: &mut Desk, lyrics: &[String]) {
+        let Some(s) = Scene::of(&desk.p, self.clip) else { return };
+        let mut p = all(&s.notes);
         let beat = (s.bar / 4).max(1);
         let last = p.order().last().map(|i| p.notes[*i].clone());
         let key = last.as_ref().map_or(harmony::nearest_tone(s.key, 60, 0), |n| n.key);
         let from = last.map_or(0, |n| (n.end() + beat - 1).div_euclid(beat) * beat);
-        let missing = (syllables.len() - p.notes.len()) as Tick;
-        p.add((0..missing).map(|i| Note { start: from + i * beat, len: beat, key, vel: 0.8, ..Default::default() }));
-        p.pick = (0..p.notes.len()).collect();
-        p.sing(syllables);
-        self.put_growing(desk, s, "Write words", p);
+        let note = |(i, l): (usize, &String)| Note { start: from + i as Tick * beat, len: beat, key, vel: 0.8, lyric: l.clone(), ..Default::default() };
+        p.add(lyrics.iter().enumerate().map(note));
+        self.put_growing(desk, &s, "Write words", p);
         self.set_pick(Pick::new());
     }
 
@@ -221,12 +278,11 @@ impl Roll {
         if tab {
             ui.consume_key(Key::Tab);
         }
+        let before = text.clone();
         let out = field.show(ui, r, &mut text);
         let status = out.status;
         ui.name("syllable", r);
-        // A space or a hyphen after some text goes on to the next note.
-        let ends = |(at, c): &(usize, char)| *c == ' ' || (*c == '-' && *at > 0);
-        let cut = text.char_indices().find(ends).map(|(at, _)| at).filter(|_| out.changed());
+        let cut = next_begins(&before, &text).filter(|_| out.changed());
         let rest = cut.map(|at| {
             let rest = text[at + 1..].trim_start().to_string();
             text.truncate(at + (text.as_bytes()[at] == b'-') as usize);
@@ -250,15 +306,12 @@ impl Roll {
             }
             return;
         }
-        let order = all(&s.notes).order();
-        let at = order.iter().position(|o| *o == i).unwrap_or(0);
-        let to = if back && tab { at.checked_sub(1) } else { Some(at + 1) };
-        match to.and_then(|t| order.get(t)) {
+        match all(&s.notes).next_sung(i, back && tab) {
             Some(next) => {
-                let words = rest.filter(|r| !r.is_empty()).unwrap_or_else(|| s.notes[*next].lyric.clone());
-                self.words.on = Some((*next, words));
+                let words = rest.filter(|r| !r.is_empty()).unwrap_or_else(|| s.notes[next].lyric.clone());
+                self.words.on = Some((next, words));
                 self.words.fresh = true;
-                self.play(desk, s, &s.notes[*next].clone(), 0.25);
+                self.play(desk, s, &s.notes[next].clone(), 0.25);
             }
             None => ui.clear_focus(),
         }

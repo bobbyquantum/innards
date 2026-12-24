@@ -1,3 +1,4 @@
+use innards_dsp::singer;
 use innards_song::{Key, Note, PPQ, Tick};
 
 use super::harmony::*;
@@ -275,12 +276,107 @@ fn next_chords_fit_the_key() {
     assert_eq!((x.keys[0], x.name.as_str()), (36, "C"));
 }
 
+fn sung(p: &Phrase) -> Vec<&str> {
+    p.notes.iter().map(|n| n.lyric.as_str()).collect()
+}
+
+/// Notes one after the other with these words.
+fn line_of(words: &[&str]) -> Phrase {
+    all(words.iter().enumerate().map(|(i, w)| n(i as Tick * S, S, 60).lyric(w)).collect())
+}
+
+/// What the notes sing once the line is typed over.
+fn retyped(p: &Phrase, f: impl Fn(&str) -> String) -> Phrase {
+    let (line, mut q) = (p.line(), p.clone());
+    q.sing(&line, &line.changed(&f(&line.text)));
+    q
+}
+
 #[test]
-fn words() {
-    let mut p = all(vec![n(S, S, 60), n(0, S, 62), n(2 * S, S, 64), n(3 * S, S, 64)]);
-    p.sing(&["hel-".into(), "lo".into(), "-".into()]);
-    assert_eq!(p.notes.iter().map(|n| n.lyric.as_str()).collect::<Vec<_>>(), ["lo", "hel-", "-", ""]);
-    assert_eq!(p.words(), "hel-lo -");
+fn a_line_is_laid_on_notes_in_time() {
+    let p = all(vec![n(S, S, 60), n(0, S, 62), n(2 * S, S, 64), n(3 * S, S, 64)]);
+    let mut p = retyped(&p, |_| "hello -".into());
+    assert_eq!(sung(&p), ["lo", "hel-", "-", ""]);
+    assert_eq!(p.line().text, "hel-lo -");
     p.notes[3].lyric = "you".into();
-    assert_eq!(p.words(), "hel-lo - you");
+    assert_eq!(p.line().text, "hel-lo - you");
+}
+
+#[test]
+fn words_stay_on_their_notes_when_others_are_corrected() {
+    let p = line_of(&["hold", "", "me", "river", "close", "[HH AH]", "so", "", ""]);
+    let same = |f: &dyn Fn(&str) -> String, at: usize, to: &str| {
+        let q = retyped(&p, f);
+        let mut want = p.clone();
+        want.notes[at].lyric = to.into();
+        assert_eq!(sung(&q), sung(&want));
+    };
+    assert_eq!(p.line().text, "hold - me river close [HH AH] so");
+    same(&|l| l.to_string(), 0, "hold");
+    same(&|l| l.replace("so", "now"), 6, "now");
+    same(&|l| l.replace("hold", "hol"), 0, "hol");
+    same(&|l| l.replace("- me", "- we"), 2, "we");
+    same(&|l| l.replace("river", "liver"), 3, "liver");
+    same(&|l| format!("{l} long"), 7, "long");
+    // One word more moves what comes after it, whole.
+    let q = retyped(&p, |l| l.replace("me", "me now"));
+    assert_eq!(sung(&q), ["hold", "", "me", "now", "river", "close", "[HH AH]", "so", ""]);
+    let q = retyped(&p, |l| l.replace("- me", "me"));
+    assert_eq!(sung(&q), ["hold", "me", "river", "close", "[HH AH]", "so", "", "", ""]);
+    // More than there are notes.
+    let two = line_of(&["river", "runs"]);
+    assert_eq!(two.line().changed("river runs"), ["river", "runs"]);
+    assert_eq!(two.line().changed("river runs by"), ["river", "runs", "by"]);
+    // What begins with a held note does so afterwards.
+    let held = line_of(&["-", "me", "hel-", "-", "lo", "a-", "gain", "syl-la-", "ble"]);
+    assert_eq!(held.line().text, "- me hel- - lo a-gain syl-la-ble");
+    assert_eq!(sung(&retyped(&held, |l| l.replace("me", "we"))), ["-", "we", "hel-", "-", "lo", "a-", "gain", "syl-la-", "ble"]);
+}
+
+#[test]
+fn a_chord_sings_one_word() {
+    let chord = |at: Tick, w: [&str; 3]| [60, 64, 67].into_iter().enumerate().map(move |(i, k)| n(at + 5 * i as Tick, S, k).lyric(w[i])).collect::<Vec<_>>();
+    let bare = all((0..4).flat_map(|i| chord(i * S, ["", "", ""])).collect());
+    let q = retyped(&bare, |_| "we are the light".into());
+    assert_eq!(sung(&q), ["we", "we", "we", "are", "are", "are", "the", "the", "the", "light", "light", "light"]);
+    assert_eq!((q.line().text.as_str(), q.line().count()), ("we are the light", 4));
+    // On one voice they stay there, and a voice keeps words of its own.
+    let p = all([chord(0, ["love", "", ""]), chord(S, ["me", "me", "you"])].concat());
+    assert_eq!(p.line().text, "love me");
+    assert_eq!(sung(&retyped(&p, |_| "leave it".into())), ["leave", "", "", "it", "it", "you"]);
+    assert_eq!(sung(&retyped(&p, |_| "love".into())), ["love", "", "", "-", "-", "you"]);
+    assert_eq!((p.next_sung(1, false), p.next_sung(5, false), p.next_sung(4, true)), (Some(3), None, Some(0)));
+
+    let whisper = singer::SIGNS.iter().find(|s| s.name == "Whisper").expect("a way");
+    let mut q = all([chord(0, ["come"; 3]), chord(S, ["a"; 3]), chord(2 * S, ["lit-"; 3]), chord(3 * S, ["tle"; 3])].concat());
+    let plain = q.clone();
+    q.sing_like(whisper, true);
+    assert_eq!(sung(&q), ["(come", "(come", "(come", "a", "a", "a", "lit-", "lit-", "lit-", "tle)", "tle)", "tle)"]);
+    assert!(q.is_sung(whisper.way));
+    q.sing_like(whisper, false);
+    assert_eq!(q, plain);
+    // Only a voice with words of its own.
+    let mut one = Phrase::new(p.notes.clone(), [5].into());
+    one.sing_like(whisper, true);
+    assert_eq!(sung(&one), ["love", "", "", "me", "me", "(you)"]);
+}
+
+#[test]
+fn joined_notes_sing_the_words_of_all() {
+    let joined = |words: &[&str]| {
+        let mut p = line_of(words);
+        p.join();
+        assert_eq!(p.notes.len(), 1);
+        p.notes[0].lyric.clone()
+    };
+    assert_eq!(joined(&["hel-", "lo"]), "hello");
+    assert_eq!(joined(&["hel-", "-", "", "lo"]), "hello");
+    assert_eq!(joined(&["la", "-"]), "la");
+    assert_eq!(joined(&["-", "la"]), "la");
+    assert_eq!(joined(&["-", "-"]), "-");
+    assert_eq!(joined(&["", ""]), "");
+    assert_eq!(joined(&["come", "on"]), "come on");
+    assert_eq!(joined(&["a-", "no-"]), "ano-");
+    assert_eq!(joined(&["hel!-", "lo"]), "hello!");
+    assert_eq!(joined(&["[HH AX]-", "[L OW]"]), "[HH AX] [L OW]");
 }

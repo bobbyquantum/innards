@@ -96,6 +96,8 @@ down, the voice sings exactly what is written.
   not start a vocal at the very first tick of a song.
 * In a chord, put the same lyric on all its notes, or on one and leave the
   others empty. A note with different words sings its own.
+* The line of words under the note editor reads each chord once, and what is
+  typed there goes onto all its voices, except for those with words of their own.
 * Only a clip without any lyrics is sung on a vowel (`vowel` in `choral`
   and `talkbox`, "ah" in `singer`). In a clip with lyrics an empty note is a
   melisma.
