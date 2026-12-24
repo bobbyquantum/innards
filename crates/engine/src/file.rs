@@ -218,6 +218,15 @@ impl<'a> LibraryReader<'a> {
             .defs
             .get(key)
             .ok_or_else(|| format!("missing device `{key}`"))?;
+        // Much is done with a circuit before it would be simulated: looking
+        // for its nets, drawing it.
+        let large = def.nodes.iter().find_map(|n| match &n.kind {
+            KindDef::Prim(Prim::Circuit { circuit, .. }) => circuit.too_large(),
+            _ => None,
+        });
+        if let Some(why) = large {
+            return Err(format!("device `{key}`: {why}"));
+        }
         self.stack.push(key.to_string());
         let mut nodes = Vec::with_capacity(def.nodes.len());
         for n in &def.nodes {
@@ -288,6 +297,18 @@ mod tests {
         assert!(load(&nested(40, 10)).unwrap_err().contains("too large"));
         let own = nested(2, 1).replace("nodes: []", "nodes: [(id: 0, label: \"\", kind: Device(\"0\"))]");
         assert!(load(&own).unwrap_err().contains("contains itself"));
+    }
+
+    #[test]
+    fn circuits_beyond_all_measure_are_refused() {
+        let of = |parts: usize| {
+            let part = |i| format!("(id: {i}, label: \"\", kind: Resistor(1000.0), at: ({i}, 0), rot: 0, flip: false),");
+            let parts: String = (0..parts).map(part).collect();
+            let circuit = format!("(id: 0, label: \"\", kind: Prim(Circuit(circuit: (name: \"\", blurb: \"\", parts: [{parts}], wires: []), oversample: 1)))");
+            load(&nested(2, 1).replace("nodes: []", &format!("nodes: [{circuit}]")))
+        };
+        assert_eq!(of(100).map(|p| p.nodes.len()), Ok(1));
+        assert!(of(5_000).unwrap_err().contains("circuit is too large"));
     }
 
     #[test]

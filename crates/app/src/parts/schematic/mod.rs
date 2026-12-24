@@ -299,6 +299,7 @@ fn activity(k: &PartKind, b: &Board, m: &Moment, i: usize, scale: f32) -> (f32, 
     let v: Vec<(f32, f32)> = m.part(b, i).collect();
     let flow = |amps: f32| ((amps.abs() / 1e-6).max(1.0).log10() / 4.0).min(1.0);
     match k {
+        Opto { .. } => (if v[0].0 > v[1].0 { flow(v[0].1) } else { 0.0 }, 0.0),
         Diode(_) => (if v[0].0 > v[1].0 { flow(v[0].1) } else { flow(v[0].1) * 0.7 }, 0.0),
         Npn(_) | Pnp(_) | Njf | Nmos | Pmos | Triode(_) | OpAmp { .. } | Ota { .. } => (flow(v[1].1.abs().max(v.get(2).map_or(0.0, |x| x.1.abs()))), 0.0),
         Capacitor(_) => (0.0, ((v[0].0 - v[1].0).abs() / scale).min(1.0).sqrt()),
@@ -352,6 +353,10 @@ pub fn fingerprint(c: &Circuit) -> u64 {
                 std::mem::discriminant(taper).hash(&mut h);
             }
             Input { volts: a, ohms: b } | Ota { gm: a, imax: b } => numbers(*a, *b),
+            Opto { dark, lit, fall } => {
+                numbers(*dark, *lit);
+                numbers(*fall, 0.0);
+            }
             Output { gain, ac } => numbers(*gain, *ac as u8 as f64),
             Diode(k) => std::mem::discriminant(k).hash(&mut h),
             Npn(k) | Pnp(k) => std::mem::discriminant(k).hash(&mut h),

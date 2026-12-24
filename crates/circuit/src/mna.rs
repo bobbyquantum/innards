@@ -6,13 +6,14 @@
 //! with injected currents. [`System::reduce`] solves that network once for
 //! each possible injection and keeps only what is looked at: the result is a
 //! small dense matrix from injections (columns: device currents, history
-//! currents, inputs, supplies, pot corrections) to readings (rows: junction
-//! voltages, capacitor voltages, outputs, pot voltages).
+//! currents, inputs, supplies, corrections for pots and photoresistors) to
+//! readings (rows: junction voltages, capacitor voltages, outputs, the
+//! voltages across pots and photoresistors).
 //!
 //! This is host-thread code; it allocates freely.
 
-use crate::device::{self, Junction, Law, opamp};
-use crate::model::{Circuit, PartKind, Taper};
+use crate::device::{self, Junction, Law, Photocell, opamp};
+use crate::model::{Circuit, DiodeKind, PartKind, Taper};
 use crate::net::Netlist;
 
 /// Leak from every net to ground, siemens.
@@ -23,6 +24,8 @@ const SUPPLY_OHMS: f64 = 0.1;
 /// like a real one and is otherwise out of the way.
 const MAGNETISING: f64 = 60.0;
 const WINDING_OHMS: f64 = 0.5;
+/// Leak past the diode of a light-controlled resistor, siemens.
+const LED_LEAK: f64 = 1e-7;
 
 /// Weighted sum of node voltages, or a current pushed into those nodes.
 type Sparse = Vec<(usize, f64)>;
@@ -133,6 +136,17 @@ pub fn pot_ohms(ohms: f64, taper: Taper, t: f64) -> (f64, f64) {
     (ohms * (1.0 - f) + end, ohms * f + end)
 }
 
+/// The photoresistor of a light-controlled resistor and what shines on it.
+#[derive(Clone, Copy, Debug)]
+pub struct Cell {
+    pub part: u32,
+    pub law: Photocell,
+    /// The port of its light-emitting diode.
+    pub led: usize,
+    /// Its variable conductance.
+    pub seg: usize,
+}
+
 pub struct Input {
     pub part: u32,
     node: usize,
@@ -159,6 +173,7 @@ pub struct System {
     pub ports: Vec<Port>,
     segs: Vec<(usize, usize)>,
     pub shafts: Vec<Shaft>,
+    pub cells: Vec<Cell>,
     pub inputs: Vec<Input>,
     pub outputs: Vec<Output>,
     /// (flat terminal index, term)
@@ -252,6 +267,7 @@ impl System {
             branches: 0,
         };
         let mut shafts = Vec::new();
+        let mut cells = Vec::new();
         let mut inputs = Vec::new();
         let mut outputs = Vec::new();
         // Diodes already placed, to pair up antiparallel ones.
@@ -305,6 +321,20 @@ impl System {
                         rheostat: true,
                         segs,
                     });
+                }
+                PartKind::Opto { dark, lit, fall } => {
+                    let (junction, rs) = device::diode(DiodeKind::RedLed);
+                    b.junction((id, 0), Law::Junction(junction), (t[0], t0), (t[1], t0 + 1));
+                    let led = b.ports.len() - 1;
+                    b.ports[led].rs = rs;
+                    // Lights are often strung together, and with all of them
+                    // dark only this holds the nodes in between.
+                    b.conductance(t[0], t[1], LED_LEAK);
+                    b.through(t0, t0 + 1, |k| Term::Cond { a: t[0], b: t[1], g: k * LED_LEAK });
+                    if let Some(seg) = b.seg(t[2], t[3]) {
+                        b.through(t0 + 2, t0 + 3, |k| Term::Seg { seg, k });
+                        cells.push(Cell { part: id, law: Photocell::new(*dark, *lit, *fall), led, seg });
+                    }
                 }
                 PartKind::Diode(kind) => {
                     let (junction, rs) = device::diode(*kind);
@@ -418,6 +448,7 @@ impl System {
             ports: b.ports,
             segs: b.segs,
             shafts,
+            cells,
             inputs,
             outputs,
             terms: b.terms,

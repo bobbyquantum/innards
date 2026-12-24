@@ -88,6 +88,7 @@ fn every_component() -> Circuit {
         Resistor(1e3), Capacitor(1e-6), Inductor(0.1), Njf, Nmos, Pmos, Triode(TriodeKind::HighMu), Triode(TriodeKind::MediumMu),
         OpAmp { rail: 9.0 }, Transformer { ratio: 2.0 }, Battery(9.0), Rail(9.0), Ground, Input { volts: 1.0, ohms: 1e3 },
         Output { gain: 1.0, ac: true }, Ota { gm: 1e-3, imax: 1e-3 },
+        Opto { dark: 1e7, lit: 1e3, fall: 0.2 },
     ];
     let all = others.into_iter().chain(diodes).chain(transistors).chain(pots);
     let part = |(i, kind)| Part { id: i as u32, label: format!("X{i}"), kind, at: [i as i32 * 10, 0], rot: (i % 4) as u8, flip: i % 2 == 1 };

@@ -4,17 +4,18 @@
 use super::CircuitSim;
 
 impl CircuitSim {
-    /// Values [`write_state`](Self::write_state) produces: voltage and
-    /// current of every capacitor and coil, then every junction's voltage.
+    /// Values [`state`](Self::state) produces: voltage and current of every
+    /// capacitor and coil, then every junction's voltage, then what is left
+    /// of the light in every photoresistor.
     pub fn state_len(&self) -> usize {
-        2 * self.core.ns + self.core.np
+        2 * self.core.ns + self.core.np + self.cells.len()
     }
 
     /// Real-time safe.
     pub fn state(&self) -> impl Iterator<Item = f32> + '_ {
         let c = &self.core;
         let stores = (0..c.ns).flat_map(|k| [c.y[c.np + k], c.is[k]]);
-        stores.chain(c.v.iter().copied()).map(|x| x as f32)
+        stores.chain(c.v.iter().copied()).chain(self.cells.iter().map(|c| c.at)).map(|x| x as f32)
     }
 
     /// Continue from a state taken from a simulator of the same circuit.
@@ -23,6 +24,12 @@ impl CircuitSim {
         if state.len() != self.state_len() || state.iter().any(|x| !x.is_finite()) {
             return;
         }
+        let (state, light) = state.split_at(2 * self.core.ns + self.core.np);
+        for (c, m) in self.cells.iter_mut().zip(light) {
+            let m = m.clamp(0.0, 2.0) as f64;
+            (c.at, c.good) = (m, m);
+        }
+        self.sync_cells();
         let c = &mut self.core;
         let (stores, junctions) = state.split_at(2 * c.ns);
         for (k, s) in stores.as_chunks::<2>().0.iter().enumerate() {

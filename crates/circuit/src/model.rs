@@ -116,6 +116,20 @@ pub enum PartKind {
     /// I(a→b) = gm · (Vp − Vn), saturating smoothly at ±`imax` amps
     /// (an OTA with fixed bias).
     Ota { gm: f64, imax: f64 },
+    /// Light-controlled resistor: a red light-emitting diode and a
+    /// photoresistor in one dark case. The more current flows from + to -,
+    /// the less resistance there is between a and b, a moment later.
+    Opto {
+        /// Ohms long after the light has gone out.
+        dark: f64,
+        /// Ohms with a steady 10 mA through the light.
+        lit: f64,
+        /// Seconds from putting out a steady light of 10 mA until the
+        /// resistance is a hundred times `lit` (with nothing in parallel: it
+        /// never exceeds `dark`). It climbs fast at first and then ever more
+        /// slowly.
+        fall: f64,
+    },
 }
 
 /// An input port of the circuit as seen from the patch.
@@ -152,6 +166,7 @@ impl PartKind {
                 ("s1", [2, -2]),
                 ("s2", [2, 2]),
             ],
+            Opto { .. } => &[("+", [-2, -2]), ("-", [-2, 2]), ("a", [2, -2]), ("b", [2, 2])],
             Ota { .. } => &[("p", [-3, 1]), ("n", [-3, -1]), ("a", [3, 0]), ("b", [0, 3])],
             Rail(_) => &[("v", [0, 1])],
             Ground => &[("0", [0, -1])],

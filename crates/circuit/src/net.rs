@@ -157,7 +157,7 @@ fn conducting_pairs(kind: &PartKind) -> &'static [(usize, usize)] {
         Npn(_) | Pnp(_) => &[(0, 2), (1, 2)],
         // Gates and grids do leak, but a stage that relies on it is a mistake.
         Njf | Nmos | Pmos | Triode(_) => &[(1, 2)],
-        Transformer { .. } => &[(0, 1), (2, 3)],
+        Transformer { .. } | Opto { .. } => &[(0, 1), (2, 3)],
         Ota { .. } => &[(2, 3)],
         Capacitor(_) | OpAmp { .. } | Rail(_) | Ground | Input { .. }
         | Output { .. } => &[],
@@ -297,6 +297,11 @@ fn spoken(terminal: &str) -> &str {
 
 fn bad_value(kind: &PartKind) -> Option<&'static str> {
     use PartKind::*;
+    if let Opto { dark, lit, .. } = kind
+        && dark < lit
+    {
+        return Some("needs more resistance in the dark than in the light");
+    }
     let bad = |v: f64| !v.is_finite() || v <= 0.0;
     let wrong = match kind {
         Resistor(v) | Capacitor(v) | Inductor(v) => bad(*v),
@@ -304,6 +309,7 @@ fn bad_value(kind: &PartKind) -> Option<&'static str> {
         OpAmp { rail } => bad(*rail),
         Transformer { ratio } => bad(ratio.abs()),
         Ota { gm, imax } => bad(gm.abs()) || bad(*imax),
+        Opto { dark, lit, fall } => bad(*dark) || bad(*lit) || bad(*fall),
         _ => false,
     };
     wrong.then_some("needs a value above zero")

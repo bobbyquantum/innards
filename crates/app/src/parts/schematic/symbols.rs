@@ -59,6 +59,14 @@ fn zigzag() -> Vec<P> {
     v
 }
 
+/// Where the light and the photoresistor stand in their common case.
+const LAMP: f32 = -0.85;
+const CELL: f32 = 0.9;
+
+fn upright_zigzag() -> Vec<P> {
+    zigzag().into_iter().map(|(x, y)| (CELL + 0.8 * y, 0.9 * x)).collect()
+}
+
 fn humps() -> Vec<P> {
     let r = BODY / 4.0;
     let hump = |i: usize| (0..=8).map(move |k| k as f32 / 8.0 * PI).map(move |a| (-BODY + r * (2.0 * i as f32 + 1.0) - r * a.cos(), -1.35 * r * a.sin()));
@@ -129,6 +137,12 @@ pub fn paths(kind: &PartKind, turn: f32) -> Vec<(usize, Vec<P>)> {
             (2, vec![(2.0, -2.0), (0.9, -2.0), (0.9, 0.0)]),
             (3, vec![(2.0, 2.0), (0.9, 2.0), (0.9, 0.0)]),
         ],
+        Opto { .. } => {
+            let mut cell = vec![(2.0, -2.0), (CELL, -2.0)];
+            cell.extend(upright_zigzag());
+            cell.extend([(CELL, 2.0), (2.0, 2.0)]);
+            vec![(0, vec![(-2.0, -2.0), (LAMP, -2.0), (LAMP, 2.0), (-2.0, 2.0)]), (2, cell)]
+        }
         Battery(_) => vec![(0, vec![(0.0, -2.0), (0.0, -0.5)]), (1, vec![(0.0, 2.0), (0.0, 0.5)])],
         Rail(_) => vec![(0, vec![(0.0, 1.0), (0.0, 0.0)])],
         Ground => vec![(0, vec![(0.0, -1.0), (0.0, 0.0)])],
@@ -277,6 +291,7 @@ pub fn draw(p: &mut Painter, part: &Part, at: Vec2, ink: Ink) {
             }
         }
         Transformer { .. } => transformer(q),
+        Opto { .. } => opto(q),
         Battery(_) => {
             q.lead(0, &[(0.0, -2.0), (0.0, -0.45)]);
             q.lead(1, &[(0.0, 2.0), (0.0, 0.45)]);
@@ -452,6 +467,38 @@ fn transformer(q: &mut Pen) {
         q.fall(a, b, &coil);
         q.line(&[(0.14 * side, -1.5), (0.14 * side, 1.5)], ink.bone, ink.width * 0.8);
     }
+}
+
+/// A light-emitting diode shining on a resistor, in one dark case.
+fn opto(q: &mut Pen) {
+    let ink = q.ink;
+    let (w, h, r) = (1.6, 1.6, 0.45);
+    let corners = [(w - r, h - r, 0.0), (r - w, h - r, 0.25), (r - w, r - h, 0.5), (w - r, r - h, 0.75)];
+    let case: Vec<P> = corners
+        .into_iter()
+        .flat_map(|(x, y, from)| (0..=6).map(move |i| (from + i as f32 / 24.0) * TAU).map(move |a| (x + r * a.cos(), y + r * a.sin())))
+        .collect();
+    q.fill(&case, theme::PLATE.mix(EMBER, 0.14 * ink.heat).alpha(0.85));
+    q.halo((LAMP, 0.0), 1.9, theme::HOT, 0.95 * ink.light);
+    let v = q.pts(&case);
+    q.p.closed_polyline(&v, (ink.width * 0.55, ink.bone.alpha(0.42)));
+    q.lead(0, &[(-2.0, -2.0), (LAMP, -2.0), (LAMP, -0.4)]);
+    q.lead(1, &[(-2.0, 2.0), (LAMP, 2.0), (LAMP, 0.4)]);
+    let body = [(LAMP - 0.45, -0.4), (LAMP + 0.45, -0.4), (LAMP, 0.4)];
+    q.fill(&body, theme::PLATE.mix(theme::HOT, 0.12 + 0.75 * ink.light));
+    let v = q.pts(&body);
+    q.p.closed_polyline(&v, (ink.width, ink.bone));
+    q.line(&[(LAMP - 0.45, 0.4), (LAMP + 0.45, 0.4)], ink.bone, ink.width * 1.25);
+    for y in [-0.15, 0.4] {
+        let (from, to) = ((-0.25, y), (0.4, y - 0.25));
+        q.line(&[from, to], theme::HOT, ink.width * 0.7);
+        q.arrow(from, to, 0.3, theme::HOT);
+    }
+    let zigzag = upright_zigzag();
+    let (top, bottom) = (zigzag[0], zigzag[zigzag.len() - 1]);
+    q.lead(2, &[(2.0, -2.0), (CELL, -2.0), top]);
+    q.lead(3, &[(2.0, 2.0), (CELL, 2.0), bottom]);
+    q.fall(2, 3, &zigzag);
 }
 
 /// Input (`side` 1: signal leaves to the right) or output.

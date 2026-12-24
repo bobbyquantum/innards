@@ -36,7 +36,8 @@ pub struct Card<'a> {
 struct Draft {
     /// Text being typed.
     name: Option<String>,
-    value: Option<String>,
+    /// And which of the values it is.
+    value: Option<(usize, String)>,
     of: u32,
 }
 
@@ -51,11 +52,11 @@ impl Card<'_> {
         let style = theme::small().size(12.0).color(theme::BONE);
         // Room for three lines, so that the card keeps still as they change.
         let words = ui.p.paragraph_height(WIDTH - 24.0, &sentence, &style).max(3.0 * ui.p.line_height(&style));
-        let main = value::main_value(k).is_some();
+        let values = value::values(k).len();
         let models = explain::models(k);
         let is_pot = part.is_control();
         let controls = if self.fixed {
-            (main as i32 as f32 + (!models.is_empty()) as i32 as f32) * 34.0 + if is_pot { 92.0 } else { 0.0 }
+            (values as f32 + (!models.is_empty()) as i32 as f32) * 34.0 + if is_pot { 92.0 } else { 0.0 }
         } else {
             0.0
         };
@@ -93,10 +94,10 @@ impl Card<'_> {
         inner.skip_top(6.0);
 
         if self.fixed {
-            if main {
+            for i in 0..values {
                 let row = inner.take_top(28.0);
                 inner.skip_top(6.0);
-                ask = self.value(ui, row).or(ask);
+                ask = self.value(ui, i, row).or(ask);
             }
             if !models.is_empty() {
                 let row = inner.take_top(28.0);
@@ -169,31 +170,38 @@ impl Card<'_> {
         (resp.finished() && !text.is_empty() && text != part.label).then_some(Ask::Rename(text))
     }
 
-    fn value(&self, ui: &mut Ui, r: Rect) -> Option<Ask> {
+    /// The row for value `i` of [`value::values`].
+    fn value(&self, ui: &mut Ui, i: usize, r: Rect) -> Option<Ask> {
         let part = &self.board.circuit.parts[self.part];
         let mut r = r;
-        let m = value::main_value(&part.kind)?;
+        let (label, m) = value::values(&part.kind).into_iter().nth(i)?;
         let mut ask = None;
+        if !label.is_empty() {
+            ui.name(&format!("value {label}"), r);
+            ui.p.text_in(r.take_left(62.0), Align::Left, label, &theme::small());
+        }
         for (icon, n, tip) in [(Icon::Plus, 1, "Next larger value"), (Icon::Minus, -1, "Next smaller value")] {
-            let b = Button::icon(icon).id(tip).tip(tip, "Standard values, twelve to the decade. Hold ⇧ for twenty-four.");
+            let b = Button::icon(icon).id((tip, i)).tip(tip, "Standard values, twelve to the decade. Hold ⇧ for twenty-four.");
             if b.show(ui, r.take_right(28.0)).clicked {
                 let mut k = part.kind.clone();
-                let next = value::nudge(&k, n, ui.mods().shift)?;
-                value::set_main(&mut k, next);
+                value::set_value(&mut k, i, m.moved(n, ui.mods().shift));
                 ask = Some(Ask::Kind(k));
             }
             r.take_right(4.0);
         }
-        let field = TextField::new(("value", part.id)).style(theme::number());
-        let mut text = self.draft(ui).value.take().unwrap_or_else(|| value::eng(m.value, m.unit));
+        let field = TextField::new(("value", part.id, i)).style(theme::number());
+        let draft = self.draft(ui).value.take_if(|v| v.0 == i);
+        let mut text = draft.map_or_else(|| value::eng(m.value, m.unit), |v| v.1);
         let resp = field.show(ui, r, &mut text);
-        self.draft(ui).value = (resp.status == TextStatus::Editing).then(|| text.clone());
+        if resp.status == TextStatus::Editing {
+            self.draft(ui).value = Some((i, text.clone()));
+        }
         if resp.finished()
             && let Some(v) = value::parse(&text, m.unit)
             && (v / m.value - 1.0).abs() > 1e-6
         {
             let mut k = part.kind.clone();
-            value::set_main(&mut k, v);
+            value::set_value(&mut k, i, v);
             ask = Some(Ask::Kind(k));
         }
         ask
