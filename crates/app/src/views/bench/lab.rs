@@ -87,7 +87,8 @@ pub struct Lab {
     recorded: Option<Capture>,
     /// The next take comes after silence: show it at once.
     hurry: bool,
-    head: Option<usize>,
+    /// Up to where the song has been collected.
+    head: Option<u32>,
     /// Seconds without any signal from the song.
     silence: f32,
     raw: Vec<f32>,
@@ -222,18 +223,25 @@ impl Lab {
     /// Collect what the song sends into the circuit.
     fn gather(&mut self, desk: &mut Desk, s: &Setup, taps: &Taps, pots: &[usize], dt: f32) {
         let Some(host) = desk.studio.device(s.site.device) else { return };
-        let (head, rate) = (host.probe_head(), host.sample_rate());
-        // Recording starts a moment after it is asked for.
-        let ready = taps.iter().filter(|t| !desk.probe(s.site.device, **t, &mut [])).count() == 0;
+        let (mut head, rate) = (host.end(desk.studio.shown()), host.sample_rate());
+        // Recording starts a moment after it is asked for, and all have to
+        // tell of the same time.
+        let mut ready = taps.iter().filter(|t| !desk.probe(s.site.device, **t, &mut [])).count() == 0;
+        let ends: Vec<_> = taps.iter().map(|t| desk.probe_end(s.site.device, *t)).collect();
+        if let Some(first) = ends.first() {
+            ready &= first.is_some() && ends.iter().all(|e| e == first);
+            head = first.unwrap_or(head);
+        }
         if !ready {
             (self.head, self.capture) = (None, None);
             return;
         }
         let len = innards_engine::PROBE_LEN;
-        let new = self.head.replace(head).map_or(0, |h| (head + len - h) % len);
-        // Too slow to have seen everything: start over.
-        if dt * rate > len as f32 * 0.9 {
-            self.capture = None;
+        let mut new = self.head.replace(head).map_or(0, |h| head.wrapping_sub(h) as usize);
+        // Too slow to have seen everything, or back to what is heard only
+        // now: start over.
+        if new > len || dt * rate > len as f32 * 0.9 {
+            (self.capture, new) = (None, new.min(len));
         }
         let mut heard: Vec<Vec<f32>> = taps.iter().map(|_| vec![0.0; new]).collect();
         let mut loud = false;

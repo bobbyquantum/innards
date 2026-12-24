@@ -742,6 +742,52 @@ fn telemetry_is_that_of_what_is_heard() {
     assert!((turn(then, later) - 0.03).abs() < 0.005, "{then:?} {later:?}");
 }
 
+/// A slow ramp on a wire: its value tells the time.
+#[test]
+fn waves_are_those_of_what_is_heard() {
+    let mut b = PatchBuilder::new("slow");
+    let hz = b.konst(0.1);
+    let k = b.kernel("lfo", "lfo", innards_dsp::Config::default(), &[("hz", hz)]);
+    b.output("left", k.first());
+    let wire = (innards_engine::node_key(0, k.first().node), 0);
+    let (mut p, t) = song(vec![Note::new(0.0, 16.0, 60, 1.0)]);
+    let d = p.add_insert(t, &b.build());
+    let (mut s, side) = Studio::new(SR, 0);
+    let mut a = Ahead { side, made: Vec::new(), heard: 0 };
+    s.sync(&p);
+    s.device_mut(d).unwrap().probe(&[wire]);
+    s.play();
+    a.work();
+    a.hear(&mut s, 0.1);
+    let mut x = [0.0; 1024];
+    let look = |s: &Studio, x: &mut [f32]| {
+        assert!(s.read_probe(d, 0, x));
+        s.device(d).unwrap().probe_end(0, s.shown())
+    };
+    assert!(!look(&s, &mut x).1, "it wasn't recorded");
+    let first = x[1023];
+    // A second later that sample is heard.
+    for _ in 0..40 {
+        a.hear(&mut s, 0.03);
+    }
+    let (end, timed) = look(&s, &mut x);
+    assert!(timed);
+    a.hear(&mut s, 0.02);
+    let (later, _) = look(&s, &mut x);
+    // In whole buffers.
+    assert!((later.wrapping_sub(end) as f32 - 0.02 * SR).abs() <= 512.0);
+    let mut now = [0.0; 1024];
+    s.device(d).unwrap().read_probe(0, &mut now);
+    assert!((x[1023] - first).abs() < (now[1023] - first).abs(), "{first} {} {}", x[1023], now[1023]);
+    // One wave without gaps, whatever was made anew.
+    let step = x[1] - x[0];
+    assert!(step != 0.0 && x.windows(2).all(|w| (w[1] - w[0] - step).abs() < 1e-4));
+    // Nobody looks any more, then at something else.
+    s.device_mut(d).unwrap().probe(&[]);
+    s.device_mut(d).unwrap().probe(&[wire]);
+    assert!(!look(&s, &mut x).1);
+}
+
 /// Sings `x(t)` in pieces of a microphone while a song plays in other pieces.
 /// Gives what came out.
 fn sing(s: &Studio, a: &mut AudioSide, rate: f32, piece: usize, seconds: f32, x: impl Fn(f64) -> f32) -> Vec<f32> {

@@ -82,13 +82,20 @@ impl<K: Copy + PartialEq> Places<K> {
 impl Looks {
     pub(crate) fn probe(&mut self, s: &Studio, device: u64, signal: (u64, usize), out: &mut [f32]) -> bool {
         let place = self.devices.entry(device).or_default().probes.want(signal, self.now, PROBES);
-        match (place, s.device(device)) {
-            (Some(i), Some(h)) => h.read_probe(i, out),
-            _ => {
+        match place {
+            Some(i) => s.read_probe(device, i, out),
+            None => {
                 out.fill(0.0);
                 false
             }
         }
+    }
+
+    /// Up to where [`Self::probe`] reads this signal, in samples; nothing if
+    /// it isn't recorded yet.
+    pub(crate) fn probe_end(&mut self, s: &Studio, device: u64, signal: (u64, usize)) -> Option<u32> {
+        let place = self.devices.entry(device).or_default().probes.want(signal, self.now, PROBES)?;
+        Some(s.device(device)?.probe_end(place, s.shown()).0)
     }
 
     pub(crate) fn watch(&mut self, s: &Studio, device: u64, chip: u64, out: &mut [f32]) -> usize {

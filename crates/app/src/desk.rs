@@ -450,6 +450,12 @@ impl Desk {
         self.looks.probe(&self.studio, device, signal, out)
     }
 
+    /// Up to where [`Self::probe`] reads, counted in samples; nothing before
+    /// it records.
+    pub fn probe_end(&mut self, device: u64, signal: (u64, usize)) -> Option<u32> {
+        self.looks.probe_end(&self.studio, device, signal)
+    }
+
     /// Latest telemetry of a chip inside a device, by node key; returns how
     /// many values there are. Ask every frame, as with [`Self::probe`].
     pub fn watch(&mut self, device: u64, chip: u64, out: &mut [f32]) -> usize {

@@ -470,7 +470,8 @@ impl Studio {
         let now = self.playing().then(|| self.link.trail.at(time)).flatten();
         self.looks = now.map(|n| (last.filter(|l| *l < n).map_or(n, |l| l + 1), n));
     }
-    /// The number of the buffer that is shown, for [`Host::read_watch_at`].
+    /// The number of the buffer that is shown, for
+    /// [`Host::read_watch_at`] and [`Host::read_probe_at`].
     pub fn shown(&self) -> Option<u32> {
         self.looks.map(|l| l.1)
     }
@@ -581,6 +582,18 @@ impl Studio {
         match self.shown() {
             Some(n) => h.read_watch_at(i, n, out),
             None => h.read_watch(i, out),
+        }
+    }
+
+    /// Samples of probe `i` of a device up to what is heard, see
+    /// [`Studio::look_at`]; false if there is nothing to see.
+    pub fn read_probe(&self, device: u64, i: usize, out: &mut [f32]) -> bool {
+        match self.device(device) {
+            Some(h) => h.read_probe_at(i, self.shown(), out),
+            None => {
+                out.fill(0.0);
+                false
+            }
         }
     }
 

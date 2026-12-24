@@ -36,6 +36,9 @@ pub struct Trace {
     pub strikes: Vec<(f64, f32)>,
     slot: Option<usize>,
     age: u32,
+    /// Up to where it has been read, and whether that was what is heard.
+    end: u32,
+    timed: bool,
     wanted: f32,
     /// Fades in and out as signals come and go.
     pub light: f32,
@@ -55,6 +58,8 @@ impl Default for Trace {
             strikes: Vec::new(),
             slot: None,
             age: 0,
+            end: 0,
+            timed: false,
             wanted: 0.0,
             light: 0.0,
             seen: 0,
@@ -72,8 +77,6 @@ pub struct Probes {
     watched: Vec<u64>,
     want_watch: Vec<(f32, u64)>,
     telemetry: HashMap<u64, Vec<f32>>,
-    /// Where the engine wrote when we last looked.
-    head: usize,
 }
 
 impl Probes {
@@ -105,19 +108,21 @@ impl Probes {
         self.time = time;
         let shown = studio.shown();
         let Some(host) = studio.device_mut(device) else { return };
-        self.assign(host);
+        self.assign(host, shown);
         self.read(host, shown);
         self.frame += 1;
         let now = self.frame;
         self.traces.retain(|_, t| now - t.seen < 120);
     }
 
-    fn assign(&mut self, host: &mut Host) {
+    fn assign(&mut self, host: &mut Host, shown: Option<u32>) {
         self.slots.resize(PROBES, None);
         let now = self.frame;
         let real = |k: &Key| host.info().signals.get(k).is_some_and(|t| t.reg.is_some() && t.signal != Signal::Const);
-        // Low priorities take turns: those that waited long move up.
-        let turn = (now / 45) as f32;
+        // Low priorities take turns: those that waited long move up. Longer
+        // turns if it takes a second until there is something to see.
+        let ahead = shown.is_some_and(|n| host.ahead_of(n) > 32);
+        let turn = (now / if ahead { 240 } else { 45 }) as f32;
         let mut wants: Vec<(f32, Key)> = self
             .traces
             .iter()
@@ -171,9 +176,6 @@ impl Probes {
 
     fn read(&mut self, host: &Host, shown: Option<u32>) {
         let mut buf = [0.0f32; PROBE_LEN];
-        let head = host.probe_head();
-        let new = (head + PROBE_LEN - self.head) % PROBE_LEN;
-        self.head = head;
         for t in self.traces.values_mut() {
             t.age += 1;
             let live = t.slot.is_some() && t.age > FRESH;
@@ -183,7 +185,15 @@ impl Probes {
                 t.loud *= 0.994;
                 continue;
             };
-            if host.read_probe(i, &mut buf) {
+            let (end, timed) = host.probe_end(i, shown);
+            if shown.is_some() && t.timed && !timed {
+                // It has a new place: better what it was than what comes.
+                continue;
+            }
+            if host.read_probe_at(i, shown, &mut buf) {
+                let new = end.wrapping_sub(t.end) as usize;
+                let new = if timed == t.timed && new <= PROBE_LEN { new } else { 0 };
+                (t.end, t.timed) = (end, timed);
                 t.strike(&buf, new, self.time);
                 t.digest(&buf);
             }

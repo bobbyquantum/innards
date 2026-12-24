@@ -18,6 +18,7 @@ use crate::compile::{
     compile_with, migration_map,
 };
 use crate::graph::Patch;
+use crate::reel::{Holder, REEL};
 use crate::program::{Costs, Operand, Program, StateEntry};
 use crate::voices::{Hand, VoiceAllocator, VoiceMode};
 
@@ -102,13 +103,28 @@ pub const WATCHES: usize = 12;
 pub const WATCH_LEN: usize = 1024;
 /// Buffers whose telemetry is remembered for players that work ahead.
 pub const PAST: usize = 256;
-/// Longer telemetry isn't: curves and circuits.
+/// Longer telemetry, that of curves and circuits, goes on a reel.
 const PAST_LEN: usize = 64;
+/// Room for one buffer's telemetry on a reel.
+const LONG: usize = REEL / PAST;
 
 struct Probe {
     /// generation << 32 | register << 1 | poly; `u64::MAX` = off
     target: AtomicU64,
     ring: Box<[AtomicU32]>,
+    /// The same for longer, once somebody wants to see what was.
+    reel: Holder,
+    /// Where the recording on the reel begins, as `probe_head`, and the
+    /// first buffer that is all on it.
+    since: AtomicU32,
+    from: AtomicU32,
+}
+
+impl Probe {
+    fn begin(&self, s: &Shared) {
+        self.since.store(s.probe_head.load(Ordering::Acquire), Ordering::Relaxed);
+        self.from.store(s.made.load(Ordering::Acquire).wrapping_add(2), Ordering::Relaxed);
+    }
 }
 
 struct Watch {
@@ -119,6 +135,7 @@ struct Watch {
     /// What it was after each of the last buffers: whose, how much, and the
     /// values. Only there once somebody asks.
     past: OnceLock<Box<[AtomicU32]>>,
+    reel: Holder,
 }
 
 const STEP: usize = PAST_LEN + 2;
@@ -140,6 +157,10 @@ pub struct Shared {
     probes: Vec<Probe>,
     /// Frames written to every probe ring.
     probe_head: AtomicU32,
+    /// The number of the last buffer, and for each of the last ones its
+    /// number and the `probe_head` after it.
+    made: AtomicU32,
+    heads: Box<[AtomicU64]>,
     probe_count: AtomicU32,
     watches: Vec<Watch>,
     /// Somebody looks at other signals than before: a sleeping engine would
@@ -203,9 +224,17 @@ impl Host {
             graveyard: ArrayQueue::new(16),
             modes: ArrayQueue::new(8),
             probes: (0..PROBES)
-                .map(|_| Probe { target: AtomicU64::new(u64::MAX), ring: atomics(PROBE_LEN) })
+                .map(|_| Probe {
+                    target: AtomicU64::new(u64::MAX),
+                    ring: atomics(PROBE_LEN),
+                    reel: Holder::default(),
+                    since: AtomicU32::new(0),
+                    from: AtomicU32::new(0),
+                })
                 .collect(),
             probe_head: AtomicU32::new(0),
+            made: AtomicU32::new(0),
+            heads: (0..PAST).map(|_| AtomicU64::new(u64::MAX)).collect(),
             probe_count: AtomicU32::new(0),
             watches: (0..WATCHES)
                 .map(|_| Watch {
@@ -213,6 +242,7 @@ impl Host {
                     len: AtomicU32::new(0),
                     values: atomics(WATCH_LEN),
                     past: OnceLock::new(),
+                    reel: Holder::default(),
                 })
                 .collect(),
             looked: AtomicBool::new(false),
@@ -397,16 +427,33 @@ impl Host {
     /// Choose the signals (node key, output port) to record, replacing the
     /// previous choice; at most [`PROBES`]. Survives recompiles.
     pub fn probe(&mut self, signals: &[(u64, usize)]) {
-        if self.probed != signals[..signals.len().min(PROBES)] {
-            self.probed = signals[..signals.len().min(PROBES)].to_vec();
+        let signals = &signals[..signals.len().min(PROBES)];
+        if self.probed != signals {
+            for (i, p) in self.shared.probes.iter().enumerate() {
+                match signals.get(i) {
+                    Some(k) if Some(k) == self.probed.get(i) => {}
+                    Some(k) if self.info.signals.contains_key(k) => {
+                        p.reel.wipe();
+                        p.begin(&self.shared);
+                    }
+                    _ => p.reel.give_back(),
+                }
+            }
+            self.probed = signals.to_vec();
             self.retarget();
         }
     }
 
     /// Choose the chips (node keys) whose telemetry to record.
     pub fn watch(&mut self, chips: &[u64]) {
-        if self.watched != chips[..chips.len().min(WATCHES)] {
-            self.watched = chips[..chips.len().min(WATCHES)].to_vec();
+        let chips = &chips[..chips.len().min(WATCHES)];
+        if self.watched != chips {
+            for (i, w) in self.shared.watches.iter().enumerate() {
+                if chips.get(i) != self.watched.get(i) {
+                    w.reel.give_back();
+                }
+            }
+            self.watched = chips.to_vec();
             self.retarget();
         }
     }
@@ -434,6 +481,12 @@ impl Host {
     /// oldest first. Constants read as a flat line; `false` if there is
     /// nothing to see.
     pub fn read_probe(&self, i: usize, out: &mut [f32]) -> bool {
+        self.read_probe_at(i, None, out)
+    }
+
+    /// The same up to the end of buffer number `n`, see [`Engine::remember`];
+    /// the most recent ones if that isn't known.
+    pub fn read_probe_at(&self, i: usize, n: Option<u32>, out: &mut [f32]) -> bool {
         let Some(tap) = self.probed.get(i).and_then(|k| self.info.signals.get(k)) else {
             out.fill(0.0);
             return false;
@@ -442,20 +495,65 @@ impl Host {
             out.fill(tap.value);
             return true;
         }
-        let head = self.shared.probe_head.load(Ordering::Acquire) as usize;
-        let ring = &self.shared.probes[i].ring;
-        let n = out.len().min(PROBE_LEN);
-        for (k, o) in out[..n].iter_mut().enumerate() {
-            let at = (head + PROBE_LEN - n + k) % PROBE_LEN;
-            *o = f32::from_bits(ring[at].load(Ordering::Relaxed));
+        let p = &self.shared.probes[i];
+        let len = out.len().min(PROBE_LEN);
+        let begin = |head: u32| head.wrapping_sub(len as u32);
+        if let Some((tape, head)) = self.on_reel(i, n) {
+            // What was before the recording began is as it was then.
+            let least = (p.since.load(Ordering::Relaxed).wrapping_sub(begin(head)) as i32).max(0) as u32;
+            for (k, o) in out[..len].iter_mut().enumerate() {
+                let at = begin(head).wrapping_add((k as u32).max(least)) as usize % REEL;
+                *o = f32::from_bits(tape[at].load(Ordering::Relaxed));
+            }
+        } else {
+            let from = begin(self.shared.probe_head.load(Ordering::Acquire));
+            for (k, o) in out[..len].iter_mut().enumerate() {
+                let at = from.wrapping_add(k as u32) as usize % PROBE_LEN;
+                *o = f32::from_bits(p.ring[at].load(Ordering::Relaxed));
+            }
         }
         tap.reg.is_some()
     }
 
-    /// Where the probes write next, modulo [`PROBE_LEN`]: tells how many
-    /// samples are new since the last look.
-    pub fn probe_head(&self) -> usize {
-        self.shared.probe_head.load(Ordering::Acquire) as usize
+    /// Up to where [`Self::read_probe_at`] reads, counted in samples: tells
+    /// how many are new since the last look. And whether that is the end of
+    /// buffer `n`: a while after somebody asks for the first time, it is.
+    pub fn probe_end(&self, i: usize, n: Option<u32>) -> (u32, bool) {
+        match self.on_reel(i, n) {
+            Some((_, head)) => (head, true),
+            None => (self.shared.probe_head.load(Ordering::Acquire), false),
+        }
+    }
+
+    /// Where buffer `n` ended, if that is known.
+    fn end_of(&self, n: u32) -> Option<u32> {
+        let step = self.shared.heads[n as usize % PAST].load(Ordering::Acquire);
+        ((step >> 32) as u32 == n).then_some(step as u32)
+    }
+
+    /// The same without looking at a probe.
+    pub fn end(&self, n: Option<u32>) -> u32 {
+        n.and_then(|n| self.end_of(n)).unwrap_or_else(|| self.shared.probe_head.load(Ordering::Acquire))
+    }
+
+    /// How many buffers have been made since number `n`.
+    pub fn ahead_of(&self, n: u32) -> u32 {
+        (self.shared.made.load(Ordering::Acquire).wrapping_sub(n) as i32).max(0) as u32
+    }
+
+    /// The reel of probe `i` and where buffer `n` ends on it, if that is
+    /// there. Asking makes it be there soon.
+    fn on_reel(&self, i: usize, n: Option<u32>) -> Option<(&'static [AtomicU32], u32)> {
+        let (p, n) = (self.shared.probes.get(i)?, n?);
+        if p.reel.fetch() {
+            p.begin(&self.shared);
+            return None;
+        }
+        let tape = p.reel.tape()?;
+        let head = self.end_of(n)?;
+        let known = n.wrapping_sub(p.from.load(Ordering::Relaxed)) as i32 >= 0;
+        let old = self.shared.probe_head.load(Ordering::Acquire).wrapping_sub(head) as usize;
+        (known && old < REEL - 2 * PROBE_LEN).then_some((tape, head))
     }
 
     /// Telemetry of watched chip `i`; returns how many values are valid.
@@ -475,7 +573,13 @@ impl Host {
             return 0;
         };
         let past = w.past.get_or_init(|| atomics(PAST * STEP));
-        let step = &past[n as usize % PAST * STEP..][..STEP];
+        let mut step = &past[n as usize % PAST * STEP..][..STEP];
+        if w.len.load(Ordering::Acquire) as usize > PAST_LEN {
+            w.reel.fetch();
+            if let Some(tape) = w.reel.tape() {
+                step = &tape[n as usize % PAST * LONG..][..LONG];
+            }
+        }
         let len = step[1].load(Ordering::Acquire) as usize;
         if len == 0 || step[0].load(Ordering::Relaxed) != tag(w.target.load(Ordering::Relaxed)) {
             return self.read_watch(i, out);
@@ -911,38 +1015,50 @@ impl Engine {
         if count == 0 {
             return;
         }
-        let head = self.shared.probe_head.load(Ordering::Relaxed) as usize;
+        let head = self.shared.probe_head.load(Ordering::Relaxed);
         for p in &self.shared.probes[..count.min(PROBES)] {
             let t = p.target.load(Ordering::Relaxed);
             let current = t != u64::MAX && t >> 32 == self.program.generation & 0xffff_ffff;
             let o = Operand { base: (t as u32) >> 1, stride: (t & 1) as u32 };
             let lane = if o.stride == 1 { self.voices.focus().min(self.program.voices - 1) } else { 0 };
             let src = if current { Some(self.program.reg(o.base + lane as u32)) } else { None };
-            for i in 0..n {
-                let x = src.map_or(0.0, |s| s[i]);
-                p.ring[(head + i) % PROBE_LEN].store(x.to_bits(), Ordering::Relaxed);
+            let write = |to: &[AtomicU32]| {
+                for i in 0..n {
+                    let x = src.map_or(0.0, |s| s[i]);
+                    to[head.wrapping_add(i as u32) as usize % to.len()].store(x.to_bits(), Ordering::Relaxed);
+                }
+            };
+            write(&p.ring);
+            if let Some(tape) = p.reel.tape() {
+                write(tape);
             }
         }
         self.shared
             .probe_head
-            .store(((head + n) % PROBE_LEN) as u32, Ordering::Release);
+            .store(head.wrapping_add(n as u32), Ordering::Release);
     }
 
-    /// Keep the telemetry as it is now under the number `n`, for a picture
-    /// that is shown later: when this is heard.
+    /// Keep the telemetry as it is now under the number `n`, and how far the
+    /// probes are, for a picture that is shown later: when this is heard.
     pub fn remember(&self, n: u32) {
+        let head = self.shared.probe_head.load(Ordering::Relaxed);
+        self.shared.heads[n as usize % PAST].store((n as u64) << 32 | head as u64, Ordering::Release);
+        self.shared.made.store(n, Ordering::Release);
         for w in &self.shared.watches {
             let target = w.target.load(Ordering::Relaxed);
             let Some(past) = w.past.get().filter(|_| target != u64::MAX) else {
                 continue;
             };
-            let step = &past[n as usize % PAST * STEP..][..STEP];
+            let mut step = &past[n as usize % PAST * STEP..][..STEP];
             let len = w.len.load(Ordering::Relaxed) as usize;
+            if let Some(tape) = w.reel.tape().filter(|_| len > PAST_LEN) {
+                step = &tape[n as usize % PAST * LONG..][..LONG];
+            }
             step[0].store(tag(target), Ordering::Relaxed);
             for (d, v) in step[2..].iter().zip(&w.values) {
                 d.store(v.load(Ordering::Relaxed), Ordering::Relaxed);
             }
-            step[1].store(if len > PAST_LEN { 0 } else { len as u32 }, Ordering::Release);
+            step[1].store(if len > step.len() - 2 { 0 } else { len as u32 }, Ordering::Release);
         }
     }
 
