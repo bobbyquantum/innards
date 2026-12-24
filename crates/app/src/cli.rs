@@ -6,13 +6,14 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 use innards_content::{factory, report, songs};
 use innards_engine::{NodeKind, Patch, Prim};
+use crate::desk::midi_file::{self, is_midi};
 use innards_song::{Files, Project, RenderOptions, Rendered, render_into};
 
 pub const HELP: &str = "\
 innards — music studio with guts
 
   innards                          open the studio
-  innards SONG.innards             open a project
+  innards SONG.innards             open a project, or a MIDI file as a new one
   innards demo ID                  open a demo song and play it
       --show                       in the visualiser
   innards demos                    list the demo songs
@@ -22,6 +23,7 @@ innards — music studio with guts
       --picture OUT.png            spectrogram
       --report                     loudness, balance, levels per section
       --bars FROM TO               only part of it
+  innards midi SONG OUT.mid        write its notes as a MIDI file
   innards rehearse SONG            play through the sound card without a sound and
                                    tell how close it comes to dropouts
       --bars FROM TO               only part of it
@@ -33,10 +35,26 @@ pub fn load_song(what: &str) -> Result<Project> {
         return Ok((s.build)());
     }
     let song = Path::new(what);
+    if is_midi(song) {
+        let m = midi_file::read(song).map_err(|e| anyhow!("{what}: {e}"))?;
+        m.remarks.iter().for_each(|r| eprintln!("{r}"));
+        let mut p = midi_file::song(&m, &song.file_stem().unwrap_or_default().to_string_lossy());
+        factory::fill(&mut p);
+        return Ok(p);
+    }
     if !innards_song::file::is_song(song) {
         bail!("`{what}` is neither a demo song nor a saved one; `innards demos` lists the demos");
     }
     innards_song::file::load(song, factory::get).map_err(|e| anyhow!(e))
+}
+
+pub fn midi(args: &[String]) -> Result<()> {
+    let [song, out] = args else { bail!("usage: innards midi SONG OUT.mid") };
+    let w = innards_song::smf::write(&load_song(song)?, crate::gm::voice).map_err(|e| anyhow!(e))?;
+    std::fs::write(out, &w.bytes).with_context(|| out.clone())?;
+    println!("{out}: {} bytes", w.bytes.len());
+    w.remarks.iter().for_each(|r| println!("{r}"));
+    Ok(())
 }
 
 /// Play for real, but silently, and count what came too late.

@@ -651,7 +651,7 @@ impl Arrange {
         if ui.files_hovering()
             && let Some(at) = ui.pointer().filter(|p| r.contains(*p))
         {
-            self.aim = Some(Aim { row: aimed(lay, at.y, |c| c != Class::Master), tick: Some(self.drop_tick(desk, lay, time, at)), text: "Drop audio here" });
+            self.aim = Some(Aim { row: aimed(lay, at.y, |c| c != Class::Master), tick: Some(self.drop_tick(desk, lay, time, at)), text: "Drop audio or MIDI here" });
         }
         self.device_drops(ui, desk, lay, r);
         let d = ui.drop_target::<SamplePayload>("sample", r);

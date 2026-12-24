@@ -28,6 +28,9 @@ impl Shell {
         if ui.command(file("Open…").shortcut("cmd+o").icon(Icon::Folder)) {
             self.dialogs.guard(&mut self.desk, Ask::Open(Wish::Browse));
         }
+        if ui.command(file("Import MIDI file…").icon(Icon::Piano)) {
+            self.dialogs.import_midi(&self.desk, ui.waker());
+        }
         let app = |name| Command::new(name).category("App");
         if ui.command(app("Settings").shortcut("cmd+,").icon(Icon::Settings)) {
             self.dialogs.settings_open = true;
@@ -53,6 +56,9 @@ impl Shell {
         }
         if ui.command(file("Export audio…").shortcut("cmd+e").icon(Icon::Export)) {
             self.dialogs.export_open = true;
+        }
+        if ui.command(file("Export MIDI file…").icon(Icon::Piano)) {
+            self.dialogs.export_midi(&self.desk, ui.waker());
         }
         if ui.command(file("Import audio…").shortcut("cmd+shift+i").icon(Icon::Waveform)) {
             self.dialogs.import(&self.desk, ui.waker());

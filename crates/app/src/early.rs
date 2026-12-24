@@ -10,6 +10,7 @@ use std::path::Path;
 use innards_content::factory;
 #[cfg(any(test, target_family = "wasm"))]
 use innards_dsp::Sample;
+use innards_song::Project;
 use innards_song::file::FACTORY;
 
 thread_local! {
@@ -37,6 +38,13 @@ pub fn for_file(dir: &Path) -> Vec<String> {
     let text = innards_song::file::text_of(dir).unwrap_or_default();
     let quoted = text.split('"').filter(|s| s.starts_with(FACTORY));
     missing(quoted.map(str::to_string).collect())
+}
+
+pub fn for_devices(p: &Project) -> Vec<String> {
+    let mut names = Vec::new();
+    p.devices().for_each(|d| factory::mentioned(&d.patch, &mut names));
+    names.retain(|n| n.starts_with(FACTORY));
+    missing(names)
 }
 
 pub fn for_sound(name: &str) -> Vec<String> {

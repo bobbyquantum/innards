@@ -9,6 +9,7 @@ pub mod cli;
 pub mod desk;
 pub mod early;
 pub mod fixture;
+pub mod gm;
 mod handover;
 pub mod history;
 pub mod library;

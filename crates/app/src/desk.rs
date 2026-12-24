@@ -6,6 +6,7 @@
 //! sync, so what you see is what plays.
 
 mod ears;
+pub mod midi_file;
 mod moves;
 
 use std::collections::{BTreeSet, HashMap};
@@ -140,6 +141,8 @@ struct Opening {
     demo: bool,
     /// Unsaved work that is being brought back.
     leftover: Option<Leftover>,
+    /// What to tell the user once it is there.
+    said: Option<String>,
     /// State of the open song when this was asked for.
     revision: u64,
 }
@@ -1391,6 +1394,9 @@ impl Desk {
     }
 
     pub fn open_file(&mut self, dir: &Path) {
+        if midi_file::is_midi(dir) {
+            return self.open_midi(dir);
+        }
         let d = dir.to_path_buf();
         fs::want(dir);
         let title = title_of(dir);
@@ -1416,7 +1422,7 @@ impl Desk {
         });
         self.jobs.retain(|j| !matches!(j, Job::Open(_)));
         let revision = self.history.revision;
-        self.jobs.push(Job::Open(Opening { title, result, path, play, demo: false, leftover: None, revision }));
+        self.jobs.push(Job::Open(Opening { title, result, path, play, demo: false, leftover: None, said: None, revision }));
     }
 
     /// Bring back the unsaved work of an earlier run.
@@ -1494,6 +1500,9 @@ impl Desk {
         self.open(p, o.path);
         self.stamp = stamp;
         self.demo = o.demo;
+        if let Some(s) = o.said {
+            self.notice(s);
+        }
         if o.play {
             self.studio.play();
         }

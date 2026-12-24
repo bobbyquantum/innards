@@ -29,7 +29,7 @@ export class Services {
   choose(song) {
     const input = document.createElement('input');
     input.type = 'file';
-    // Phones don't know the ending of songs, and would let nobody choose one.
+    // Phones don't know the endings of songs and MIDI files, and would let nobody choose one.
     if (!song) input.accept = '.wav,audio/wav';
     const tell = async () => {
       const file = input.files[0];

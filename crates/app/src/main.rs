@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use innards::desk::midi_file::is_midi;
 use innards::parts::nodeface;
 use innards::{Desk, Shell, cli, shot};
 use innards_ui::{WindowOptions, run_window};
@@ -29,9 +30,10 @@ fn start() -> Result<()> {
         ["devices"] => cli::devices(None),
         ["devices", id] => cli::devices(Some(id)),
         ["render", ..] => cli::render_command(&args[1..]),
+        ["midi", ..] => cli::midi(&args[1..]),
         ["rehearse", ..] => cli::rehearse(&args[1..]),
         ["shot", ..] => shot::command(&args[1..]),
-        [song] if innards_song::file::is_song(Path::new(song)) => {
+        [song] if innards_song::file::is_song(Path::new(song)) || is_midi(Path::new(song)) => {
             let mut desk = Desk::live();
             desk.open_file(Path::new(song));
             window(desk)

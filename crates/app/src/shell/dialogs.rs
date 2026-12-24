@@ -34,6 +34,8 @@ enum Purpose {
     /// A sound for a sampler.
     Sound(crate::parts::zones::Seat),
     Export { stems: bool, range: Option<(i64, i64)> },
+    ImportMidi,
+    ExportMidi,
 }
 
 /// A file panel of the system that is open.
@@ -143,6 +145,14 @@ impl Dialogs {
         self.ask(desk, waker, Purpose::Import, Kind::OpenAudio);
     }
 
+    pub fn import_midi(&mut self, desk: &Desk, waker: Waker) {
+        self.ask(desk, waker, Purpose::ImportMidi, Kind::OpenMidi);
+    }
+
+    pub fn export_midi(&mut self, desk: &Desk, waker: Waker) {
+        self.ask(desk, waker, Purpose::ExportMidi, Kind::SaveMidi { name: format!("{}.mid", desk.p.name) });
+    }
+
     fn sound(&mut self, desk: &Desk, waker: Waker, to: crate::parts::zones::Seat) {
         self.ask(desk, waker, Purpose::Sound(to), Kind::OpenAudio);
     }
@@ -182,6 +192,10 @@ impl Dialogs {
             }
             Purpose::Sound(to) => crate::parts::zones::put_files(desk, &to, &[path]),
             Purpose::Export { stems, range } => desk.export(path, range, stems),
+            // From the start screen it is a song of its own.
+            Purpose::ImportMidi if desk.depth().len() < 2 => desk.wishes.push(Wish::File(path)),
+            Purpose::ImportMidi => _ = desk.import_midi(&path, desk.cursor),
+            Purpose::ExportMidi => desk.export_midi(&path),
         }
     }
 }

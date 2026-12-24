@@ -18,6 +18,7 @@ use innards_song::{Content, TrackKind};
 use innards_ui::widgets::Button;
 use innards_ui::{Icon, Rect, Ui, Vec2, theme, vec2};
 
+use crate::desk::midi_file::is_midi;
 use crate::desk::{Desk, Dock, Place, Wish};
 
 #[derive(Default)]
@@ -120,6 +121,10 @@ impl Views {
             // Asks first if there is unsaved work.
             return desk.wishes.push(Wish::File(f.clone()));
         }
+        // A song of its own, unless it is dropped on one.
+        if let Some(f) = files.iter().find(|f| is_midi(f)).filter(|_| home) {
+            return desk.wishes.push(Wish::File(f.clone()));
+        }
         if home {
             if desk.has_song() {
                 desk.go([]);
@@ -129,6 +134,10 @@ impl Views {
         }
         let (track, mut tick) = self.arrange.at(desk, at).unwrap_or((desk.sel.track, desk.cursor));
         for f in files {
+            if is_midi(f) {
+                desk.import_midi(f, tick);
+                continue;
+            }
             let clip = desk.import(f, track, tick);
             // Several files on one track follow each other.
             if let Some((t, c)) = clip.and_then(|c| desk.p.clip(c))

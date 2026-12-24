@@ -48,7 +48,8 @@ impl Kept {
             }
             Panel::OpenSong { dir } => Asked::Song { songs: songs_in(&dir), chosen: 0, leaving: None, tell },
             Panel::OpenAudio => return handover::choose_audio(tell),
-            Panel::SaveAudio { name } => {
+            Panel::OpenMidi => return handover::choose_midi(tell),
+            Panel::SaveAudio { name } | Panel::SaveMidi { name } => {
                 let _ = tell.send(Some(handover::way_out(&clean(&name))));
                 return;
             }

@@ -70,7 +70,7 @@ impl Page for Served {
 
     fn choose(&self, kind: Kind, tell: Sender<Option<PathBuf>>) {
         ASKED.set(Some(tell));
-        self.0.choose(kind == Kind::Song);
+        self.0.choose(kind != Kind::Audio);
     }
 
     fn make(&self, what: &[String]) {

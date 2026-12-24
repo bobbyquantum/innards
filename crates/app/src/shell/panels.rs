@@ -13,6 +13,8 @@ pub enum Panel {
     SaveSong { dir: PathBuf, name: String },
     OpenAudio,
     SaveAudio { name: String },
+    OpenMidi,
+    SaveMidi { name: String },
 }
 
 type Answer = Pin<Box<dyn Future<Output = Option<rfd::FileHandle>> + Send>>;
@@ -28,6 +30,12 @@ pub fn open(panel: Panel, tell: Sender<Option<PathBuf>>, waker: Waker) {
         Panel::OpenAudio => Box::pin(new().set_title("Import audio").add_filter("WAV audio", &["wav"]).pick_file()),
         Panel::SaveAudio { name } => {
             Box::pin(new().set_title("Export audio").add_filter("WAV audio", &["wav"]).set_file_name(name).save_file())
+        }
+        Panel::OpenMidi => {
+            Box::pin(new().set_title("Import MIDI file").add_filter("MIDI files", &["mid", "midi", "kar", "smf", "rmi"]).pick_file())
+        }
+        Panel::SaveMidi { name } => {
+            Box::pin(new().set_title("Export MIDI file").add_filter("MIDI files", &["mid"]).set_file_name(name).save_file())
         }
     };
     std::thread::spawn(move || {
