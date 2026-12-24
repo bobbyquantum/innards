@@ -12,6 +12,9 @@ pub mod fixture;
 mod handover;
 pub mod history;
 pub mod library;
+#[cfg(not(target_family = "wasm"))]
+pub mod mishap;
+pub mod news;
 pub mod notes;
 pub mod parts;
 pub mod recovery;

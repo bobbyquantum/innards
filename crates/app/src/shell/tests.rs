@@ -320,6 +320,46 @@ fn dropping_files_at_home_loses_nothing() {
 }
 
 #[test]
+fn a_song_from_the_finder_opens_over_another_but_asks_first() {
+    let (mut shell, mut h) = song("finder");
+    let dir = std::env::temp_dir().join(format!("innards-finder-{}", std::process::id()));
+    let other = dir.join("Other.innards");
+    innards_song::file::save(&Project::new("Other", 90.0), &other).expect("temp");
+    shell.desk.rename("Mine");
+    // In the middle of a song, where a dropped one would do nothing.
+    assert_eq!(shell.desk.place(), &Place::Song);
+    shell.files_opened(std::slice::from_ref(&other));
+    h.frame(&mut shell).wait(300).frame(&mut shell);
+    assert!(h.ui().any_popup_open() && shell.desk.p.name == "Mine", "it asks");
+    h.click_on("Don't save").frame(&mut shell);
+    arrive(&mut shell, &mut h);
+    assert_eq!((shell.desk.p.name.as_str(), shell.desk.path.as_deref()), ("Other", Some(&*other)));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn news_are_a_line_on_the_start_page_until_put_away() {
+    let (mut shell, mut h) = home("news", 0);
+    assert!(h.find("news").is_none(), "nobody who is new gets news");
+    shell.desk.news.again();
+    h.wait(300).frame(&mut shell);
+    h.click_on("Put it away").frame(&mut shell).wait(300).frame(&mut shell).wait(300).frame(&mut shell);
+    assert!(h.find("news").is_none() && !shell.desk.news.open, "gone, and nothing opened");
+    assert_eq!(shell.desk.library.read("version.txt"), crate::news::VERSION);
+    // It can always be had again.
+    h.key("cmd+,").frame(&mut shell).wait(400).frame(&mut shell);
+    h.click_on("What's new").frame(&mut shell).wait(400).frame(&mut shell).wait(400).frame(&mut shell);
+    assert!(shell.desk.news.open && !shell.dialogs.settings_open);
+    h.key("escape").frame(&mut shell).wait(400).frame(&mut shell);
+    assert!(!shell.desk.news.open && !h.ui().any_popup_open());
+    // Reading it is as good as putting it away.
+    shell.desk.news.again();
+    h.wait(300).frame(&mut shell);
+    h.click_on("New in").frame(&mut shell).wait(300).frame(&mut shell);
+    assert!(shell.desk.news.open && !shell.desk.news.is_fresh());
+}
+
+#[test]
 fn unsaved_work_of_a_crashed_run_is_offered() {
     let lib = library("crashed", 0);
     let mut before = Desk::offline_at(lib.clone());

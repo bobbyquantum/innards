@@ -36,6 +36,9 @@ impl Shell {
         if ui.command(app(sheet).shortcut("?").icon(Icon::Keyboard)) {
             self.dialogs.sheet_open = true;
         }
+        if ui.command(app("What's new").icon(Icon::Bell)) {
+            self.desk.news.read();
+        }
         if self.desk.depth().len() < 2 {
             return;
         }

@@ -104,7 +104,9 @@ impl Views {
         }
     }
 
-    pub fn files_dropped(&mut self, desk: &mut Desk, files: &[PathBuf], at: Vec2) {
+    /// Files from outside: dropped `at` a place in the window, or handed over
+    /// by the system, which means no place.
+    pub fn files_dropped(&mut self, desk: &mut Desk, files: &[PathBuf], at: Option<Vec2>) {
         let mut here = Vec::new();
         for f in files {
             match crate::handover::come_in(f) {
@@ -116,7 +118,7 @@ impl Views {
         let home = desk.depth().len() < 2;
         let song = files.iter().find(|f| innards_song::file::is_song(f));
         // Nobody drops a song on another one, except as a zip file on a page.
-        if let Some(f) = song.filter(|_| home || innards_host::WEB) {
+        if let Some(f) = song.filter(|_| home || at.is_none() || innards_host::WEB) {
             // Asks first if there is unsaved work.
             return desk.wishes.push(Wish::File(f.clone()));
         }
@@ -127,7 +129,7 @@ impl Views {
                 desk.new_song();
             }
         }
-        let (track, mut tick) = self.arrange.at(desk, at).unwrap_or((desk.sel.track, desk.cursor));
+        let (track, mut tick) = at.and_then(|at| self.arrange.at(desk, at)).unwrap_or((desk.sel.track, desk.cursor));
         for f in files {
             let clip = desk.import(f, track, tick);
             // Several files on one track follow each other.

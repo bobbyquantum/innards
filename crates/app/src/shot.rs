@@ -31,6 +31,7 @@ innards shot PLACE OUT.png [options]
   --pointer X,Y                      where the pointer is
   --browser-width N                  220 to 520
   --first-steps                      with the notes for beginners
+  --news                             as after an update
   --touch                            as on a screen made for fingers
   --do ACTION                        something to do before the picture; repeatable
   --script FILE                      one action per line, # for remarks
@@ -63,6 +64,7 @@ struct Options {
     pointer: Option<(f32, f32)>,
     actions: Vec<String>,
     first_steps: bool,
+    news: bool,
     touch: bool,
 }
 
@@ -85,6 +87,7 @@ pub fn command(args: &[String]) -> Result<()> {
         pointer: None,
         actions: Vec::new(),
         first_steps: false,
+        news: false,
         touch: false,
     };
     let mut it = args[2..].iter();
@@ -104,6 +107,7 @@ pub fn command(args: &[String]) -> Result<()> {
             "--stand-ins" => o.stand_ins = value()?.parse()?,
             "--recent" => o.recent = value()?.parse()?,
             "--first-steps" => o.first_steps = true,
+            "--news" => o.news = true,
             "--touch" => o.touch = true,
             "--do" => o.actions.push(value()?),
             "--script" => {
@@ -130,6 +134,9 @@ pub fn command(args: &[String]) -> Result<()> {
     shell.browser_w = o.browser_w;
     if o.first_steps {
         shell.steps.again(&shell.desk.library);
+    }
+    if o.news {
+        shell.desk.news.again();
     }
     if o.stand_ins > 0 {
         shell.show_demos(crate::fixture::demos(o.stand_ins));

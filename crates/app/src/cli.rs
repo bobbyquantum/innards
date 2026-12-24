@@ -12,7 +12,7 @@ pub const HELP: &str = "\
 innards — music studio with guts
 
   innards                          open the studio
-  innards SONG.innards             open a project
+  innards FILE...                  open a song, or bring sounds into a new one
   innards demo ID                  open a demo song and play it
       --show                       in the visualiser
   innards demos                    list the demo songs

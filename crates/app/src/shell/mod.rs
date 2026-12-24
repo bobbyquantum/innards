@@ -8,6 +8,7 @@ mod dialogs;
 mod fingers;
 mod kept;
 mod keys;
+mod news;
 #[cfg_attr(target_family = "wasm", path = "panels_web.rs")]
 mod panels;
 mod sheet;
@@ -23,7 +24,7 @@ use std::cell::RefCell;
 
 use innards_ui::theme;
 use innards_ui::widgets::{Depth, Dive, Palette, PaletteItem, RAIL_W, Tabs, depth_rail, splitter};
-use innards_ui::{App, Icon, Rect, Toast, ToastKind, Ui, ease_out_expo, vec2};
+use innards_ui::{App, Icon, Rect, Toast, ToastKind, Ui, ease_out_expo};
 
 use crate::desk::{Desk, Dock, Place};
 use crate::parts::catalogue::Entry;
@@ -472,7 +473,11 @@ impl App for Shell {
     }
 
     fn files_dropped(&mut self, files: &[std::path::PathBuf], at: innards_ui::Vec2) {
-        self.views.files_dropped(&mut self.desk, files, vec2(at.x, at.y));
+        self.views.files_dropped(&mut self.desk, files, Some(at));
+    }
+
+    fn files_opened(&mut self, files: &[std::path::PathBuf]) {
+        self.views.files_dropped(&mut self.desk, files, None);
     }
 }
 

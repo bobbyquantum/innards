@@ -230,6 +230,7 @@ impl Shell {
         self.export_dialog(ui);
         self.settings(ui);
         self.sheet(ui);
+        self.whats_new(ui);
         self.exporting(ui);
         self.hearing(ui);
         self.saving(ui);
@@ -425,10 +426,10 @@ impl Shell {
     fn settings(&mut self, ui: &mut Ui) {
         let mut open = self.dialogs.settings_open;
         let (desk, keys, steps) = (&mut self.desk, &self.keys, &mut self.steps);
-        let (mut sheet, mut again) = (false, false);
+        let (mut sheet, mut again, mut news) = (false, false, false);
         // Nobody has letter keys on a phone.
         let letters = self.shape == super::small::Shape::Full;
-        ui.modal("Settings", vec2(560.0, if letters { 488.0 } else { 300.0 }), &mut open, |ui, mut r| {
+        ui.modal("Settings", vec2(560.0, if letters { 552.0 } else { 348.0 }), &mut open, |ui, mut r| {
             again = ui.command(Command::new("Close settings").shortcut("cmd+,").hidden());
             heading(ui, &mut r, "Sound");
             let ms = |frames: usize| frames as f32 / desk.studio.sample_rate() * 1000.0;
@@ -477,6 +478,11 @@ impl Shell {
                 }
                 line(ui, &mut row, "Songs folder", &short_path(&songs));
             }
+            r.take_top(14.0);
+            heading(ui, &mut r, "This version");
+            let mut row = r.take_top(28.0);
+            news = Button::new("What's new").id("news").show(ui, row.take_right(96.0)).clicked;
+            line(ui, &mut row, "innards", &crate::news::version());
             let mut row = r.take_bottom(28.0);
             let name = if ui.is_touch() { "What fingers do" } else { "Keyboard shortcuts" };
             sheet = Button::new(name).tip_key("Keyboard shortcuts", "", "?").show(ui, row.take_left(150.0)).clicked;
@@ -486,8 +492,11 @@ impl Shell {
                 desk.notice("The first steps are back");
             }
         });
-        self.dialogs.settings_open = open && !sheet && !again;
+        self.dialogs.settings_open = open && !sheet && !again && !news;
         self.dialogs.sheet_open |= sheet;
+        if news {
+            self.desk.news.read();
+        }
     }
 
     fn hearing(&mut self, ui: &mut Ui) {
