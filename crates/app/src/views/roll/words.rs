@@ -13,6 +13,9 @@ use super::scene::{Geo, Scene};
 use crate::desk::Desk;
 use crate::notes::{Line, Phrase, Pick, harmony};
 
+/// Stands for the sounds of what the singer can't read.
+pub(super) const UNREAD: &str = "?";
+
 #[derive(Default)]
 pub struct Words {
     /// The line in the strip below.
@@ -82,6 +85,18 @@ impl Words {
         }
         &self.said.phones
     }
+
+    /// Whether this is just being typed: nobody is told yet that it can't be
+    /// read.
+    pub fn is_new(&self, lyric: &str) -> bool {
+        self.before.as_ref().is_some_and(|b| b.of.notes.iter().all(|n| n.lyric != lyric))
+    }
+
+    /// The first word that the singer can't read.
+    fn unread<'a>(&mut self, notes: &'a Arc<Vec<Note>>) -> Option<&'a str> {
+        let i = self.phones(notes).iter().position(|p| p == UNREAD)?;
+        Some(&notes[i].lyric)
+    }
 }
 
 /// The ways to sing the picked words; the one that was chosen, and whether
@@ -98,8 +113,8 @@ pub(super) fn ways(m: &mut Menu, p: &Phrase) -> Option<(&'static Sign, bool)> {
     chosen
 }
 
-/// What each note with words on it sings. A chord is one place in the line,
-/// see [`innards_song::score::chords`].
+/// What each note with words on it sings, or [`UNREAD`]. A chord is one place
+/// in the line, see [`innards_song::score::chords`].
 fn phones(notes: &[Note]) -> Vec<String> {
     let mut out = vec![String::new(); notes.len()];
     let chords = innards_song::score::chords(notes);
@@ -110,7 +125,9 @@ fn phones(notes: &[Note]) -> Vec<String> {
     for (at, chord) in chords.iter().enumerate() {
         for &i in chord.iter().filter(|i| !notes[**i].lyric.is_empty()) {
             let own = notes[i].lyric.as_str();
-            out[i] = if own == line[at] {
+            out[i] = if !singer::is_read(own) {
+                UNREAD.into()
+            } else if own == line[at] {
                 read(&together[at])
             } else {
                 let others = std::mem::replace(&mut line[at], own);
@@ -194,9 +211,12 @@ impl Roll {
             self.words.line.clone_from(&begun.line.text);
         }
         let m = begun.line.count();
+        let unread = if typing || r.w < 760.0 { None } else { self.words.unread(&s.notes) };
+        let unread = unread.map(|w| format!("Can't read “{}”: the vowel before is held", ui.p.ellipsize(w, &theme::small(), 60.0)));
         // On a phone the line needs the room, unless there is news.
         let more = singer::split_line(&self.words.line).len() > m;
-        let count = if r.w > 420.0 || typing && more { r.take_right(130.0) } else { rect(r.right(), r.y, 0.0, r.h) };
+        let wide = if unread.is_some() { 330.0 } else { 130.0 };
+        let count = if r.w > 420.0 || typing && more { r.take_right(wide) } else { rect(r.right(), r.y, 0.0, r.h) };
         let mut line = std::mem::take(&mut self.words.line);
         let out = field.show(ui, r, &mut line);
         ui.name("words", r);
@@ -232,6 +252,7 @@ impl Roll {
             }
         }
         let text = match (over, m) {
+            _ if unread.is_some() => unread.unwrap_or_default(),
             (true, _) if whole => format!("Enter adds {} {}", n - m, if n - m == 1 { "note" } else { "notes" }),
             (_, 1) => format!("{n} on 1 {}", if begun.line.chords { "chord" } else { "note" }),
             _ => format!("{n} on {m} {}", if begun.line.chords { "chords" } else { "notes" }),

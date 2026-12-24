@@ -951,7 +951,7 @@ fn velocities_keep_their_distances_on_the_way_back() {
     // The strip below has the same name.
     let l = b.view.find("Length").expect("field");
     let v = vec2(l.right() + 28.0, l.center().y);
-    b.view.drag_hold(v, v - vec2(0.0, 200.0));
+    b.view.drag_hold(v, v - vec2(0.0, 150.0));
     b.run(2);
     assert!(b.notes()[1..].iter().all(|n| n.vel > 0.99));
     b.view.move_to(v);
@@ -1006,6 +1006,28 @@ fn words_in_the_strip_stay_on_their_notes() {
     b.view.type_text(" ");
     b.run(2).key("escape");
     assert_eq!((sung(&b), b.undoable()), (words.map(String::from).to_vec(), None));
+}
+
+#[test]
+fn words_that_cannot_be_read_are_marked_once_they_are_typed() {
+    let mut p = fixture::song();
+    let track = p.tracks.iter().find(|t| t.clips.iter().any(|c| c.name == "Tune")).expect("a singer").id;
+    let notes = ["hold", "me", "-", "жду"].iter().enumerate().map(|(i, w)| Note::new(i as f64, 1.0, 64, 0.8).lyric(w)).collect();
+    p.add_notes(track, 40 * 3840, 3840, "Verse", notes);
+    let mut b = bed(p, "Verse");
+    let said = |b: &mut Bed| {
+        let notes = std::sync::Arc::new(b.notes());
+        b.roll().words.phones(&notes).to_vec()
+    };
+    let s = said(&mut b);
+    assert!(s[..3].iter().all(|s| s != "?") && s[3] == "?", "{s:?}");
+    b.run(2).shoot("not to be read");
+    b.click_on("words").key("end");
+    b.view.type_text(" да");
+    b.run(2).shoot("still typing");
+    assert!(b.roll().words.is_new("да") && !b.roll().words.is_new("жду"));
+    b.key("escape");
+    assert!(!b.roll().words.is_new("жду"));
 }
 
 #[test]
