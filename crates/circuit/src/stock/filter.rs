@@ -395,9 +395,9 @@ fn low_pass_gate() -> Circuit {
     d.between("Gate", lift.clone(), [27, -10], [27, -2]);
     d.between("Gate", lift, [42, 10], [42, 18]);
     d.ground([42, 18]);
-    d.r("R1", 10e3, [50, 4], [50, 10]);
-    d.falling("Gate", 1e6, 0.5, [50, 10], [50, 18], RIGHT);
-    d.ground([50, 18]);
+    d.r("R1", 10e3, [52, 4], [52, 10]);
+    d.falling("Gate", 1e6, 0.5, [52, 10], [52, 18], RIGHT);
+    d.ground([52, 18]);
     d.upended("U1", PartKind::OpAmp { rail: 12.0 }, [59, 5]);
     d.wire(&[[56, 6], [56, 10], [62, 10], [62, 5]]);
     d.wire(&[[62, 5], [70, 5]]);
