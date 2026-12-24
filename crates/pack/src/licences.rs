@@ -1,4 +1,4 @@
-//! What the libraries in the page ask for in return: that their notices come
+//! What the libraries in a program ask for in return: that their notices come
 //! along. They are read from their own sources at every build.
 
 use std::collections::BTreeMap;
@@ -8,9 +8,10 @@ use std::{env, fs};
 
 use anyhow::{Context, Result, ensure};
 
-pub fn collect(root: &Path, target: &str) -> Result<String> {
+/// For one of our packages and all that it is made of.
+pub fn collect(root: &Path, package: &str, target: &str) -> Result<String> {
     let cargo = env::var_os("CARGO").unwrap_or("cargo".into());
-    let args = ["tree", "-p", "innards-web", "--target", target, "-e", "normal", "--prefix", "none", "--no-dedupe", "-f", "{p}|{l}"];
+    let args = ["tree", "-p", package, "--target", target, "-e", "normal", "--prefix", "none", "--no-dedupe", "-f", "{p}|{l}"];
     let out = Command::new(cargo).current_dir(root).args(args).output()?;
     ensure!(out.status.success(), "cargo tree: {}", String::from_utf8_lossy(&out.stderr));
     let mut packages: Vec<(String, String)> = String::from_utf8(out.stdout)?

@@ -1,13 +1,18 @@
 //! `cargo web` builds the page into `dist/`; `cargo web serve` also shows it
-//! at a local address. See docs/WEB.md.
+//! at a local address. See docs/WEB.md. `cargo mac` builds the app for Macs,
+//! see docs/RELEASE.md.
 
 mod demos;
+mod finder;
+mod icon;
 mod licences;
+mod mac;
 mod serve;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::{env, fs};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -25,7 +30,8 @@ fn main() -> Result<()> {
         ["serve"] => build(&root, &dist).and_then(|_| serve::serve(&dist, PORT)),
         ["serve", "only"] => serve::serve(&dist, PORT),
         ["serve", "only", port] => serve::serve(&dist, port.parse().context("a port is a number")?),
-        _ => bail!("cargo web                     build the page into dist/\ncargo web serve               build it and serve it on this computer\ncargo web serve only [port]   serve what was built before"),
+        ["mac"] => mac::build(&root),
+        _ => bail!("cargo mac                     build the app and its disk image into out/mac/\ncargo web                     build the page into dist/\ncargo web serve               build it and serve it on this computer\ncargo web serve only [port]   serve what was built before"),
     }
 }
 
@@ -66,9 +72,9 @@ fn build(root: &Path, dist: &Path) -> Result<()> {
         fs::copy(&f, dist.join(f.file_name().context("a file has a name")?))?;
     }
     fs::write(dist.join("demos.txt"), demos::describe())?;
-    fs::write(dist.join("licences.txt"), licences::collect(root, TARGET)?)?;
+    fs::write(dist.join("licences.txt"), licences::collect(root, "innards-web", TARGET)?)?;
     says_nothing_of_home(&files(dist)?)?;
-    tell_size(dist)?;
+    tell_size(root, dist)?;
     move_together(dist)?;
     for f in files(dist)? {
         println!("{:>9}  {}", fs::metadata(&f)?.len(), f.strip_prefix(dist)?.display());
@@ -106,17 +112,10 @@ fn compile(root: &Path, threads: Threads) -> Result<PathBuf> {
     // Not to build everything anew each time.
     let target = target.join(threads.folder());
     let cargo = env::var_os("CARGO").unwrap_or("cargo".into());
-    // Messages about mistakes name source files. Whoever opens the page needn't
-    // know where they lie on the computer that built it. These flags replace
-    // the ones in .cargo/config.toml, so the vectors are named again.
-    let home = env::home_dir().context("no home folder")?;
-    let cache = env::var_os("CARGO_HOME").map_or_else(|| home.join(".cargo"), PathBuf::from);
-    let mut flags = vec![
-        "-Ctarget-feature=+simd128".to_string(),
-        format!("--remap-path-prefix={}=home", home.display()),
-        format!("--remap-path-prefix={}=cargo", cache.display()),
-        format!("--remap-path-prefix={}=innards", root.display()),
-    ];
+    // These flags replace the ones in .cargo/config.toml, so the vectors are
+    // named again.
+    let mut flags = remap(root)?;
+    flags.push("-Ctarget-feature=+simd128".into());
     let mut build = Command::new(cargo);
     build.current_dir(root).args(["build", "--release", "-p", "innards-web", "--target", TARGET]);
     if threads == Threads::Many {
@@ -127,22 +126,62 @@ fn compile(root: &Path, threads: Threads) -> Result<PathBuf> {
         // Stable Rust lets nobody build its library, except like this.
         build.args(["-Z", "build-std=std,panic_abort"]).env("RUSTC_BOOTSTRAP", "1");
     }
-    let done = build.env("CARGO_TARGET_DIR", &target).env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f")).status()?;
+    let done = build.env("CARGO_TARGET_DIR", &target).env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f")).env("INNARDS_BUILD", build_name(root)).status()?;
     ensure!(done.success(), "the page doesn't compile (is the target there? rustup target add {TARGET})");
     Ok(target.join(TARGET).join("release/innards_web.wasm"))
 }
 
+/// Messages about mistakes name source files. Whoever gets the program
+/// needn't know where they lie on the computer that built it.
+fn remap(root: &Path) -> Result<Vec<String>> {
+    let home = env::home_dir().context("no home folder")?;
+    let cache = env::var_os("CARGO_HOME").map_or_else(|| home.join(".cargo"), PathBuf::from);
+    // The last one that fits counts.
+    let all = [(home.as_path(), "home"), (&cache, "cargo"), (root, "innards")];
+    Ok(all.iter().map(|(from, to)| format!("--remap-path-prefix={}={to}", from.display())).collect())
+}
+
+/// The commit that this is, with a plus if files have changed since. The same
+/// commit gives the same program again. Empty without git.
+fn build_name(root: &Path) -> String {
+    let Some(commit) = git(root, &["rev-parse", "HEAD"]) else { return String::new() };
+    let changed = git(root, &["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty());
+    format!("{}{}", &commit[..commit.len().min(7)], if changed { "+" } else { "" })
+}
+
+fn git(root: &Path, args: &[&str]) -> Option<String> {
+    let out = Command::new("git").current_dir(root).args(args).output().ok().filter(|o| o.status.success())?;
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// When, in seconds since 1970.
+fn made(root: &Path) -> u64 {
+    let commit = git(root, &["log", "-1", "--format=%ct"]).and_then(|t| t.parse().ok());
+    commit.unwrap_or_else(|| SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()))
+}
+
+/// Run a tool of the system with these files. What it says is only of
+/// interest if it fails, or to who asked.
+fn run(tool: &str, args: &[&str], files: &[&Path]) -> Result<String> {
+    let out = Command::new(tool).args(args).args(files).output().with_context(|| format!("no `{tool}` here"))?;
+    let said = [String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)].concat();
+    ensure!(out.status.success(), "{tool}: {}", said.trim());
+    Ok(said)
+}
+
 /// The page shows how much of the program has arrived. Servers that send it
-/// packed don't tell how big it is.
-fn tell_size(dist: &Path) -> Result<()> {
+/// packed don't tell how big it is. It also has to know which of two versions
+/// is the later one, for which the time of the commit will do: that way the
+/// same commit gives the same page.
+fn tell_size(root: &Path, dist: &Path) -> Result<()> {
     let size = fs::metadata(dist.join("innards_bg.wasm"))?.len();
     let page = dist.join("index.html");
-    let text = fs::read_to_string(&page)?.replace("<title>", &format!("<meta name=\"size\" content=\"{size}\">\n<title>"));
+    let text = fs::read_to_string(&page)?.replace("<title>", &format!("<meta name=\"size\" content=\"{size}\">\n<meta name=\"made\" content=\"{}\">\n<title>", made(root)));
     Ok(fs::write(page, text)?)
 }
 
 /// What is asked for by its name, whatever the version.
-const FRONT: [&str; 6] = ["index.html", "_headers", "app.webmanifest", "icon.svg", "icon-round.svg", "licences.txt"];
+const FRONT: [&str; 7] = ["index.html", "offline.js", "_headers", "app.webmanifest", "icon.svg", "icon-round.svg", "licences.txt"];
 
 /// While a new version goes online, some servers of a network still have the
 /// old one. So that nobody gets half of each, all parts of a program lie in a
@@ -168,10 +207,35 @@ fn move_together(dist: &Path) -> Result<()> {
     let page = dist.join("index.html");
     let text = fs::read_to_string(&page)?;
     ensure!(text.matches("src=\"main.js\"").count() == 1, "the page doesn't start main.js");
-    Ok(fs::write(&page, text.replace("src=\"main.js\"", &format!("src=\"{name}/main.js\"")))?)
+    let text = text.replace("src=\"main.js\"", &format!("src=\"{name}/main.js\""));
+    // To start without a network, the browser keeps the folder and nothing
+    // else (page/versions.js). So it has the page in it, too; not as a page,
+    // or some servers would send people there.
+    fs::write(folder.join("page.txt"), &text)?;
+    fs::write(folder.join("files.txt"), contents(&folder)?)?;
+    Ok(fs::write(&page, text)?)
 }
 
-/// The page may go anywhere, so nothing in it may tell whose computer made it.
+/// Who needs a file, its size, and where it is, one on each line. Versions
+/// that are out there read this of later ones: its form has to stay.
+fn contents(folder: &Path) -> Result<String> {
+    let mut all = files(folder)?;
+    all.sort();
+    let mut text = String::new();
+    for f in all {
+        let path = f.strip_prefix(folder)?.to_string_lossy().replace('\\', "/");
+        let who = match path.as_str() {
+            p if p.starts_with("threads/") => "many",
+            // As wasm-bindgen calls what belongs to the program.
+            p if p.starts_with("innards") || p.starts_with("snippets/") => "one",
+            _ => "all",
+        };
+        text += &format!("{who}\t{}\t{path}\n", fs::metadata(&f)?.len());
+    }
+    Ok(text)
+}
+
+/// It may go anywhere, so nothing in it may tell whose computer made it.
 fn says_nothing_of_home(files: &[PathBuf]) -> Result<()> {
     let home = env::home_dir().context("no home folder")?;
     let home = home.to_string_lossy();
@@ -195,12 +259,21 @@ mod tests {
             fs::write(dist.join("index.html"), include_str!("../../web/page/index.html")).unwrap();
             fs::write(dist.join("main.js"), program).unwrap();
             fs::write(dist.join("threads/innards.js"), "2").unwrap();
+            fs::write(dist.join("innards.js"), "one").unwrap();
+            fs::write(dist.join("offline.js"), "").unwrap();
             move_together(&dist).unwrap();
             let page = fs::read_to_string(dist.join("index.html")).unwrap();
             let from = page.find("src=\"").unwrap() + 5;
             let main = page[from..].split('"').next().unwrap().to_string();
             assert_eq!(fs::read_to_string(dist.join(&main)).unwrap(), program);
             assert!(dist.join(main.replace("main.js", "threads/innards.js")).exists() && !dist.join("threads").exists());
+            // All that a browser keeps is in the folder, and what it reads by
+            // its name is not.
+            let inside = |name: &str| fs::read_to_string(dist.join(main.replace("main.js", name)));
+            assert_eq!(inside("page.txt").unwrap(), page);
+            let list = format!("one\t3\tinnards.js\nall\t{}\tmain.js\nall\t{}\tpage.txt\nmany\t1\tthreads/innards.js\n", program.len(), page.len());
+            assert_eq!(inside("files.txt").unwrap(), list);
+            assert!(dist.join("offline.js").exists() && inside("offline.js").is_err());
             main
         };
         let (one, same, other) = (build("1"), build("1"), build("3"));
