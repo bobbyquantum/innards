@@ -9,7 +9,7 @@ use innards_engine::{NodeKind, Patch, Prim};
 use innards_song::{Files, Project, RenderOptions, Rendered, render_into};
 
 pub const HELP: &str = "\
-innards — a music studio you can open all the way down
+innards — music studio with guts
 
   innards                          open the studio
   innards SONG.innards             open a project

@@ -59,6 +59,8 @@ const BUTT_END = 16u;
 const JOIN_START = 32u;
 const JOIN_END = 64u;
 const AREA = 128u;
+/// A segment whose width at the far end is in `c.w`.
+const TAPER = 256u;
 
 struct VOut {
     @builtin(position) pos: vec4f,
@@ -157,7 +159,8 @@ fn segment(i: Inst, p: vec2f) -> vec4f {
     // The joint is shared: each side draws up to the bisector.
     if ((i.flags & JOIN_START) != 0u) {
         let n = normalize(p0 - i.b.xy) + dir;
-        if (dot(p - p0, n) < 0.0) { return vec4f(0.0); }
+        // A hair over it, or rounding leaves single pixels to nobody.
+        if (dot(p - p0, n) < -0.03) { return vec4f(0.0); }
     }
     if ((i.flags & JOIN_END) != 0u) {
         let n = normalize(i.b.zw - p1) + dir;
@@ -167,7 +170,7 @@ fn segment(i: Inst, p: vec2f) -> vec4f {
     let along = dot(rel, dir);
     let across = dot(rel, vec2f(-dir.y, dir.x));
     let t = clamp(along / len, 0.0, 1.0);
-    let w = thin(i.c.x);
+    let w = thin(select(i.c.x, mix(i.c.x, i.c.w, t), (i.flags & TAPER) != 0u));
     var beyond = along - clamp(along, 0.0, len);
     let period = i.c.y + i.c.z;
     if (i.c.z > 0.0) {

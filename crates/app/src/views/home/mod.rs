@@ -311,7 +311,7 @@ impl Home {
         self.word.show(ui, base, plan.size, theme::hue(LIGHT), plug, |d| b.output(now, d));
         let st = if content.w < 1200.0 { theme::title() } else { theme::large() };
         let mut st = st.color(theme::BONE_DIM.mix(theme::BONE, 0.35));
-        let text = "A music studio you can open all the way down.";
+        let text = "Music studio with guts.";
         let at = plan.tagline.translate(content.min());
         // The narrowest phones.
         while ui.p.text_width(text, &st) > at.w && st.size > 10.0 {

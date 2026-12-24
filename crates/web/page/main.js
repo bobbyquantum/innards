@@ -487,7 +487,7 @@ async function start() {
   if (!(await alone())) {
     return stop('innards is open already', 'It runs in another tab or window of this browser. Two at once would write over each other’s songs.', 'Try again', () => location.reload());
   }
-  say('innards', 'A music studio you can open all the way down.');
+  say('innards', 'Music studio with guts.');
   const memory = options.has('alone') ? undefined : share();
   const folder = memory ? './threads' : '.';
   const glue = `${folder}/innards.js`;

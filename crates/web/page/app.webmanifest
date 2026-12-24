@@ -1,6 +1,6 @@
 {
   "name": "innards",
-  "description": "A music studio you can open all the way down.",
+  "description": "Music studio with guts.",
   "id": "innards",
   "start_url": ".",
   "display": "standalone",

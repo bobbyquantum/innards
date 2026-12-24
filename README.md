@@ -1,6 +1,6 @@
 # innards
 
-A music studio you can open all the way down.
+Music studio with guts. You can open it all the way down.
 
 ![The start screen](docs/pictures/home.jpg)
 

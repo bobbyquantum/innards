@@ -50,6 +50,8 @@ mod flag {
     pub const JOIN_START: u32 = 32;
     pub const JOIN_END: u32 = 64;
     pub const AREA: u32 = 128;
+    /// A segment whose width at the far end is in `c[3]`.
+    pub const TAPER: u32 = 256;
 }
 
 /// Intersection of a rectangle and a rounded rectangle, physical pixels.
@@ -564,19 +566,26 @@ impl Painter {
 
     /// Connected lines with round joins, without overdraw at the joints.
     pub fn polyline(&mut self, points: &[Vec2], stroke: impl Into<Stroke>) {
-        self.poly(points, false, &stroke.into(), None);
+        self.poly(points, false, &stroke.into(), None, None);
     }
     /// Like [`Painter::polyline`], back to the first point.
     pub fn closed_polyline(&mut self, points: &[Vec2], stroke: impl Into<Stroke>) {
-        self.poly(points, true, &stroke.into(), None);
+        self.poly(points, true, &stroke.into(), None, None);
     }
     /// A polyline with a colour per point.
     pub fn polyline_colored(&mut self, points: &[Vec2], colors: &[Color], width: f32) {
         let s = Stroke::new(width, Color::WHITE);
-        self.poly(points, false, &s, Some(colors));
+        self.poly(points, false, &s, Some(colors), None);
     }
 
-    fn poly(&mut self, points: &[Vec2], closed: bool, s: &Stroke, colors: Option<&[Color]>) {
+    /// As `polyline_colored`, with a width per point, as from a pen that is
+    /// pressed. Points should lie close together where the width changes.
+    pub fn polyline_pressed(&mut self, points: &[Vec2], colors: &[Color], widths: &[f32]) {
+        let s = Stroke::new(widths.iter().copied().fold(0.0, f32::max), Color::WHITE);
+        self.poly(points, false, &s, Some(colors), Some(widths));
+    }
+
+    fn poly(&mut self, points: &[Vec2], closed: bool, s: &Stroke, colors: Option<&[Color]>, widths: Option<&[f32]>) {
         let k = self.state.xf.scale;
         let reach = Rect::from_points(self.state.clip_px.min(), self.state.clip_px.max())
             .inset(-(s.width * k + 2.0));
@@ -623,6 +632,11 @@ impl Painter {
                 let (p0, p1) = (prev.unwrap_or(a), next.unwrap_or(b));
                 inst.b = [p0.x, p0.y, p1.x, p1.y];
                 inst.c[0] = s.width * k;
+                if let Some(w) = widths {
+                    inst.c[0] = w[i.min(w.len() - 1)] * k;
+                    inst.c[3] = w[(i + 1).min(w.len() - 1)] * k;
+                    inst.flags |= flag::TAPER;
+                }
                 if let Some((on, off, phase)) = s.dash {
                     inst.c[1] = on * k;
                     inst.c[2] = (off * k).max(0.01);
@@ -668,7 +682,7 @@ impl Painter {
     pub fn stroke_path(&mut self, path: &Path, stroke: impl Into<Stroke>) {
         let s = stroke.into();
         for sub in path.flatten(self.state.xf.scale) {
-            self.poly(&sub.points, sub.closed, &s, None);
+            self.poly(&sub.points, sub.closed, &s, None, None);
         }
     }
     /// Fill each part of a path separately.
