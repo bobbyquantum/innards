@@ -159,8 +159,13 @@ impl Plan {
             _ => n,
         };
         let each = ((w - (columns - 1.0) * 10.0) / columns).min(if slim { w } else { 252.0 });
-        // Phones: only what it is.
-        let h = if slim { 48.0 } else { START_H };
+        let h = match each {
+            // Phones: only what it is.
+            _ if slim => 48.0,
+            // What it does takes a third line.
+            w if w < 204.0 => START_H + 16.0,
+            _ => START_H,
+        };
         for (i, item) in row.into_iter().enumerate() {
             let (c, l) = (i % columns as usize, i / columns as usize);
             items.push((item, rect(margin + c as f32 * (each + 10.0), y + l as f32 * (h + 10.0), each, h)));
