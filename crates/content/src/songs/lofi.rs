@@ -432,7 +432,8 @@ fn build() -> Project {
         (HOME + 7.0, 0.05, 52, "ooh"),
         (LAST + 2.0, 0.05, 48, "oh"),
     ] {
-        s.clip(odds, bar, 1.0, name, 1.0, vec![Note::new(beat, odd(key), key, 0.8)]);
+        let touch = if bar == RECORD && key == 62 { 0.63 } else { 0.8 };
+        s.clip(odds, bar, 1.0, name, 1.0, vec![Note::new(beat, odd(key), key, touch)]);
     }
 
     // ---- drums ----

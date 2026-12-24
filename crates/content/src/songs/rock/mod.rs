@@ -359,7 +359,7 @@ fn ride(s: &mut Composer, track: u64, points: &[(f64, f32)]) {
 fn ride_the_faders(s: &mut Composer, b: &Band) {
     ride(s, b.hum, &[(0.0, 0.0), (WIRE, -2.0), (RIFF_1 - 1.0, -6.0), (QUIET, -4.0), (CLIMB, -8.0), (LAST, -10.0), (RING + 1.5, -8.0), (RING + 3.0, 0.0)]);
     ride(s, b.guitars, &[(0.0, 2.5), (ROAD - 0.05, 2.5), (ROAD, -1.0), (HOOK - 0.05, -1.0), (HOOK, -0.5), (RIFF_2 - 0.05, -0.5), (RIFF_2, 2.0), (SOLO, 0.0), (CLIMB, -5.0), (CLIMB + 7.0, 0.0), (EVERYONE, 0.0), (LAST, 1.0)]);
-    ride(s, b.lead_amp, &[(0.0, -1.5), (HOOK - 0.05, -1.5), (HOOK, 0.0), (SOLO - 0.05, 0.0), (SOLO, 2.0), (QUIET, 0.0), (QUIET + 2.0, -7.0), (QUIET + 3.9, -14.0), (QUIET + 4.0, -9.5), (CLIMB, -6.0), (CLIMB + 7.0, 0.0), (EVERYONE, 1.0), (RING, 0.0), (RING + 0.6, -3.0), (RING + 3.5, -6.0)]);
+    ride(s, b.lead_amp, &[(0.0, -1.5), (HOOK - 0.05, -1.5), (HOOK, 0.0), (SOLO - 0.05, 0.0), (SOLO, 2.0), (QUIET, 0.0), (QUIET + 2.0, -7.0), (QUIET + 3.9, -14.0), (QUIET + 4.0, -9.5), (CLIMB, -6.0), (CLIMB + 7.0, 0.0), (EVERYONE - 0.1, 1.0), (EVERYONE, 0.0), (EVERYONE + 2.0, 0.0), (EVERYONE + 4.0, 0.77), (RING, 0.0), (RING + 0.6, -3.0), (RING + 3.5, -6.0)]);
     ride(s, b.clean_amp, &[(0.0, -1.0), (WIRE + 3.4, -1.0), (WIRE + 3.5, 2.5), (RIFF_1, 2.5), (ROAD - 0.05, 2.5), (ROAD, 4.5), (HOOK - 0.05, 4.5), (HOOK, 2.0), (QUIET - 0.05, 0.0), (QUIET, -0.5), (CLIMB, -1.0), (EVERYONE - 0.1, -6.0)]);
     ride(s, b.bass, &[(0.0, -4.5), (RIFF_1 - 0.05, -4.5), (RIFF_1, 0.0), (QUIET + 3.9, 0.0), (QUIET + 4.0, -9.0), (CLIMB, -7.0), (CLIMB + 6.9, 0.0)]);
 }
@@ -498,7 +498,7 @@ fn stage(s: &mut Composer) -> Band {
     // Loudness comes from shaved drum peaks, not from a limiter that ducks.
     s.set(d, &[("tilt", 0.0), ("weight", 0.0), ("air", 0.0), ("glue", 0.2), ("density", 0.05), ("loudness", 5.0), ("shave", 1.0), ("width", 1.0), ("ceiling", -1.2)]);
     // Everything before the finale leaves it some room to be bigger.
-    s.automate(MASTER, d, "loudness", &[(0.0, 5.0), (SLOW_RIFF - 0.05, 5.0), (SLOW_RIFF, 5.4), (EVERYONE - 0.05, 5.4), (EVERYONE, 6.6), (END, 6.6)]);
+    s.automate(MASTER, d, "loudness", &[(0.0, 5.0), (SLOW_RIFF - 0.05, 5.0), (SLOW_RIFF, 5.4), (EVERYONE + 2.0, 5.4), (EVERYONE + 4.0, 6.6), (END, 6.6)]);
     let gear = Gear { left_amp, right_amp, clean_combo, lead_stack, wah, boost, phaser, bass_amp };
     Band { hum, kick, skins, metal, shaker, bass, left, right, clean, lead, second, bow, air, clean_amp, lead_amp, guitars, crowd, gear }
 }

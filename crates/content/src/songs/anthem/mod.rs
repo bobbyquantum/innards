@@ -109,7 +109,15 @@ fn into(c: &mut Composer, track: u64, bar: f64, seconds: f64, sample: &str, gain
 fn lay(c: &mut Composer, track: u64, bar: f64, name: &str, lines: Lines, up: i32) {
     let first = lines[0].0;
     let from = if first < 0.0 { first } else { (first / 4.0).floor() * 4.0 };
-    let notes = song(lines, -from).up(up);
+    let mut notes = song(lines, -from).up(up);
+    // Juno holds the open vowel of "wait" and closes it with the final T.
+    if c.track(track).name == "Juno" {
+        for note in &mut notes {
+            if note.lyric.trim_end_matches(['.', ',']) == "wait" && note.len >= 3 * PPQ {
+                note.lyric = "[W EH Y T]".into();
+            }
+        }
+    }
     let end = notes.iter().map(|n| n.end()).max().unwrap_or(0) as f64 / PPQ as f64;
     let bars = end.ceil() / 4.0;
     c.clip(track, bar + from / 4.0, bars, name, bars, notes);

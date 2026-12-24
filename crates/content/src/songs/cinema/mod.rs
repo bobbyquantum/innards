@@ -621,6 +621,8 @@ fn adjust(s: &mut Composer, clip: u64, rate: f64, reverse: bool) {
 
 fn mix(s: &mut Composer, o: &Orchestra) {
     use Target::Gain;
+    // Centre the shared melody just before the horn pickup.
+    s.lane(o.horns, Target::Pan, &[(LIGHT - 1.0, -0.32), (LIGHT - UP, -0.1), (LIGHT + 4.0, -0.1), (LIGHT + 5.0, -0.32)]);
     let strings = s.bus("Strings", 0.99);
     let winds = s.bus("Winds and brass", 0.13);
     let skins = s.bus("Percussion", 0.07);

@@ -569,6 +569,8 @@ fn harmony(c: &mut Composer, bus: &Buses, snare: u64) {
     c.clip(pad, FLOOD, 8.0, "Flood", 8.0, chords(&FLOODED, 58, 0.6));
     c.clip(pad, TUNE, 8.0, "Flood, singing", 8.0, chords(&away, 60, 0.7));
     c.clip(pad, SLOW, 8.0, "Slow water", 8.0, chords(&[("Am9", 8.0), ("Fmaj9", 8.0), ("Am9", 4.0), ("Dm9", 4.0), ("Fmaj9", 4.0), ("E7#9", 3.0)], 60, 0.65));
+    // The flute answers the Rhodes one bar into High water.
+    c.lane(pad, Target::Gain, &[(HIGH + 0.75, -7.0), (HIGH + 1.0, -9.0), (HIGH + 4.0, -9.0), (HIGH + 4.5, -7.0)]);
     c.clip(pad, HIGH, 8.0, "High water", 8.0, chords(&away, 60, 0.75));
     c.clip(pad, LAST, 16.0, "Last leaves", 16.0, chords(&[("Am9", 8.0), ("D/F#", 8.0), ("Am9", 8.0), ("D/F#", 8.0), ("Am9", 16.0), ("Dmaj7#11", 14.0)], 58, 0.65));
     c.automate(pad, d, "cutoff", &[

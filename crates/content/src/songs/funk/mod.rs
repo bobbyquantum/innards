@@ -134,6 +134,12 @@ fn ride_the_faders(s: &mut Composer, b: &Band) {
         steps(s, g, Target::Gain, &level.map(|(at, db)| (at, home + db)));
     }
 
+    // Let the violins through the octave double on each answer.
+    let flute = s.track(b.flute).strip.gain_db;
+    for bar in [OUT_2, OUT_2 + 4.0] {
+        s.lane(b.flute, Target::Gain, &[(bar + 0.2, flute), (bar + 0.32, flute - 2.5), (bar + 0.65, flute - 2.5), (bar + 0.8, flute)]);
+    }
+
     // Brass: swells grow out of nothing, last words fall off the edge.
     let grow = [(GROOVE + 7.0, GROOVE + 7.75), (AWAY + 1.25, AWAY + 2.0), (AWAY + 3.25, AWAY + 4.0), (AWAY + 5.25, AWAY + 6.0), (BREAK + 10.0, SOLO_1)];
     let falls = [CLIMB_1 + 3.5, CLIMB_2 + 3.5, AWAY + 7.5, SOLO_2 + 3.5, OUT_1 + 7.62, OUT_2 + 7.62, END + 0.2];

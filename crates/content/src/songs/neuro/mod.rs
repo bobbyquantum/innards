@@ -224,7 +224,8 @@ fn drums(c: &mut Composer, to: &Buses) -> (u64, u64) {
         (FIRST_B + 8.0, 7.5, "Sixteenths and open", dense.clone().with(open.clone())),
         (SECOND, 16.0, "Ticking", sparse),
         (SECOND_B, 15.5, "Sixteenths and open", dense.clone().with(open.clone())),
-        (OVER, 15.5, "Sixteenths and open", dense.with(open)),
+        (OVER, 2.0, "Sixteenths", dense.clone()),
+        (OVER + 2.0, 13.5, "Sixteenths and open", dense.with(open)),
     ] {
         c.clip(hats, bar, bars, name, 2.0, notes);
     }
