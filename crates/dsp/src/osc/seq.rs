@@ -474,9 +474,21 @@ pub const SLEW: KernelDef = KernelDef {
     },
 };
 
+/// One step of a glide from `y` to `x`. In double precision, or a slow glide
+/// stops where its steps get smaller than single precision can add, audibly
+/// short of the note.
+fn glide(y: f64, x: f32, step: impl Fn(f64) -> f64) -> f64 {
+    let d = x as f64 - y;
+    // Arrived: a glide that never rests costs time for ever.
+    if d.abs() <= 1e-6 * (x.abs() as f64 + 1e-3) {
+        return x as f64;
+    }
+    y + step(d.abs()).min(d.abs()).copysign(d)
+}
+
 struct Slew {
     sr: f32,
-    y: f32,
+    y: f64,
     fresh: bool,
     /// Time and smoothing coefficient, up and down.
     k: [(f32, f32); 2],
@@ -493,20 +505,18 @@ impl Kernel for Slew {
         let line = times.map(|t| 1.0 / (t * self.sr).max(1e-3) * (1.0 - curve));
         for i in 0..out[0].len() {
             let x = bi(inp[0][i], 1e9);
-            let d = x - self.y;
-            let side = (d < 0.0) as usize;
+            let side = ((x as f64) < self.y) as usize;
             if self.fresh || self.k[side].0 != times[side] {
                 let one = [0, 1, 2, 3].map(|p| &inp[p][i..i + 1]);
                 self.process(&one, &mut [&mut out[0][i..i + 1]]);
                 continue;
             }
             let before = self.y;
-            let step = line[side] + d.abs() * self.k[side].1 * curve;
-            self.y += step.min(d.abs()).copysign(d);
-            out[0][i] = self.y;
+            let (line, bend) = (line[side] as f64, (self.k[side].1 * curve) as f64);
+            self.y = glide(self.y, x, |d| line + d * bend);
+            out[0][i] = self.y as f32;
             if self.y == before && steady & 1 == 1 {
-                // Arrived, or as near as rounding lets it come.
-                out[0][i..].fill(self.y);
+                out[0][i..].fill(self.y as f32);
                 break;
             }
         }
@@ -515,11 +525,10 @@ impl Kernel for Slew {
         for i in 0..out[0].len() {
             let x = bi(inp[0][i], 1e9);
             if self.fresh {
-                self.y = x;
+                self.y = x as f64;
                 self.fresh = false;
             }
-            let d = x - self.y;
-            let side = (d < 0.0) as usize;
+            let side = ((x as f64) < self.y) as usize;
             let time = fin(inp[1 + side][i], 0.0, 1000.0);
             if self.k[side].0 != time {
                 let k = if time > 0.0 {
@@ -530,10 +539,10 @@ impl Kernel for Slew {
                 self.k[side] = (time, k);
             }
             let curve = fin(inp[3][i], 0.0, 1.0);
-            let line = 1.0 / (time * self.sr).max(1e-3);
-            let step = line * (1.0 - curve) + d.abs() * self.k[side].1 * curve;
-            self.y += step.min(d.abs()).copysign(d);
-            out[0][i] = self.y;
+            let line = (1.0 / (time * self.sr).max(1e-3) * (1.0 - curve)) as f64;
+            let bend = (self.k[side].1 * curve) as f64;
+            self.y = glide(self.y, x, |d| line + d * bend);
+            out[0][i] = self.y as f32;
         }
     }
     fn reset(&mut self) {
@@ -630,7 +639,7 @@ struct Quantize {
     scale: Vec<u8>,
     /// Scale step currently chosen, counted from the root in octave 0.
     now: Option<i32>,
-    y: f32,
+    y: f64,
     /// The inputs `y` and `hz` were worked out from, if it wasn't gliding.
     seen: [f32; 4],
     hz: f32,
@@ -660,7 +669,7 @@ impl Kernel for Quantize {
             // Most notes stand still most of the time.
             let ins = [inp[0][i], inp[1][i], inp[2][i], inp[3][i]];
             if ins == self.seen && inp[4][i] <= 0.0 {
-                (out[0][i], out[1][i], out[2][i]) = (self.y, 0.0, self.hz);
+                (out[0][i], out[1][i], out[2][i]) = (self.y as f32, 0.0, self.hz);
                 continue;
             }
             let root = bi(inp[1][i], 128.0).round();
@@ -684,16 +693,17 @@ impl Kernel for Quantize {
                 }
             };
             let note = self.pitch(step + bi(inp[2][i], 200.0).round() as i32) + root;
-            let glide = fin(inp[4][i], 0.0, 100.0);
-            if glide > 0.0 {
-                self.y += (note - self.y) * (4.0 / (glide * self.sr)).min(1.0);
+            let time = fin(inp[4][i], 0.0, 100.0);
+            if time > 0.0 {
+                let k = 4.0 / (time as f64 * self.sr as f64);
+                self.y = glide(self.y, note, |d| d * k);
                 self.seen[0] = f32::NAN;
             } else {
-                self.y = note;
+                self.y = note as f64;
                 self.seen = ins;
             }
-            self.hz = note_to_hz(self.y);
-            out[0][i] = self.y;
+            self.hz = note_to_hz(self.y as f32);
+            out[0][i] = self.y as f32;
             out[1][i] = trig;
             out[2][i] = self.hz;
         }
@@ -706,7 +716,7 @@ impl Kernel for Quantize {
     fn telemetry(&self, out: &mut [f32]) -> usize {
         match out.first_mut() {
             Some(o) => {
-                *o = self.y;
+                *o = self.y as f32;
                 1
             }
             None => 0,
@@ -730,6 +740,29 @@ mod tests {
         Config {
             text: Some(t.into()),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn slow_glides_arrive_in_tune() {
+        // (kernel, port, seconds, curve, note to begin with)
+        let cases = [("slew", "up", 5.0f32, None, 60.0f32), ("slew", "up", 5.0, Some(0.0), 71.0), ("quantize", "glide", 1.0, None, 60.0)];
+        for (kind, port, seconds, more, from) in cases {
+            let up: Vec<f32> = [from].into_iter().chain(std::iter::repeat_n(72.0, 700_000)).collect();
+            let sr = 96_000.0;
+            let mut k = make(kind, &text("chromatic"), sr, &SamplePool::default());
+            let name = if kind == "slew" { "in" } else { "note" };
+            let time = [seconds];
+            let mut ins: Vec<(&str, &[f32])> = vec![(name, &up), (port, &time)];
+            let flat = [more.unwrap_or(1.0)];
+            if kind == "slew" {
+                ins.push(("curve", &flat));
+            }
+            let o = run(kind, k.as_mut(), &ins, 700_000);
+            let cents = 100.0 * (72.0 - o[0][699_999]);
+            println!("{kind} {seconds} s, curve {more:?}: {cents:.2} cents short");
+            // The curved ones creep: e⁻²⁹ or e⁻⁵ of an octave is left.
+            assert!(cents.abs() < 12.0 * 100.0 * 0.004, "{kind}: {cents}");
         }
     }
 
