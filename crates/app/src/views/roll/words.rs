@@ -3,9 +3,9 @@
 
 use std::sync::{Arc, Weak};
 
-use innards_dsp::singer;
+use innards_dsp::singer::{self, SIGNS, Sign};
 use innards_song::{Note, Tick};
-use innards_ui::widgets::{TextField, TextStatus};
+use innards_ui::widgets::{Button, Menu, MenuRow, TextField, TextStatus};
 use innards_ui::{Align, Icon, Key, Rect, Ui, rect, theme};
 
 use super::Roll;
@@ -59,11 +59,30 @@ impl Words {
     }
 }
 
+/// The ways to sing the picked words; the one that was chosen, and whether
+/// to do it from now on.
+pub(super) fn ways(m: &mut Menu, p: &Phrase) -> Option<(&'static Sign, bool)> {
+    let mut chosen = None;
+    for s in &SIGNS {
+        let on = p.is_sung(s.way);
+        let text = format!("{}   {}la{}", s.name, s.before, s.after);
+        if m.row(MenuRow { text: &text, checked: Some(on), ..Default::default() }) {
+            chosen = Some((s, !on));
+        }
+    }
+    chosen
+}
+
 fn all(notes: &[Note]) -> Phrase {
     Phrase::new(notes.to_vec(), (0..notes.len()).collect())
 }
 
 impl Roll {
+    pub(super) fn sing_like(&mut self, desk: &mut Desk, mut p: Phrase, sign: &Sign, on: bool) {
+        p.sing_like(sign, on);
+        self.put(desk, if on { sign.name } else { "Sing it plainly" }, None, p);
+    }
+
     pub(super) fn words_strip(&mut self, ui: &mut Ui, desk: &mut Desk, r: Rect) {
         let Some(s) = Scene::of(&desk.p, self.clip) else { return };
         ui.p.fill(r, 0.0, theme::PLATE.alpha(0.8));
@@ -73,10 +92,30 @@ impl Roll {
         // One picked note is just the one drawn last: a line is for all, and
         // for a single word there is the field on the note.
         let p = if self.pick().len() > 1 { self.phrase(&s) } else { all(&s.notes) };
-        let count = r.take_right(170.0);
+        let picked = self.phrase(&s);
+        let some = picked.picked().any(|n| !n.lyric.is_empty());
+        let how = Button::new("Sing it").id("ways").menu_arrow().enabled(some);
+        let how = match some {
+            true => how.tip("Belt, whisper, growl and more", "Signs on the picked words. They can be typed, too: love! belts it, (love) whispers."),
+            false => how.tip("Belt, whisper, growl and more", "Pick notes with words on them first."),
+        };
+        let at = r.take_right(84.0);
+        r.take_right(10.0);
+        let b = how.show(ui, at);
+        if b.clicked {
+            ui.toggle_popup(b.id, at);
+        }
+        let mut like = None;
+        ui.menu(b.id, |m| like = ways(m, &picked));
+        if let Some((sign, on)) = like {
+            return self.sing_like(desk, picked, sign, on);
+        }
         let field = TextField::new("words").icon(Icon::Voice).keep_focus();
         let field = field.placeholder("Type the words: one syllable for each note, - holds the vowel");
         let typing = ui.has_focus(field.id(ui));
+        // On a phone the line needs the room, unless there is news.
+        let more = singer::split_line(&self.words.line).len() > p.pick.len();
+        let count = if r.w > 420.0 || typing && more { r.take_right(130.0) } else { rect(r.right(), r.y, 0.0, r.h) };
         if !typing {
             self.words.line = p.words();
         }
@@ -122,7 +161,9 @@ impl Roll {
             _ => format!("{n} on {m} notes"),
         };
         let st = theme::small().color(if over { theme::BONE } else { theme::BONE_DIM });
-        ui.p.text_in(count, Align::Right, &text, &st);
+        if count.w > 0.0 {
+            ui.p.text_in(count, Align::Right, &text, &st);
+        }
     }
 
     /// Words without notes get some, one beat each, to be moved into a tune.

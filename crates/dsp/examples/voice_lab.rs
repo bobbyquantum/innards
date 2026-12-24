@@ -11,7 +11,7 @@
 //! 40–90 ms; formants cross from a stop in 20–60 ms, from r and w in
 //! 80–150 ms; the envelope of words moves most at 2–8 Hz.
 
-use innards_dsp::singer::{PRESETS, Preset, sing_with, split_line};
+use innards_dsp::singer::{PRESETS, Preset, SIGNS, sing_with, split_line};
 use innards_dsp::testkit::{pitch, rms, spectrum};
 
 const SR: f32 = 48_000.0;
@@ -192,6 +192,25 @@ fn voice(who: &Preset, ports: &[(&str, f32)]) {
     }
 
     song(who, middle, ports);
+    ways(who, middle, ports);
+}
+
+/// The same word in every way it can be marked, between two plain ones.
+fn ways(who: &Preset, note: f32, ports: &[(&str, f32)]) {
+    println!("  one word        level   H1-H2  >1k/<1k   HNR   pitch at 30, 100, 300, 600, 830, 900 ms");
+    let plain = [("", "", "as written")];
+    for (before, after, name) in plain.into_iter().chain(SIGNS.iter().map(|s| (s.before, s.after, s.name))) {
+        let word = format!("{before}love{after}");
+        let x = sing_with(&[(0.4, 0.4, note - 2.0, "my"), (0.8, 0.9, note, &word), (2.2, 0.4, note, "is")], who, SR, ports, 1);
+        let f = hz(note);
+        let y = cut(&x, 1.15, 1.45);
+        let near = |h: f32| 10.0 * energy(y, ((h - 0.4) * f, (h + 0.4) * f)).log10();
+        let tilt = 10.0 * (energy(y, (1000.0, 5000.0)) / energy(y, (50.0, 1000.0))).log10();
+        let p = track(cut(&x, 0.79, 1.85), note);
+        let at = |t: f32| p.get((t / 0.005) as usize).copied().unwrap_or(0.0);
+        let bends = [0.03, 0.1, 0.3, 0.6, 0.83, 0.9].map(|t| format!("{:+.1}", at(t))).join(" ");
+        println!("  {name:12}  {:6.1}  {:6.1}  {tilt:7.1}  {:5.1}   {bends}", db(rms(y)), near(1.0) - near(2.0), cycles(y, f).clear);
+    }
 }
 
 /// Whole lines: how even they are, their long-term spectrum and rhythm.

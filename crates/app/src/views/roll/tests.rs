@@ -551,6 +551,38 @@ fn words() {
 }
 
 #[test]
+fn words_are_sung_in_ways() {
+    let mut b = bed(fixture::song(), "Tune");
+    b.click_on("words").key("cmd+a");
+    b.view.type_text("hello there my friend");
+    b.run(2).key("enter");
+    let sung = |b: &Bed| b.notes().iter().map(|n| n.lyric.clone()).collect::<Vec<_>>();
+    // Nothing is picked, so there is nothing to choose for.
+    b.click_on("Sing it").run(2);
+    assert!(!b.view.ui().any_popup_open());
+    let p = b.cell(0, 69);
+    b.click(p).click_on("Sing it").run(2).shoot("ways to sing");
+    b.click_on("Belt it   la!").run(2);
+    assert_eq!(sung(&b)[..3], ["hel-", "lo!", "there"]);
+    b.view.key("escape");
+    b.key("cmd+a").click_on("Sing it").run(2);
+    b.click_on("Whisper   (la)").run(2).shoot("whispered");
+    assert_eq!(sung(&b)[..5], ["(hel-", "lo!", "there", "my", "friend)"]);
+    b.undo();
+    assert_eq!(sung(&b)[0], "hel-");
+}
+
+#[test]
+fn words_on_a_phone() {
+    let song = innards_content::songs::SONGS.iter().find(|s| s.id == "mouths").expect("a song");
+    let mut b = sized((song.build)(), "I sold the old piano", (412, 868), false);
+    b.shoot("words on a phone");
+    b.click_on("words").key("cmd+a");
+    b.view.type_text("I sold the old piano");
+    b.run(2).shoot("typing on a phone");
+}
+
+#[test]
 fn words_come_before_the_tune() {
     let mut p = fixture::song();
     let (track, _) = p.tracks.iter().find_map(|t| Some((t.id, t.clips.iter().find(|c| c.name == "Tune")?))).expect("a singer");

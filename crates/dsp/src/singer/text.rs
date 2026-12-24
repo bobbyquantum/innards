@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use super::phone::{Manner, Phone, Phone::*};
+use super::ways::{self, Way, is_hold};
 
 /// Most phones on either side of a nucleus. Generous, because a whole word
 /// sung on one note packs its unstressed syllables in there too.
@@ -62,6 +63,8 @@ pub struct Syllable {
     pub tie: bool,
     /// The vowel goes on in the next note, which also has the coda.
     pub open: bool,
+    /// How to sing it, beyond its note.
+    pub way: Way,
 }
 
 impl Syllable {
@@ -74,6 +77,7 @@ impl Syllable {
         first: true,
         tie: false,
         open: false,
+        way: Way::PLAIN,
     };
     pub fn phones(&self) -> impl Iterator<Item = Phone> + '_ {
         self.onset
@@ -479,6 +483,7 @@ fn build(t: &[Tok]) -> Vec<Syllable> {
             stress: 2 * t[n].stress as u8,
             first: i == 0,
             tie: false,
+            way: Way::PLAIN,
             open: false,
         })
         .collect()
@@ -538,8 +543,12 @@ fn words(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut rest = text.trim();
     while !rest.is_empty() {
-        let end = if rest.starts_with('[') {
-            rest.find(']').map_or(rest.len(), |i| i + 1)
+        // Signs belong to the brackets they are on.
+        let signs = rest.len() - rest.trim_start_matches(|c| ways::SIGNS.iter().any(|s| s.before.starts_with(c))).len();
+        let end = if rest[signs..].starts_with('[') {
+            let shut = rest.find(']').map_or(rest.len(), |i| i + 1);
+            let more = rest[shut..].find(|c: char| c.is_whitespace() || c.is_alphanumeric() || c == '[');
+            shut + more.unwrap_or(rest.len() - shut)
         } else {
             rest.find(|c: char| c.is_whitespace() || c == '[').unwrap_or(rest.len())
         };
@@ -549,23 +558,28 @@ fn words(text: &str) -> Vec<&str> {
     out
 }
 
-fn is_hold(s: &str) -> bool {
-    s.chars().all(|c| matches!(c, '-' | '_' | '+' | '~' | '–' | '—') || c.is_whitespace())
-}
-
 /// Split a line of lyrics into one string per note, ready to be laid onto
 /// notes and handed to [`assign`]: whole words keep their spelling, longer
 /// ones become `hel-`, `lo`.
 pub fn split_line(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     for w in words(line) {
-        if is_hold(w) {
-            out.push("-".into());
+        let hold = ways::read_all(&[w]);
+        if is_hold(&hold.0[0]) {
+            out.push(if hold.1[0] == Way::PLAIN { "-".into() } else { w.into() });
             continue;
         }
-        if w.starts_with('[') {
-            let s = syllabify(w);
+        if hold.0[0].starts_with('[') {
+            let (from, to) = (w.find('[').unwrap_or(0), w.rfind(']').map_or(w.len(), |i| i + 1));
+            let s = syllabify(&w[from..to]);
+            let first = out.len();
             out.extend(s.iter().map(|s| format!("[{s}]")));
+            if let Some(o) = out.get_mut(first) {
+                o.insert_str(0, &w[..from]);
+            }
+            if let Some(o) = out[first..].last_mut() {
+                o.push_str(&w[to..]);
+            }
             continue;
         }
         let parts: Vec<&str> = w.split('-').filter(|p| !p.is_empty()).collect();
@@ -750,7 +764,10 @@ fn small(word: &str) -> bool {
 ///   with melisma notes in between.
 /// * A whole word (or several) on one note is squeezed into it.
 /// * `[HH AH L OW]` gives phones explicitly.
+/// * Signs on a word say how to sing it, see [`ways::SIGNS`].
 pub fn assign(lyrics: &[&str]) -> Vec<Syllable> {
+    let (cores, ways) = ways::read_all(lyrics);
+    let lyrics: &[&str] = &cores.iter().map(String::as_str).collect::<Vec<_>>();
     let mut out: Vec<Option<Syllable>> = vec![None; lyrics.len()];
     // Notes that carry text, grouped into words.
     let mut groups: Vec<Vec<usize>> = Vec::new();
@@ -797,7 +814,9 @@ pub fn assign(lyrics: &[&str]) -> Vec<Syllable> {
             out[*i] = Some(s);
         }
     }
-    link(out)
+    let mut out = link(out);
+    out.iter_mut().zip(ways).for_each(|(s, w)| s.way = w);
+    out
 }
 
 #[cfg(test)]
@@ -937,5 +956,10 @@ mod tests {
         let l = split_line("Beautiful dreamer, hold - me [AA M]");
         assert_eq!(l, ["Beau-", "ti-", "ful", "drea-", "mer,", "hold", "-", "me", "[AA M]"]);
         assert_eq!(line("Beautiful dreamer").len(), 5);
+        // Signs stay on the word they are on.
+        let l = split_line("(over and) hello! ^[AA M - N OW]~ -~ you\\");
+        assert_eq!(l, ["(o-", "ver", "and)", "hel-", "lo!", "^[AA M]", "[N OW]~", "-~", "you\\"]);
+        let s = line("(over and) love");
+        assert!(s[..3].iter().all(|s| s.way == Way::WHISPER) && s[3].way == Way::PLAIN);
     }
 }

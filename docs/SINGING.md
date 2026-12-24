@@ -101,6 +101,32 @@ down, the voice sings exactly what is written.
 * Spelling out sounds with brackets is for names and invented words; it did not
   improve words the dictionary already knows.
 
+## Ways to sing a word
+
+Signs on a word say how it is meant, like the marks a singer pencils on a lyric
+sheet. They work in every device that sings words, on any voice.
+
+| written | called | what you hear |
+|---|---|---|
+| `love!` | Belt it | loud and pressed, from the chest |
+| `(love)` | Whisper | air alone, no pitch |
+| `"love"` | Half spoken | the pitch only hints at the note, then sinks |
+| `*love*` | Growl | rough, from deep in the throat |
+| `^love` | Flip up | the voice breaks into a light head voice |
+| `/love` | Scoop | slides up into the note |
+| `love\` | Fall off | drops away at the end of the note |
+| `love~` | Shake | wide vibrato from the start |
+
+* The three pairs reach over as many words as you like: `(come a little closer)`.
+  A pair that is never closed counts for its one word.
+* Signs add up: `/love!~` scoops, belts and shakes.
+* On a word of several notes, `!` counts for the whole word, `^` and `/` from the
+  syllable they stand before, `~` and `\` for the syllable or held note they
+  stand after: `hel- lo - -\` falls off at the very end.
+* In the note editor, pick notes and choose from **Sing it** next to the words, or
+  right-click them. It writes the same signs.
+* A line has room for one or two. A song in which every word is special has none.
+
 ## Words
 
 * Weakest are G and B at the start of a word: "ghost" is heard as "most",

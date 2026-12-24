@@ -193,38 +193,42 @@ impl Roll {
         let phones = self.words.phones(&s.notes);
         let g = geo.grid;
         let strong = word_style(geo.row_h());
+        let mut seen: Vec<(Rect, &Note, &str)> =
+            s.notes.iter().zip(phones).filter_map(|(n, said)| Some((geo.note(n, 0).filter(|r| r.intersects(g))?, n, said.as_str()))).collect();
+        seen.sort_by_key(|(_, n, _)| n.start);
         ui.clip(g, 0.0, |ui| {
             // Syllables follow each other closely: nothing is written over
-            // what stands there already.
+            // what stands there already, and words come before sounds.
             let mut taken: Vec<Rect> = Vec::new();
-            let mut order: Vec<usize> = (0..s.notes.len()).collect();
-            order.sort_by_key(|i| s.notes[*i].start);
-            for (n, said) in order.into_iter().map(|i| (&s.notes[i], &phones[i])) {
-                let Some(r) = geo.note(n, 0).filter(|r| r.intersects(g)) else { continue };
+            let near = |i: usize| i.saturating_sub(8)..(i + 9).min(seen.len());
+            let over_note = |i: usize, at: Rect| near(i).any(|k| k != i && seen[k].0.intersects(at));
+            for (i, &(r, n, _)) in seen.iter().enumerate() {
                 if n.lyric.is_empty() {
                     ui.p.text(r.x + 5.0, r.y - 4.0, "·", &theme::small());
                     continue;
                 }
-                let mut free = |r: Rect| {
-                    let free = !taken.iter().rev().take(6).any(|t| t.intersects(r));
-                    if free {
-                        taken.push(r);
-                    }
-                    free
-                };
-                if r.h < 11.0 || !fits(&mut ui.p, r, &n.lyric, &strong) {
-                    let st = theme::strong().size(12.0).color(s.hue.bright);
-                    let w = ui.p.text_width(&n.lyric, &st) + 4.0;
-                    let lines = [r.y - 4.0, r.y - 17.0];
-                    if let Some(y) = lines.into_iter().find(|y| free(rect(r.x, y - 10.0, w, 12.0))) {
-                        ui.p.text(r.x + 1.0, y, &n.lyric, &st);
-                    }
+                if r.h >= 11.0 && fits(&mut ui.p, r, &n.lyric, &strong) {
+                    continue;
                 }
+                let st = theme::strong().size(12.0).color(s.hue.bright);
+                let w = ui.p.text_width(&n.lyric, &st) + 4.0;
+                let places = [r.y - 4.0, r.y - 17.0, r.bottom() + 12.0].map(|y| (y, rect(r.x, y - 10.0, w, 12.0)));
+                let free = |at: Rect| !taken.iter().rev().take(8).any(|t| t.intersects(at));
+                let clear = places.iter().find(|(_, at)| free(*at) && !over_note(i, *at));
+                if let Some(&(y, at)) = clear.or_else(|| places[..2].iter().find(|(_, at)| free(*at))) {
+                    taken.push(at);
+                    ui.p.text(r.x + 1.0, y, &n.lyric, &st);
+                }
+            }
+            for (i, &(r, n, said)) in seen.iter().enumerate() {
                 let st = theme::number().size(10.0).color(s.hue.base.alpha(0.62));
                 let w = ui.p.text_width(said, &st);
-                if n.lyric != "-" && w < r.w + 24.0 && free(rect(r.x + 3.0, r.bottom() + 2.0, w + 5.0, 10.0)) {
-                    ui.p.text(r.x + 5.0, r.bottom() + 11.0, said, &st);
+                let at = rect(r.x + 3.0, r.bottom() + 2.0, w + 5.0, 10.0);
+                if said.is_empty() || n.lyric == "-" || w > r.w + 24.0 || over_note(i, at) || taken.iter().any(|t| t.intersects(at)) {
+                    continue;
                 }
+                taken.push(at);
+                ui.p.text(r.x + 5.0, r.bottom() + 11.0, said, &st);
             }
         });
     }

@@ -23,6 +23,7 @@ pub mod table;
 pub mod text;
 mod throat;
 mod tract;
+pub mod ways;
 mod words;
 
 pub use kernel::{LOOK_AHEAD, phone_of};
@@ -31,6 +32,7 @@ pub use phone::Phone;
 pub use presets::{CHOIR, PRESETS, Preset, preset};
 pub use table::{get, intern};
 pub use text::{Syllable, assign, line, split_line, syllabify};
+pub use ways::{SIGNS, Sign, Way, is_marked, mark};
 
 /// The whole singer, and the same one in three pieces with wires in between,
 /// see [`mouth`].

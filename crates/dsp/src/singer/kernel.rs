@@ -16,6 +16,7 @@ use super::phone::Phone;
 use super::score::{Plan, Seg, Tracks, held, par::*};
 use super::table;
 use super::text::Syllable;
+use super::ways::{Acting, Spot, Way};
 use super::tract::{FORMANTS, Rate, Shape, Tract, tube_gain};
 
 /// Seconds of latency in mode 1.
@@ -299,6 +300,7 @@ pub(super) struct Singer {
     /// The mouth never stands quite still either: log2 of F1 and F2.
     sway: [f32; 2],
     performer: Performer,
+    acting: Acting,
     /// Fixed part of this singer's lateness, 0..1.
     lag: f32,
     swell: f32,
@@ -429,6 +431,7 @@ impl Singer {
             formants: [0.0; FORMANTS],
             sway: [0.0; 2],
             performer: Performer::new(),
+            acting: Acting::default(),
             lag: 0.0,
             swell: 1.0,
             person: [0.0; TRAITS],
@@ -669,6 +672,7 @@ impl Singer {
             if wait > 0.0 {
                 return false;
             }
+            self.acting.begin(self.syl.way, e.syllable.way, false);
             self.syl = e.syllable;
             self.vel = e.vel;
             self.vowel_since = self.tick;
@@ -725,6 +729,7 @@ impl Singer {
         if !legato {
             self.pinned = (e.note, e.at);
         }
+        self.acting.begin(self.syl.way, e.syllable.way, fresh);
         self.syl = e.syllable;
         self.free = e.free;
         self.mouth = MOUTHS.iter().position(|m| m == e.syllable).unwrap_or(3) as f32;
@@ -814,6 +819,18 @@ impl Singer {
     /// Everything that changes slowly: pitch, voice quality, formants.
     fn sing(&mut self, c: &Ctl, soon: f32, later: f32) {
         let dt = self.dt;
+        // How far the last sound of a line has died away.
+        let gone = if self.stage == Stage::Coda { (1.0 - self.tracks.get(VOICE)).clamp(0.0, 1.0) } else { 0.0 };
+        let mut c = *c;
+        let spot = Spot {
+            vowel: matches!(self.stage, Stage::Vowel | Stage::Coda).then(|| self.secs(self.tick - self.vowel_since)),
+            left: self.queue.get(0).filter(|_| self.stage == Stage::Vowel).map(|e| self.secs(e.at - self.tick).max(0.0)),
+            gone,
+        };
+        // Whoever breathes in for a word doesn't act yet.
+        let way = if self.inhaling() { Way::PLAIN } else { self.syl.way };
+        let act = self.acting.step(way, spot, &mut c, dt);
+        let c = &c;
         let drift = c[inp::DRIFT];
         let hum: [f32; 6] = {
             let rng = &mut self.rng;
@@ -824,7 +841,7 @@ impl Singer {
         let t = &self.tracks;
         let av = t.get(VOICE).max(0.0);
 
-        let moment = self.performer.step(
+        let mut moment = self.performer.step(
             View {
                 note: if self.tick < self.pinned.1 { self.pinned.0 } else { soon },
                 later: if self.tick < self.pinned.1 { self.pinned.0 } else { later },
@@ -834,13 +851,14 @@ impl Singer {
             c[inp::PHRASING],
             dt,
         );
+        moment.db += act.db;
         // Effort: loud singing is pressed and bright, soft singing breathy.
         let effort = (0.55 * self.vel + 0.75 * c[inp::TENSION] - 0.1 + 0.03 * moment.db).clamp(0.0, 1.0);
         let k = if self.sets_in { 1.0 } else { smooth_coef(0.03, 1.0 / dt) };
         self.effort += k * (effort - self.effort);
 
         // Pitch: a damped spring gives natural slides and overshoot.
-        let note = if self.tick < self.pinned.1 { self.pinned.0 } else { soon } + moment.bend;
+        let note = if self.tick < self.pinned.1 { self.pinned.0 } else { soon } + moment.bend + act.bend;
         let scoop = c[inp::SCOOP];
         // People take 60 to 100 ms from note to note, machines nothing.
         let ease = 1.6 * c[inp::PHRASING] * (scoop * 3.0).min(1.0);
@@ -863,8 +881,6 @@ impl Singer {
         // Constrictions load the glottis and pull the pitch down a little.
         let dip = -0.35 * t.get(SHUT) - 0.12 * (t.get(HISS) > 0.05) as u8 as f32;
         let human = self.own(c, who::TUNING, 0.08) + drift * (0.16 * hum[0] + 0.05 * hum[1]);
-        // How far the last sound of a line has died away.
-        let gone = if self.stage == Stage::Coda { (1.0 - t.get(VOICE)).clamp(0.0, 1.0) } else { 0.0 };
         let creak = (t.get(CREAK) + gone * self.tired).clamp(0.0, 1.0);
         let fall = if self.ends { gone * c[inp::PHRASING] * scoop * 1.5 } else { 0.0 };
         self.sung = (self.pitch + vib + human + dip * (0.3 + 0.7 * scoop) - 3.0 * creak - fall).clamp(0.0, 125.0);
@@ -872,7 +888,7 @@ impl Singer {
         // pushes takes the chest further up.
         let bridge = 63.5 + 4.2 * (c[inp::GENDER] + 0.5) + 4.0 * (self.effort - 0.5);
         let up = ((self.sung - bridge + 3.0) / 9.0).clamp(0.0, 1.0);
-        self.head = c[inp::REGISTER] * up * up * (3.0 - 2.0 * up);
+        self.head = (c[inp::REGISTER] * up * up * (3.0 - 2.0 * up)).max(act.head);
         let hz = note_to_hz(self.sung);
         let n = self.inner as f32;
         self.inc.to(hz / self.sr, n);
@@ -910,18 +926,21 @@ impl Singer {
         let t = &self.tracks;
         let gain = FULL * loud * self.swell * exp2(self.level) * db_to_gain(0.9 * drift * hum[3] + moment.db);
         // Pushing air costs a little voice.
-        self.voice.to(av * gain * (1.0 - 0.35 * breath), n);
+        let voiced = 1.0 - 0.97 * act.whisper;
+        let whisper = 0.32 * av * act.whisper;
+        self.voice.to(av * gain * voiced * (1.0 - 0.35 * breath), n);
         self.breath.to(av * gain * (0.06 + 0.75 * breath * breath + 0.1 * breath) * 0.55, n);
-        self.air.to(t.get(BREATH).max(0.0) * gain, n);
+        self.air.to((t.get(BREATH).max(0.0) + whisper) * gain, n);
         self.hiss.to(t.get(HISS).max(0.0) * 0.5 * (0.35 + 0.65 * loud), n);
         self.shut.to(t.get(SHUT).clamp(0.0, 1.0), n);
         let g = c[inp::GENDER] + 0.5 + 0.22 * drift * self.size;
         self.wish = Wish {
-            voice: av * gain / FULL,
-            breath: t.get(BREATH).max(0.0) * gain / FULL,
+            voice: av * gain * voiced / FULL,
+            breath: (t.get(BREATH).max(0.0) + whisper) * gain / FULL,
             shut: t.get(SHUT).clamp(0.0, 1.0),
             nose: t.get(NASAL),
-            creak,
+            // Those who bring their own cords have no other rasp.
+            creak: creak.max(0.6 * c[inp::GROWL] * (self.syl.way.has(Way::GROWL) as u8 as f32)),
             rd: rd - 0.75 * breath,
             formants: [
                 open_up(t.get(F1) + g * t.get(R1), hz, g) + self.sway[0] + self.own(c, who::FORMANT, 0.08),

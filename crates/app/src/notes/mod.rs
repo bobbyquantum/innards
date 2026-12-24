@@ -10,6 +10,7 @@ mod shape;
 
 use std::collections::BTreeSet;
 
+use innards_dsp::singer;
 use innards_song::{Note, Tick};
 
 pub use make::{Feel, Melody, euclid};
@@ -252,6 +253,27 @@ impl Phrase {
         }
     }
 
+    /// Words of all notes in order, whose they are, and which are picked.
+    fn lyrics(&self) -> (Vec<&str>, Vec<usize>, Vec<usize>) {
+        let order = Self::new(self.notes.clone(), (0..self.notes.len()).collect()).order();
+        let picked = (0..order.len()).filter(|n| self.pick.contains(&order[*n])).collect();
+        (order.iter().map(|i| self.notes[*i].lyric.as_str()).collect(), order, picked)
+    }
+
+    /// Whether all picked notes with words on them are sung this way.
+    pub fn is_sung(&self, way: singer::Way) -> bool {
+        let (words, _, picked) = self.lyrics();
+        singer::is_marked(&words, &picked, way)
+    }
+
+    /// Write or take away a sign for how the picked notes are sung.
+    pub fn sing_like(&mut self, sign: &singer::Sign, on: bool) {
+        let (words, order, picked) = self.lyrics();
+        for (i, l) in order.into_iter().zip(singer::mark(&words, &picked, sign, on)) {
+            self.notes[i].lyric = l;
+        }
+    }
+
     /// The words on the picked notes as one line.
     pub fn words(&self) -> String {
         let mut out = String::new();
@@ -260,7 +282,7 @@ impl Phrase {
             if l.is_empty() {
                 continue;
             }
-            if !out.is_empty() && (l == "-" || !out.ends_with('-') || out.ends_with(" -")) {
+            if !out.is_empty() && (l.starts_with('-') || !out.ends_with('-') || out.ends_with(" -")) {
                 out.push(' ');
             }
             out.push_str(l);

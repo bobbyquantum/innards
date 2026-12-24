@@ -381,7 +381,8 @@ impl Roll {
         let some = !self.pick().is_empty();
         let p = self.phrase(s);
         let (muted, slid) = (p.picked().all(|n| n.muted), p.picked().all(|n| n.slide));
-        let mut chosen = None;
+        let sung = p.picked().any(|n| !n.lyric.is_empty());
+        let (mut chosen, mut like) = (None, None);
         ui.context_menu(resp, |m| {
             let mut row = |m: &mut Menu, what: Do, text: &str, checked: Option<bool>| {
                 let entry = TABLE.iter().find(|t| t.0 == what);
@@ -412,6 +413,9 @@ impl Roll {
                 if !geo.rows.drums() {
                     row(m, Do::Slide, "Slide into", Some(slid));
                 }
+                if sung {
+                    m.submenu("Sing it", |m| like = super::words::ways(m, &p));
+                }
             }
             m.separator();
             row(m, Do::All, "Select all", None);
@@ -432,6 +436,9 @@ impl Roll {
         });
         if let Some(what) = chosen {
             self.act(ui, desk, what);
+        }
+        if let Some((sign, on)) = like {
+            self.sing_like(desk, p, sign, on);
         }
     }
 
