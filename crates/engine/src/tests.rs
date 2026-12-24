@@ -549,6 +549,11 @@ fn dissolving_keeps_the_names_of_those_whose_work_it_is() {
     let id = p.add_node("inner".into(), NodeKind::Sub(Arc::new(inner)), [0.0; 2]);
     assert_eq!(p.dissolve(id).len(), 1);
     assert_eq!(p.meta.from, [by("Bob"), by("Ann")]);
+    // And what is folded up again can leave as a part with its names on.
+    let all: Vec<_> = p.nodes.iter().map(|n| n.id).collect();
+    let g = p.group(&all, "part").expect("grouped");
+    let NodeKind::Sub(part) = &p.node(g).expect("there").kind else { panic!("not a part") };
+    assert_eq!(part.meta.from, p.meta.from);
 }
 
 #[test]
