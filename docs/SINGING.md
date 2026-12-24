@@ -84,11 +84,17 @@ down, the voice sings exactly what is written.
 | `love` | one word on one note |
 | `hel-`, `lo` | one word over two notes; pronounced as the whole word |
 | `-` or empty | carries on the vowel of the note before (melisma) |
+| `no-no-no`, `merry-go-round` | words of their own, one after the other |
+| `Y-M-C-A`, `U.S.A.`, `b-b-baby` | the names of the letters; a stutter |
+| `99`, `1999`, `24/7`, `80s`, `1st`, `&` | the words they are said with; `split_line` writes out what needs more than one note |
+| `sooo`, `nothin'` | `so` and `nothing`, as they are written |
 | `[HH AH L OW]` | exactly these sounds (ARPAbet) |
 | `wait[W EH Y T]` | the same, for a word that should still be read as `wait` |
 
 * Give every syllable its own note. `singer::split_line("hello darling")` cuts a
   line into one string per note for you.
+* What the singer cannot read, like other alphabets or a heart, goes on with the
+  vowel before it. `singer::is_read` tells. `split_line` gives pictures no note.
 * In a melisma the final consonant moves to the last note by itself: `night`,
   `-`, `-` sings the T at the end.
 * Vowels land on the beat and consonants come before it. Do not shift notes
