@@ -10,6 +10,7 @@ mod cords;
 mod glottis;
 mod kernel;
 pub mod mouth;
+mod numbers;
 mod offline;
 mod perform;
 pub mod lines;
@@ -33,7 +34,7 @@ pub use offline::{sing, sing_with};
 pub use phone::Phone;
 pub use presets::{CHOIR, PRESETS, Preset, preset};
 pub use table::{get, intern};
-pub use text::{Syllable, assign, line, split_line, syllabify};
+pub use text::{Syllable, assign, is_read, line, split_line, syllabify};
 pub use ways::{SIGNS, Sign, Way, is_marked, mark};
 
 /// The whole singer, and the same one in three pieces with wires in between,

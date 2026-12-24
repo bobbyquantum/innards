@@ -13,7 +13,7 @@ use super::LEVEL;
 use super::blep::Blep;
 use super::util::{DcBlock, bi, fin};
 use crate::fft::Fft;
-use crate::kernel::{Config, Kernel, KernelDef, MakeCtx, port};
+use crate::kernel::{BLOCK, Config, Kernel, KernelDef, MakeCtx, port};
 use crate::math::{hermite, sin2pi};
 
 pub const DEF: KernelDef = KernelDef {
@@ -565,6 +565,9 @@ struct Wavetable {
     now: Source,
     /// Wave folder memory (first-order antiderivative antialiasing).
     fold: f32,
+    /// How much of the wave is folded: 1 in that mode, after a short blend.
+    /// `None` before the first frame, which begins where it should be.
+    folded: Option<f32>,
     /// Blend after a change of bank or warp mode: the old one and its
     /// remaining weight.
     from: Source,
@@ -607,6 +610,7 @@ impl Wavetable {
             pm: 0.0,
             now: start,
             fold: 0.0,
+            folded: None,
             from: start,
             fade: 0.0,
             blep: Blep::new(),
@@ -665,6 +669,7 @@ impl Wavetable {
 impl Kernel for Wavetable {
     fn process(&mut self, inp: &[&[f32]], out: &mut [&mut [f32]]) {
         let n = out[0].len();
+        let mut folded = [0.0; BLOCK];
         for i in 0..n {
             let f = bi(inp[0][i] / self.sr, 0.45);
             let pm = bi(inp[4][i], 1000.0);
@@ -690,6 +695,10 @@ impl Kernel for Wavetable {
                 self.now = want;
                 self.fade = 1.0;
             }
+            let goal = (self.now.warp == Warp::Fold) as u8 as f32;
+            let (is, step) = (self.folded.unwrap_or(goal), 1.0 / (0.004 * self.sr));
+            folded[i] = is + (goal - is).clamp(-step, step);
+            self.folded = Some(folded[i]);
             let e = self.p + inc;
             if w > 0.0
                 && matches!(self.now.warp, Warp::Sync | Warp::Mirror)
@@ -732,10 +741,10 @@ impl Kernel for Wavetable {
             let w = fin(inp[2][i], 0.0, 1.0);
             let x0 = self.fold;
             self.fold = x;
-            let y = if self.now.warp == Warp::Fold && w > 0.0 {
-                fold(x0, x, w)
-            } else {
-                x
+            let y = match folded[i] {
+                much if much <= 0.0 || w <= 0.0 => x,
+                much if much >= 1.0 => fold(x0, x, w),
+                much => x + (fold(x0, x, w) - x) * much,
             };
             // Banks have no dc, warping them makes some.
             out[0][i] = self.dc.next(y);
@@ -747,6 +756,7 @@ impl Kernel for Wavetable {
         self.p = 0.0;
         self.pm = 0.0;
         self.fold = 0.0;
+        self.folded = None;
         self.fade = 0.0;
         self.blep.clear();
         self.dc.clear();
@@ -881,6 +891,12 @@ mod tests {
             20_000,
         );
         assert!(max_step(&x) < 0.25, "{}", max_step(&x));
+        // Nor to the folder, which bends much of the wave at 0.9, and back.
+        let mode: Vec<f32> = (0..20_000).map(|i| if (i / 4980) % 2 == 1 { 3.0 } else { 2.0 }).collect();
+        let step = |mode: &[f32]| max_step(&wt("analog", &[("position", &[0.0]), ("warp mode", mode), ("warp", &[0.9]), ("hz", &[80.0])], 20_000)[1000..]);
+        let (step, usual) = (step(&mode), step(&[2.0]).max(step(&[3.0])));
+        println!("switching the folder: step {step:.3}, without switching {usual:.3}");
+        assert!(step < 1.3 * usual, "{step} against {usual}");
     }
 
     #[test]

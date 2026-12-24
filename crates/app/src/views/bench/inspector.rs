@@ -4,7 +4,7 @@
 use innards_circuit::PartKind;
 use innards_ui::theme::{self, Hue};
 use innards_ui::widgets::{Button, Dropdown, Knob, TextField, TextStatus, ValueRange};
-use innards_ui::{Align, Icon, Rect, Sense, Transform, Ui, rect};
+use innards_ui::{Align, Icon, Rect, Sense, Tip, Transform, Ui, rect};
 
 use super::explain;
 use super::node::Source;
@@ -81,7 +81,15 @@ impl Card<'_> {
             ui.p.text_in(top, Align::Left, title, &theme::strong());
         }
         let what = if named { explain::name(k).to_string() } else { value::text(k) };
+        // The name is what makes a gang, so another one takes a pot out of it.
+        let gang = self.board.circuit.parts.iter().filter(|p| is_pot && named && p.is_control() && p.label == part.label).count();
+        let what = if gang > 1 { format!("{what}, {gang} turn as one") } else { what };
         ui.p.text_in(bottom, Align::Left, &what, &theme::small());
+        if gang > 1 {
+            let resp = ui.interact(ui.id("gang"), bottom, Sense::HOVER);
+            let tip = "Pots of the same name turn together, by one knob. Give this one another name to turn it by itself.";
+            ui.tooltip(&resp, || Tip::new("Ganged").text(tip));
+        }
         inner.skip_top(6.0);
 
         if self.fixed {

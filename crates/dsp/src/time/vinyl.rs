@@ -1,6 +1,7 @@
 //! A record and the deck it plays on.
 
 use super::parts::*;
+use crate::osc::util::hiss_gain;
 use crate::kernel::{Config, MakeCtx, Rng};
 use crate::math::{exp2, sin2pi, tanh};
 
@@ -122,6 +123,7 @@ impl Fx<N> for Vinyl {
 
     fn run(&mut self, c: &mut Ctl<N>, x: &[Frame], y: &mut [Frame]) {
         let centre = (CENTRE * self.sr) as usize;
+        let white = hiss_gain(self.sr);
         for (x, y) in x.iter().zip(y) {
             c.tick();
             self.offset.tick();
@@ -158,7 +160,7 @@ impl Fx<N> for Vinyl {
             let body = self.needle[0].tick(self.tick).band;
             let edge = self.needle[1].tick(self.tick).band;
 
-            let noise = self.hiss.tick([self.rng.bipolar(), self.rng.bipolar()]);
+            let noise = self.hiss.tick([self.rng.bipolar() * white, self.rng.bipolar() * white]);
             let hiss = 0.02 * c.v[NOISE] * c.v[NOISE];
             let n = 0.5 * (noise.low[0] + noise.low[1]);
             self.hum = (self.hum + 50.0 / self.sr).fract();

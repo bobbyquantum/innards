@@ -94,6 +94,8 @@ pub struct Lab {
     raw: Vec<f32>,
     raw_len: usize,
     levels: Vec<Option<f32>>,
+    /// The value last heard of every signal that enters the circuit.
+    heard: Vec<((u64, usize), f32)>,
 
     pub now: Moment,
     pub motion: Motion,
@@ -101,6 +103,8 @@ pub struct Lab {
     pub response: Option<(f32, Vec<Vec<f32>>)>,
     pub wants_response: bool,
     response_asked: u64,
+    /// Seconds since then.
+    response_age: f32,
 }
 
 impl Default for Lab {
@@ -128,12 +132,14 @@ impl Default for Lab {
             raw: vec![0.0; 1024],
             raw_len: 0,
             levels: vec![],
+            heard: vec![],
             now: Moment::default(),
             motion: Motion::default(),
             broken: None,
             response: None,
             wants_response: false,
             response_asked: 0,
+            response_age: 0.0,
         }
     }
 }
@@ -195,7 +201,8 @@ impl Lab {
         let pots = feeds.iter().zip(&ports).filter(|(_, p)| p.min >= 0.0);
         let pots: Vec<usize> = pots.filter_map(|(f, _)| if let Feed::Probe(i) = f { Some(*i) } else { None }).collect();
         self.gather(desk, s, &taps, &pots, dt);
-        self.order(ui, desk, s, &feeds, &ports);
+        self.response_age += dt;
+        self.order(ui, desk, s, &feeds, &taps, &ports);
         if patient {
             self.receive(true, s);
         }
@@ -247,6 +254,10 @@ impl Lab {
         let mut loud = false;
         for (i, (t, x)) in taps.iter().zip(&mut heard).enumerate() {
             let known = desk.probe(s.site.device, *t, x);
+            if let (true, Some(v)) = (known, x.last()) {
+                self.heard.retain(|h| h.0 != *t);
+                self.heard.push((*t, *v));
+            }
             loud |= known && !pots.contains(&i) && x.iter().any(|v| v.abs() > 1e-5);
         }
         // Circuits without a signal input make sound by themselves.
@@ -271,7 +282,18 @@ impl Lab {
         }
     }
 
-    fn order(&mut self, ui: &Ui, desk: &Desk, s: &Setup, feeds: &[Feed], ports: &[PortInfo]) {
+    /// Where each input port rests: pots moved by a signal where it was last.
+    fn rests(&self, feeds: &[Feed], taps: &Taps, ports: &[PortInfo]) -> Vec<f32> {
+        let last = |i: usize| taps.get(i).and_then(|t| self.heard.iter().find(|h| h.0 == *t)).map(|h| h.1);
+        let rest = |(f, p): (&Feed, &PortInfo)| match f {
+            Feed::Level(v) => *v,
+            Feed::Probe(_) if p.min < 0.0 => 0.0,
+            Feed::Probe(i) => last(*i).unwrap_or(p.default).clamp(p.min, p.max),
+        };
+        feeds.iter().zip(ports).map(rest).collect()
+    }
+
+    fn order(&mut self, ui: &Ui, desk: &Desk, s: &Setup, feeds: &[Feed], taps: &Taps, ports: &[PortInfo]) {
         let sample_rate = desk.studio.sample_rate();
         let window = (self.window() * sample_rate) as usize;
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -284,6 +306,11 @@ impl Lab {
         let changed = key != self.asked;
         let watched = self.window();
         let song = self.hears_song();
+        // The response has a key of its own: a pot that moves all the time
+        // asks for a new curve now and then, but not for new takes.
+        let rests = self.rests(feeds, taps, ports);
+        rests.iter().for_each(|v| ((v * 50.0).round() as i32).hash(&mut h));
+        let curve = h.finish();
         let twin = self.twin.get_or_insert_with(|| Twin::new(ui.waker()));
         if twin.waiting > 0 {
             return;
@@ -321,6 +348,14 @@ impl Lab {
                     return;
                 }
             }
+            // Between takes there is time for the curve, but not for one with
+            // every step of a pot that something moves.
+            if !(changed || full) && self.wants_response && self.response_asked != curve && self.response_age > 0.2 {
+                let inputs = rests.into_iter().map(|v| vec![v]).collect();
+                twin.order(Order { inputs, what: What::Response, ..base });
+                (self.response_asked, self.response_age) = (curve, 0.0);
+                return;
+            }
             if !(changed || full) {
                 return;
             }
@@ -349,10 +384,10 @@ impl Lab {
                 t.order(Order { inputs, lead, ..base });
             }
             self.asked = key;
-        } else if self.wants_response && self.response_asked != key {
-            let inputs = feeds.iter().map(|f| vec![if let Feed::Level(v) = f { *v } else { 0.0 }]).collect();
+        } else if self.wants_response && self.response_asked != curve {
+            let inputs = rests.into_iter().map(|v| vec![v]).collect();
             twin.order(Order { inputs, what: What::Response, ..base });
-            self.response_asked = key;
+            self.response_asked = curve;
         }
     }
 

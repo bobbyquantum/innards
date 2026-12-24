@@ -3,7 +3,7 @@
 use super::modes::{Modes, Strike, fall};
 use crate::kernel::{Config, Kernel, KernelDef, MakeCtx, Rng, port};
 use crate::osc::LEVEL;
-use crate::osc::util::{DcBlock, Declick, Edge, fin, lane_seed, sine};
+use crate::osc::util::{DcBlock, Declick, Dull, Edge, fin, lane_seed, sine};
 
 pub const DEF: KernelDef = KernelDef {
     kind: "epiano",
@@ -203,6 +203,7 @@ impl Kernel for EPiano {
     fn process(&mut self, inp: &[&[f32]], out: &mut [&mut [f32]]) {
         let slow = 1.0 / (0.005 * self.sr);
         let thump_k = (-1.0 / (0.006 * self.sr)).exp();
+        let felt = Dull::new(0.12, self.sr);
         for i in 0..out[0].len() {
             let hit = self.trig.rise(inp[1][i]);
             if self.count == 0 || hit {
@@ -231,7 +232,7 @@ impl Kernel for EPiano {
                 + 2.0 * re[5]
                 + 0.4 * re[6];
             self.x = x.clamp(-4.0, 4.0);
-            self.lp += (self.rng.bipolar() * self.thump - self.lp) * 0.12;
+            self.lp = felt.next(self.lp, self.rng.bipolar() * self.thump);
             self.thump *= thump_k;
             let y =
                 self.sense(self.x, v, self.pickup[0], self.pickup[1]) * self.pickup[2] * self.level;
