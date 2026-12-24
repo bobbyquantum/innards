@@ -160,7 +160,15 @@ build stops if the home folder is named anywhere in `dist/`.
   that innards on a Mac saves, too. “Open song” takes such a file, also in a
   zip file, and so does dropping it, or a folder with a song, on the page.
 * Exported audio is a download, with stems in one zip.
-* No microphone and no MIDI keyboards.
+* No microphone.
+* MIDI keyboards and controllers have to be allowed once: “Use MIDI keyboards” in
+  the settings, or the same question when a knob is linked with a controller. The
+  browser asks only then, and never for system exclusive messages. After that
+  they are found at every start (`page/midi.js`), if the browser says that it
+  won't ask again. Chrome, Edge and Firefox have them, Safari doesn't. What they
+  play is heard as late as everything else, about a tenth of a second. The
+  messages go to the program on the page's own thread, with one thread and with
+  several, and take the same way as on a Mac (`crates/app/src/midi.rs`).
 * Finding the melody in a recording can't be done in pieces: the picture stops
   meanwhile, and without threads the sound does, too.
 * After a mistake of the program the page starts again, with a copy of the work;

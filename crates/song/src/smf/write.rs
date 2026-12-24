@@ -67,8 +67,10 @@ pub fn write(p: &Project, voice: impl Fn(&Track) -> Voice) -> Result<Written, St
     if knobs {
         remarks.push("What moves knobs and sends is not in it: only volume, pan, wheel, bend and pressure.".into());
     }
-    if melodic > MELODIC || drums > 1 {
+    if melodic > MELODIC {
         remarks.push("It needs more than 16 channels: programs that know only one port play some tracks with a wrong sound.".into());
+    } else if drums > 1 {
+        remarks.push("Programs that know only one port give all drums the same kit and volume.".into());
     }
     let mut bytes = b"MThd\0\0\0\x06\0\x01".to_vec();
     bytes.extend((chunks.len() as u16).to_be_bytes());
