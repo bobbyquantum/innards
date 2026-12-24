@@ -18,13 +18,14 @@ use crate::parts::schematic::{self, GRID, Style, grid, symbols, world};
 
 /// Something being done with the mouse button down.
 pub enum Gesture {
-    Move { base: Circuit, picked: Picked, by: Pt, copy: Option<Circuit> },
-    Slide { base: Circuit, wire: Vec<Pt>, segment: usize, by: Pt },
+    /// `changed` as soon as the project did, however far the hand is.
+    Move { base: Circuit, picked: Picked, by: Pt, copy: Option<Circuit>, changed: bool },
+    Slide { base: Circuit, wire: Vec<Pt>, segment: usize, by: Pt, changed: bool },
     /// A wire being drawn, from here on.
     Wire { from: Pt, to: Pt },
     Marquee { from: Vec2, before: Picked },
     /// Dragging over a value: where it started.
-    Value { part: u32, start: PartKind, steps: i32 },
+    Value { part: u32, start: PartKind, steps: i32, changed: bool },
     Turn { part: u32, start: f32 },
 }
 
@@ -162,7 +163,7 @@ impl Bench {
                 }
                 let copy = ui.mods().alt.then(|| edit::copy(&o.board.circuit, &o.picked));
                 let (base, picked) = (o.board.circuit.clone(), o.picked.clone());
-                o.gesture = Some(Gesture::Move { base, picked, by: [0, 0], copy });
+                o.gesture = Some(Gesture::Move { base, picked, by: [0, 0], copy, changed: false });
                 o.stroke += 1;
             }
             if resp.dragging {
@@ -177,7 +178,7 @@ impl Bench {
 
     fn drag_parts(&mut self, desk: &mut Desk, o: &mut Open, total: Vec2) {
         let to = grid(total);
-        let Some(Gesture::Move { base, picked, by, copy }) = &mut o.gesture else { return };
+        let Some(Gesture::Move { base, picked, by, copy, .. }) = &mut o.gesture else { return };
         if *by == to {
             return;
         }
@@ -196,7 +197,7 @@ impl Bench {
     }
 
     fn drop_parts(&mut self, desk: &mut Desk, o: &mut Open) {
-        let Some(Gesture::Move { base, picked, by, copy }) = o.gesture.take() else { return };
+        let Some(Gesture::Move { base, picked, by, copy, .. }) = o.gesture.take() else { return };
         // A loose part let go on a wire goes into it.
         if let (Some(id), 1, false) = (picked.parts.first(), picked.parts.len(), by == [0, 0])
             && copy.is_none()
@@ -236,7 +237,7 @@ impl Bench {
         } else if let Some(b) = start {
             let wire = o.board.circuit.wires[b].points.clone();
             let segment = nearest_segment(&o.board.branches[b], origin);
-            o.gesture = Some(Gesture::Slide { base: o.board.circuit.clone(), wire, segment, by: [0, 0] });
+            o.gesture = Some(Gesture::Slide { base: o.board.circuit.clone(), wire, segment, by: [0, 0], changed: false });
             o.stroke += 1;
         } else if bg.drag_started {
             let before = if ui.mods().shift { o.picked.clone() } else { Picked::default() };
@@ -262,7 +263,7 @@ impl Bench {
         let mut new = None;
         match &mut o.gesture {
             Some(Gesture::Wire { to, .. }) => *to = grid(at),
-            Some(Gesture::Slide { base, wire, segment, by }) if *by != total => {
+            Some(Gesture::Slide { base, wire, segment, by, .. }) if *by != total => {
                 *by = total;
                 new = if total == [0, 0] { Some(base.clone()) } else { edit::slide(base, wire, *segment, total) };
             }
@@ -390,11 +391,11 @@ impl Bench {
             let fine = ui.mods().shift;
             if resp.pressed {
                 o.picked = Picked::part(part.id);
-                o.gesture = Some(Gesture::Value { part: part.id, start: part.kind.clone(), steps: 0 });
+                o.gesture = Some(Gesture::Value { part: part.id, start: part.kind.clone(), steps: 0, changed: false });
                 o.stroke += 1;
             }
             let mut to = None;
-            if let (true, Some(Gesture::Value { part: p, start, steps })) = (resp.dragging, &mut o.gesture)
+            if let (true, Some(Gesture::Value { part: p, start, steps, .. })) = (resp.dragging, &mut o.gesture)
                 && *p == part.id
             {
                 let n = (-resp.drag_total.y * o.canvas.zoom / 9.0) as i32;

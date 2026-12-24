@@ -218,10 +218,11 @@ impl Circuit {
         let ids: Vec<u32> = new.parts.iter().map(|p| p.id).collect();
         let mut sorted = ids.clone();
         sorted.sort_unstable();
-        let first = old.fresh_id();
+        let most = u32::MAX - sorted.len() as u32;
+        let first = old.parts.iter().map(|p| p.id).max().map_or(1, |top| if top < most { top + 1 } else { 1 });
         // Ports are in the order of the ids, so that stays.
         for (p, id) in new.parts.iter_mut().zip(ids) {
-            p.id = first.saturating_add(sorted.partition_point(|x| *x < id) as u32);
+            p.id = first + sorted.partition_point(|x| *x < id) as u32;
         }
         new
     }
