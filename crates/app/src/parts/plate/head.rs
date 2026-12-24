@@ -464,9 +464,10 @@ impl Plate {
                 ui.p.text_in(r.take_top(32.0), Align::Left, text, &theme::small());
             }
             let edge = stock.len();
-            let to = rect(0.0, head.row as f32 * 26.0, 1.0, 26.0);
+            let row_h = if ui.is_touch() { 38.0 } else { 26.0 };
+            let to = rect(0.0, head.row as f32 * row_h, 1.0, row_h);
             let area = ScrollArea::new("rows").scroll_to((step != 0).then_some(to));
-            list(ui, area, r, n, 26.0, |ui, i, row| {
+            list(ui, area, r, n, row_h, |ui, i, row| {
                 let (name, detail, on) = match i.checked_sub(edge) {
                     None => (proper_name(stock[i].name), stock[i].tags.join(", "), d.preset.as_deref() == Some(stock[i].name)),
                     Some(k) => (own[k].name.clone(), "my own".to_string(), false),
@@ -474,6 +475,7 @@ impl Plate {
                 let line = ListRow::new(&name).id(("row", i)).detail(&detail).selected(on || i == head.row);
                 let line = if on { line.icon(Icon::Check) } else { line };
                 let resp = line.show(ui, row).response;
+                ui.name(&format!("preset {i}"), row);
                 if resp.clicked {
                     pick = Some(i);
                     head.row = i;
@@ -493,7 +495,7 @@ impl Plate {
                     }
                 }
             }
-            let hint = "↑ ↓ to listen, double-click to take";
+            let hint = if ui.is_touch() { "Tap to listen, twice to take" } else { "↑ ↓ to listen, double-click to take" };
             ui.p.text_in(foot.take_left(r.w), Align::Left, hint, &theme::small());
         });
         if close {
@@ -569,7 +571,7 @@ fn tags(ui: &mut Ui, r: &mut Rect, cx: &Cx, chosen: &mut Option<&'static str>) {
     if all.len() < 2 {
         return;
     }
-    let (mut x, mut y) = (r.x, r.y);
+    let (mut x, mut y, mut end) = (r.x, r.y, r.y);
     for t in all {
         let on = *chosen == Some(t);
         let chip = Chip::new(t).id(("tag", t)).selected(on).hue(cx.hue);
@@ -585,8 +587,9 @@ fn tags(ui: &mut Ui, r: &mut Rect, cx: &Cx, chosen: &mut Option<&'static str>) {
             *chosen = if on { None } else { Some(t) };
         }
         x += w + 4.0;
+        end = y + CHIP_H;
     }
-    r.take_top(y - r.y + CHIP_H + 8.0);
+    r.take_top(end - r.y + 8.0);
 }
 
 fn about(desk: &Desk, cx: &Cx, d: &Device) -> Tip {

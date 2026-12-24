@@ -38,6 +38,13 @@ impl Glass {
         let p = self.at(name).center();
         self.tap(p)
     }
+    fn shoot(&mut self, name: &str) -> &mut Self {
+        if let Ok(dir) = std::env::var("INNARDS_SHOTS") {
+            self.go();
+            self.h.screenshot(&std::path::Path::new(&dir).join(format!("{name}.png"))).expect("picture");
+        }
+        self
+    }
     fn p(&self) -> &Project {
         &self.shell.desk.p
     }
@@ -238,6 +245,30 @@ fn the_menu_of_a_phone_has_the_rest() {
         g.tap_on("Menu").tap_on("menu Find…");
         assert!(g.h.ui().is_typing(), "the search is open");
     }
+}
+
+#[test]
+fn sounds_are_heard_with_a_tap_and_taken_with_two() {
+    let song = innards_content::songs::SONGS.iter().find(|s| s.id == "mouths").expect("a song");
+    let mut g = Glass::new((song.build)(), 412, 915);
+    let i = g.p().tracks.iter().position(|t| t.name == "The singer").expect("a singer");
+    let t = g.p().tracks[i].id;
+    g.shell.desk.select_track(t);
+    g.tap_on("Devices").tap_on("presets").shoot("sounds on a phone");
+    let sound = |g: &Glass| g.p().tracks[i].instrument.as_ref().and_then(|d| d.preset.clone());
+    let r = g.at("preset 2");
+    assert!(r.h >= 36.0 && r.right() <= 412.0, "{r:?}");
+    g.tap_on("preset 2");
+    let third = sound(&g);
+    assert!(third.is_some() && g.h.find("preset 2").is_some(), "the list stays to hear another");
+    g.tap_on("preset 1");
+    assert_ne!(sound(&g), third);
+    let at = g.at("preset 2").center();
+    g.h.tap(at).wait(80).tap(at);
+    g.go();
+    assert_eq!(sound(&g), third);
+    assert!(g.h.find("preset 2").is_none(), "taken");
+    g.tap_on("Menu").tap_on("menu Find…").shoot("search on a phone");
 }
 
 #[test]

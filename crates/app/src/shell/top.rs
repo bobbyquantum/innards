@@ -220,6 +220,9 @@ impl Shell {
         for (i, (n, w)) in places.into_iter().zip(widths).enumerate() {
             let c = if i == 0 { lit } else { lit.alpha(0.86 - 0.22 * i as f32) };
             let at = x.take_left(w);
+            // Not every font has digits of one width: rather a little further
+            // to the left than cut off.
+            let at = if i == 0 { rect(at.x - digit, at.y, at.w + digit, at.h) } else { at };
             ui.p.with_glow(if i < 2 { pulse * 0.6 } else { 0.0 }, |p| p.text_in(at, Align::Right, &n.to_string(), &st.color(c)));
             if i < 2 {
                 let dot = x.take_left(gap);

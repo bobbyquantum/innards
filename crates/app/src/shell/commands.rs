@@ -32,7 +32,8 @@ impl Shell {
         if ui.command(app("Settings").shortcut("cmd+,").icon(Icon::Settings)) {
             self.dialogs.settings_open = true;
         }
-        if ui.command(app("Keyboard shortcuts").shortcut("?").icon(Icon::Keyboard)) {
+        let sheet = if ui.is_touch() { "What fingers do" } else { "Keyboard shortcuts" };
+        if ui.command(app(sheet).shortcut("?").icon(Icon::Keyboard)) {
             self.dialogs.sheet_open = true;
         }
         if self.desk.depth().len() < 2 {

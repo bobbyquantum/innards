@@ -304,8 +304,11 @@ fn draw_hit(ui: &mut Ui, r: Rect, h: &Hit, current: bool, all: &[Hit], i: usize)
     if let Some(icon) = h.icon {
         ui.p.icon(icon, vec2(lead.x + 8.0, lead.center().y), 16.0, dim);
     }
-    let keys = x.take_right(KEYS_W);
-    ui.p.text_in(keys, Align::Right, &h.keys, &theme::small().color(dim));
+    // Fingers have no shortcuts.
+    if !ui.is_touch() {
+        let keys = x.take_right(KEYS_W);
+        ui.p.text_in(keys, Align::Right, &h.keys, &theme::small().color(dim));
+    }
     // The category only where it changes, like headings.
     if i == 0 || all[i - 1].category != h.category || current {
         let w =
