@@ -27,6 +27,11 @@ pub const MAX_VOICES: usize = 32;
 pub const PARAM_CAPACITY: usize = 256;
 /// Seconds between two repeats that a voice waits for.
 const LONGEST_ECHO: f32 = 2.1;
+/// The latest tap that can be drawn in a multitap.
+const LATEST_TAP: f32 = 8.5;
+/// Devices stop computing after this much silence, which must be longer than
+/// any gap between echoes.
+const DOZE: f32 = 5.0;
 
 #[derive(Clone, Debug)]
 pub struct CompileOptions {
@@ -571,6 +576,7 @@ impl<'a> Emitter<'a> {
         let signals = flat.sources.iter().map(|(&k, &r)| (k, self.tap(r))).collect();
         let choke = choke_table(flat, self.live);
         let pause = self.pause();
+        let doze = self.doze();
         infos.sort_by_key(|p| p.slot);
 
         let (steps, labels) = regroup(self.steps, self.labels, self.nregs as usize, v);
@@ -581,6 +587,7 @@ impl<'a> Emitter<'a> {
         let program = Program {
             generation: 0,
             voices: v,
+            mode: Default::default(),
             flat: vec![true; self.nregs as usize],
             plain: false,
             regs,
@@ -596,6 +603,7 @@ impl<'a> Emitter<'a> {
             state_layout: self.state_layout,
             latency,
             pause,
+            doze,
             choke,
             lanes: Lanes::default(),
             probing: false,
@@ -643,7 +651,9 @@ impl<'a> Emitter<'a> {
         let waits = |i: usize| {
             let Prim::Kernel(k) = &flat.nodes[i].prim else { return 0.0 };
             match k.kind.as_str() {
-                "echo" | "multitap" => LONGEST_ECHO,
+                "echo" => LONGEST_ECHO,
+                "multitap" => LATEST_TAP,
+                "looper" => f32::INFINITY,
                 "delay" => match flat.nodes[i].inputs.get(1).copied().flatten() {
                     None => flat.nodes[i].prim.input_default(1),
                     Some(r) => match (self.folded[r.node], &flat.nodes[r.node].prim) {
@@ -659,6 +669,18 @@ impl<'a> Emitter<'a> {
             }
         };
         (0..flat.nodes.len()).filter(|&i| self.live[i] && self.poly[i]).map(waits).fold(0.0, f32::max)
+    }
+
+    /// How long the whole device has to be silent before it can stop: a loop
+    /// comes round again however long it is, and recording one goes on
+    /// through rests.
+    fn doze(&self) -> f32 {
+        let live = self.flat.nodes.iter().zip(self.live).filter(|(_, live)| **live);
+        live.fold(DOZE, |doze, (n, _)| match &n.prim {
+            Prim::Kernel(k) if k.kind == "looper" => f32::INFINITY,
+            Prim::Kernel(k) if k.kind == "multitap" => doze.max(LATEST_TAP + 0.5),
+            _ => doze,
+        })
     }
 
     fn tap(&self, r: FlatRef) -> Tap {
@@ -818,6 +840,7 @@ impl<'a> Emitter<'a> {
             .filter(|&&i| matches!(flat.nodes[i].prim, Prim::Delay1))
             .map(|i| slot_of[i])
             .collect();
+        let of_voices = |r: &Option<FlatRef>| r.is_some_and(|r| self.poly[r.node] && self.folded[r.node].is_none());
         for &i in members {
             let nd = &flat.nodes[i];
             let (dst, ins) = (slot_of[&i], &inputs[&i]);
@@ -828,6 +851,10 @@ impl<'a> Emitter<'a> {
                     b.slots += 1;
                     b.chained |= delay_outs.contains(&ins[0]);
                     b.delays.push(LoopDelay { out: dst, input: ins[0], tmp, state, poly: self.poly[i] });
+                }
+                Prim::VoiceSum if !of_voices(&nd.inputs[0]) => {
+                    // Sum of a mono signal is itself.
+                    b.ops.push(LoopOp::Op { op: Op::Add, dst, a: ins[0], b: ins[1], c: ins[2] });
                 }
                 Prim::VoiceSum => b.ops.push(LoopOp::Sum { dst, src: ins[0] }),
                 p if is_chip(p) => b.ops.push(LoopOp::Kernel {

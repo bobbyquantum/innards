@@ -24,15 +24,17 @@ impl Patch {
         self.node(id).is_some_and(|n| matches!(n.kind, NodeKind::Input(_) | NodeKind::Output(_)))
     }
 
-    /// Remove nodes, joining the cables that ran through a node with a
-    /// first input and a first output (so removing an effect from a chain
-    /// keeps the chain). Boundary nodes stay.
+    /// Remove nodes, joining the cables of a signal that ran through one (so
+    /// removing an effect from a chain keeps the chain). The pitch that drove
+    /// an oscillator doesn't take its place. Boundary nodes stay.
     pub fn remove_healing(&mut self, ids: &[NodeId]) {
         for &id in ids.iter().filter(|id| !self.is_boundary(**id)).collect::<Vec<_>>() {
-            let through = self.edge_into(port(id, 0)).filter(|e| e.from.node != id);
-            if let Some(src) = through {
-                for e in self.edges.iter_mut().filter(|e| e.from == port(id, 0) && e.to.node != id) {
-                    e.from = src.from;
+            let Some(kind) = self.node(id).map(|n| n.kind.clone()) else { continue };
+            for out in 0..kind.num_outputs() {
+                let from = kind.heals(out).and_then(|i| self.edge_into(port(id, i))).map(|e| e.from);
+                let Some(from) = from.filter(|p| p.node != id) else { continue };
+                for e in self.edges.iter_mut().filter(|e| e.from == port(id, out) && e.to.node != id) {
+                    e.from = from;
                 }
             }
             self.remove_node(id);
@@ -159,16 +161,19 @@ impl Patch {
     }
 
     /// Replace a sub-patch by its contents. Returns the ids of the nodes
-    /// that came out.
+    /// that came out. A switched-off one stays as it is: its parts would sound
+    /// again, or, switched off one by one, not pass on the same.
     pub fn dissolve(&mut self, id: NodeId) -> Vec<NodeId> {
-        let Some(NodeKind::Sub(inner)) = self.node(id).map(|n| n.kind.clone()) else { return Vec::new() };
+        let Some(NodeKind::Sub(inner)) = self.node(id).filter(|n| !n.off).map(|n| n.kind.clone()) else {
+            return Vec::new();
+        };
         let at = self.node(id).and_then(|n| n.pos).unwrap_or_default();
         let ids: Vec<NodeId> = inner.nodes.iter().filter(|n| !inner.is_boundary(n.id)).map(|n| n.id).collect();
         let frag = inner.copy(&ids);
         let placed: Vec<[f32; 2]> = frag.nodes.iter().filter_map(|n| n.pos).collect();
         let k = placed.len().max(1) as f32;
         let mean = |c: usize| placed.iter().map(|p| p[c]).sum::<f32>() / k;
-        let new = self.paste(&frag, [at[0] - mean(0), at[1] - mean(1)]);
+        let mut new = self.paste(&frag, [at[0] - mean(0), at[1] - mean(1)]);
         let map: HashMap<NodeId, NodeId> = frag.nodes.iter().map(|n| n.id).zip(new.iter().copied()).collect();
 
         // What drives an inner input port or output, following wires that
@@ -179,9 +184,26 @@ impl Patch {
                 _ => Some(port(*map.get(&p.node)?, p.port)),
             }
         };
-        let mut add = Vec::new();
+        // An open input of a sub-patch is silent, and so is an output that
+        // nothing drives, but a socket of a part may take something else for
+        // granted, such as the 1 of an open multiplier.
+        let (mut add, mut silent) = (Vec::new(), Vec::new());
+        for (o, _) in inner.outputs.iter().enumerate() {
+            let driven = |e: &Edge| matches!(inner.node(e.to.node).map(|n| &n.kind), Some(NodeKind::Output(i)) if *i == o);
+            if !inner.edges.iter().any(driven) {
+                silent.extend(self.edges.iter().filter(|x| x.from == port(id, o)).map(|x| x.to));
+            }
+        }
         for e in &inner.edges {
-            let Some(from) = source(e.from) else { continue };
+            let Some(from) = source(e.from) else {
+                match inner.node(e.to.node).map(|n| &n.kind) {
+                    Some(NodeKind::Output(o)) => {
+                        silent.extend(self.edges.iter().filter(|x| x.from == port(id, *o)).map(|x| x.to));
+                    }
+                    _ => silent.extend(map.get(&e.to.node).map(|n| port(*n, e.to.port))),
+                }
+                continue;
+            };
             match inner.node(e.to.node).map(|n| &n.kind) {
                 Some(NodeKind::Output(o)) => {
                     let users = self.edges.iter().filter(|x| x.from == port(id, *o));
@@ -194,6 +216,15 @@ impl Patch {
             }
         }
         self.remove_node(id);
+        silent.retain(|p| {
+            matches!(self.node(p.node).map(|n| &n.kind), Some(NodeKind::Prim(x)) if x.input_default(p.port) != 0.0)
+        });
+        if !silent.is_empty() {
+            let left = new.iter().filter_map(|n| self.node(*n)?.pos).map(|p| p[0]).fold(at[0], f32::min);
+            let zero = self.add_node(self.fresh_label("0"), NodeKind::Prim(Prim::Const(0.0)), [left - 160.0, at[1]]);
+            add.extend(silent.into_iter().map(|to| Edge { from: port(zero, 0), to }));
+            new.push(zero);
+        }
         // A sub-patch wired to itself leaves cables from the removed node.
         add.retain(|e| self.node(e.from.node).is_some() && self.node(e.to.node).is_some());
         self.edges.extend(add);

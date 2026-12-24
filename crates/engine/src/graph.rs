@@ -70,6 +70,29 @@ impl NodeKind {
         };
         first.filter(|_| !source && !ins.is_empty())
     }
+
+    /// The input whose cable goes on in place of output `port` when the node
+    /// is removed: where a signal runs through. Not where something else is
+    /// made of the input, as a tone of a pitch or a level of a sound.
+    pub(crate) fn heals(&self, port: usize) -> Option<usize> {
+        let i = self.through(port)?;
+        let (ins, outs) = match self {
+            NodeKind::Prim(Prim::Select | Prim::Gt) => return None,
+            NodeKind::Prim(p @ (Prim::Kernel(_) | Prim::Circuit { .. })) => (p.input_names(), p.output_names()),
+            NodeKind::Sub(p) => (p.inputs.clone(), p.outputs.clone()),
+            _ => return Some(i),
+        };
+        let (from, to) = (ins.get(i)?.as_str(), outs.get(port)?.as_str());
+        let made = matches!(to, "env" | "note" | "hz" | "gate" | "trig");
+        // Of several others, such as the bands of a filter, one goes on:
+        // together they would be louder than what went in.
+        let one = port == 0 || matches!(to, "right" | "r");
+        let signal = match self {
+            NodeKind::Prim(Prim::Kernel(_)) => matches!(from, "in" | "left" | "right" | "note" | "voice" | "a left"),
+            _ => true,
+        };
+        (signal && (from == to || one && !made && from != "note")).then_some(i)
+    }
 }
 
 #[derive(Clone, Debug)]

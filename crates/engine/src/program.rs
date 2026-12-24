@@ -26,6 +26,7 @@ use innards_dsp::{BLOCK, Kernel, MAX_INPUTS, MAX_OUTPUTS};
 use crate::compile::MAX_VOICES;
 use crate::engine::ParamBank;
 use crate::prim::div;
+use crate::voices::VoiceMode;
 
 /// Register `base + stride · lane`; stride 0 broadcasts a mono value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -263,6 +264,8 @@ impl Default for Lanes {
 pub struct Program {
     pub(crate) generation: u64,
     pub(crate) voices: usize,
+    /// How its voices are played, and the age of that wish.
+    pub(crate) mode: (u64, VoiceMode),
     pub(crate) regs: Vec<f32>,
     /// Per register: do all [`BLOCK`] samples hold the same value?
     pub(crate) flat: Vec<bool>,
@@ -282,6 +285,8 @@ pub struct Program {
     pub(crate) latency: usize,
     /// A voice may be silent for so long, in seconds, and go on after that.
     pub(crate) pause: f32,
+    /// Seconds of silence after which nothing more comes by itself.
+    pub(crate) doze: f32,
     /// Choke group per key; 0 = none.
     pub(crate) choke: Option<Box<[u8; 128]>>,
     pub(crate) lanes: Lanes,
@@ -891,9 +896,11 @@ unsafe fn loop_group<const W: usize>(
                     let x = s[*src as usize];
                     let mut sum = 0.0;
                     for w in 0..used {
-                        sum += x[w];
+                        // Fades where a voice is taken away, as in `sum_lanes`.
+                        let (g0, g1) = lanes.fade[idx[w]];
+                        sum += x[w] * (g0 + (g1 - g0) * f as f32 / n as f32);
                         let p = &mut lanes.peak[idx[w]];
-                        *p = p.max(x[w].abs());
+                        *p = p.max(x[w].abs() * g0);
                     }
                     s[*dst as usize] = [sum; W];
                 }

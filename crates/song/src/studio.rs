@@ -232,14 +232,15 @@ impl Studio {
         };
         r.resample |= !stale.is_empty() && uses_samples(&d.patch, stale);
         r.host.set_samples(p.samples.clone(), r.resample);
-        let changed = !Arc::ptr_eq(&r.patch, &d.patch) || r.resample || r.voice != d.voice;
-        if changed && r.host.is_busy() {
+        let another = !Arc::ptr_eq(&r.patch, &d.patch) || r.resample;
+        if (another || r.voice != d.voice) && r.host.is_busy() {
             self.behind = true;
             return;
         }
-        if !Arc::ptr_eq(&r.patch, &d.patch) || r.resample {
+        if another {
             r.resample = false;
-            r.error = r.host.load(&d.patch).err().map(|e| e.0);
+            r.error = r.host.load_as(&d.patch, d.voice).err().map(|e| e.0);
+            r.voice = d.voice;
             r.patch = d.patch.clone();
             // It may be another device altogether, whose knobs have the same
             // names.
