@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use innards_dsp::SamplePool;
+use innards_dsp::{Sample, SamplePool};
 use innards_engine::{NodeKind, ParamSpec, Patch, Prim, VoiceMode};
 use serde::{Deserialize, Serialize};
 
@@ -466,6 +466,16 @@ impl Default for Project {
 pub const MASTER: u64 = 1;
 
 impl Project {
+    /// These sounds were missing and have been found.
+    pub fn found(&mut self, sounds: &[Arc<Sample>]) {
+        for s in sounds.iter().filter(|s| self.missing.iter().any(|d| d.name == s.name)) {
+            if self.samples.get(&s.name).is_none() {
+                self.samples.insert(s.name.clone(), s.clone());
+            }
+        }
+        self.missing.retain(|d| !sounds.iter().any(|s| s.name == d.name));
+    }
+
     pub fn new(name: &str, bpm: f64) -> Self {
         Self {
             name: name.into(),

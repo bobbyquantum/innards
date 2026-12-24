@@ -62,8 +62,9 @@ isn't urgent goes through `innards_host::work`, in pieces of some milliseconds.
 * `desk/ears.rs` — hearing yourself. `audio::Ears` opens the microphone a second
   time, with short buffers, and fills the queue of `innards_song::ear`. The
   audio side takes frames out at the microphone's own pace, corrects the drift
-  between the clocks, and adds them to the track before its devices. The track
-  isn't delayed to line up with the others while somebody is heard through it.
+  between the clocks, and adds them to the track before its devices. No track
+  keeps sound back to line up with the others (see ARCHITECTURE.md), so it is
+  heard at once, through buses too.
   It isn't part of the song: no undo step, not saved.
 * `parts/lanes/` — automation, for every view that shows it: drawing (`mod.rs`),
   gestures (`edit.rs`), the list to choose a control from (`picker.rs`), and

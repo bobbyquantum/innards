@@ -335,12 +335,12 @@ mod tests {
             let l: Vec<f32> = y.chunks(sec).map(rms).collect();
             let h: Vec<f32> = (1..6).map(|k| tone(&y[5 * sec..6 * sec], hz * k as f32)).collect();
             println!("howl {howl}: {l:.0?} harmonics {h:.0?} peak {:.2}", y.iter().fold(0.0f32, |a, x| a.max(x.abs())));
-            last.push((l, h));
+            last.push((l, h, rms(&y[y.len() - sec / 4..])));
         }
         let (dry, wet) = (&last[0], &last[4]);
         assert!(wet.0[6] > dry.0[6] + 15.0, "it doesn't sustain");
         assert!(wet.1[1] > wet.1[0], "it doesn't climb to the octave");
-        assert!(wet.0[8] < -60.0, "it goes on after the note");
+        assert!(wet.2 < -60.0, "it goes on after the note");
     }
 
     #[test]

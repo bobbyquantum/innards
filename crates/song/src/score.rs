@@ -11,19 +11,20 @@ use crate::tempo::TempoMap;
 
 pub struct Score {
     pub tempo: TempoMap,
-    /// Ticks per bar.
+    /// Ticks per bar and per beat, the lower number of the time signature.
     pub bar: f64,
+    pub beat: f64,
     pub tracks: Vec<TrackScore>,
 }
 
 #[derive(Default)]
 pub struct TrackScore {
     pub id: u64,
-    /// Sorted by tick; at equal ticks note-offs come first, except that a
-    /// slide starts before the note it slides from ends.
+    /// Sorted by tick. At equal ticks notes end first, then those begin that
+    /// slide on from them, each on the string nearest to it, then the others.
     pub events: Vec<(Tick, Event)>,
     /// (on, off, event) sorted by start, to pick up held notes when
-    /// starting in the middle.
+    /// starting in the middle: struck, as there is nothing to slide from.
     pub held: Vec<(Tick, Tick, Event)>,
     pub regions: Vec<Region>,
     pub lanes: Vec<Curves>,
@@ -129,7 +130,7 @@ impl Score {
                 s
             })
             .collect();
-        Score { tempo, bar: p.bar() as f64, tracks }
+        Score { tempo, bar: p.bar() as f64, beat: (4 * PPQ) as f64 / p.signature.1.max(1) as f64, tracks }
     }
 }
 
@@ -181,12 +182,12 @@ fn notes(t: &Track, tempo: &TempoMap, s: &mut TrackScore) {
         let ev = Event::NoteOn { key, velocity: velocity.clamp(0.01, 1.0), syllable, slide };
         s.events.push((on, ev));
         s.events.push((off, Event::NoteOff { key }));
-        s.held.push((on, off, ev));
+        s.held.push((on, off, Event::NoteOn { key, velocity: velocity.clamp(0.01, 1.0), syllable, slide: false }));
     }
     s.events.sort_by_key(|(tick, e)| {
         let rank = match e {
-            Event::NoteOn { slide: true, .. } => 0,
-            Event::NoteOff { .. } => 1,
+            Event::NoteOff { .. } => 0,
+            Event::NoteOn { slide: true, .. } => 1,
             _ => 2,
         };
         (*tick, rank)

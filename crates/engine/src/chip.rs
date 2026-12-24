@@ -1,5 +1,7 @@
 //! Building the native instance behind a `Kernel` or `Circuit` node.
 
+use std::sync::Arc;
+
 use innards_circuit::{Circuit, CircuitSim};
 use innards_dsp::kernel::Silence;
 use innards_dsp::{Kernel, MakeCtx};
@@ -85,7 +87,14 @@ pub(crate) fn latency(p: &Prim, opts: &CompileOptions) -> usize {
         return *l;
     }
     let ctx = MakeCtx { sample_rate: opts.sample_rate, lane: 0, seed: 0, samples: &opts.samples };
-    let l = make(p, &ctx).latency();
+    let l = match p {
+        // The same for all of them, also when this one can't be simulated
+        // and is silent.
+        Prim::Circuit { oversample, .. } => {
+            make(&Prim::Circuit { circuit: Arc::default(), oversample: *oversample }, &ctx).latency()
+        }
+        _ => make(p, &ctx).latency(),
+    };
     cache.insert(key, l);
     l
 }

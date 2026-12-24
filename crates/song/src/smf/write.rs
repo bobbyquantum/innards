@@ -3,7 +3,7 @@
 use super::*;
 use crate::model::{Project, SCALES, Target, Track, TrackKind};
 use crate::score::{self, Struck};
-use crate::studio::audible;
+use crate::studio::open;
 
 /// How far apart the steps of moving controllers are at least.
 const STEP: Tick = PPQ / 48;
@@ -26,7 +26,8 @@ pub fn write(p: &Project, voice: impl Fn(&Track) -> Voice) -> Result<Written, St
         let up = |from: &Option<u64>| p.tracks.iter().find(|b| Some(b.id) == *from).map(|b| &**b);
         std::iter::successors(up(&t.output), |b| up(&b.output)).take(64).any(|b| b.strip.mute)
     };
-    let sounds = |t: &Track| audible(t, p) && !muted(t);
+    let open = open(p);
+    let sounds = |t: &Track| open.get(&t.id).is_some_and(|o| o.0) && !muted(t);
     let mut parts = Vec::new();
     let (mut silent, mut recorded) = (0, 0);
     for t in &p.tracks {

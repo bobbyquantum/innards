@@ -11,8 +11,10 @@
 //! * [`render`](mod@render) — offline bounce through the same rig.
 //! * [`file`] — songs on disk, each in one file or in a folder.
 
+mod course;
 mod ear;
 pub mod file;
+mod joints;
 pub mod links;
 pub mod model;
 mod pool;

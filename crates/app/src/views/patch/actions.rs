@@ -272,6 +272,10 @@ impl PatchView {
             Do::Dissolve => {
                 let Some(id) = l.one() else { return };
                 let Some(NodeKind::Sub(inner)) = p.node(id).map(|n| n.kind.clone()) else { return };
+                if p.node(id).is_some_and(|n| n.off) {
+                    desk.notice("Switch it on first: its parts would sound again");
+                    return;
+                }
                 // Its parts come out where they are seen inside.
                 let mut auto = std::collections::HashMap::new();
                 let scene = crate::parts::nodeface::Scene::new(&inner, &mut auto);

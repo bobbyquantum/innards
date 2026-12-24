@@ -47,6 +47,21 @@ pub struct Raw {
     data: Vec<u8>,
 }
 
+impl Raw {
+    pub fn new(data: Vec<u8>) -> Self {
+        Self { packing: 0, sum: checksum(&data), size: data.len().min(LONG as usize) as u32, data }
+    }
+
+    /// The contents, if they can be had. They may be damaged.
+    pub fn unpack(self) -> Option<Vec<u8>> {
+        match self.packing {
+            0 => Some(self.data),
+            8 => miniz_oxide::inflate::decompress_to_vec_with_limit(&self.data, self.size as usize).ok(),
+            _ => None,
+        }
+    }
+}
+
 /// Writes one file after the other, so that all of them never have to be in
 /// memory at once.
 pub struct Writer<W> {
@@ -91,7 +106,7 @@ impl<W: Write> Writer<W> {
         let more = (data.len() + name.len() + 30) as u64;
         // Version, flags, packing, and the first of January 1980.
         let head = [20u16, UTF8, packing, 0, 0x21].map(u16::to_le_bytes).concat();
-        let sizes = [sum, data.len() as u32, whole].map(u32::to_le_bytes).concat();
+        let sizes = [sum, data.len() as u32, whole as u32].map(u32::to_le_bytes).concat();
         let names = [name.len() as u16, 0].map(u16::to_le_bytes).concat();
         for part in [&FILE.to_le_bytes()[..], &head, &sizes, &names, name.as_bytes(), data] {
             self.to.write_all(part).map_err(plain)?;
@@ -249,13 +264,8 @@ impl<R: Read + Seek> Reader<R> {
     /// The contents of file `i`, unpacked.
     pub fn get(&mut self, i: usize) -> Result<Vec<u8>, String> {
         let r = self.stored(i, false)?;
-        let size = r.size as usize;
-        let data = match r.packing {
-            0 => Some(r.data),
-            8 => miniz_oxide::inflate::decompress_to_vec_with_limit(&r.data, size).ok(),
-            _ => None,
-        };
-        data.filter(|d| d.len() == size && checksum(d) == r.sum).ok_or(DAMAGED.into())
+        let (size, sum) = (r.size as usize, r.sum);
+        r.unpack().filter(|d| d.len() == size && checksum(d) == sum).ok_or(DAMAGED.into())
     }
 }
 
