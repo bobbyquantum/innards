@@ -106,7 +106,7 @@ impl<W: Write> Writer<W> {
         let more = (data.len() + name.len() + 30) as u64;
         // Version, flags, packing, and the first of January 1980.
         let head = [20u16, UTF8, packing, 0, 0x21].map(u16::to_le_bytes).concat();
-        let sizes = [sum, data.len() as u32, whole as u32].map(u32::to_le_bytes).concat();
+        let sizes = [sum, data.len() as u32, whole].map(u32::to_le_bytes).concat();
         let names = [name.len() as u16, 0].map(u16::to_le_bytes).concat();
         for part in [&FILE.to_le_bytes()[..], &head, &sizes, &names, name.as_bytes(), data] {
             self.to.write_all(part).map_err(plain)?;
