@@ -92,6 +92,20 @@ fn up_to(p: &Project, chosen: &BTreeSet<u64>, id: u64) -> Vec<u64> {
     track.clips.iter().filter(|c| (a..=b).contains(&c.start)).map(|c| c.id).collect()
 }
 
+/// The bar around `at`, without what other clips on the track already use.
+pub(super) fn gap(p: &Project, track: Option<u64>, at: Tick) -> (Tick, Tick) {
+    let mut a = at / p.bar() * p.bar();
+    let mut b = a + p.bar();
+    for c in track.and_then(|t| p.track(t)).iter().flat_map(|t| &t.clips) {
+        if c.end() <= at {
+            a = a.max(c.end());
+        } else if c.start > at {
+            b = b.min(c.start);
+        }
+    }
+    (a, b)
+}
+
 impl Arrange {
     /// What the pointer is on, or was on when the button went down.
     pub(super) fn hover(&self) -> Hit {
@@ -188,7 +202,8 @@ impl Arrange {
                 Hit::Strip { track, lane } => Hit::Lane { track, lane, grab: Grab::Nothing },
                 hit => hit,
             };
-            self.menu_on = (hit, self.grid(desk).snap(time.tick(at.x) as Tick).max(0));
+            self.menu_at = time.tick(at.x).max(0.0) as Tick;
+            self.menu_on = (hit, self.grid(desk).snap(self.menu_at));
             self.choose_for_menu(desk);
         }
         if let Some((press, hit)) = self.press {
@@ -256,8 +271,8 @@ impl Arrange {
                 let kind = track.and_then(|t| desk.p.track(t)).map(|t| t.kind);
                 if matches!(kind, None | Some(TrackKind::Instrument)) {
                     // Hold and drag to make it longer.
-                    let from = press.tick.max(0.0) as Tick / desk.p.bar() * desk.p.bar();
-                    let (a, b) = self.gap(&desk.p, track, from, press.tick as Tick);
+                    let from = press.tick.max(0.0) as Tick;
+                    let (a, b) = gap(&desk.p, track, from);
                     self.gesture = Some(Gesture::Draw { track, a, b, from, hue: desk.next_hue() });
                 }
             }
@@ -265,18 +280,6 @@ impl Arrange {
         }
     }
 
-    /// The bar at `from`, without what other clips on the track already use.
-    fn gap(&self, p: &Project, track: Option<u64>, from: Tick, at: Tick) -> (Tick, Tick) {
-        let (mut a, mut b) = (from, from + p.bar());
-        for c in track.and_then(|t| p.track(t)).iter().flat_map(|t| &t.clips) {
-            if c.end() <= at {
-                a = a.max(c.end());
-            } else if c.start > at {
-                b = b.min(c.start);
-            }
-        }
-        (a, b)
-    }
 
     fn choose_for_menu(&mut self, desk: &mut Desk) {
         match self.hot {
@@ -537,9 +540,14 @@ impl Arrange {
                 *by = sound::pull_limit(c, settle(grid, m.cmd, c.end(), now - *from));
             }
             Gesture::Draw { track, a, b, from, .. } => {
-                let (a0, b0) = self.gap(p, *track, *from, *from);
-                *a = a0.min(snap(now)).max(0);
-                *b = b0.max(snap(now));
+                (*a, *b) = gap(p, *track, *from);
+                // Held still, it takes the free room and no more.
+                let pulled = (now - *from as f64) * time.scale();
+                if pulled > 4.0 {
+                    *b = snap(now).max(*b);
+                } else if pulled < -4.0 {
+                    *a = snap(now).min(*a);
+                }
             }
             Gesture::Band { from, to, before } => {
                 *to = (now, at.y - lay.lanes.y + self.scroll);

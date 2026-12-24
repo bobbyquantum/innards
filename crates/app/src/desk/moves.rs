@@ -11,6 +11,7 @@ use innards_song::{PPQ, Point, Project, Target, Tick, Track};
 use super::Desk;
 use crate::parts::lanes;
 use crate::take;
+use crate::views::arrange::ops;
 
 /// Seconds without news after which a wheel counts as let go: nobody says so.
 pub(super) const WHEEL_REST: f32 = 0.8;
@@ -156,6 +157,7 @@ impl Desk {
     pub(super) fn by_hand<R>(&mut self, name: &str, key: u64, f: impl FnOnce(&mut Project) -> R) -> R {
         let before = self.p.clone();
         let r = f(&mut self.p);
+        ops::keep_ends(self.history.began(key).unwrap_or(&before), &before, &mut self.p);
         let moved = moved(&before, &self.p);
         if self.is_writing() && !moved.is_empty() {
             self.take_step(&before);

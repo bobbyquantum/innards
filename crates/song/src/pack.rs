@@ -355,7 +355,7 @@ pub fn mentioned(p: &Patch, out: &mut Vec<String>) {
 }
 
 /// Let a patch play the same sounds by other names.
-fn rename(p: &mut Arc<Patch>, names: &BTreeMap<String, String>) {
+pub fn rename(p: &mut Arc<Patch>, names: &BTreeMap<String, String>) {
     let mut has = Vec::new();
     mentioned(p, &mut has);
     if !has.iter().any(|n| names.contains_key(n)) {

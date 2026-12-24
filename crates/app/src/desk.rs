@@ -7,6 +7,7 @@
 
 mod ears;
 pub mod links;
+pub mod luggage;
 pub mod midi_file;
 mod moves;
 
@@ -44,6 +45,7 @@ use crate::tape::{Heard, Spot};
 use crate::versions::{self, Versions};
 use crate::parts::looks::Looks;
 use crate::parts::supply::Supply;
+use crate::views::arrange::ops;
 
 /// A place you can dive to. The way there is [`Desk::depth`].
 #[derive(Clone, Debug, PartialEq)]
@@ -247,6 +249,7 @@ pub struct Desk {
     pub dock: Dock,
     pub grid: Grid,
     pub clipboard: Clipboard,
+    pub luggage: luggage::Luggage,
     pub follow: bool,
     /// Where tools for all views are: a press there leaves the keys with the
     /// view that has them.
@@ -388,6 +391,7 @@ impl Desk {
             dock: Dock::default(),
             grid: Grid { step: PPQ / 4, on: true },
             clipboard: Clipboard::default(),
+            luggage: Default::default(),
             follow: true,
             aside: None,
             dock_alone: false,
@@ -736,7 +740,13 @@ impl Desk {
     /// Change the project as one undo step.
     pub fn edit<R>(&mut self, name: &str, f: impl FnOnce(&mut Project) -> R) -> R {
         self.history.record(name, None, &self.p);
+        self.change(f)
+    }
+
+    fn change<R>(&mut self, f: impl FnOnce(&mut Project) -> R) -> R {
+        let before = self.p.clone();
         let r = f(&mut self.p);
+        ops::keep_ends(&before, &before, &mut self.p);
         self.sync();
         r
     }
@@ -750,9 +760,7 @@ impl Desk {
 
     /// Change something more as part of the undo step just made.
     pub fn extend<R>(&mut self, f: impl FnOnce(&mut Project) -> R) -> R {
-        let r = f(&mut self.p);
-        self.sync();
-        r
+        self.change(f)
     }
 
     /// Change the project as part of a gesture: calls with the same `key`
@@ -1470,6 +1478,7 @@ impl Desk {
         self.studio.forget();
         self.levels.clear();
         self.p = p;
+        pin_sounds(&mut self.p);
         self.demo = false;
         self.forget_hands();
         self.songs += 1;
@@ -1913,6 +1922,16 @@ impl Writing {
 /// something to anybody.
 pub fn shown(p: &Path) -> String {
     if innards_host::WEB { title_of(p) } else { p.display().to_string() }
+}
+
+/// Songs from before recordings knew by themselves where they begin.
+fn pin_sounds(p: &mut Project) {
+    let map = p.tempo_map();
+    let loose = |c: &Arc<Clip>| c.offset != 0 && c.loop_len.is_none() && c.notes().is_none();
+    for t in p.tracks.iter_mut().filter(|t| t.clips.iter().any(loose)) {
+        let clips = &mut Arc::make_mut(t).clips;
+        clips.iter_mut().filter(|c| loose(c)).for_each(|c| Arc::make_mut(c).pin(&map));
+    }
 }
 
 /// What a song is called, going by its file. Points in its name are part of it.

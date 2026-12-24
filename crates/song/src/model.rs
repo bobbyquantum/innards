@@ -785,6 +785,20 @@ impl Clip {
         }
     }
 
+    /// Recordings keep their own time. Let one that plays through say where in
+    /// the file it begins, instead of how many ticks were cut off: how long
+    /// those are depends on the tempo before the clip. Nothing changes to hear.
+    /// Repeats begin on the beat, so that their offset stays in ticks.
+    pub fn pin(&mut self, tempo: &TempoMap) {
+        if self.offset == 0 || self.loop_len.is_some_and(|l| l > 0) {
+            return;
+        }
+        if let Content::Audio(a) = &mut self.content {
+            a.start += (tempo.seconds(self.start as f64) - tempo.seconds((self.start - self.offset) as f64)) * a.rate;
+            self.offset = 0;
+        }
+    }
+
     pub fn end(&self) -> Tick {
         self.start + self.len
     }

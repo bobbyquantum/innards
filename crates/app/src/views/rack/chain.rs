@@ -152,7 +152,10 @@ pub fn duplicate(desk: &mut Desk, id: u64) {
 
 pub fn copy(desk: &mut Desk, id: u64) {
     if let Some((_, d)) = desk.p.device(id) {
+        let mut sounds = Vec::new();
+        innards_song::pack::mentioned(&d.patch, &mut sounds);
         desk.clipboard = Clipboard::Device(Box::new(d.clone()));
+        desk.pack_sounds(sounds);
     }
 }
 
@@ -168,7 +171,15 @@ pub fn paste(desk: &mut Desk, track: u64, after: Option<u64>) {
     let Some(spot) = fitting(&desk.p, track, &d.patch, at) else {
         return desk.complain("An instrument needs an instrument track.");
     };
+    if !desk.copied_here() {
+        // It listened to a track of another song, and controllers moved it
+        // there.
+        d.sidechain = None;
+        d.links.clear();
+    }
+    let sounds = desk.luggage.clone();
     let id = desk.edit(&format!("Paste {}", d.name), |p| {
+        innards_song::pack::rename(&mut d.patch, &sounds.unpack(p));
         d.id = p.fresh_id();
         let id = d.id;
         name_after_sound(p, track, |p| {
@@ -178,6 +189,7 @@ pub fn paste(desk: &mut Desk, track: u64, after: Option<u64>) {
                 take(p, old);
             }
             put(p, track, spot, d);
+            crate::parts::listen(p, id);
         });
         id
     });

@@ -86,6 +86,11 @@ impl History {
         }
     }
 
+    /// The song before the gesture that an edit with this key goes on with.
+    pub fn began(&self, gesture: u64) -> Option<&Project> {
+        self.undo.last().filter(|_| self.open == Some(gesture)).map(|s| &s.before)
+    }
+
     /// The gesture that further edits would belong to.
     pub fn open(&self) -> Option<u64> {
         self.open

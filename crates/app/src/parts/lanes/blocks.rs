@@ -566,6 +566,115 @@ pub fn paste(p: &mut Project, held: &[Held], at: Tick, onto: Option<(u64, Target
     put(p, &new, true)
 }
 
+/// What was copied is put into another song: the devices and buses there are
+/// others, only what every track has is the same.
+pub fn leave_devices(held: &mut Vec<Held>) {
+    held.retain(|h| !matches!(h.target, Target::Param { .. } | Target::Send(_)));
+}
+
+// ---- time itself --------------------------------------------------------------------
+
+/// Take a point away if the curve is the same without it. A bent line that was
+/// cut there becomes one again.
+fn drop_idle(points: &mut Vec<Point>, spec: &ParamSpec, t: Tick) {
+    let Some(i) = points.iter().position(|q| q.tick == t).filter(|_| points.len() > 1) else { return };
+    let u = |q: &Point| spec.to_unit(q.value);
+    let (q, a, b) = (points[i], i.checked_sub(1).map(|i| points[i]), points.get(i + 1).copied());
+    let near = |x: f32, y: f32| (x - y).abs() < 1e-3;
+    let (idle, bend) = match (a, b) {
+        (Some(a), None) => (near(u(&a), u(&q)), 0.0),
+        (None, Some(b)) => (near(u(&b), u(&q)), 0.0),
+        (Some(a), Some(_)) if holds(&a, spec) || holds(&q, spec) => {
+            (holds(&a, spec) == holds(&q, spec) && near(u(&a), u(&q)), a.bend)
+        }
+        (Some(a), Some(b)) => {
+            let (k, bend) = ((t - a.tick) as f32 / (b.tick - a.tick).max(1) as f32, a.bend + q.bend);
+            let there = u(&a) + (u(&b) - u(&a)) * innards_song::score::bend(k, bend);
+            // Along a level line it doesn't matter how it is bent.
+            let level = near(u(&a), u(&q)) && near(u(&q), u(&b));
+            (level || near(there, u(&q)) && near(a.bend, bend * k), if level { a.bend } else { bend })
+        }
+        (None, None) => return,
+    };
+    if idle {
+        points.remove(i);
+        if let Some(a) = i.checked_sub(1) {
+            points[a].bend = bend;
+        }
+    }
+}
+
+/// The curves of a track, each with what its values mean, if its knob is
+/// still there.
+fn curves(t: &mut Track) -> Vec<(usize, Option<ParamSpec>)> {
+    t.automation.iter_mut().for_each(|l| sort_points(&mut l.points));
+    t.automation.iter().enumerate().map(|(i, l)| (i, spec(t, &l.target))).collect()
+}
+
+/// The time from `from` until `to` is taken out of a track: its curves are as
+/// they were before it, and go on with what they had come to by then.
+pub fn close_time(t: &mut Track, from: Tick, to: Tick) {
+    let within = |t: Tick| t >= from && t < to;
+    for (i, spec) in curves(t) {
+        let l = &mut t.automation[i];
+        let points = &mut l.points;
+        if points.first().is_some_and(|q| q.tick < to) {
+            match &spec {
+                Some(s) => {
+                    split_at(points, s, 0.0, to);
+                    if from > 0 && points.first().is_some_and(|q| q.tick < from) {
+                        split_at(points, s, 0.0, from - 1);
+                    }
+                }
+                None if points.iter().all(|q| q.tick != to) => {
+                    let i = points.partition_point(|q| q.tick < to);
+                    points.insert(i, Point { tick: to, ..points[i - 1] });
+                }
+                None => {}
+            }
+        }
+        points.retain(|q| !within(q.tick));
+        points.iter_mut().filter(|q| q.tick >= to).for_each(|q| q.tick -= to - from);
+        if let Some(s) = &spec {
+            drop_idle(points, s, from - 1);
+            drop_idle(points, s, from);
+        }
+        l.cuts.retain(|c| !within(*c));
+        l.cuts.iter_mut().filter(|c| **c >= to).for_each(|c| *c -= to - from);
+    }
+}
+
+/// A gap of `len` opens on a track: its curves hold still in it.
+pub fn open_time(t: &mut Track, at: Tick, len: Tick) {
+    for (i, spec) in curves(t) {
+        let l = &mut t.automation[i];
+        let points = &mut l.points;
+        let both = points.first().is_some_and(|q| q.tick < at) && points.last().is_some_and(|q| q.tick >= at);
+        let mut still = None;
+        if let Some(s) = spec.as_ref().filter(|_| both) {
+            let i = points.partition_point(|q| q.tick < at);
+            let (a, there) = (points[i - 1], points[i]);
+            still = if there.tick == at && holds(&a, s) {
+                None
+            } else if there.tick == at && is_jump(&a, &there, s) {
+                // It still jumps where the music goes on.
+                Some(Point { tick: a.tick + len, bend: 0.0, ..a })
+            } else {
+                split_at(points, s, 0.0, at);
+                Some(Point { bend: 0.0, ..points[i] })
+            };
+        }
+        points.iter_mut().filter(|q| q.tick >= at).for_each(|q| q.tick += len);
+        l.cuts.iter_mut().filter(|c| **c >= at).for_each(|c| *c += len);
+        if let (Some(q), Some(s)) = (still, &spec) {
+            points.push(q);
+            sort_points(points);
+            drop_idle(points, s, q.tick);
+            drop_idle(points, s, at + len);
+        }
+    }
+}
+
 // ---- in company of clips ------------------------------------------------------------
 
 /// What moves on a track within some stretches of time.

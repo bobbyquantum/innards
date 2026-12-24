@@ -220,7 +220,7 @@ impl Seat {
         let (grid, time, area) = (self.grid, &self.time, area(self.r));
         let (now, unit) = (time.tick(at.x), unit_at(area, at.y));
         match edit {
-            PointEdit::Move { lead, from, by, .. } => {
+            PointEdit::Move { lead, held, from, by, .. } => {
                 let Some(q) = l.points.get(*lead) else { return };
                 let was = spec.to_unit(q.value);
                 let to = whole(&l.target, &spec, was + unit - from.1, m.cmd);
@@ -230,6 +230,9 @@ impl Seat {
                     let dx = (now - from.0).abs() * time.scale();
                     if dx > ((unit - from.1).abs() * area.h) as f64 { d.1 = 0.0 } else { d.0 = 0 }
                 }
+                // Together they go no further than the start of the song.
+                let first = held.iter().filter_map(|i| l.points.get(*i)).map(|q| q.tick).min();
+                d.0 = d.0.max(-first.unwrap_or(q.tick));
                 *by = d;
             }
             PointEdit::Add { tick, unit: u } => {

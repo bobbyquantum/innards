@@ -288,6 +288,72 @@ fn drawing_a_clip() {
 }
 
 #[test]
+fn a_new_clip_takes_only_the_free_part_of_a_bar() {
+    let mut p = fixture::song();
+    let (bar, lead) = (p.bar(), p.tracks[2].id);
+    p.add_notes(lead, bar, bar / 2, "Fill", vec![Note::new(0.0, 1.0, 60, 0.8)]);
+    p.add_notes(lead, bar * 7 / 4, bar / 4, "Hit", vec![Note::new(0.0, 0.5, 62, 0.8)]);
+    let all = |t: &Test| {
+        let mut v: Vec<_> = t.p().tracks[2].clips.iter().map(|c| (c.start * 4 / bar, c.len * 4 / bar)).collect();
+        v.sort();
+        v
+    };
+    let mut t = Test::new(p);
+    let before = all(&t);
+    // From close by, and from so far away that the grid is coarser than bars.
+    for _ in 0..2 {
+        let at = t.at(2, 1.6);
+        t.h.double_click(at).wait(600);
+        t.go();
+        assert_eq!(all(&t), [(4, 2), (6, 1), (7, 1), (16, 16)]);
+        t.page.desk.undo();
+        t.go();
+        t.h.right_click(at);
+        t.go();
+        let row = t.rect("New clip here").center();
+        t.click(row);
+        assert_eq!(all(&t), [(4, 2), (6, 1), (7, 1), (16, 16)]);
+        t.page.desk.undo();
+        assert_eq!(all(&t), before);
+        t.page.view.axis.scale = 4.0;
+        t.go();
+    }
+}
+
+#[test]
+fn what_is_copied_brings_its_sounds_into_another_song() {
+    let mut t = Test::new(fixture::song());
+    let take = |level: f32| Arc::new(Sample::mono("take 1", 8000.0, vec![level; 8000]));
+    let hats = t.p().tracks[3].id;
+    let mine = t.page.desk.edit("Sing", |p| super::ops::add_sample(p, Some(hats), 0, "take 1", &take(0.1), 0.2)).1;
+    t.go();
+    t.click(t.clip_rect(mine).center());
+    t.key("cmd+c");
+    // The other song has a take of its own by that name.
+    let mut other = fixture::song();
+    let theirs = super::ops::add_sample(&mut other, Some(hats), 0, "take 1", &take(0.7), 0.2).1;
+    t.page.desk.open(other, None);
+    t.go();
+    let before = t.p().clone();
+    t.page.desk.select_track(hats);
+    t.page.desk.locate(before.bar() * 20);
+    t.key("cmd+v");
+    let new = *t.page.desk.sel.clips.first().expect("pasted");
+    let level = |t: &Test, id: u64| {
+        let Content::Audio(a) = &t.p().clip(id).expect("clip").1.content else { panic!() };
+        t.p().samples.get(&a.sample).expect("its sound").left()[0]
+    };
+    assert_eq!((level(&t, new), level(&t, theirs)), (0.1, 0.7));
+    t.page.desk.undo();
+    assert_eq!((t.p().samples.names(), shape(t.p())), (before.samples.names(), shape(&before)));
+    // A song without one gets it, by its name.
+    t.page.desk.open(fixture::song(), None);
+    t.go();
+    t.key("cmd+v");
+    assert!(t.p().samples.get("take 1").is_some_and(|s| s.left()[0] == 0.1));
+}
+
+#[test]
 fn cutting_in_two_and_joining() {
     let mut t = Test::new(fixture::song());
     let bar = t.p().bar();
@@ -934,6 +1000,24 @@ fn automation_by_hand() {
 }
 
 #[test]
+fn points_dragged_past_the_start_of_the_song_keep_their_shape() {
+    let mut p = fixture::song();
+    let (bar, id) = (p.bar(), p.tracks[2].id);
+    p.track_mut(id).unwrap().show_automation = true;
+    let points: Vec<Point> = [(4.0, -20.0), (8.0, -3.0), (12.0, -10.0)].map(|q| Point::new(q.0, q.1)).into();
+    p.track_mut(id).unwrap().lane_mut(Target::Gain).points = points;
+    let mut t = Test::new(p);
+    let r = t.page.view.layout.row(id).unwrap().lanes[0];
+    let x = |t: &Test, b: f64| t.at(0, b).x;
+    t.drag(vec2(x(&t, 0.5), r.y + 3.0), vec2(x(&t, 3.5), r.bottom() - 4.0));
+    assert_eq!(t.page.view.chosen.ticks.len(), 3);
+    let y = super::lanes::y_of(super::lanes::area(r), innards_song::score::gain_spec().to_unit(-10.0));
+    t.drag(vec2(x(&t, 3.0), y), vec2(x(&t, 0.5), y));
+    let ticks: Vec<Tick> = t.p().tracks[2].automation[0].points.iter().map(|q| q.tick / bar).collect();
+    assert_eq!(ticks, [0, 1, 2]);
+}
+
+#[test]
 fn an_empty_lane_offers_the_usual_controls() {
     let mut p = fixture::song();
     let id = p.tracks.iter().find(|t| t.instrument.is_some()).expect("instrument").id;
@@ -1549,6 +1633,48 @@ fn recordings_stretch_by_their_corner() {
     t.page.desk.undo();
     t.undoes_to(&before);
     assert_eq!(t.audio(3), was);
+}
+
+#[test]
+fn stretching_a_word_leaves_the_rest_of_the_recording_alone() {
+    let mut p = fixture::song();
+    let (bar, hats) = (p.bar(), p.tracks[3].id);
+    // Louder and louder, over forty seconds.
+    let long = Arc::new(Sample::mono("take 1", 8000.0, (0..320_000).map(|i| i as f32 / 320_000.0).collect()));
+    p.track_mut(hats).unwrap().clips.clear();
+    let id = super::ops::add_sample(&mut p, Some(hats), 0, "take 1", &long, 0.2).1;
+    super::ops::carve(&mut p, hats, 0, 4 * bar, &Default::default());
+    let len = p.clip(id).unwrap().1.len;
+    super::ops::resize(&mut p, &[id].into(), false, bar - len);
+    for back in [false, true] {
+        let mut t = Test::new(p.clone());
+        if back {
+            t.page.desk.edit("Reverse", |p| crate::views::sample::subject::reverse(p, id));
+            t.go();
+        }
+        // What is heard at the beginning of the clip, and after some of it.
+        let level = |t: &Test, part: f64| {
+            let (a, c) = (t.audio(3), t.clip(3, 0));
+            let s = t.p().samples.get(&a.sample).expect("sample");
+            let map = t.p().tempo_map();
+            let long = map.seconds(c.end() as f64) - map.seconds(c.start as f64);
+            let at = ((a.start + long * part) * 8000.0) as usize;
+            s.left()[if a.reverse { s.len() - 1 - at } else { at }]
+        };
+        let was = [0.02, 0.5, 0.9].map(|x| level(&t, x));
+        for _ in 0..2 {
+            let r = t.clip_rect(id);
+            let corner = vec2(r.right() - 2.0, r.bottom() - 4.0);
+            t.drag(corner, corner + vec2(t.bars(1.0), 0.0));
+            assert_eq!(t.page.desk.can_undo(), Some("Stretch clip"));
+        }
+        assert_eq!(t.clip(3, 0).len, 3 * bar);
+        let s = t.p().samples.get(&t.audio(3).sample).expect("sample").len() as f64 / 8000.0;
+        assert!(s < 3.0 * (2.2 + 6.0), "{s} seconds were kept");
+        for (x, was) in [0.02, 0.5, 0.9].into_iter().zip(was) {
+            assert!((level(&t, x) - was).abs() < 0.01, "{back} {x}: {} and not {was}", level(&t, x));
+        }
+    }
 }
 
 // ---- fingers ----------------------------------------------------------------------

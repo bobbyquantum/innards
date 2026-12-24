@@ -27,7 +27,7 @@ pub enum Gesture {
     Level { ids: BTreeSet<u64>, lead: u64, from: f32, start: f32, db: f32 },
     /// Make a recording longer or shorter in time.
     Stretch { ids: BTreeSet<u64>, lead: u64, from: f64, by: Tick },
-    /// Draw a new clip.
+    /// Draw a new clip; `from` is where the pointer went down.
     Draw { track: Option<u64>, a: Tick, b: Tick, from: Tick, hue: f32 },
     /// Sweep over empty space: `from` is time and height in the content.
     Band { from: (f64, f32), to: (f64, f32), before: BTreeSet<u64> },

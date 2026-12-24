@@ -22,7 +22,7 @@ pub fn fits(clip: &Clip, kind: TrackKind) -> bool {
 }
 
 /// The part of a clip between two song positions.
-pub fn slice(c: &Clip, from: Tick, to: Tick) -> Clip {
+pub fn slice(map: &TempoMap, c: &Clip, from: Tick, to: Tick) -> Clip {
     let (a, b) = (from.max(c.start), to.min(c.end()));
     let mut out = c.clone();
     out.start = a;
@@ -31,6 +31,7 @@ pub fn slice(c: &Clip, from: Tick, to: Tick) -> Clip {
     if let Some(l) = c.loop_len.filter(|l| *l > 0) {
         out.offset = out.offset.rem_euclid(l);
     }
+    out.pin(map);
     if let Content::Audio(au) = &mut out.content {
         if a > c.start {
             au.fade_in = NO_FADE;
@@ -51,6 +52,7 @@ pub fn carve(p: &mut Project, track: u64, from: Tick, to: Tick, keep: &BTreeSet<
     if !t.clips.iter().any(|c| hit(c)) {
         return;
     }
+    let map = p.tempo_map();
     let mut clips = Vec::with_capacity(t.clips.len() + 1);
     for c in &t.clips {
         if !hit(c) {
@@ -59,10 +61,10 @@ pub fn carve(p: &mut Project, track: u64, from: Tick, to: Tick, keep: &BTreeSet<
         }
         let left = c.start < from;
         if left {
-            clips.push(Arc::new(slice(c, c.start, from)));
+            clips.push(Arc::new(slice(&map, c, c.start, from)));
         }
         if c.end() > to {
-            let mut r = slice(c, to, c.end());
+            let mut r = slice(&map, c, to, c.end());
             if left {
                 r.id = next;
                 next += 1;
@@ -133,9 +135,10 @@ fn overlap(map: &TempoMap, a: &Clip, b: &Clip) -> f32 {
 /// The end of `a` goes over into the beginning of `b`.
 fn cross(p: &mut Project, a: u64, b: u64) {
     let (Some((_, x)), Some((_, y))) = (p.clip(a), p.clip(b)) else { return };
-    let by = overlap(&p.tempo_map(), x, y);
+    let map = p.tempo_map();
+    let by = overlap(&map, x, y);
     // The same sound at the same place adds up by itself.
-    let round = !(same_take(x, y) && x.start - x.offset == y.start - y.offset && x.loop_len == y.loop_len);
+    let round = !in_step(&map, x, y);
     set_side(p, a, true, by, round);
     set_side(p, b, false, by, round);
 }
@@ -360,12 +363,34 @@ pub fn duplicate(p: &mut Project, ids: &BTreeSet<u64>, along: bool) -> BTreeSet<
     }
 }
 
+/// Repeat what clips play from `range.0` to `range.1` right after it, in place
+/// of what is there.
+pub fn duplicate_part(p: &mut Project, ids: &BTreeSet<u64>, range: (Tick, Tick), along: bool) -> BTreeSet<u64> {
+    let ((a, b), map) = (range, p.tempo_map());
+    let mut parts = clips(p, ids);
+    parts.retain(|(_, c)| c.start < b && c.end() > a);
+    let tracks: BTreeSet<u64> = parts.iter().map(|c| c.0).filter(|_| along).collect();
+    let held: Vec<Held> = tracks.iter().flat_map(|t| blocks::under(p, *t, &[range])).collect();
+    let mut done = BTreeSet::new();
+    for (track, c) in parts {
+        let mut c = slice(&map, &c, a, b);
+        (c.id, c.start) = (p.fresh_id(), c.start + b - a);
+        done.insert(c.id);
+        put(p, track, c, &done);
+    }
+    tidy(p);
+    blocks::follow(p, &held, b - a, true, |t| t);
+    done
+}
+
 /// Paste clips whose starts are relative to `at`. Clips of a single track go
 /// to `onto` if they can be there, and `along` is their automation. Returns
 /// the new ids.
 pub fn paste(p: &mut Project, held: &[(u64, Clip)], along: &[Held], at: Tick, onto: Option<u64>) -> BTreeSet<u64> {
     let one = held.windows(2).all(|w| w[0].0 == w[1].0);
     let (mut done, mut went) = (BTreeSet::new(), HashMap::new());
+    // Those from the same track lie as they lay there.
+    let mut like: HashMap<u64, BTreeSet<u64>> = HashMap::new();
     for (from, c) in held {
         let fit = |t: &u64| p.track(*t).is_some_and(|t| fits(c, t.kind));
         let any = p.tracks.iter().find(|t| fits(c, t.kind)).map(|t| t.id);
@@ -374,7 +399,9 @@ pub fn paste(p: &mut Project, held: &[(u64, Clip)], along: &[Held], at: Tick, on
         c.id = p.fresh_id();
         c.start += at;
         // Several may end up on one track, if theirs are gone.
-        lay(p, to, c.clone(), &BTreeSet::new());
+        let mine = like.entry(*from).or_default();
+        lay(p, to, c.clone(), mine);
+        mine.insert(c.id);
         done.insert(c.id);
         went.insert(*from, to);
     }
@@ -385,12 +412,13 @@ pub fn paste(p: &mut Project, held: &[(u64, Clip)], along: &[Held], at: Tick, on
 
 /// Cut clips in two. Returns the ids of the right halves.
 pub fn split(p: &mut Project, ids: &BTreeSet<u64>, at: Tick) -> BTreeSet<u64> {
+    let map = p.tempo_map();
     let mut out = BTreeSet::new();
     for (track, c) in clips(p, ids) {
         if at <= c.start || at >= c.end() {
             continue;
         }
-        let (left, mut right) = (slice(&c, c.start, at), slice(&c, at, c.end()));
+        let (left, mut right) = (slice(&map, &c, c.start, at), slice(&map, &c, at, c.end()));
         right.id = p.fresh_id();
         out.insert(right.id);
         if let Some(t) = p.track_mut(track) {
@@ -414,13 +442,16 @@ pub fn join(p: &mut Project, ids: &BTreeSet<u64>) -> Result<u64, Refusal> {
     if rest.iter().any(|(t, _)| t != track) {
         return Err("Only clips on the same track can be joined");
     }
+    if rest.iter().any(|(_, c)| c.muted != first.muted) {
+        return Err("Some of these are muted. Make them all sound, or none, to join them");
+    }
     let mut whole = first.clone();
     whole.len = parts.iter().map(|c| c.1.end()).max().unwrap_or(first.end()) - first.start;
+    let between = |c: &Arc<Clip>| !ids.contains(&c.id) && c.start < whole.end() && c.end() > whole.start;
     match &first.content {
         Content::Audio(_) => {
-            let follows = |a: &Clip, b: &Clip| {
-                a.end() == b.start && a.loop_len == b.loop_len && same_take(a, b) && continues(a, b)
-            };
+            let map = p.tempo_map();
+            let follows = |a: &Clip, b: &Clip| a.end() == b.start && in_step(&map, a, b);
             if !parts.windows(2).all(|w| follows(&w[0].1, &w[1].1)) {
                 return Err("Only neighbouring parts of the same recording can be joined");
             }
@@ -429,6 +460,9 @@ pub fn join(p: &mut Project, ids: &BTreeSet<u64>) -> Result<u64, Refusal> {
             {
                 a.fade_out = b.fade_out;
             }
+        }
+        Content::Notes(_) if p.track(*track).is_some_and(|t| t.clips.iter().any(between)) => {
+            return Err("Another clip lies between these. Select it as well to join them");
         }
         Content::Notes(_) => {
             let notes = parts.iter().flat_map(|(_, c)| flat(c, first.start)).collect::<Vec<_>>();
@@ -449,26 +483,28 @@ fn sorted(mut n: Vec<Note>) -> Vec<Note> {
 
 /// The notes a clip plays, written out, starting from `origin`.
 fn flat(c: &Clip, origin: Tick) -> Vec<Note> {
-    let Some(notes) = c.notes().filter(|_| !c.muted) else { return Vec::new() };
+    let Some(notes) = c.notes() else { return Vec::new() };
     let key = |k: u8| (k as i32 + c.transpose as i32).clamp(0, 127) as u8;
     let one = |(a, b, i): (Tick, Tick, usize)| Note { start: a - origin, len: b - a, key: key(notes[i].key), ..notes[i].clone() };
     c.sounding().into_iter().map(one).collect()
 }
 
-fn same_take(a: &Clip, b: &Clip) -> bool {
-    match (&a.content, &b.content) {
-        (Content::Audio(x), Content::Audio(y)) => {
-            (&x.sample, x.start, x.gain_db, x.rate, x.reverse) == (&y.sample, y.start, y.gain_db, y.rate, y.reverse)
-        }
-        _ => false,
+/// Both play the same recording, and would play the same place in it at the
+/// same time.
+fn in_step(map: &TempoMap, a: &Clip, b: &Clip) -> bool {
+    let (Content::Audio(x), Content::Audio(y)) = (&a.content, &b.content) else { return false };
+    if a.loop_len != b.loop_len || (&x.sample, x.gain_db, x.rate, x.reverse) != (&y.sample, y.gain_db, y.rate, y.reverse) {
+        return false;
     }
-}
-
-fn continues(a: &Clip, b: &Clip) -> bool {
-    let at = a.offset + a.len;
+    let same = |s: f64, t: f64| (s - t).abs() < 1e-4;
+    let zero = |c: &Clip| c.start - c.offset;
     match a.loop_len.filter(|l| *l > 0) {
-        Some(l) => at.rem_euclid(l) == b.offset.rem_euclid(l),
-        None => at == b.offset,
+        Some(l) => same(x.start, y.start) && (zero(a) - zero(b)) % l == 0,
+        None => {
+            // Where they would be at the beginning of the song.
+            let first = |c: &Clip, a: &AudioClip| a.start / a.rate - map.seconds(zero(c) as f64);
+            same(first(a, x), first(b, y))
+        }
     }
 }
 
@@ -498,6 +534,7 @@ pub fn resize(p: &mut Project, ids: &BTreeSet<u64>, left: bool, by: Tick) {
             if let Some(l) = c.loop_len.filter(|l| *l > 0) {
                 c.offset = c.offset.rem_euclid(l);
             }
+            c.pin(&map);
         } else {
             let most = room.map_or(Tick::MAX, |r| r.1.max(0));
             c.len = (c.len + by.min(most)).max(LEAST.min(c.len));
@@ -529,6 +566,71 @@ fn sound_room(p: &Project, c: &Clip, map: &TempoMap) -> Option<(Tick, Tick)> {
     Some((first - c.start, last - c.end()))
 }
 
+/// The tick at which an audio clip that plays through runs out of sound.
+fn sound_end(p: &Project, c: &Clip, map: &TempoMap) -> Option<Tick> {
+    sound_room(p, c, map).map(|r| c.end() + r.1)
+}
+
+/// Clips keep their length in beats, recordings in seconds. After the tempo
+/// around them has changed (or they went to where there is another one), clips
+/// that showed a recording to its end show it to its end again, as far as the
+/// next clip lets them, and crossfades last as long as the overlap. `was` is
+/// the song before the edit, `first` before the gesture it belongs to.
+pub fn keep_ends(first: &Project, was: &Project, p: &mut Project) {
+    let still = was.tempo == p.tempo;
+    let same = |t: &Arc<Track>| still && was.track(t.id).is_none_or(|o| Arc::ptr_eq(o, t));
+    let tracks: Vec<u64> = p.tracks.iter().filter(|t| t.kind == TrackKind::Audio && !same(t)).map(|t| t.id).collect();
+    if tracks.is_empty() {
+        return;
+    }
+    let (began, old, map) = (first.tempo_map(), was.tempo_map(), p.tempo_map());
+    /// What the end of the sound depends on, apart from the tempo.
+    fn plays(c: &Clip) -> Option<(&str, f64, f64, Tick)> {
+        let Content::Audio(a) = &c.content else { return None };
+        c.loop_len.is_none().then_some((&a.sample, a.start, a.rate, c.offset))
+    }
+    for id in tracks {
+        let Some(t) = p.track(id) else { continue };
+        let crossed = if still { crossings(t, &map) } else { was.track(id).map_or(vec![], |t| crossings(t, &old)) };
+        let mut lens = Vec::new();
+        for c in t.clips.iter().filter(|c| plays(c).is_some()) {
+            let Some(w) = was.clip(c.id).map(|w| w.1).filter(|w| w.len == c.len && plays(w) == plays(c)) else { continue };
+            if still && w.start == c.start {
+                continue;
+            }
+            // In a gesture many small steps would add up.
+            let (o, om) = match first.clip(c.id).filter(|o| plays(o.1) == plays(c)) {
+                Some(o) => (o.1, &began),
+                None => (w, &old),
+            };
+            let (Some(before), Some(now)) = (sound_end(first, o, om), sound_end(p, c, &map)) else { continue };
+            // Lengths are rounded up to whole ticks.
+            if (before - o.end()).abs() > 2 {
+                continue;
+            }
+            let end = c.start + o.len;
+            let now = if (now - end).abs() <= 1 { end } else { now };
+            let next = t.clips.iter().filter(|n| n.id != c.id && n.end() > end && n.start > c.start);
+            let most = next.map(|n| if n.start >= end { n.start } else { n.end() - 1 }).min().unwrap_or(Tick::MAX);
+            lens.push((c.id, (now.min(most.max(end)) - c.start).max(LEAST.min(o.len))));
+        }
+        for (c, len) in lens {
+            if let Some(c) = p.clip_mut(c).filter(|c| c.len != len) {
+                c.len = len;
+            }
+        }
+        for (a, b) in crossed {
+            let (Some((_, x)), Some((_, y))) = (p.clip(a), p.clip(b)) else { continue };
+            let by = overlap(&map, x, y);
+            if meets(x, y) && let (Content::Audio(u), Content::Audio(v)) = (&x.content, &y.content) && (u.fade_out, v.fade_in) != (by, by) {
+                let round = (u.round.1, v.round.0);
+                set_side(p, a, true, by, round.0);
+                set_side(p, b, false, by, round.1);
+            }
+        }
+    }
+}
+
 /// Let clips repeat what they show now. Does nothing to looped clips.
 pub fn make_loop(p: &mut Project, ids: &BTreeSet<u64>) {
     let map = p.tempo_map();
@@ -537,34 +639,31 @@ pub fn make_loop(p: &mut Project, ids: &BTreeSet<u64>) {
             continue;
         }
         let Some(m) = p.clip_mut(c.id) else { continue };
+        // The loop starts at content time 0: move the content there.
+        m.pin(&map);
         m.loop_len = Some(c.len);
-        if c.offset == 0 {
+        if m.offset == 0 {
             continue;
         }
-        // The loop starts at content time 0: move the content there.
         m.offset = 0;
-        match &mut m.content {
-            Content::Notes(n) => {
-                let seen = c.offset..c.offset + c.len;
-                let kept = n.iter().filter(|n| seen.contains(&n.start));
-                *n = Arc::new(kept.map(|n| Note { start: n.start - c.offset, ..n.clone() }).collect());
-            }
-            Content::Audio(a) => {
-                let skipped = map.seconds(c.start as f64) - map.seconds((c.start - c.offset) as f64);
-                a.start += skipped * a.rate;
-            }
+        if let Content::Notes(n) = &mut m.content {
+            let seen = c.offset..c.offset + c.len;
+            let kept = n.iter().filter(|n| seen.contains(&n.start));
+            *n = Arc::new(kept.map(|n| Note { start: n.start - c.offset, ..n.clone() }).collect());
         }
     }
 }
 
 /// Stop repeating: only the first round stays.
 pub fn unloop(p: &mut Project, ids: &BTreeSet<u64>) {
+    let map = p.tempo_map();
     for id in ids {
         if let Some(c) = p.clip_mut(*id)
             && let Some(l) = c.loop_len.take().filter(|l| *l > 0)
         {
             c.offset = c.offset.rem_euclid(l);
             c.len = c.len.min(l - c.offset);
+            c.pin(&map);
         }
     }
 }
@@ -664,22 +763,29 @@ pub fn reorder(p: &mut Project, id: u64, to: usize) {
 pub fn insert_time(p: &mut Project, at: Tick, len: Tick) {
     let across: BTreeSet<u64> = p.tracks.iter().flat_map(|t| &t.clips).map(|c| c.id).collect();
     split(p, &across, at);
-    move_after(p, at, len);
+    if let Some((i, bpm)) = glide_at(p, at) {
+        // The tempo glides up to the gap, waits, and glides on after it.
+        if p.tempo[i + 1].tick > at {
+            p.tempo.insert(i + 1, TempoPoint { tick: at, bpm, glide: true });
+        }
+        move_after(p, at, len);
+        p.tempo.insert(i + 1, TempoPoint { tick: at, bpm, glide: false });
+    } else {
+        move_after(p, at, len);
+    }
+    each_track(p, |t| blocks::open_time(t, at, len));
     let later = |t: Tick| if t >= at { t + len } else { t };
     let (a, b) = p.loop_range;
     p.loop_range = (later(a), if b > at { b + len } else { b });
 }
 
+/// Everything from `at` on, apart from curves, goes by `by`.
 fn move_after(p: &mut Project, at: Tick, by: Tick) {
     let later = |t: Tick| if t >= at { t + by } else { t };
     for id in p.all_tracks().map(|t| t.id).collect::<Vec<_>>() {
         let Some(t) = p.track_mut(id) else { continue };
         for c in t.clips.iter_mut().filter(|c| c.start >= at) {
             Arc::make_mut(c).start += by;
-        }
-        for l in &mut t.automation {
-            l.points.iter_mut().for_each(|q| q.tick = later(q.tick));
-            l.cuts.iter_mut().for_each(|c| *c = later(*c));
         }
     }
     for m in &mut p.markers {
@@ -690,19 +796,31 @@ fn move_after(p: &mut Project, at: Tick, by: Tick) {
     }
 }
 
+/// How fast it is just when a glide that began before it comes by at `t`, and
+/// the number of the point where that begins.
+fn glide_at(p: &Project, t: Tick) -> Option<(usize, f64)> {
+    let i = p.tempo.iter().rposition(|q| q.tick < t).filter(|i| p.tempo[*i].glide)?;
+    let (q, next) = (p.tempo[i], p.tempo.get(i + 1)?);
+    Some((i, q.bpm + (next.bpm - q.bpm) * (t - q.tick) as f64 / (next.tick - q.tick) as f64))
+}
+
+fn each_track(p: &mut Project, f: impl Fn(&mut Track)) {
+    for id in p.all_tracks().map(|t| t.id).collect::<Vec<_>>() {
+        p.track_mut(id).into_iter().for_each(&f);
+    }
+}
+
 /// Cut a stretch of time out of the whole song.
 pub fn delete_time(p: &mut Project, from: Tick, to: Tick) {
     let bpm = p.tempo_map().bpm_at(to as f64);
     let glide = p.tempo.iter().rfind(|q| q.tick <= to).is_some_and(|q| q.glide);
+    // A glide that is cut off comes as far as it had come.
+    let cut = glide_at(p, from - 1).filter(|(i, _)| p.tempo[i + 1].tick > from).map(|c| c.1);
     let within = |t: Tick| t >= from && t < to;
     for id in p.all_tracks().map(|t| t.id).collect::<Vec<_>>() {
         carve(p, id, from, to, &BTreeSet::new());
-        let Some(t) = p.track_mut(id) else { continue };
-        for l in &mut t.automation {
-            l.points.retain(|q| !within(q.tick));
-            l.cuts.retain(|c| !within(*c));
-        }
     }
+    each_track(p, |t| blocks::close_time(t, from, to));
     p.markers.retain(|m| !within(m.tick));
     p.tempo.retain(|q| q.tick <= 0 || !within(q.tick));
     move_after(p, to, from - to);
@@ -711,6 +829,10 @@ pub fn delete_time(p: &mut Project, from: Tick, to: Tick) {
         if let Some(q) = p.tempo.iter_mut().find(|q| q.tick == from.max(0)) {
             q.glide = glide;
         }
+    }
+    if let Some(bpm) = cut {
+        set_tempo(p, from - 1, bpm);
+        p.tempo.iter_mut().filter(|q| q.tick == from - 1).for_each(|q| q.glide = false);
     }
     let earlier = |t: Tick| if t >= to { t - (to - from) } else { t.min(from) };
     let (a, b) = p.loop_range;
@@ -992,5 +1114,216 @@ mod tests {
         assert_eq!(p.tracks.len(), n + 1);
         assert_eq!(p.tracks[n].clips.len(), 1);
         assert!(copy.contains(&p.tracks[n].clips[0].id) && p.tracks[n].instrument.is_some());
+    }
+
+    /// Seconds into the recording at which a clip begins, as the engine plays it.
+    fn first(p: &Project, id: u64) -> f64 {
+        let (c, map) = (p.clip(id).unwrap().1, p.tempo_map());
+        let Content::Audio(a) = &c.content else { panic!() };
+        a.start + (map.seconds(c.start as f64) - map.seconds((c.start - c.offset) as f64)) * a.rate
+    }
+
+    fn all(p: &Project) -> Vec<Clip> {
+        p.tracks.iter().flat_map(|t| &t.clips).map(|c| (**c).clone()).collect()
+    }
+
+    #[test]
+    fn a_chop_plays_the_same_words_at_any_tempo() {
+        let (p, a, b) = sounds();
+        let mut desk = crate::desk::Desk::offline();
+        desk.open(p, None);
+        desk.edit("Trim", |p| resize(p, &[b].into(), true, PPQ));
+        let right = desk.edit("Split", |p| split(p, &[a].into(), 2 * PPQ));
+        let right = *right.first().unwrap();
+        assert_eq!((first(&desk.p, b), first(&desk.p, right)), (0.5, 1.0));
+        let before = desk.p.clone();
+        for bpm in [101.0, 60.0, 174.0] {
+            desk.edit("Tempo", |p| set_tempo(p, 0, bpm));
+            assert_eq!((first(&desk.p, b), first(&desk.p, right)), (0.5, 1.0), "at {bpm}");
+        }
+        desk.edit("Tempo there", |p| set_tempo(p, 5 * PPQ, 90.0));
+        desk.edit("Move", |p| shift(p, &[b].into(), 9 * PPQ, Across::Same, false, false));
+        assert_eq!(first(&desk.p, b), 0.5);
+        (0..5).for_each(|_| desk.undo());
+        assert_eq!(all(&desk.p), all(&before));
+        // What was one is still one, also where the tempo changes within it.
+        desk.edit("Tempo there", |p| set_tempo(p, PPQ, 90.0));
+        let mut p = desk.p.clone();
+        let whole = p.clip(right).unwrap().1.clone();
+        let more = split(&mut p, &[right].into(), 3 * PPQ);
+        assert!(join(&mut p, &more.into_iter().chain([right]).collect()).is_ok());
+        assert_eq!(first(&p, right), 1.0);
+        assert_eq!(*p.clip(right).unwrap().1, whole);
+    }
+
+    #[test]
+    fn songs_from_before_begin_their_recordings_where_they_did() {
+        let (mut p, a, _) = sounds();
+        set_tempo(&mut p, PPQ, 90.0);
+        p.clip_mut(a).unwrap().offset = 3 * PPQ;
+        p.clip_mut(a).unwrap().start = 2 * PPQ;
+        let was = first(&p, a);
+        let mut desk = crate::desk::Desk::offline();
+        desk.open(p, None);
+        assert_eq!((desk.p.clip(a).unwrap().1.offset, first(&desk.p, a), desk.is_dirty()), (0, was, false));
+    }
+
+    #[test]
+    fn a_recording_is_heard_to_its_end_at_any_tempo() {
+        // Six seconds each, twelve beats; b begins right after a, and is cut.
+        let mut p = Project::new("t", 120.0);
+        let long = Arc::new(Sample::mono("s", 1000.0, vec![0.1; 6000]));
+        let (t, a) = add_sample(&mut p, None, 0, "a", &long, 0.3);
+        let (_, b) = add_sample(&mut p, Some(t), 20 * PPQ, "b", &long, 0.3);
+        let (_, c) = add_sample(&mut p, Some(t), 40 * PPQ, "c", &long, 0.3);
+        resize(&mut p, &[c].into(), false, -4 * PPQ);
+        let mut desk = crate::desk::Desk::offline();
+        desk.open(p.clone(), None);
+        // By the wheel, in small steps that are one.
+        let ends = |d: &crate::desk::Desk| -> Vec<Tick> { d.p.tracks[0].clips.iter().map(|c| c.len / PPQ).collect() };
+        for bpm in 121..=180 {
+            desk.drag("Change tempo", 1, |p| set_tempo(p, 0, bpm as f64));
+        }
+        assert_eq!(ends(&desk), [18, 18, 8]);
+        for bpm in (100..180).rev().step_by(4) {
+            desk.drag("Change tempo", 1, |p| set_tempo(p, 0, bpm as f64));
+        }
+        desk.drag("Change tempo", 1, |p| set_tempo(p, 0, 120.0));
+        assert_eq!(all(&desk.p), all(&p), "there and back again");
+        // Only as far as the next one lets it.
+        desk.drag("Change tempo", 1, |p| set_tempo(p, 0, 240.0));
+        assert_eq!(ends(&desk), [20, 20, 8]);
+        desk.undo();
+        assert_eq!(all(&desk.p), all(&p));
+        // Into another tempo.
+        desk.edit("Tempo there", |p| set_tempo(p, 60 * PPQ, 60.0));
+        desk.edit("Move", |p| shift(p, &[b].into(), 40 * PPQ, Across::Same, false, false));
+        assert_eq!(desk.p.clip(b).unwrap().1.len, 6 * PPQ);
+        assert_eq!(desk.p.clip(a).unwrap().1.len, 12 * PPQ);
+    }
+
+    #[test]
+    fn crossfades_last_as_long_as_the_overlap_at_any_tempo() {
+        let (mut p, a, b) = sounds();
+        resize(&mut p, &[a].into(), false, 2 * PPQ);
+        let mut desk = crate::desk::Desk::offline();
+        desk.open(p, None);
+        desk.edit("Tempo", |p| set_tempo(p, 0, 60.0));
+        assert_eq!((audio(&desk.p, a).fade_out, audio(&desk.p, b).fade_in), (2.0, 2.0));
+        assert_eq!(crossings(&desk.p.tracks[0], &desk.p.tempo_map()), [(a, b)]);
+    }
+
+    /// A lane that opens within a stretch of time, or goes up evenly.
+    fn ridden(points: &[(f64, f32)]) -> Project {
+        let (mut p, t, _) = song();
+        p.track_mut(t).unwrap().lane_mut(Target::Pan).points = points.iter().map(|q| Point::new(q.0, q.1)).collect();
+        p
+    }
+
+    fn pan(p: &Project, beat: f64) -> f32 {
+        let l = &p.tracks[0].automation[0];
+        let spec = innards_song::score::pan_spec();
+        let at = crate::parts::lanes::position(&l.points, &spec, beat * PPQ as f64).unwrap();
+        (spec.from_unit(at) * 100.0).round() / 100.0
+    }
+
+    #[test]
+    fn what_a_curve_came_to_in_deleted_time_stays() {
+        // It opens over a beat and stays open.
+        let mut p = ridden(&[(0.0, -1.0), (8.0, -1.0), (9.0, 1.0)]);
+        delete_time(&mut p, 8 * PPQ, 12 * PPQ);
+        assert_eq!([4.0, 7.9, 8.0, 15.0].map(|b| pan(&p, b)), [-1.0, -1.0, 1.0, 1.0]);
+        // In the middle of a way: as before it, then as after it.
+        let mut p = ridden(&[(0.0, -1.0), (16.0, 1.0)]);
+        delete_time(&mut p, 4 * PPQ, 8 * PPQ);
+        assert_eq!([2.0, 3.99, 4.0, 8.0, 12.0].map(|b| pan(&p, b)), [-0.75, -0.5, 0.0, 0.5, 1.0]);
+        // From the start of the song.
+        let mut p = ridden(&[(0.0, -1.0), (2.0, 0.5)]);
+        delete_time(&mut p, 0, 4 * PPQ);
+        assert_eq!((pan(&p, 0.0), pan(&p, 5.0), p.tracks[0].automation[0].points.len()), (0.5, 0.5, 1));
+        // A lane that stands still stays as it is.
+        let mut p = ridden(&[(1.0, 0.5), (20.0, 0.5)]);
+        delete_time(&mut p, 4 * PPQ, 8 * PPQ);
+        assert_eq!(p.tracks[0].automation[0].points, [Point::new(1.0, 0.5), Point::new(16.0, 0.5)]);
+        // A step on the seam stays, whatever comes after.
+        let step = |b: f64, v: f32| Point { hold: true, ..Point::new(b, v) };
+        let mut p = ridden(&[]);
+        p.tracks[0] = Arc::new({
+            let mut t = (*p.tracks[0]).clone();
+            t.automation[0].points = vec![step(0.0, -1.0), step(8.0, 0.5), step(14.0, 1.0)];
+            t
+        });
+        delete_time(&mut p, 8 * PPQ, 12 * PPQ);
+        assert_eq!([7.9, 8.0, 9.9, 10.0].map(|b| pan(&p, b)), [-1.0, 0.5, 0.5, 1.0]);
+    }
+
+    #[test]
+    fn curves_hold_still_in_time_that_is_put_in() {
+        let mut p = ridden(&[(0.0, -1.0), (8.0, 1.0)]);
+        p.tempo = vec![TempoPoint { tick: 0, bpm: 100.0, glide: true }, TempoPoint::new(8 * PPQ, 180.0)];
+        insert_time(&mut p, 4 * PPQ, 4 * PPQ);
+        assert_eq!([2.0, 4.0, 6.0, 8.0, 10.0, 12.0].map(|b| pan(&p, b)), [-0.5, 0.0, 0.0, 0.0, 0.5, 1.0]);
+        let bpm = |b: f64| p.tempo_map().bpm_at(b * PPQ as f64).round();
+        assert_eq!([2.0, 4.0, 7.0, 8.0, 10.0, 12.0].map(bpm), [120.0, 140.0, 140.0, 140.0, 160.0, 180.0]);
+        // Out again, all is as before.
+        delete_time(&mut p, 4 * PPQ, 8 * PPQ);
+        assert_eq!(p.tracks[0].automation[0].points, [Point::new(0.0, -1.0), Point::new(8.0, 1.0)]);
+        // A jump stays a jump, and one that ends just there is over.
+        let mut p = ridden(&[(0.0, -1.0), (4.0 - 1.0 / 960.0, -1.0), (4.0, 1.0)]);
+        insert_time(&mut p, 4 * PPQ, 4 * PPQ);
+        assert_eq!([4.0, 7.9, 8.0].map(|b| pan(&p, b)), [-1.0, -1.0, 1.0]);
+        let mut p = ridden(&[(0.0, -1.0), (4.0, 1.0)]);
+        insert_time(&mut p, 4 * PPQ, 4 * PPQ);
+        assert_eq!([2.0, 4.0, 7.9, 8.0].map(|b| pan(&p, b)), [0.0, 1.0, 1.0, 1.0]);
+        // Where nothing moves there is nothing to add.
+        let mut p = ridden(&[(0.0, 0.5), (8.0, 0.5)]);
+        insert_time(&mut p, 4 * PPQ, 4 * PPQ);
+        assert_eq!(p.tracks[0].automation[0].points, [Point::new(0.0, 0.5), Point::new(12.0, 0.5)]);
+    }
+
+    #[test]
+    fn deleted_time_in_a_glide_leaves_the_rest_of_it() {
+        let (mut p, _, _) = song();
+        p.tempo = vec![TempoPoint { tick: 0, bpm: 100.0, glide: true }, TempoPoint::new(16 * PPQ, 180.0)];
+        delete_time(&mut p, 4 * PPQ, 8 * PPQ);
+        let bpm = |b: f64| p.tempo_map().bpm_at(b * PPQ as f64).round();
+        assert_eq!([2.0, 4.0, 8.0, 12.0].map(bpm), [110.0, 140.0, 160.0, 180.0]);
+    }
+
+    #[test]
+    fn a_swept_part_is_repeated_alone() {
+        let (mut p, t, c) = song();
+        let new = duplicate_part(&mut p, &[c].into(), (4 * PPQ, 6 * PPQ), false);
+        assert_eq!(heard(&p)[..10].iter().map(|n| n.1).collect::<Vec<_>>(), [60, 61, 62, 63, 64, 65, 64, 65, 68, 69]);
+        assert_eq!(p.clip(*new.first().unwrap()).map(|c| (c.0.id, c.1.start, c.1.len)), Some((t, 6 * PPQ, 2 * PPQ)));
+    }
+
+    #[test]
+    fn joining_loses_nobodys_notes() {
+        let (mut p, t, a) = song();
+        p.clip_mut(a).unwrap().len = 4 * PPQ;
+        let one = |p: &mut Project, at: Tick, key| p.add_notes(t, at * PPQ, 4 * PPQ, "", vec![Note::new(0.0, 1.0, key, 1.0)]);
+        let (b, c) = (one(&mut p, 4, 1), one(&mut p, 8, 2));
+        let before = p.clone();
+        assert!(join(&mut p, &[a, c].into()).is_err(), "b lies between them");
+        p.clip_mut(a).unwrap().muted = true;
+        assert!(join(&mut p, &[a, b].into()).is_err(), "one of them is muted");
+        p.clip_mut(b).unwrap().muted = true;
+        join(&mut p, &[a, b].into()).unwrap();
+        let (_, whole) = p.clip(a).unwrap();
+        assert_eq!((whole.muted, whole.notes().unwrap().len()), (true, 5));
+        let mut p = before;
+        join(&mut p, &[a, b, c].into()).unwrap();
+        assert_eq!(heard(&p).len(), 6);
+    }
+
+    #[test]
+    fn pasted_sounds_lie_on_each_other_as_they_did() {
+        let (mut p, a, b) = sounds();
+        p.clip_mut(a).unwrap().len = 12 * PPQ;
+        let held = clips(&p, &[a, b].into());
+        let track = p.tracks[0].id;
+        paste(&mut p, &held, &[], 20 * PPQ, Some(track));
+        assert_eq!(beats(&p), [(0, 12), (4, 8), (20, 32), (24, 28)]);
     }
 }

@@ -210,7 +210,11 @@ impl PatchView {
                 l.sel.clear();
             }
             Do::Copy | Do::Cut_ => {
-                desk.clipboard = Clipboard::Nodes(fragment(p, l, &chosen));
+                let f = fragment(p, l, &chosen);
+                let mut sounds = Vec::new();
+                innards_song::pack::mentioned(&Patch { nodes: f.nodes.clone(), ..Patch::default() }, &mut sounds);
+                desk.clipboard = Clipboard::Nodes(f);
+                desk.pack_sounds(sounds);
                 self.copied = desk.p.device(here.device).map(|d| (here.device, d.1.params.clone()));
                 if matches!(d, Do::Cut_) {
                     here.edit(desk, l, "Cut", |p| p.remove_healing(&chosen));
@@ -218,13 +222,23 @@ impl PatchView {
                 }
             }
             Do::Paste => {
-                let Clipboard::Nodes(f) = desk.clipboard.clone() else { return };
+                let Clipboard::Nodes(mut f) = desk.clipboard.clone() else { return };
+                // Its sounds come along; what they are called here is found
+                // out on a copy, so that all of it is one step.
+                let sounds = desk.luggage.clone();
+                let names = sounds.unpack(&mut desk.p.clone());
+                let mut parts = Arc::new(Patch { nodes: f.nodes, ..Patch::default() });
+                innards_song::pack::rename(&mut parts, &names);
+                f.nodes = Arc::unwrap_or_clone(parts).nodes;
                 let c = edits::corner(&f);
                 let at = if ui.pointer().is_some_and(|q| stage.contains(q)) { l.pointer } else { l.canvas.center };
                 let by = [(at.x - c[0]).round(), (at.y - c[1]).round()];
                 let (f, knobs) = welcome(&here.root, f);
                 let section = here.root.meta.sections.last().map_or("Knobs".to_string(), |s| s.title.clone());
                 let ids = here.edit(desk, l, "Paste", |p| p.paste(&f, by));
+                if ids.is_some() {
+                    desk.extend(|p| _ = sounds.unpack(p));
+                }
                 l.expect = ids.map(|v| v.into_iter().collect());
                 // Knobs that are new here come with their settings, and to
                 // the front.
