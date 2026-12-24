@@ -267,7 +267,7 @@ pub fn own(l: &Library, s: &Saved) -> Option<Graft> {
     let whole = l.with_sounds(s)?;
     let chain = whole.organs.into_iter().next()?.chain;
     let organ = Organ { name: s.name.clone(), chain, ..Default::default() };
-    (!whole.samples.names().is_empty()).then(|| Graft { organ, samples: whole.samples, from: whole.card.credits })
+    (!whole.samples.names().is_empty()).then_some(Graft { organ, samples: whole.samples, from: whole.card.credits })
 }
 
 /// Put a sound of a pack into a song; tells the name it has there.

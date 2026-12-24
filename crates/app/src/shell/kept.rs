@@ -112,7 +112,7 @@ impl Shell {
 fn how_long(s: Storage) -> &'static str {
     match s {
         Storage::Stays => "It stays in this browser, on this computer.",
-        Storage::MayGo => "This browser may clear it if you don't come back for some weeks. Songs that matter can be downloaded in the settings.",
+        Storage::MayGo => "This browser may clear it if you stay away for a week or longer. Songs that matter can be downloaded in the settings.",
         Storage::Nothing => "This browser keeps nothing: the song is gone once you leave. You can download it in the settings.",
     }
 }
