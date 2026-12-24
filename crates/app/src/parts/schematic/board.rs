@@ -72,6 +72,7 @@ pub fn body(part: &Part) -> Rect {
         PartKind::OpAmp { .. } | PartKind::Ota { .. } => (2.2, 2.0),
         PartKind::Triode(_) => (1.9, 1.9),
         PartKind::Transformer { .. } => (1.5, 2.0),
+        PartKind::Opto { .. } => (1.6, 1.6),
         PartKind::Resistor(_) | PartKind::Inductor(_) => (1.3, 0.5),
         PartKind::Pot { .. } | PartKind::Rheostat { .. } => (1.3, 0.9),
         PartKind::Capacitor(_) => (0.45, 0.85),

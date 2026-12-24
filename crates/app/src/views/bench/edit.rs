@@ -369,6 +369,7 @@ pub fn fresh_label(c: &Circuit, kind: &PartKind) -> String {
         Triode(_) => ("V", false),
         OpAmp { .. } | Ota { .. } => ("U", false),
         Transformer { .. } => ("T", false),
+        Opto { .. } => ("LD", false),
         Battery(_) => ("B", false),
         Input { .. } => ("In", true),
         Output { .. } => ("Out", true),

@@ -611,3 +611,26 @@ fn the_response_knows_where_the_pots_are() {
     let (low, high) = (curve(0.1), curve(0.9));
     assert!(high > low + 6.0 && high > -40.0, "{low} dB and {high} dB");
 }
+
+/// The light-controlled resistor has three values and says what it does.
+#[test]
+fn a_light_controlled_resistor_comes_out_of_the_drawer_with_three_values() {
+    let mut t = Table::new(1200, 760, 1.0);
+    let stage = t.h.find("stage").expect("stage");
+    let from = t.at("part Opto");
+    t.h.drag(from, stage.at(0.4, 0.92));
+    t.run(3);
+    assert_eq!(t.kind("LD1"), PartKind::Opto { dark: 10e6, lit: 1e3, fall: 0.2 });
+    t.picture("opto-placed");
+    for (field, text) in [("value Lit", "470"), ("value Dark", "4M7"), ("value Fades in", "500m")] {
+        let r = t.h.find(field).expect(field);
+        t.h.click(r.at(0.45, 0.5));
+        t.run(2);
+        t.h.key("cmd+a").type_text(text).key("enter");
+        t.run(2);
+    }
+    assert_eq!(t.kind("LD1"), PartKind::Opto { dark: 4.7e6, lit: 470.0, fall: 0.5 });
+    t.h.key("cmd+z");
+    t.run(2);
+    assert_eq!(t.kind("LD1"), PartKind::Opto { dark: 4.7e6, lit: 470.0, fall: 0.2 });
+}

@@ -392,7 +392,7 @@ fn low_pass_gate() -> Circuit {
     // Turned up, both are lifted out of the way while a load is added that
     // the photoresistors divide the signal with.
     let lift = PartKind::Rheostat { ohms: 47e3, taper: Taper::Log, set: 0.5 };
-    d.between("Gate", lift.clone(), [27, -2], [27, -10]);
+    d.between("Gate", lift.clone(), [27, -10], [27, -2]);
     d.between("Gate", lift, [42, 10], [42, 18]);
     d.ground([42, 18]);
     d.r("R1", 10e3, [50, 4], [50, 10]);

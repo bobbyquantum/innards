@@ -24,6 +24,7 @@ pub fn name(k: &PartKind) -> &'static str {
         Triode(_) => "Valve (triode)",
         OpAmp { .. } => "Op-amp",
         Transformer { .. } => "Transformer",
+        Opto { .. } => "Light-controlled resistor",
         Battery(_) => "Battery",
         Rail(_) => "Supply",
         Ground => "Ground",
@@ -53,6 +54,7 @@ pub fn purpose(k: &PartKind) -> &'static str {
         Triode(_) => "Electrons fly from a hot cathode to the plate; the grid between them is the tap.",
         OpAmp { .. } => "Amplifies the difference of its inputs enormously; feedback tames it.",
         Transformer { .. } => "Two coils on one core: trades voltage for current.",
+        Opto { .. } => "A light shines on a photoresistor in a dark case: quick to wake, slow to forget.",
         Battery(_) => "A steady voltage between two points.",
         Rail(_) => "A steady voltage against ground.",
         Ground => "The point all voltages are measured from.",
@@ -163,6 +165,16 @@ pub fn now(k: &PartKind, v: &[(f32, f32)], turn: f32) -> String {
         }
         Ota { .. } => format!("{} between its inputs make {} flow at the output.", volts(across(0, 1)), amps(v[2].1)),
         Transformer { .. } => format!("{} on the left become {} on the right.", volts(across(0, 1)), volts(across(2, 3))),
+        Opto { .. } => {
+            let light = if v[0].1 > LEAK { format!("{} make it shine", amps(v[0].1)) } else { "It is dark".into() };
+            let (u, i) = (across(2, 3).abs(), v[2].1.abs());
+            // Too little to tell voltage and current from rounding dust.
+            if u < 1e-3 || i < 1e-10 {
+                format!("{light}. Nothing flows through the resistor just now.")
+            } else {
+                format!("{light}, and the resistor stands at {}.", reading((u / i) as f64, "Ω"))
+            }
+        }
         Battery(_) | Rail(_) => format!("Delivers {}.", amps(v[0].1)),
         Ground => "The point all voltages are measured from.".into(),
         Input { .. } => format!("The signal is at {} and drives {} into the circuit.", signed(v[0].0), amps(v[0].1)),
@@ -215,6 +227,15 @@ mod tests {
         assert!(off.starts_with("Shut") && off.contains("300 mV above"), "{off}");
         let full = now(&k, &[(0.7, 1e-4), (0.05, 2e-3), (0.0, -2.1e-3)], 0.0);
         assert!(full.starts_with("Wide open"), "{full}");
+    }
+
+    #[test]
+    fn a_light_controlled_resistor_tells_its_resistance() {
+        let k = PartKind::Opto { dark: 10e6, lit: 1e3, fall: 0.2 };
+        let on = now(&k, &[(1.7, 5e-3), (0.0, -5e-3), (1.0, 5e-4), (0.0, -5e-4)], 0.0);
+        assert_eq!(on, "5.00 mA make it shine, and the resistor stands at 2.00 kΩ.");
+        let off = now(&k, &[(0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)], 0.0);
+        assert!(off.starts_with("It is dark."), "{off}");
     }
 
     #[test]
