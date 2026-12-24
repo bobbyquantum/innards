@@ -3,6 +3,7 @@
 use crate::kernel::{Kernel, KernelDef, MakeCtx, Rng, port};
 use crate::math::{clean, hermite};
 use crate::sample::Sample;
+use crate::simd::F4;
 use std::sync::Arc;
 
 pub const DEFS: &[KernelDef] = &[
@@ -27,7 +28,7 @@ pub const DEFS: &[KernelDef] = &[
         inputs: &[],
         outputs: &["white", "pink"],
         telemetry: "",
-        make: |c, _| Box::new(Noise::new(c.seed ^ (c.lane as u64 + 1).wrapping_mul(0x9e37_79b9))),
+        make: |c, _| Box::new(Noise::new(c.seed ^ (c.lane as u64 + 1).wrapping_mul(0x9e37_79b9), c.sample_rate)),
     },
     KernelDef {
         kind: "sample.read",
@@ -84,19 +85,64 @@ impl Kernel for Delay {
     }
 }
 
+/// Taps of the filter that makes white noise between its frames.
+const SPAN: usize = 32;
+
+/// White noise is as wide as the sample rate allows. So that its audible part
+/// is as loud at 96 kHz as at 48, it is thrown there for every second frame
+/// and filled in between: louder noise instead would change what `s&h` makes
+/// of it. Pink noise is alike at any rate as it is.
 struct Noise {
     seed: u64,
     rng: Rng,
     b: [f32; 7],
+    /// Frames per throw, and the one we are in.
+    every: usize,
+    at: usize,
+    /// The last throws, twice, so that they can be read in a row.
+    thrown: [f32; 2 * SPAN],
+    newest: usize,
+    /// One row of taps for each frame of a throw.
+    between: Vec<[f32; SPAN]>,
 }
 
 impl Noise {
-    fn new(seed: u64) -> Self {
+    fn new(seed: u64, sr: f32) -> Self {
+        let every = ((sr / 44_100.0) as usize).clamp(1, 8);
+        let row = |k: usize| -> [f32; SPAN] {
+            let half = SPAN as f64 / 2.0;
+            std::array::from_fn(|i| {
+                let t = i as f64 - half + k as f64 / every as f64;
+                crate::osc::blep::windowed_sinc(t, half, 0.5, 6.0) as f32
+            })
+        };
         Self {
             seed,
             rng: Rng::new(seed),
             b: [0.0; 7],
+            every,
+            at: 0,
+            thrown: [0.0; 2 * SPAN],
+            newest: 0,
+            between: (0..every).map(row).collect(),
         }
+    }
+
+    /// `w` is new white noise at the full rate, of which every nth counts.
+    #[inline(always)]
+    fn white(&mut self, w: f32) -> f32 {
+        if self.every == 1 {
+            return w;
+        }
+        if self.at == 0 {
+            self.newest = (self.newest + SPAN - 1) % SPAN;
+            self.thrown[self.newest] = w;
+            self.thrown[self.newest + SPAN] = w;
+        }
+        let taps = &self.between[self.at];
+        self.at = (self.at + 1) % self.every;
+        let thrown = self.thrown[self.newest..].chunks_exact(4);
+        taps.chunks_exact(4).zip(thrown).fold(F4::ZERO, |sum, (a, b)| sum + F4::load(a) * F4::load(b)).sum()
     }
 }
 
@@ -115,12 +161,16 @@ impl Kernel for Noise {
             b[5] = -0.7616 * b[5] - w * 0.016_898;
             let p = b.iter().sum::<f32>() + w * 0.5362;
             b[6] = w * 0.115_926;
-            *wo = w;
+            *wo = self.white(w);
             *po = p * 0.18;
         }
     }
     fn reset(&mut self) {
-        *self = Self::new(self.seed);
+        self.rng = Rng::new(self.seed);
+        self.b = [0.0; 7];
+        self.at = 0;
+        self.thrown = [0.0; 2 * SPAN];
+        self.newest = 0;
     }
 }
 
@@ -158,6 +208,7 @@ impl Kernel for Reader {
 
 #[cfg(test)]
 mod tests {
+    use crate::osc::measure::db;
     use crate::testkit::*;
     use crate::{Config, SamplePool};
 
@@ -169,5 +220,49 @@ mod tests {
         let out = run("delay", k.as_mut(), &[("in", &imp), ("time", &[0.01])], 2000);
         let at = out[0].iter().position(|x| *x > 0.9).unwrap();
         assert_eq!(at, 490);
+    }
+
+    /// Level of a kernel between two frequencies, at a sample rate.
+    fn band(kind: &str, set: &[(&str, &[f32])], out: usize, (lo, hi): (f32, f32), sr: f32) -> f32 {
+        let n = (4.0 * sr) as usize;
+        let mut k = make(kind, &Config::default(), sr, &SamplePool::default());
+        let x = run(kind, k.as_mut(), set, n).swap_remove(out);
+        let (bin, all) = spectrum(&x[n / 4..], sr);
+        all[(lo / bin) as usize..(hi / bin) as usize].iter().map(|v| v * v).sum::<f32>().sqrt()
+    }
+
+    #[test]
+    fn noise_is_as_loud_at_every_sample_rate() {
+        // (kernel, inputs, output)
+        let half: &[f32] = &[0.5];
+        let one: &[f32] = &[1.0];
+        let zero: &[f32] = &[0.0];
+        let all: [(&str, &[(&str, &[f32])], usize); 4] = [
+            ("noise", &[], 0),
+            ("noise", &[], 1),
+            ("tape", &[("hiss", one), ("age", half), ("mix", one)], 0),
+            ("vinyl", &[("noise", one), ("rumble", one), ("crackle", zero), ("scratch", zero), ("mix", one)], 0),
+        ];
+        for (kind, set, out) in all {
+            for about in [(200.0, 800.0), (3000.0, 9000.0)] {
+                let want = band(kind, set, out, about, 48_000.0);
+                for sr in [44_100.0, 88_200.0, 96_000.0, 192_000.0] {
+                    let off = db(band(kind, set, out, about, sr) / want);
+                    println!("{kind} {out} {about:?} at {sr}: {off:+.2} dB");
+                    assert!(off.abs() < 0.8, "{kind} {out} at {sr}: {off} dB");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn noise_picked_at_random_stays_in_its_range() {
+        for sr in [48_000.0, 96_000.0, 192_000.0] {
+            let mut k = make("noise", &Config::default(), sr, &SamplePool::default());
+            let x = run("noise", k.as_mut(), &[], 200_000).swap_remove(0);
+            // Even throws of ±1 have an rms of 1/√3.
+            let level = rms(&x[1000..]);
+            assert!((level * 3f32.sqrt() - 1.0).abs() < 0.03, "{sr}: {level}");
+        }
     }
 }

@@ -29,6 +29,30 @@ pub(crate) fn sine(x: f32) -> f32 {
     y * (lo + z2 * (mid + z2 * hi))
 }
 
+/// Gain for white noise that gives it the same power per Hz at every sample
+/// rate: what its filters let through is then as loud as at 48 kHz.
+pub(crate) fn hiss_gain(sr: f32) -> f32 {
+    (sr / 48_000.0).sqrt()
+}
+
+/// White noise through a simple lowpass, alike at every sample rate.
+#[derive(Clone, Copy)]
+pub(crate) struct Dull {
+    pub k: f32,
+    pub gain: f32,
+}
+
+impl Dull {
+    /// `k` is the share of the way to go in each frame at 48 kHz.
+    pub fn new(k: f32, sr: f32) -> Self {
+        Self { k: 1.0 - (1.0 - k).powf(48_000.0 / sr), gain: hiss_gain(sr) }
+    }
+    #[inline(always)]
+    pub fn next(self, y: f32, white: f32) -> f32 {
+        y + (white * self.gain - y) * self.k
+    }
+}
+
 /// Rising edges through 0.5.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Edge(bool);
