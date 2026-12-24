@@ -209,6 +209,38 @@ fn faders_buses_sends_mute_and_solo() {
 }
 
 #[test]
+fn soloing_a_bus_keeps_what_is_sent_to_it() {
+    // Two tracks of 0.25 that are heard dry, the first also in `echo` at
+    // half, and that in `hall`.
+    let mut p = Project::new("t", 120.0);
+    let [a, b] = ["a", "b"].map(|n| p.add_track(n, TrackKind::Instrument, 0.0));
+    let [echo, hall, drums] = ["echo", "hall", "drums"].map(|n| p.add_track(n, TrackKind::Bus, 0.0));
+    for t in [a, b] {
+        p.set_instrument(t, &dc());
+        p.add_notes(t, 0, PPQ, "", vec![]);
+    }
+    p.track_mut(b).unwrap().output = Some(drums);
+    let half = |to, pre| Send { to, gain_db: -6.0206, pre };
+    p.track_mut(a).unwrap().sends.push(half(echo, false));
+    p.track_mut(echo).unwrap().sends.push(half(hall, true));
+    let end = |p: &Project| bounce(p).left[BEAT - 1];
+    let solo = |p: &mut Project, t| p.tracks.iter().map(|t| t.id).collect::<Vec<_>>().into_iter().for_each(|i| {
+        p.track_mut(i).unwrap().strip.solo = i == t;
+    });
+    assert!(near(end(&p), 0.25 + 0.25 + 0.125 + 0.0625));
+    for (soloed, heard) in [(echo, 0.1875), (hall, 0.0625), (drums, 0.25), (a, 0.4375), (b, 0.25)] {
+        solo(&mut p, soloed);
+        assert!(near(end(&p), heard), "{soloed}: {} instead of {heard}", end(&p));
+    }
+    // Muted is muted, and a send that leads elsewhere is not opened.
+    solo(&mut p, drums);
+    p.track_mut(a).unwrap().sends.push(half(drums, true));
+    assert!(near(end(&p), 0.375), "{}", end(&p));
+    p.track_mut(a).unwrap().strip.mute = true;
+    assert!(near(end(&p), 0.25), "{}", end(&p));
+}
+
+#[test]
 fn routing_loops_are_harmless() {
     let mut p = Project::new("t", 120.0);
     let a = p.add_track("a", TrackKind::Bus, 0.0);
@@ -219,6 +251,13 @@ fn routing_loops_are_harmless() {
     p.track_mut(b).unwrap().sends.push(Send { to: b, gain_db: 0.0, pre: false });
     p.add_notes(a, 0, PPQ, "", vec![]);
     bounce(&p);
+    // A ring that never reaches the master, and a side chain from it.
+    p.track_mut(a).unwrap().output = Some(a);
+    let fx = p.add_insert(a, &side_fx());
+    p.device_mut(fx).unwrap().sidechain = Some(MASTER);
+    assert!(side_chain_loops(&p, fx, MASTER));
+    let o = RenderOptions { tail: 0.0, helpers: 0, ..Default::default() };
+    render(&p, &o, |_| true);
 }
 
 #[test]
