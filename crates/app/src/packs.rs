@@ -291,6 +291,61 @@ pub mod tests {
     }
 
     #[test]
+    fn an_instrument_takes_its_effects_with_it_when_it_goes() {
+        let dir = std::env::temp_dir().join(format!("innards-swap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let g = graft(&Library::at(&dir), &someone_elses(&dir, true), 0).expect("comes out");
+        let organ = |name: &str, fx: &str| {
+            let mut o = g.organ.clone();
+            o.name = name.into();
+            Arc::make_mut(&mut o.chain[0].patch).name = name.into();
+            o.chain[1] = Device::new(2, innards_devices::patch(fx).expect("an effect"));
+            o
+        };
+        let mut p = Pack { card: Card { name: "Three".into(), ..Default::default() }, samples: g.samples.clone(), ..Default::default() };
+        p.organs = vec![organ("One", "hall"), organ("Two", "echo"), organ("Three", "choir")];
+        let file = dir.join("Three.transplant");
+        p.save(&file).expect("saves");
+
+        let mut d = crate::desk::Desk::offline();
+        d.open(crate::fixture::song(), None);
+        let t = d.p.tracks.iter().find(|t| t.instrument.is_some() && !t.clips.is_empty()).expect("a track").id;
+        d.select_track(t);
+        let track = |d: &crate::desk::Desk| d.p.track(t).expect("still there").clone();
+        let own: Vec<u64> = track(&d).inserts.iter().map(|d| d.id).collect();
+        let fx = |d: &crate::desk::Desk| {
+            let of = |d: &&Device| !own.contains(&d.id);
+            track(d).inserts.iter().filter(of).map(|d| d.patch.name.clone()).collect::<Vec<_>>()
+        };
+        let name = |fx: &str| vec![innards_devices::patch(fx).expect("an effect").name.clone()];
+        use crate::desk::Room;
+        d.put_organ(&file, 0, Room::Swap);
+        // A knob of the first one's effect moves.
+        let hall = track(&d).inserts.iter().find(|d| !own.contains(&d.id)).expect("hall").id;
+        d.edit("Automate", |p| {
+            let to = innards_song::Target::Param { device: hall, name: "mix".into() };
+            if let Some(t) = p.track_mut(t) {
+                t.lane_mut(to).insert(innards_song::Point::new(0.0, 0.5));
+            }
+        });
+        d.put_organ(&file, 1, Room::Swap);
+        assert_eq!(fx(&d), name("echo"));
+        assert!(track(&d).automation.iter().all(|l| !matches!(l.target, innards_song::Target::Param { device, .. } if device == hall)));
+        d.undo();
+        assert_eq!(fx(&d), name("hall"));
+        assert_eq!(track(&d).automation.len(), 1 + crate::fixture::song().track(t).map_or(0, |t| t.automation.len()));
+        d.put_organ(&file, 2, Room::Swap);
+        d.put_organ(&file, 2, Room::Swap);
+        assert_eq!(fx(&d), name("choir"));
+        assert!(own.iter().all(|id| track(&d).inserts.iter().any(|d| d.id == *id)), "the user's own stay");
+        // The same when one from the shelf takes the place.
+        let i = track(&d).instrument.as_ref().expect("Three").id;
+        crate::parts::plate::replace(&mut d, i, &innards_devices::patch("chip").expect("chip"), None);
+        assert_eq!(fx(&d), [""; 0]);
+        std::fs::remove_dir_all(&dir).expect("gone");
+    }
+
+    #[test]
     fn packs_are_kept_replaced_and_taken_out() {
         let dir = std::env::temp_dir().join(format!("innards-packs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

@@ -5,7 +5,7 @@
 mod fields;
 mod map;
 
-use innards_dsp::{Config, Zone};
+use innards_dsp::Zone;
 use innards_engine::{NodeId, level_key, node_key};
 use innards_ui::theme::{self, Hue};
 use innards_ui::widgets::{Button, ScrollArea};
@@ -64,12 +64,6 @@ fn span(zones: &[Zone], kit: bool) -> (u8, u8) {
     (first, last)
 }
 
-/// One recording for the whole keyboard, written as a zone that can be edited.
-fn spelled_out(c: &mut Config, root: f32, looped: bool) {
-    if let Some(sample) = c.sample.take().filter(|_| c.zones.is_empty()) {
-        c.zones.push(Zone { sample, root, looped, ..Default::default() });
-    }
-}
 
 impl Zones {
     pub fn show(&mut self, ui: &mut Ui, desk: &mut Desk, r: Rect, device: u64, path: &[NodeId], node: NodeId) {
@@ -148,7 +142,8 @@ impl Zones {
         let at = r.take_right(aw);
         if add.show(ui, at).clicked {
             let key = self.free_key(s);
-            let to = s.sampler.at(At::Pad(key));
+            // The first may have to share the keys with one for all of them.
+            let to = s.sampler.at(if s.zones.is_empty() { At::Gap(key, 50) } else { At::Pad(key) });
             self.chosen = None;
             desk.pick = Some(Wish { to, near: ui.p.to_window().apply_rect(at) });
         }
@@ -187,7 +182,7 @@ impl Zones {
         let at = Rect::from_center(r.center() + vec2(0.0, 16.0), b.width(ui, 28.0), 28.0);
         if b.show(ui, at).clicked {
             let (root, looped) = desk.p.samples.get(name).map_or((60.0, false), |s| (s.root, s.loop_points.is_some()));
-            desk.edit("Make a zone", |p| s.sampler.change(p, |c| spelled_out(c, root, looped)));
+            desk.edit("Make a zone", |p| s.sampler.change(p, |c| zones::spelled_out(c, root, looped)));
             self.chosen = Some(0);
         }
     }

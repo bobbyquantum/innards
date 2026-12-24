@@ -1,7 +1,7 @@
 //! The strip above the waveform and the controls below it.
 
 use innards_song::file::FACTORY;
-use innards_song::{Content, proper_name};
+use innards_song::proper_name;
 use innards_ui::theme;
 use innards_ui::widgets::{Button, NumberField, ScrollArea, Segmented, Slider, Switch, TextField, TextStatus, Unit, ValueRange, section};
 use innards_ui::{Align, Icon, Path, Rect, Tip, Ui, rect, vec2};
@@ -220,11 +220,7 @@ impl SampleView {
         let row = rows.next();
         let switch = Switch::new("Play backwards").tip("Only this clip; the recording stays as it is.");
         if switch.show(ui, row, &mut on).edit.changed {
-            desk.edit("Play backwards", |p| {
-                if let Some(Content::Audio(a)) = p.clip_mut(w.id).map(|c| &mut c.content) {
-                    a.reverse = on;
-                }
-            });
+            desk.edit("Play backwards", |p| super::subject::reverse(p, w.id));
         }
     }
 

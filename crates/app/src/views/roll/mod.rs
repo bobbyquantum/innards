@@ -126,6 +126,8 @@ pub struct Roll {
     drew: f64,
     /// Drum whose menu is open.
     menu_row: Option<u8>,
+    /// The clip where one row is alone, and its notes before that.
+    soloed: Option<(u64, Arc<Vec<Note>>)>,
     /// Key played on the drawn keyboard.
     keyed: Option<u8>,
     stepping: commands::Stepping,
@@ -348,6 +350,8 @@ impl Roll {
         let notes = Arc::new(p.notes);
         picked.notes = notes.clone();
         drop(old);
+        // A tool that is open goes on from these; it doesn't take them back.
+        self.tools.note_change();
         let change = |p: &mut innards_song::Project| {
             if let Some(c) = p.clip_mut(clip) {
                 c.content = Content::Notes(notes);

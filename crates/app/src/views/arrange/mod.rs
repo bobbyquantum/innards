@@ -128,6 +128,8 @@ pub struct Arrange {
     held: Option<(String, std::sync::Arc<innards_dsp::Sample>)>,
     /// What the context menu is about.
     menu_on: (Hit, Tick),
+    /// The very place, regardless of the grid.
+    menu_at: Tick,
     rename: Option<(Named, String)>,
     /// The text field has had the focus.
     renamed: bool,
@@ -184,6 +186,7 @@ impl Default for Arrange {
             aim: None,
             held: None,
             menu_on: (Hit::Nothing, 0),
+            menu_at: 0,
             rename: None,
             renamed: false,
             chosen: Chosen::default(),

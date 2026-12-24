@@ -157,8 +157,7 @@ impl Shell {
             self.desk.follow = !self.desk.follow;
         }
         if ui.command(t("All sound off").shortcut("cmd+.").icon(Icon::Mute)) {
-            self.desk.stop();
-            self.desk.studio.panic();
+            self.desk.silence();
         }
         if ui.command(t("Play notes with the letter keys").shortcut("cmd+shift+k").icon(Icon::Piano)) {
             self.keys.on = !self.keys.on;

@@ -93,6 +93,8 @@ pub(crate) enum Cmd {
     Click(bool),
     Record(bool),
     Live(u64, Event),
+    /// The same for notes that nobody plays, and that aren't recorded.
+    Strike(u64, Event),
     /// Which track feeds the second tap; 0 = none.
     Focus(u64),
     /// Kill all sound and state.
@@ -1145,12 +1147,9 @@ impl AudioSide {
                     if self.record && self.playing && let Some(tick) = self.recorded_tick(ev) {
                         let _ = self.link.recorded.push((track, tick, ev));
                     }
-                    self.calm = 0;
-                    self.alone = false;
-                    if self.live.len() < self.live.capacity() {
-                        self.live.push((track, ev));
-                    }
+                    self.play(track, ev);
                 }
+                Cmd::Strike(track, ev) => self.play(track, ev),
                 Cmd::Audition(s) => {
                     self.end_audition();
                     self.audition = s.map(|s| (s, 0.0));
@@ -1161,6 +1160,14 @@ impl AudioSide {
                     }
                 }
             }
+        }
+    }
+
+    fn play(&mut self, track: u64, ev: Event) {
+        self.calm = 0;
+        self.alone = false;
+        if self.live.len() < self.live.capacity() {
+            self.live.push((track, ev));
         }
     }
 

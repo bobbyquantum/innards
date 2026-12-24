@@ -67,8 +67,9 @@ impl Library {
         Self::saved_in(&self.root.join("parts"))
     }
 
-    /// Keep a piece of wiring; tells the name it got. Never replaces another.
-    pub fn save_part(&self, p: &innards_engine::Patch, name: &str) -> Result<String, String> {
+    /// Keep a piece of wiring, with its sounds as in [`Self::save_device`];
+    /// tells the name it got. Never replaces another.
+    pub fn save_part(&self, p: &innards_engine::Patch, name: &str, sounds: &SamplePool) -> Result<String, String> {
         let clean = self.place_for(name).ok_or("it needs a name")?.name;
         let taken: Vec<String> = self.parts().iter().map(|s| s.name.to_lowercase()).collect();
         let all = (2..).map(|i| format!("{clean} {i}"));
@@ -77,7 +78,7 @@ impl Library {
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let mut p = p.clone();
         p.name = name.clone();
-        write_text(&dir.join(format!("{name}.device")), &file::save(&Arc::new(p)))?;
+        write_device(&dir, &name, Device::new(1, Arc::new(p)), sounds)?;
         Ok(name)
     }
 
@@ -126,16 +127,7 @@ impl Library {
         p.name = new.name.clone();
         p.meta.voice = Some(d.voice);
         fs::create_dir_all(self.devices_dir()).map_err(|e| plain(&e))?;
-        let mut played = Vec::new();
-        mentioned(&patch, &mut played);
-        if played.iter().any(|n| sounds.get(n).is_some() && !n.starts_with(innards_song::file::FACTORY)) {
-            let kept = Device { voice: d.voice, ..Device::new(1, patch) };
-            let organ = Organ { name: new.name.clone(), words: String::new(), chain: vec![kept] };
-            new.path = self.devices_dir().join(format!("{}.{ORGAN}", new.name));
-            Pack { organs: vec![organ], samples: sounds.clone(), ..Default::default() }.save(&new.path)?;
-        } else {
-            write_text(&new.path, &file::save(&patch))?;
-        }
+        new.path = write_device(&self.devices_dir(), &new.name, Device { voice: d.voice, ..Device::new(1, patch) }, sounds)?;
         // It may have been the other kind of file.
         if let Some(old) = old.filter(|o| o.path != new.path && o.path.extension() != new.path.extension()) {
             let _ = fs::remove_file(old.path);
@@ -184,6 +176,22 @@ impl Library {
         let _ = fs::create_dir_all(&self.root);
         let _ = write_text(&self.root.join("recent.txt"), &text.join("\n"));
     }
+}
+
+/// Write a device that has no settings, in one file with the sounds that only
+/// this song has, if it plays any; tells where.
+fn write_device(dir: &Path, name: &str, d: Device, sounds: &SamplePool) -> Result<PathBuf, String> {
+    let mut played = Vec::new();
+    mentioned(&d.patch, &mut played);
+    let own = played.iter().any(|n| sounds.get(n).is_some() && !n.starts_with(innards_song::file::FACTORY));
+    let at = dir.join(format!("{name}.{}", if own { ORGAN } else { "device" }));
+    if own {
+        let organ = Organ { name: name.into(), words: String::new(), chain: vec![d] };
+        Pack { organs: vec![organ], samples: sounds.clone(), ..Default::default() }.save(&at)?;
+    } else {
+        write_text(&at, &file::save(&d.patch))?;
+    }
+    Ok(at)
 }
 
 /// Make knob settings the defaults of the patch.

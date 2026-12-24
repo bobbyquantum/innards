@@ -40,14 +40,23 @@ isn't urgent goes through `innards_host::work`, in pieces of some milliseconds.
   128 or 16384 places, one without ends (three ways of counting), or a button. Values go through
   `moves.rs` like those of a hand and are let go after 0.8 seconds of silence;
   that is also the end of the undo step. A control that is linked loses its
-  other meaning, even wheel (1) and pedal (64). Names of controllers only count
-  when several are connected.
+  other meaning, even wheel (1) and pedal (64). If the controller isn't there,
+  any other one stands in for it, except with those two, which are for playing.
 * `desk/midi_file.rs` — MIDI files in and out; the format is `innards_song::smf`.
   `gm.rs` has the device for each of the 128 standard instruments and drum kits,
   and the number for each device. A file joins an open song at the playhead (or
   where it was dropped) as one undo step and leaves its tempo alone; the notes
   then follow the song's bars.
 * `take.rs` — from recorded events or sound to clips: latency, loops, count-in.
+  Notes know their tick, but a microphone hears everything in one go, and its
+  sound is laid along the song as that was heard. So its take ends (and is kept)
+  when the playhead, the tempo played so far, or a loop that has gone round
+  changes, or when the output becomes another one. If the song only slips,
+  because the computer was too busy, the take is two clips that meet there. Only
+  notes played on the take's own track are in it, not those one hears while
+  editing (`Desk::strike`), and the hands stay on that track meanwhile.
+* `desk/luggage.rs` — the sounds that whatever was copied needs, for pasting it
+  into another song, under another name if that is taken there.
 * `tape.rs` — the way of the microphone's sound: the audio callback fills a
   queue, a thread empties it into memory and the recovery folder, and keeps the
   outline that the arrangement draws meanwhile. All of a take is in memory, and
@@ -177,6 +186,10 @@ drag); tests are in `shell/fingers.rs`.
   Clips of notes cover what they are put on. The ends of two sounds that overlap
   go over into each other (`ops::lay`), as long as the overlap is; sounds that
   someone laid on top of each other before leave each other alone.
+  A recording begins at a second of its file (`AudioClip::start`), never at a
+  beat (`offset` is for loops and notes; `Clip::pin` turns one into the other):
+  so a new tempo doesn't move what one hears. What was shown to its end still is
+  afterwards (`ops::keep_ends`, after every edit). `desk::torture` watches both.
   The curve button on each head shows how many controls of the track are
   automated and opens their lanes (also `a`); hidden, they shimmer through the
   clips. The curve button above the heads does that for all tracks (`⇧a`). The
@@ -187,12 +200,20 @@ drag); tests are in `shell/fingers.rs`.
   drag, ⌥-drag, ⌘D, ⌘C/⌘V (also onto another lane), arrows, ⌫, ⌘-click or `s` to
   cut, `j` to join. Its right end stretches it, with ⌥ it repeats. Below the
   header one edits points as ever.
+  Stretching a clip works on what it plays and two seconds around that, not on
+  the whole recording. Time that is put in is empty, and curves stand still in
+  it; where time is taken out, a curve goes on from what it had come to.
   Clips that are moved, copied or pasted take the automation under them along,
   unless the link beside the magnet is off. On another track that is volume, pan,
   sends to the same bus and what a keyboard bends; knobs of devices stay.
 * **roll** — piano roll / drum grid / lyrics / velocity and per-clip tools
   (quantise, humanise, swing, legato, scale lock, chords stamp, strum, invert,
-  reverse, stretch). Notes ignite when played.
+  reverse, stretch). Notes ignite when played. With nothing picked, commands are
+  for the notes one can hear, and only what needs the room makes a clip longer.
+  The line of words has one place for each chord (`innards_song::score::chords`,
+  as the voices see it). Typing changes the notes whose words are different, and
+  moves later ones only if there are more or fewer syllables (`notes/words.rs`).
+  Under a note stand the sounds that are sung, or “?” if the singer can't read it.
   The strip under the notes shows velocity or any fader or knob of the track:
   what is automated already is one click away, "Automate a knob" lists the rest.
   It is the lane of the arrangement, over the time of the clip.
@@ -252,9 +273,10 @@ drag); tests are in `shell/fingers.rs`.
   of packs (a `Graft`: devices with their sounds); `shell/donor.rs` has the two
   dialogs: making one, and the card of one that arrived or is kept. Whoever has
   a pack file pushes it to `Desk::arrived`; whoever wants to make one sets
-  `Desk::giving`. The browser lists them in a section of their own. Devices
-  that the user saves with sounds of their own are `.organ` files, too. The
-  format and who owns what: `docs/FORMAT.md`.
+  `Desk::giving`. The effects that an instrument brought go again when another
+  takes its place (`Desk::brought_by`, until the song is closed). The browser
+  lists them in a section of their own. Devices that the user saves with sounds
+  of their own are `.organ` files, too. The format and who owns what: `docs/FORMAT.md`.
 * **palette** — ⌘K: every command, device, preset, song, track by name.
 
 ## Checking

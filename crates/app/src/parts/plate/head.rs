@@ -1,7 +1,7 @@
 //! The top edge of a faceplate: power, name, presets, voices, side chain.
 
 use innards_devices::Preset;
-use innards_song::{Device, Track, proper_name, side_chain_loops};
+use innards_song::{Device, Project, Track, proper_name, side_chain_loops};
 use innards_ui::widgets::*;
 use innards_ui::{Align, Edit, Icon, Id, Key, Placement, Rect, Sense, Tip, Ui, rect, theme, vec2};
 
@@ -306,13 +306,7 @@ impl Plate {
             ui.request_redraw();
         }
         if wish.reset {
-            desk.edit("Reset knobs", |p| {
-                if let Some(d) = p.device_mut(id) {
-                    d.params.clear();
-                    d.preset = None;
-                    d.voice = d.patch.meta.voice.unwrap_or_default();
-                }
-            });
+            desk.edit("Reset knobs", |p| reset(p, id));
         }
         if wish.save {
             self.head.keep.ask(ui, &d, r);
@@ -562,6 +556,17 @@ impl Plate {
     }
 }
 
+/// All knobs as the device came, but in the key of the song.
+fn reset(p: &mut Project, id: u64) {
+    let key = p.key;
+    if let Some(d) = p.device_mut(id) {
+        d.params.clear();
+        d.preset = None;
+        d.voice = d.patch.meta.voice.unwrap_or_default();
+        crate::parts::dress(d, None, key);
+    }
+}
+
 #[derive(Default)]
 struct Wish {
     rename: bool,
@@ -676,5 +681,21 @@ fn voices(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, d: &Device, r: Rect) {
                 d.voice = v;
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knobs_that_are_reset_stay_in_the_key_of_the_song() {
+        let mut p = Project { key: innards_song::Key { root: 6, scale: 2 }, ..Default::default() };
+        let track = p.add_track("Voice", innards_song::TrackKind::Audio, 0.0);
+        let id = p.add_insert(track, &innards_devices::patch("choir").expect("a choir"));
+        let of = |p: &Project| p.device(id).map(|d| (d.1.param("key"), d.1.param("scale"), d.1.params.len())).expect("a device");
+        p.device_mut(id).expect("a device").params.insert("mix".into(), 0.1);
+        reset(&mut p, id);
+        assert_eq!(of(&p), (Some(6.0), Some(2.0), 2));
     }
 }

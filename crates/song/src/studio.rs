@@ -555,6 +555,11 @@ impl Studio {
         self.touch();
         self.push(Cmd::Live(track, ev));
     }
+    /// The same to hear what is being edited: it isn't recorded.
+    pub fn strike(&self, track: u64, ev: Event) {
+        self.touch();
+        self.push(Cmd::Strike(track, ev));
+    }
     /// Track that [`LiveSender`]s play; 0 = none.
     pub fn set_live_target(&self, track: u64) {
         self.live_target.store(track, Ordering::Relaxed);

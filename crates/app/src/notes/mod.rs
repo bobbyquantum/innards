@@ -7,14 +7,15 @@
 pub mod harmony;
 mod make;
 mod shape;
+mod words;
 
 use std::collections::BTreeSet;
 
-use innards_dsp::singer;
 use innards_song::{Note, Tick};
 
 pub use make::{Feel, Melody, euclid};
 pub use shape::{Arp, Strum};
+pub use words::Line;
 
 /// Shortest note anything here leaves behind (a 128th).
 pub const SHORTEST: Tick = 30;
@@ -219,7 +220,8 @@ impl Phrase {
         self.notes.len() > from
     }
 
-    /// Join picked notes of the same key into one, over any gap.
+    /// Join picked notes of the same key into one, over any gap. It sings the
+    /// words of all.
     pub fn join(&mut self) {
         let mut order: Vec<usize> = self.pick.iter().copied().collect();
         order.sort_by_key(|&i| (self.notes[i].key, self.notes[i].start));
@@ -230,6 +232,13 @@ impl Phrase {
                 Some(f) => {
                     let end = self.notes[f].end().max(self.notes[i].end());
                     self.notes[f].len = end - self.notes[f].start;
+                    let more = std::mem::take(&mut self.notes[i].lyric);
+                    let words = &mut self.notes[f].lyric;
+                    match (words.trim(), more.trim()) {
+                        (_, "" | "-") => {}
+                        ("" | "-", more) => *words = more.to_string(),
+                        (_, more) => words::add(words, more),
+                    }
                     drop.insert(i);
                 }
                 None => first = Some(i),
@@ -238,56 +247,9 @@ impl Phrase {
         self.retain(|i, _| !drop.contains(&i));
     }
 
-    // ---- words --------------------------------------------------------------------------
-
-    /// Picked positions in singing order.
+    /// Picked positions in time.
     pub fn order(&self) -> Vec<usize> {
         self.chords(0).into_iter().flatten().collect()
-    }
-
-    /// Lay words on the picked notes, one syllable each; notes without one
-    /// are cleared.
-    pub fn sing(&mut self, syllables: &[String]) {
-        for (n, i) in self.order().into_iter().enumerate() {
-            self.notes[i].lyric = syllables.get(n).cloned().unwrap_or_default();
-        }
-    }
-
-    /// Words of all notes in order, whose they are, and which are picked.
-    fn lyrics(&self) -> (Vec<&str>, Vec<usize>, Vec<usize>) {
-        let order = Self::new(self.notes.clone(), (0..self.notes.len()).collect()).order();
-        let picked = (0..order.len()).filter(|n| self.pick.contains(&order[*n])).collect();
-        (order.iter().map(|i| self.notes[*i].lyric.as_str()).collect(), order, picked)
-    }
-
-    /// Whether all picked notes with words on them are sung this way.
-    pub fn is_sung(&self, way: singer::Way) -> bool {
-        let (words, _, picked) = self.lyrics();
-        singer::is_marked(&words, &picked, way)
-    }
-
-    /// Write or take away a sign for how the picked notes are sung.
-    pub fn sing_like(&mut self, sign: &singer::Sign, on: bool) {
-        let (words, order, picked) = self.lyrics();
-        for (i, l) in order.into_iter().zip(singer::mark(&words, &picked, sign, on)) {
-            self.notes[i].lyric = l;
-        }
-    }
-
-    /// The words on the picked notes as one line.
-    pub fn words(&self) -> String {
-        let mut out = String::new();
-        for i in self.order() {
-            let l = self.notes[i].lyric.as_str();
-            if l.is_empty() {
-                continue;
-            }
-            if !out.is_empty() && (l.starts_with('-') || !out.ends_with('-') || out.ends_with(" -")) {
-                out.push(' ');
-            }
-            out.push_str(l);
-        }
-        out
     }
 }
 

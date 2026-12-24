@@ -6,7 +6,7 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
@@ -30,7 +30,7 @@ const EVERY: Duration = Duration::from_millis(50);
 const SYNC: Duration = Duration::from_secs(3);
 
 /// Where a take belongs in the song.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Spot {
     pub track: u64,
     /// Song position where it begins.
@@ -39,6 +39,21 @@ pub struct Spot {
     pub heard_from: Option<f64>,
     /// Seconds of count-in before it.
     pub count: f64,
+    /// The loop that the song went round in.
+    #[serde(default)]
+    pub looped: Option<(Tick, Tick)>,
+    #[serde(default)]
+    pub slips: Vec<Slip>,
+}
+
+/// The song stood still for a moment while the microphone went on: the
+/// computer was too busy, or the output became another one.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Slip {
+    /// Seconds of the song that were played since the take began.
+    pub at: f64,
+    /// Seconds that the sound is late from there on.
+    pub by: f64,
 }
 
 /// What a microphone heard.
@@ -167,7 +182,7 @@ impl Outline {
 }
 
 /// Everything needed to make a clip of the file with the sound.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Memo {
     sample_rate: f32,
     first: Option<f64>,
@@ -181,6 +196,13 @@ pub struct Head {
     queue: Arc<ArrayQueue<[f32; 2]>>,
     /// When the first frame was in the air (f64 bits); NaN = not yet.
     first: Arc<AtomicU64>,
+    /// When the next one should be (the same).
+    next: Arc<AtomicU64>,
+    /// The last frames came later than that.
+    late: Arc<AtomicBool>,
+    /// Something other than zeros has come.
+    sound: Arc<AtomicBool>,
+    rate: f64,
     /// Frames on the tape.
     long: Arc<AtomicUsize>,
     /// Between the thread that empties the queue and the interface.
@@ -191,16 +213,50 @@ impl Head {
     fn new(sample_rate: f32) -> Self {
         // Enough for the machine to be busy with something else for a while.
         let queue = Arc::new(ArrayQueue::new(sample_rate as usize * 20));
-        Self { queue, first: Arc::new(AtomicU64::new(f64::NAN.to_bits())), long: Arc::default(), outline: Arc::default() }
+        let never = || Arc::new(AtomicU64::new(f64::NAN.to_bits()));
+        Self {
+            queue,
+            first: never(),
+            next: never(),
+            late: Arc::default(),
+            sound: Arc::default(),
+            rate: sample_rate as f64,
+            long: Arc::default(),
+            outline: Arc::default(),
+        }
     }
 
     /// Frames heard at `when` (of the first) in seconds.
     pub fn put(&self, when: f64, frames: impl Iterator<Item = [f32; 2]>) {
         if self.first().is_none() {
             self.first.store(when.to_bits(), Ordering::Relaxed);
+            self.next.store(when.to_bits(), Ordering::Relaxed);
         }
+        let mut next = f64::from_bits(self.next.load(Ordering::Relaxed));
+        // Frames that were lost on the way leave a gap: what comes after it
+        // stays where it was in time. A single time can be wrong, and clocks
+        // run a little differently; both are no gap.
+        let gap = when - next;
+        let late = (0.02..2.0).contains(&gap);
+        if !late {
+            let little = 2e-4 * frames.size_hint().0 as f64 / self.rate;
+            next += gap.clamp(-little, little);
+        } else if self.late.load(Ordering::Relaxed) {
+            for _ in 0..(gap * self.rate) as usize {
+                let _ = self.queue.push([0.0; 2]);
+            }
+            next = when;
+        }
+        self.late.store(late && next < when, Ordering::Relaxed);
+        let (mut count, mut sound) = (0, false);
         for f in frames {
             let _ = self.queue.push(f);
+            count += 1;
+            sound |= f != [0.0; 2];
+        }
+        self.next.store((next + count as f64 / self.rate).to_bits(), Ordering::Relaxed);
+        if sound {
+            self.sound.store(true, Ordering::Relaxed);
         }
     }
 
@@ -260,10 +316,15 @@ impl Tape {
 
     /// Say where the take belongs; again whenever more is known.
     pub fn belongs(&mut self, spot: Spot) {
-        if self.spot != Some(spot) {
-            self.spot = Some(spot);
+        if self.spot.as_ref() != Some(&spot) {
+            self.spot = Some(spot.clone());
             self.order(Order::Spot(spot));
         }
+    }
+
+    /// So many seconds have come, and nothing but zeros.
+    pub fn is_silent_for(&self, seconds: f32) -> bool {
+        !self.head.sound.load(Ordering::Relaxed) && self.head.long.load(Ordering::Relaxed) as f32 > seconds * self.sample_rate
     }
 
     /// Nothing more should be recorded on it.
@@ -361,9 +422,9 @@ impl Reel {
             self.copy = Some(Backup { dir, file, written: 0, synced: Instant::now() });
         }
         let Some(c) = &mut self.copy else { return Ok(()) };
-        if let Some(spot) = self.spot {
-            let memo = Memo { sample_rate: self.sample_rate, first: self.head.first(), spot };
-            if self.told != Some(memo) {
+        if let Some(spot) = &self.spot {
+            let memo = Memo { sample_rate: self.sample_rate, first: self.head.first(), spot: spot.clone() };
+            if self.told.as_ref() != Some(&memo) {
                 let text = ron::to_string(&memo).map_err(std::io::Error::other)?;
                 write_text(&c.dir.join(MEMO), &text).map_err(std::io::Error::other)?;
                 self.told = Some(memo);
@@ -412,6 +473,28 @@ pub fn forget(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lost_frames_leave_a_gap_and_wrong_times_do_not() {
+        let block = 480;
+        // Blocks of a hundredth of a second, each full of its own number.
+        let taped = |when: &dyn Fn(usize) -> f64| {
+            let tape = Tape::new(48_000.0);
+            for i in 0..200 {
+                tape.head.put(when(i), (0..block).map(|_| [i as f32 + 1.0; 2]));
+            }
+            tape.finish().sound.left
+        };
+        // Clocks that run apart by one in ten thousand, that jump about, and
+        // one time that is wrong.
+        let even = |i: usize| i as f64 * 0.010001 + 0.003 * (i as f64 * 1.3).sin() + if i == 50 { 0.2 } else { 0.0 };
+        assert_eq!(taped(&even).len(), 200 * block);
+        // A tenth of a second is lost.
+        let sound = taped(&|i| i as f64 * 0.01 + if i >= 100 { 0.1 } else { 0.0 });
+        assert_eq!(sound.len(), 210 * block);
+        let at = sound.iter().position(|x| *x == 151.0).unwrap();
+        assert!(at.abs_diff(160 * block) < 50, "{at}");
+    }
 
     #[test]
     fn one_channel_is_kept_once_and_two_are_when_they_differ() {

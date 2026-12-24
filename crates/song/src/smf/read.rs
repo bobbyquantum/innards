@@ -622,10 +622,12 @@ impl Line {
                 _ if plain => {}
                 _ => {
                     let text = words.iter().map(|w| w.1.replace(['\r', '/', '\\'], "\n")).collect::<String>();
-                    m.about = format!("{}\n\n{}", m.about, text.trim()).trim().chars().take(20_000).collect();
-                    remarks.push("The words in the file fit the notes of no part, so they are in the notes about the song.".into());
+                    m.words = format!("{}\n\n{}", m.words, text.trim()).trim().chars().take(20_000).collect();
                 }
             }
+        }
+        if !m.words.is_empty() {
+            remarks.push("The words in the file fit the notes of no part, so they are in the notes about the song.".into());
         }
     }
 

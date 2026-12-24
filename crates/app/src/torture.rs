@@ -439,6 +439,18 @@ fn compare(d: &mut Desk, what: &str) {
     d.sync();
 }
 
+/// Recordings begin where they did in their file, unless somebody pulled or
+/// cut them: what else is done to the song around them doesn't matter.
+fn check_sounds(was: &Project, p: &Project, step: &str, what: &str) {
+    let cuts = ["sample", "draw", "shift", "duplicate", "paste", "split", "join", "resize", "make loop", "unloop", "delete time"];
+    for c in p.tracks.iter().flat_map(|t| &t.clips) {
+        let Content::Audio(a) = &c.content else { continue };
+        assert!(c.loop_len.is_some() || c.offset == 0, "{what}: begins somewhere in beats, which the tempo moves");
+        let Some(Content::Audio(o)) = was.clip(c.id).map(|w| &w.1.content).filter(|_| !cuts.contains(&step)) else { continue };
+        assert_eq!((o.start, o.rate, o.reverse), (a.start, a.rate, a.reverse), "{what}: another part of it");
+    }
+}
+
 fn torture(seed: u64, steps: usize) {
     let kinds = devices();
     let mut r = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
@@ -449,11 +461,12 @@ fn torture(seed: u64, steps: usize) {
     let mut log: Vec<&str> = Vec::new();
     let mut base = (text(&d.p), 0);
     for i in 0..steps {
-        let (before, n) = (text(&d.p), d.history.revision);
+        let (before, n, was) = (text(&d.p), d.history.revision, d.p.clone());
         let what = step(&mut d, &mut r, &kinds);
         log.push(what);
         let trail = || format!("seed {seed}, step {i}, {:?}", &log[log.len().saturating_sub(4)..]);
         check(&d.p, &trail());
+        check_sounds(&was, &d.p, what, &trail());
         if d.history.revision != n {
             base.1 += 1;
             let after = text(&d.p);

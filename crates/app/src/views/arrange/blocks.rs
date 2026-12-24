@@ -134,9 +134,12 @@ impl Arrange {
 
     /// Onto the lane chosen last, or where they came from.
     pub(super) fn paste_blocks(&mut self, ui: &mut Ui, desk: &mut Desk, at: Tick) {
-        let Clipboard::Blocks(held) = desk.clipboard.clone() else { return };
+        let Clipboard::Blocks(mut held) = desk.clipboard.clone() else { return };
         let lane = desk.p.track(self.chosen.track).filter(|t| desk.sel.track == Some(t.id));
         let onto = lane.and_then(|t| Some((t.id, t.automation.get(self.chosen.lane)?.target.clone())));
+        if onto.is_none() && !desk.copied_here() {
+            blocks::leave_devices(&mut held);
+        }
         let new = desk.edit("Paste automation", |p| blocks::paste(p, &held, at, onto));
         if new.is_empty() {
             desk.undo();
@@ -229,4 +232,5 @@ fn copy(desk: &mut Desk, picked: &[Spot]) {
     let first = held.first().map_or(0, |h| h.from);
     held.iter_mut().for_each(|h| h.from -= first);
     desk.clipboard = Clipboard::Blocks(held);
+    desk.pack_sounds([]);
 }

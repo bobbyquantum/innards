@@ -89,6 +89,7 @@ pub fn card(ui: &mut Ui, desk: &mut Desk, top: f32) {
         _ if connected.is_empty() => "None is connected. It will be found when you plug it in.".into(),
         (Hint::Turn, _) => format!("Listening to {}", connected.join(", ")),
         (Hint::GoOn, _) => "Go on turning…".into(),
+        (Hint::Wait, _) => "One moment…".into(),
         (Hint::OtherWay, _) => "Now turn it the other way.".into(),
         (Hint::Foreign, _) => "It speaks NRPN. Set it to send CC, or take another one.".into(),
     };

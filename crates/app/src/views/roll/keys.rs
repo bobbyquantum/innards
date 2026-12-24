@@ -272,7 +272,18 @@ impl Roll {
 
     pub(super) fn solo_row(&mut self, desk: &mut Desk, s: &Scene, key: u8, on: bool) {
         let mut p = self.phrase(s);
-        p.notes.iter_mut().for_each(|n| n.muted = on && n.key != key);
+        let known = self.soloed.take().filter(|(clip, _)| *clip == s.id);
+        if on {
+            p.notes.iter_mut().for_each(|n| n.muted = n.key != key);
+            // From one row to another it is still what there was before both.
+            let going_on = s.notes.iter().any(|n| is_solo(s, n.key));
+            self.soloed = known.filter(|_| going_on).or_else(|| Some((s.id, s.notes.clone())));
+        } else {
+            // What was muted before is again.
+            let was = known.map(|k| k.1).unwrap_or_default();
+            let same = |a: &Note, b: &Note| (a.start, a.len, a.key) == (b.start, b.len, b.key);
+            p.notes.iter_mut().for_each(|n| n.muted = was.iter().any(|w| same(w, n) && w.muted));
+        }
         self.put(desk, if on { "Solo row" } else { "Unsolo row" }, None, p);
     }
 

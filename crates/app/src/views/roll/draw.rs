@@ -8,7 +8,7 @@ use innards_ui::{Align, Color, Paint, Painter, Rect, Stroke, TextStyle, Ui, Vec2
 
 use super::gesture::Act;
 use super::scene::{Geo, Rows, Scene};
-use super::words::Intent;
+use super::words::{self, Intent};
 use super::{Face, Roll};
 use crate::desk::Desk;
 use crate::notes::harmony;
@@ -195,11 +195,16 @@ impl Roll {
 
     /// What doesn't fit on the notes, and how it is pronounced.
     fn draw_words(&mut self, ui: &mut Ui, s: &Scene, geo: &Geo) {
-        let phones = self.words.phones(&s.notes);
+        let mut phones = self.words.phones(&s.notes).to_vec();
+        for (said, n) in phones.iter_mut().zip(s.notes.iter()).filter(|(said, _)| *said == words::UNREAD) {
+            if self.words.is_new(&n.lyric) {
+                said.clear();
+            }
+        }
         let g = geo.grid;
         let strong = word_style(geo.row_h());
         let mut seen: Vec<(Rect, &Note, &str)> =
-            s.notes.iter().zip(phones).filter_map(|(n, said)| Some((geo.note(n, 0).filter(|r| r.intersects(g))?, n, said.as_str()))).collect();
+            s.notes.iter().zip(&phones).filter_map(|(n, said)| Some((geo.note(n, 0).filter(|r| r.intersects(g))?, n, said.as_str()))).collect();
         seen.sort_by_key(|(_, n, _)| n.start);
         ui.clip(g, 0.0, |ui| {
             // Syllables follow each other closely: nothing is written over

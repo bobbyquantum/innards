@@ -203,14 +203,8 @@ pub fn ideas(p: &Project, clip: u64) -> Vec<Option<Idea>> {
     ids.unwrap_or_default().into_iter().map(Idea::of).collect()
 }
 
-/// What each note sings. The notes of a chord sing the same words together,
-/// so a choir's lyric reads as one line; a chord note with words of its own
-/// sings those in place of the others'.
-fn syllables(notes: &[Note], seconds: impl Fn(Tick) -> f64) -> Vec<u32> {
-    let mut out = vec![0; notes.len()];
-    if notes.iter().all(|n| n.lyric.is_empty()) {
-        return out;
-    }
+/// Which notes sing one word together, in time, and the lower first.
+pub fn chords(notes: &[Note]) -> Vec<Vec<usize>> {
     let mut order: Vec<usize> = (0..notes.len()).collect();
     order.sort_by_key(|&i| (notes[i].start, notes[i].key));
     // Players roll chords a little: notes still belong together when they
@@ -222,6 +216,18 @@ fn syllables(notes: &[Note], seconds: impl Fn(Tick) -> f64) -> Vec<u32> {
             _ => chords.push(vec![i]),
         }
     }
+    chords
+}
+
+/// What each note sings. The notes of a chord sing the same words together,
+/// so a choir's lyric reads as one line; a chord note with words of its own
+/// sings those in place of the others'.
+fn syllables(notes: &[Note], seconds: impl Fn(Tick) -> f64) -> Vec<u32> {
+    let mut out = vec![0; notes.len()];
+    if notes.iter().all(|n| n.lyric.is_empty()) {
+        return out;
+    }
+    let chords = chords(notes);
     let words = |c: &Vec<usize>| c.iter().map(|&i| notes[i].lyric.as_str()).find(|l| !l.is_empty()).unwrap_or("");
     let mut line: Vec<&str> = chords.iter().map(words).collect();
     // A choir follows its highest part.
