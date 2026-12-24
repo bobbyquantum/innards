@@ -582,6 +582,8 @@ fn build() -> Project {
 
     // The whole band leans back for the first dub and forward at high water;
     // the echo is ridden up when there is nothing else left.
+    // Give the returning kit a clear downbeat while the upright keeps moving.
+    s.lane(sub, Target::Gain, &[(ASHORE - 1.2, -0.5), (ASHORE - 1.0, -3.5), (ASHORE - 0.06, -3.5), (ASHORE, -0.5)]);
     s.lane(band, Target::Gain, &[(0.0, 0.0), (TURN, 0.0), (TURN + 0.1, -1.0), (HIGH - 0.1, -1.0), (HIGH, 1.5), (GONE, 1.5), (GONE + 1.0, -1.0), (ASHORE, -4.0)]);
     s.lane(riddim, Target::Gain, &[(0.0, 0.0), (HIGH - 0.1, 0.0), (HIGH, 0.7), (GONE, 0.7), (GONE + 0.5, -3.5), (ASHORE, -5.0)]);
     s.lane(alley, Target::Gain, &[(0.0, 2.0), (GONE, 2.0), (ASHORE, -2.0)]);

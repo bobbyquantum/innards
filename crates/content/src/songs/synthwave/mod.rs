@@ -516,6 +516,8 @@ fn levels(s: &mut Composer) {
         let steps: Vec<_> = points.windows(2).flat_map(|w| [w[0], (w[1].0 - 0.02, w[0].1)]).chain(points.last().copied()).collect();
         s.lane(id, Target::Gain, &steps);
     };
+    // Leave the first two bars of the climb to the tenor.
+    ride(s, "Second lead", &[(INTRO, -1.0), (CLIMB_AT, -3.5), (CLIMB_AT + 2.0, -1.0)]);
     ride(s, "Drum bus", &[
         (INTRO, 0.5), (THEME_AT, 1.8), (VERSE_1, -0.8), (PRE_1, 0.4), (CHORUS_1, 2.2), (VERSE_2, -0.6), (PRE_2, 0.6),
         (CHORUS_2, 2.4), (BRIDGE_AT, 0.0), (LAST_AT, 2.4), (CLIMB_AT, 2.8), (HOME_AT, 0.5),

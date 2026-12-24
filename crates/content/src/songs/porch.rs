@@ -455,7 +455,7 @@ fn build() -> Project {
     // Whoever has the tune takes a step towards the microphone.
     for (t, points) in [
         (flat_top, &[(0.0, -2.5), (BANJO_TURN - 0.1, -2.5), (BANJO_TURN, -5.5), (ALL - 0.1, -5.5), (ALL, -3.0), (ALL + 8.0, -2.5)][..]),
-        (banjo, &[(BANJO_TURN, 5.5), (DOBRO_TURN - 0.1, 5.5), (DOBRO_TURN, 2.5), (ALL - 0.1, 2.5), (ALL, 3.0), (LADDER, 3.5)]),
+        (banjo, &[(BANJO_TURN, 5.5), (DOBRO_TURN - 0.1, 5.5), (DOBRO_TURN, 2.5), (ALL - 0.1, 2.5), (ALL, 1.0), (ALL + 2.0, 1.0), (ALL + 4.0, 3.125), (LADDER, 3.5)]),
         (dobro, &[(0.0, -3.0), (DOBRO_TURN - 0.1, -3.0), (DOBRO_TURN, 0.0), (ALL - 0.1, 0.0), (ALL, -2.0), (LADDER, 0.0)]),
         (electric, &[(0.0, -3.0), (DOBRO_TURN, -3.0), (ALL, -7.0), (LADDER, -4.0)]),
     ] {

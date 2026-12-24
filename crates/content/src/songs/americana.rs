@@ -565,6 +565,12 @@ fn build() -> Project {
         }
         // Two and four lean back.
         notes.iter_mut().filter(|n| matches!(n.key, TAP | SLAP) && n.vel > 0.35).for_each(|n| n.start += beats(0.018));
+        // The pedal steel takes over from the fiddle halfway through the break.
+        if at == BREAK {
+            for note in notes.iter_mut().filter(|n| n.key == SLAP && n.start >= beats(16.0)) {
+                note.vel *= 0.75;
+            }
+        }
         s.clip(drums, at, n as f64, name, n as f64, notes);
     }
     let roll = vec![innards_song::Note::new(0.0, 4.0, SWELL, 0.7), innards_song::Note::new(2.0, 1.8, SWEEP, 0.7)];

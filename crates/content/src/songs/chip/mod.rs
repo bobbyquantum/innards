@@ -523,6 +523,9 @@ fn colours(s: &mut Composer, to: &Buses) {
 
 fn transitions(s: &mut Composer, to: &Buses) {
     let t = s.audio("Air", 0.57);
+    // Keep the reverse crash close until the walls fall.
+    let spread = s.fx(t, "utility", "");
+    s.automate(t, spread, "width", &[(ZOOM - 0.5, 1.0), (ZOOM, 0.42), (WIDE - 0.125, 0.42), (WIDE, 1.0)]);
     // Placed by seconds, whatever the tempo does.
     let map = s.p.tempo_map();
     let sec = |bar: f64| map.seconds(beats(bar * 4.0) as f64);

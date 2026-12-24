@@ -351,5 +351,6 @@ fn harbour(s: &mut Composer, hall: u64) {
     s.mix(horn, -14.0, 0.55);
     // In the slack it comes from the other side of the bay.
     s.lane(horn, Target::Gain, &[(34.0, -14.0), (34.3, -19.0), (36.5, -19.0), (40.0, -14.0)]);
+    s.lane(horn, Target::Pan, &[(SLACK - 0.5, 0.55), (SLACK, -0.2), (SLACK + 3.0, -0.2), (SLACK + 4.0, 0.55)]);
     s.send(horn, hall, -3.0);
 }

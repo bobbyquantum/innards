@@ -167,7 +167,18 @@ const HALF: &str = "B... ..t.  K... ..t. | B..b ..t.  K... .ts.";
 fn beats_for(bars: usize, pattern: &str, which: &[char], key: u8, seed: u64) -> Notes {
     (0..bars / 2)
         .flat_map(|i| {
-            let p = if (i + 1) * 2 == bars { FILL } else { pattern };
+            // Stay in half time under the tongue flute until the last bar.
+            let short_fill;
+            let p = if (i + 1) * 2 != bars {
+                pattern
+            } else if pattern == HALF && bars == 4 {
+                let (first, _) = HALF.split_once('|').unwrap();
+                let (_, last) = FILL.split_once('|').unwrap();
+                short_fill = format!("{first}|{last}");
+                &short_fill
+            } else {
+                FILL
+            };
             beat(p, which, key, seed + i as u64).at(8.0 * i as f64)
         })
         .collect()

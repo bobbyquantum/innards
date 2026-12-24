@@ -136,6 +136,11 @@ fn lead(s: &mut Composer, to: &Buses) -> u64 {
     lay(s, t, ANSWER_2_AT, "Come on inside", words::ANSWER_2);
     lay(s, t, OUTRO_AT, "Under your shoe", words::LAST_WORDS);
 
+    // Catch the initial S of "Someone" two beats ahead of the downbeat.
+    for chorus in [CHORUS_1_AT, CHORUS_2_AT, ANSWER_AT] {
+        s.automate(t, d, "de-ess", &[(chorus - 0.62, 0.5), (chorus - 0.54, 0.65), (chorus - 0.4, 0.65), (chorus - 0.32, 0.5)]);
+    }
+
     // The tuner knows which key it is in.
     s.automate(t, d, "key", &steps(&[(0.0, 4.0), (ANSWER_AT - 0.6, 6.0)]));
     s.automate(t, d, "scale", &steps(&[(0.0, 1.0), (ROLL_CALL_AT, 2.0), (QUESTION_AT, 1.0)]));
