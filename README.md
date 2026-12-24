@@ -77,7 +77,9 @@ sounds come from this program, including the samples and the singers.
 * **125 devices** (listed by `innards devices`): synths, electric pianos,
   modelled strings, winds, brass and mallets, samplers, drum kits, singers, and
   effects from equaliser to spectral freeze. Each one is a patch you can open.
-* **Voices**: singers and a choir that sing the words on their notes, pitch
+* **Voices**: singers and a choir that sing the words on their notes. They plan
+  a line before they sing it, `love!` belts a word and `(love)` whispers it
+  ([Singing](docs/SINGING.md)). Pitch
   correction from invisible to full robot, harmonies, vocoder, talkbox. A
   recording can be turned into notes and words for a singer, and `puppet` lets
   another singer follow your voice as you sing.
