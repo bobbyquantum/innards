@@ -427,9 +427,9 @@ mod tests {
 
     #[test]
     fn syllables_become_words_and_lines() {
-        let l = sing(&[(0.0, 0.4, "Hel-"), (0.4, 0.8, "lo"), (0.8, 1.2, "-"), (1.2, 1.5, "(there)"), (1.5, 1.9, "you."), (2.0, 2.4, "Next!"), (4.0, 4.2, "[B AH]"), (4.3, 4.6, "one")]);
+        let l = sing(&[(0.0, 0.4, "Hel-"), (0.4, 0.8, "lo"), (0.8, 1.2, "-"), (1.2, 1.5, "(there)"), (1.5, 1.9, "you."), (2.0, 2.4, "Next!"), (4.0, 4.2, "[B AH]"), (4.3, 4.6, "one"), (4.7, 5.0, "wait[W EH Y T].")]);
         let text: Vec<String> = l.iter().map(Line::text).collect();
-        assert_eq!(text, ["Hello there you.", "Next!", "one"]);
+        assert_eq!(text, ["Hello there you.", "Next!", "one wait."]);
         assert_eq!(l[0].words[0].len(), 2);
         // The held note belongs to its syllable.
         assert_eq!(l[0].words[0][1].end, 1.2);

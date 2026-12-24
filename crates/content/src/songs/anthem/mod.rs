@@ -114,7 +114,7 @@ fn lay(c: &mut Composer, track: u64, bar: f64, name: &str, lines: Lines, up: i32
     if c.track(track).name == "Juno" {
         for note in &mut notes {
             if note.lyric.trim_end_matches(['.', ',']) == "wait" && note.len >= 3 * PPQ {
-                note.lyric = "[W EH Y T]".into();
+                note.lyric.insert_str("wait".len(), "[W EH Y T]");
             }
         }
     }

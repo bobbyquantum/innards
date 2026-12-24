@@ -85,6 +85,7 @@ down, the voice sings exactly what is written.
 | `hel-`, `lo` | one word over two notes; pronounced as the whole word |
 | `-` or empty | carries on the vowel of the note before (melisma) |
 | `[HH AH L OW]` | exactly these sounds (ARPAbet) |
+| `wait[W EH Y T]` | the same, for a word that should still be read as `wait` |
 
 * Give every syllable its own note. `singer::split_line("hello darling")` cuts a
   line into one string per note for you.

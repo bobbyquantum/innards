@@ -527,11 +527,13 @@ fn override_phones(body: &str) -> Vec<Tok> {
 }
 
 /// The syllables of one word: `hello` → `HH AX`, `L OW`. Also accepts
-/// explicit phones, `[HH AX L OW]`. Empty for text without letters.
+/// explicit phones, `[HH AX L OW]`, also after a word: that is how it looks
+/// and these are its sounds. Empty for text without letters.
 pub fn syllabify(word: &str) -> Vec<Syllable> {
     let word = word.trim();
-    if word.starts_with('[') {
-        return build(&override_phones(word));
+    if let Some(at) = word.find('[') {
+        let end = word.rfind(']').filter(|i| *i > at).unwrap_or(word.len());
+        return build(&override_phones(&word[at..end]));
     }
     let mut t = pronounce(&normalise(word));
     flap(&mut t);
@@ -545,12 +547,14 @@ fn words(text: &str) -> Vec<&str> {
     while !rest.is_empty() {
         // Signs belong to the brackets they are on.
         let signs = rest.len() - rest.trim_start_matches(|c| ways::SIGNS.iter().any(|s| s.before.starts_with(c))).len();
-        let end = if rest[signs..].starts_with('[') {
-            let shut = rest.find(']').map_or(rest.len(), |i| i + 1);
+        // Also straight after a word: `wait[W EH Y T]`.
+        let stop = rest[signs..].find(|c: char| c.is_whitespace() || c == '[').map_or(rest.len(), |i| i + signs);
+        let end = if rest[stop..].starts_with('[') {
+            let shut = rest[stop..].find(']').map_or(rest.len(), |i| stop + i + 1);
             let more = rest[shut..].find(|c: char| c.is_whitespace() || c.is_alphanumeric() || c == '[');
             shut + more.unwrap_or(rest.len() - shut)
         } else {
-            rest.find(|c: char| c.is_whitespace() || c == '[').unwrap_or(rest.len())
+            stop
         };
         out.push(&rest[..end]);
         rest = rest[end..].trim_start();
@@ -569,8 +573,9 @@ pub fn split_line(line: &str) -> Vec<String> {
             out.push(if hold.1[0] == Way::PLAIN { "-".into() } else { w.into() });
             continue;
         }
-        if hold.0[0].starts_with('[') {
-            let (from, to) = (w.find('[').unwrap_or(0), w.rfind(']').map_or(w.len(), |i| i + 1));
+        if hold.0[0].contains('[') {
+            let from = w.find('[').unwrap_or(0);
+            let to = w.rfind(']').filter(|i| *i > from).map_or(w.len(), |i| i + 1);
             let s = syllabify(&w[from..to]);
             let first = out.len();
             out.extend(s.iter().map(|s| format!("[{s}]")));
@@ -772,7 +777,8 @@ fn small(word: &str) -> bool {
 /// * `hel-`, `lo` is one word over two notes and pronounced as such, even
 ///   with melisma notes in between.
 /// * A whole word (or several) on one note is squeezed into it.
-/// * `[HH AH L OW]` gives phones explicitly.
+/// * `[HH AH L OW]` gives phones explicitly, `hello[HH AH L OW]` the same
+///   for a word that is written.
 /// * Signs on a word say how to sing it, see [`ways::SIGNS`].
 pub fn assign(lyrics: &[&str]) -> Vec<Syllable> {
     let (cores, ways) = ways::read_all(lyrics);
@@ -786,7 +792,7 @@ pub fn assign(lyrics: &[&str]) -> Vec<Syllable> {
         if is_hold(l) {
             continue;
         }
-        let bracket = l.starts_with('[');
+        let bracket = l.contains('[');
         match groups.last_mut() {
             Some(g) if !bracket && (joined || l.starts_with('-')) => g.push(i),
             _ => groups.push(vec![i]),
@@ -798,7 +804,7 @@ pub fn assign(lyrics: &[&str]) -> Vec<Syllable> {
         let syls = if g.len() == 1 {
             let mut all = Vec::new();
             for w in words(lyrics[g[0]]) {
-                let whole = if w.starts_with('[') { w.to_string() } else { w.replace('-', "") };
+                let whole = if w.contains('[') { w.to_string() } else { w.replace('-', "") };
                 all.extend(syllabify(&whole));
             }
             let mut one = squeeze(&all);
@@ -883,6 +889,7 @@ mod tests {
             ("mmm", "M"),
             ("[HH AH0 L OW1]", "HH AX . L OW"),
             ("[S T R EH NG - TH AX N]", "S T R EH NG . TH AX N"),
+            ("wait[W EH Y T].", "W EH Y T"),
             ("", ""),
             ("...", ""),
         ] {
@@ -943,6 +950,8 @@ mod tests {
         assert_eq!(sung(&["ev-", "-", "ery", "night"]), ["EH >", "- EH V", "R IY", "N AY T"]);
         assert_eq!(sung(&["the", "end", "the", "sun"]), ["DH IY", "EH N D", "DH AX", "S AH N"]);
         assert_eq!(sung(&["fire"]), ["F AY R"]);
+        assert_eq!(sung(&["can", "wait[W EH Y T].", "-", "for"]), ["K AE N", "W EH >", "- EH Y T", "F AO R"]);
+        assert_eq!(split_line("can wait[W EH Y T], love"), ["can", "wait[W EH Y T],", "love"]);
         assert_eq!(sung(&["fi-", "re"]), ["F AY", "ER"]);
         assert_eq!(sung(&["beauti-", "ful"]), ["B Y UW DX AX", "F AX L"]);
         assert_eq!(sung(&["hello"]), ["HH AX L OW"]);
