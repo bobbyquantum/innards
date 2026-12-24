@@ -122,6 +122,9 @@ and an icon of its own. When they offer that, the start page shows an
 in Safari and Firefox, which never offer it, there is no card (in Safari:
 *Share → Add to Dock* or *Add to Home Screen*).
 
+**Without a network** innards starts as it did the last time, see
+[below](#without-a-network).
+
 **Fingers** (`page/touch.js`) are passed on as they are; what they mean is
 decided in `crates/ui`, see [APP.md](APP.md#fingers). A screen counts as made for
 fingers if its main pointer is coarse. What the page does itself:
@@ -135,6 +138,55 @@ fingers if its main pointer is coarse. What the page does itself:
 * The canvas keeps clear of notches and round corners (`env(safe-area-inset-…)`).
   There is no browser zoom and no pull-to-refresh. Swipes from the edge belong
   to the system.
+
+## Without a network
+
+Three seconds after the program runs, the page puts it aside in the browser's
+caches (`page/versions.js`): all files of its version, of the two programs only the
+one that is used here. The browser has just loaded most of them, and servers with
+ETags don't send them twice. From then on a service worker (`page/offline.js`) can hand them
+out.
+
+* **The page itself** is always asked of the server first. The one that was put
+  aside only comes if there is no answer, a bad one, or none within four seconds.
+  So a new version is found at the next start, whatever lies in the caches.
+* **Files of a version** never change, as their folder is named after what is in
+  them. They come from the cache if they are there, or else from the server.
+* **Never a mixture.** Each version has a cache of its own, `innards-` and its
+  name. The cache `innards` says which one starts without a network, and that is
+  written last, when all of it is there and every file has the size it should
+  have (`files.txt`, which `cargo web` makes). Half a download changes nothing and
+  goes on the next time. Files of a server that has moved on fail to load, and
+  the page says so, as without all this.
+* **Versions that nobody uses** are removed when another one is complete. A page
+  that is open holds a lock with the name of its version, so nothing is taken from
+  under it.
+* **News**: twenty seconds after the start, then once an hour and when somebody
+  comes back to the page, it looks whether the server has a later version, by the
+  time of its commit. That is put aside at once, and one line says so.
+
+The headers are kept with the page, or there would be no
+[threads](#several-threads) without a network.
+
+A mistake in a service worker could keep visitors at an old version for good. That
+is why this one does so little, never answers for the page while the server does,
+and goes away with all its caches, at a moment when nobody reads from them,
+
+* if the server has no `offline.js` any more: 404, 410, or something that isn't
+  a script. It looks at every start;
+* if `offline.js` is published with `OFF = true`: browsers look for a new one at
+  every start, past their own cache;
+* for anybody who opens the page with `?fresh`.
+
+Songs and settings lie elsewhere (IndexedDB) and are never touched by any of this.
+Where there are no service workers, as in some private windows, innards needs the
+network, as any page does.
+
+**Changing it**: versions that are already out there read the next one's
+`index.html` (the script's address, `<meta name="made">`) and its `files.txt`.
+Their form has to stay as it is. To try it, serve `dist/`, open the page
+twice, stop the server and load the page again. The Browser pane in Claude's app has
+no service workers; a headless Chromium does.
 
 ## Online
 

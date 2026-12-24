@@ -69,6 +69,21 @@ isn't urgent goes through `innards_host::work`, in pieces of some milliseconds.
   where; pads, pictures of samples and the zone view all put sounds in through
   it. `pick.rs` is the list behind "Replace sound…".
 
+* `news.rs` — reads `CHANGES.md`, which is part of the program, and remembers in
+  `version.txt` of the user's library which version was here last. After an
+  update the start page has a line about it, until it is put away. Who has never
+  used innards doesn't get one. `innards shot home x.png --news` shows it.
+* `mishap.rs` — an app that the Finder starts has no terminal. A panic, and an
+  error at the start, go into `~/Library/Logs/innards.log`, and if the window
+  can't open at all, an alert names that file.
+
+**Files from outside** come in one way, whether they are dropped on the window,
+double-clicked in the Finder, dropped on the icon in the Dock or named on the
+command line: `Views::files_dropped`, then `handover::come_in`. A new kind of
+file is added there, and in `OWN` or `TAKEN` of `crates/pack/src/mac.rs` so that
+the Finder knows it. The Finder's message reaches `ui/src/shell/opened.rs`, for
+which winit has no event.
+
 A view never opens another one directly; it calls `desk.dive(Place::…)`,
 `desk.surface()` or sets `desk.dock`.
 

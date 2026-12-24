@@ -39,9 +39,10 @@ pub fn build(root: &Path) -> Result<()> {
 
     let program = macos.join("innards");
     let targets = targets();
+    let name = build_name(root);
     let mut built = Vec::new();
     for t in &targets {
-        built.push(compile(root, t)?);
+        built.push(compile(root, t, &name)?);
     }
     let mut to = vec![Path::new("-create"), Path::new("-output"), &program];
     to.extend(built.iter().map(PathBuf::as_path));
@@ -73,7 +74,7 @@ pub fn build(root: &Path) -> Result<()> {
     fs::remove_dir_all(work)?;
     println!("Built {}", app.display());
     println!("      {}, {:.1} MB", image.display(), fs::metadata(&image)?.len() as f64 / 1e6);
-    println!("      {}, build {}, for macOS {OLDEST} and later", version, Some(build_name(root)).filter(|b| !b.is_empty()).unwrap_or("unknown".into()));
+    println!("      {}, build {}, for macOS {OLDEST} and later", version, if name.is_empty() { "unknown" } else { &name });
     match targets[..] {
         [one] => println!("      only for {}; for all Macs: rustup target add {}", processor(one), other(one)),
         _ => println!("      for Apple silicon and Intel"),
@@ -106,7 +107,7 @@ fn targets() -> Vec<&'static str> {
     [own].into_iter().chain([APPLE, INTEL].into_iter().filter(|t| *t != own).filter(there)).collect()
 }
 
-fn compile(root: &Path, target: &str) -> Result<PathBuf> {
+fn compile(root: &Path, target: &str, name: &str) -> Result<PathBuf> {
     let cargo = env::var_os("CARGO").unwrap_or("cargo".into());
     let to = env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
     let mut flags = remap(root)?;
@@ -117,7 +118,7 @@ fn compile(root: &Path, target: &str) -> Result<PathBuf> {
     let mut build = Command::new(cargo);
     build.current_dir(root).args(["build", "--release", "-p", "innards", "--bin", "innards", "--target", target]);
     build.env("CARGO_TARGET_DIR", &to).env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"));
-    build.env("MACOSX_DEPLOYMENT_TARGET", OLDEST).env("INNARDS_BUILD", build_name(root));
+    build.env("MACOSX_DEPLOYMENT_TARGET", OLDEST).env("INNARDS_BUILD", name);
     ensure!(build.status()?.success(), "innards doesn't compile");
     Ok(to.join(target).join("release/innards"))
 }

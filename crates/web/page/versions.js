@@ -17,6 +17,16 @@ const own = folder.pathname.split('/').at(-2);
 const place = (version) => `innards-${version}`;
 const now = new URL('now', home);
 
+const worker = new URL('offline.js', home).href;
+
+// Does the server still want pages to be kept? Without a network nobody has
+// said otherwise. See the head of offline.js.
+async function wanted() {
+  const answer = await fetch(worker, { cache: 'no-store' }).catch(() => undefined);
+  if (!answer?.ok) return ![404, 410].includes(answer?.status);
+  return /javascript/.test(answer.headers.get('content-type')) && !/^const OFF = true/m.test(await answer.text());
+}
+
 const made = (text) => Number(/<meta name="made" content="(\d+)">/.exec(text)?.[1]) || 0;
 
 export class Versions {
@@ -31,7 +41,9 @@ export class Versions {
   // Call when the program runs.
   start(fresh) {
     // Somebody wants to be rid of what was put aside.
-    if (!fresh) setTimeout(() => this.settle(), SETTLED);
+    this.off = fresh;
+    if (fresh) this.leave();
+    setTimeout(() => this.settle(), SETTLED);
     setTimeout(() => this.look(), FIRST);
     setInterval(() => this.look(), OFTEN);
     document.addEventListener('visibilitychange', () => {
@@ -42,12 +54,28 @@ export class Versions {
   // Private windows and some settings don't allow it: then it needs a network,
   // as any page does.
   async settle() {
+    if (this.off) return;
     try {
-      await navigator.serviceWorker.register(new URL('offline.js', home).href, { scope: home.href, updateViaCache: 'none' });
+      if (!(await wanted())) {
+        this.off = true;
+        return await this.leave();
+      }
+      await navigator.serviceWorker.register(worker, { scope: home.href, updateViaCache: 'none' });
       await this.keep(own);
       this.settled = true;
     } catch (e) {
       console.info('innards needs a network here:', e);
+    }
+  }
+
+  // The worker does the same by itself. But a page that is open and asks for
+  // one would bring it back to life.
+  async leave() {
+    try {
+      for (const r of await navigator.serviceWorker.getRegistrations()) if (r.scope === home.href) await r.unregister();
+      for (const name of await caches.keys()) if (/^innards(-|$)/.test(name)) await caches.delete(name);
+    } catch {
+      // Then there was nothing to be rid of.
     }
   }
 
@@ -61,10 +89,14 @@ export class Versions {
         if (there) return there;
         const answer = await fetch(at(path));
         if (!answer.ok) throw new Error(`${path}: ${answer.status}`);
-        const copy = answer.clone();
-        const length = (await answer.blob()).size;
-        if (size !== undefined && length !== size) throw new Error(`${path}: ${length} bytes instead of ${size}`);
-        await cache.put(at(path), copy);
+        // Not as a blob: with little room on the disk, Chrome makes none of
+        // this size.
+        const data = await answer.arrayBuffer();
+        if (size !== undefined && data.byteLength !== size) throw new Error(`${path}: ${data.byteLength} bytes instead of ${size}`);
+        const headers = new Headers(answer.headers);
+        // It isn't packed any more.
+        ['content-encoding', 'content-length'].forEach((h) => headers.delete(h));
+        await cache.put(at(path), new Response(data, { headers }));
         return cache.match(at(path));
       };
       const list = await (await fetched('files.txt')).text();
@@ -98,6 +130,8 @@ export class Versions {
     try {
       const answer = await fetch(home, { cache: 'no-store' });
       const text = answer.ok ? await answer.text() : '';
+      // The network may have failed the last time.
+      if (!this.settled) await this.settle();
       const version = /src="([0-9a-f]{16})\/main\.js"/.exec(text)?.[1];
       if (!version || version === own || made(text) < made(document.head.innerHTML)) return;
       if (this.settled) await this.keep(version);

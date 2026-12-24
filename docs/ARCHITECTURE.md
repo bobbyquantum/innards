@@ -18,7 +18,7 @@ can rewire component by component**. Nothing is sealed.
 | `innards-content` | generated factory samples + demo songs | devices, song |
 | `innards-ui` | renderer (wgpu), theme, immediate-mode widgets, headless driver | – |
 | `innards` (`crates/app`) | the studio application and CLI | all |
-| `innards-web`, `innards-pack` | the application on a web page, and `cargo web`, which builds it ([WEB.md](WEB.md)) | all |
+| `innards-web`, `innards-pack` | the application on a web page, and `cargo web` and `cargo mac`, which build it ([WEB.md](WEB.md)) and the Mac app ([RELEASE.md](RELEASE.md)) | all |
 
 `cargo build` and `cargo test` leave the last two out.
 
