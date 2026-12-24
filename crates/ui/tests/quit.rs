@@ -1,5 +1,6 @@
-//! "Quit" must ask the app instead of ending the program. No window opens:
-//! the event loop is made but never runs.
+//! "Quit" must ask the app instead of ending the program, and files that the
+//! system wants opened must arrive. No window opens: the event loop is made
+//! but never runs.
 
 #[cfg(target_os = "macos")]
 fn main() {
@@ -7,7 +8,8 @@ fn main() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use innards_ui::{Waker, shell::quit};
+    use innards_ui::Waker;
+    use innards_ui::shell::{opened, quit};
 
     #[link(name = "objc")]
     unsafe extern "C" {
@@ -35,6 +37,27 @@ fn main() {
         let get: extern "C" fn(*mut c_void, *const c_void) -> *mut c_void = std::mem::transmute(objc_msgSend as *const c_void);
         let app = get(objc_getClass(c"NSApplication".as_ptr()), sel_registerName(c"sharedApplication".as_ptr()));
         let send: extern "C" fn(*mut c_void, *const c_void, *mut c_void) = std::mem::transmute(objc_msgSend as *const c_void);
+
+        // As the Finder does it, or the Dock.
+        let w = woken.clone();
+        assert!(opened::listen(Waker::new(move || w.store(true, Ordering::Relaxed))), "can't hear of files");
+        let text: extern "C" fn(*mut c_void, *const c_void, *const c_char) -> *mut c_void = std::mem::transmute(objc_msgSend as *const c_void);
+        let make: extern "C" fn(*mut c_void, *const c_void, *mut c_void) -> *mut c_void = std::mem::transmute(objc_msgSend as *const c_void);
+        let string = |s: &std::ffi::CStr| text(objc_getClass(c"NSString".as_ptr()), sel_registerName(c"stringWithUTF8String:".as_ptr()), s.as_ptr());
+        let url = objc_getClass(c"NSURL".as_ptr());
+        let file = make(url, sel_registerName(c"fileURLWithPath:".as_ptr()), string(c"/tmp/Größe 5 %.innards"));
+        let page = make(url, sel_registerName(c"URLWithString:".as_ptr()), string(c"https://example.org/x.innards"));
+        let list = get(objc_getClass(c"NSMutableArray".as_ptr()), sel_registerName(c"array".as_ptr()));
+        send(list, sel_registerName(c"addObject:".as_ptr()), file);
+        send(list, sel_registerName(c"addObject:".as_ptr()), page);
+        let delegate = get(app, sel_registerName(c"delegate".as_ptr()));
+        let open: extern "C" fn(*mut c_void, *const c_void, *mut c_void, *mut c_void) = std::mem::transmute(objc_msgSend as *const c_void);
+        open(delegate, sel_registerName(c"application:openURLs:".as_ptr()), app, list);
+        assert!(woken.swap(false, Ordering::Relaxed), "nobody was told");
+        assert_eq!(opened::take(), [std::path::PathBuf::from("/tmp/Größe 5 %.innards")]);
+        assert!(opened::take().is_empty());
+        println!("files arrive: ok");
+
         send(app, sel_registerName(c"terminate:".as_ptr()), std::ptr::null_mut());
         assert!(quit::wanted() && woken.load(Ordering::Relaxed) && !quit::wanted());
         println!("quitting asks first: ok");

@@ -126,19 +126,20 @@ impl Fx<N> for Looper {
                     if self.seam > 0 {
                         self.blend_seam(*x);
                     }
-                    let speed = c.v[SPEED];
-                    let steady = speed == 1.0;
-                    if steady {
+                    let layering = record && self.armed && c.v[SPEED] == 1.0 && self.seam == 0;
+                    self.layer = (self.layer + if layering { step } else { -step }).clamp(0.0, 1.0);
+                    // Another speed waits until the layer has faded out on the
+                    // tape, or its hard end would click for good.
+                    let speed = if self.layer > 0.0 { 1.0 } else { c.v[SPEED] };
+                    if speed == 1.0 {
                         self.at = self.at.round() % self.len as f64;
                     }
-                    let layering = record && self.armed && steady && self.seam == 0;
-                    self.layer = (self.layer + if layering { step } else { -step }).clamp(0.0, 1.0);
                     let audible = c.v[PLAY] > 0.5 && !self.clearing;
                     self.heard = (self.heard + if audible { step } else { -step }).clamp(0.0, 1.0);
 
                     let g = self.heard * c.v[LEVEL];
                     out = self.read().map(|v| v * g);
-                    if self.layer > 0.0 && steady {
+                    if self.layer > 0.0 {
                         let i = self.at as usize % self.len;
                         let keep = 1.0 - self.layer * (1.0 - c.v[KEEP]);
                         for (tape, x) in self.tape.iter_mut().zip(x) {

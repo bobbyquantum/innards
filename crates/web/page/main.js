@@ -4,7 +4,8 @@
 //
 // For tests: `?silent` does everything but give sound to the speakers, and
 // `?slow=2` takes twice the time for everything, like a device half as fast,
-// and `?alone` does without threads.
+// and `?alone` does without threads. `?fresh` is a way out if what the browser
+// has put aside of innards ever does harm: it is thrown away.
 
 import { Services } from './services.js';
 import { Sound } from './audio.js';
@@ -14,6 +15,7 @@ import { Pace } from './pace.js';
 import { Store } from './store.js';
 import { Fingers } from './touch.js';
 import { Keyboards } from './midi.js';
+import { Versions } from './versions.js';
 
 const $ = (id) => document.getElementById(id);
 const [film, typed, cover] = [$('film'), $('typed'), $('cover')];
@@ -509,6 +511,7 @@ async function start() {
   }
   say('innards', 'Music studio with guts.');
   const memory = options.has('alone') ? undefined : share();
+  const versions = new Versions(!!memory, (text) => program.guard(() => (program.studio.notice(text), program.soon())));
   const folder = memory ? './threads' : '.';
   const glue = `${folder}/innards.js`;
   const [module, api, demos] = await Promise.all([
@@ -526,8 +529,9 @@ async function start() {
   requestAnimationFrame(() => cover.classList.add('gone'));
   film.focus({ preventScroll: true });
   program.times.start = performance.now() - began;
+  versions.start(options.has('fresh'));
   // For tests and the curious.
-  globalThis.innards = Object.assign(program, { api: innards });
+  globalThis.innards = Object.assign(program, { api: innards, versions });
 }
 
 start().catch((e) => {

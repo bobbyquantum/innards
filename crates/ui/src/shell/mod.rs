@@ -9,6 +9,9 @@ mod headless;
 pub mod page;
 #[cfg(target_os = "macos")]
 #[doc(hidden)]
+pub mod opened;
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
 pub mod quit;
 mod surface;
 #[cfg(not(target_family = "wasm"))]
@@ -54,6 +57,12 @@ pub trait App {
     /// took them with [`Ui::files_dropped_on`].
     fn files_dropped(&mut self, files: &[PathBuf], at: Vec2) {
         let _ = (files, at);
+    }
+
+    /// The system wants these files opened: somebody double-clicked them, or
+    /// dropped them on the program's icon.
+    fn files_opened(&mut self, files: &[PathBuf]) {
+        let _ = files;
     }
 }
 

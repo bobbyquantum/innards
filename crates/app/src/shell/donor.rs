@@ -390,7 +390,8 @@ fn making_dialog(ui: &mut Ui, m: &mut Making, mut r: Rect) -> (bool, bool) {
     let leaves = m.leaves();
     // Who wants to be named needs a name.
     let nameless = m.card.maker.trim().is_empty() && (leaves == Leaves::Alike || leaves == Leaves::All && m.card.alike && !m.card.donor);
-    let ok = !(sounds.is_empty() && organs.is_empty()) && !m.card.name.trim().is_empty() && !nameless;
+    let empty = sounds.is_empty() && organs.is_empty();
+    let ok = !(empty || nameless || m.card.name.trim().is_empty());
     let save = Button::new("Save it…").primary().enabled(ok).show(ui, buttons.take_right(96.0)).clicked;
     buttons.take_right(8.0);
     let cancel = Button::new("Cancel").show(ui, buttons.take_right(88.0)).clicked;

@@ -78,7 +78,10 @@ pub fn run_window(app: &mut dyn App, options: WindowOptions) -> Result<()> {
         let _ = proxy.send_event(());
     }));
     #[cfg(target_os = "macos")]
-    crate::shell::quit::catch(waker.clone());
+    {
+        crate::shell::quit::catch(waker.clone());
+        crate::shell::opened::listen(waker.clone());
+    }
     let mut driver = Driver::new(Box::<SystemClipboard>::default(), waker)?;
     driver.ui.p.text_scale = options.text_scale;
     let mut shell = Shell {
@@ -343,8 +346,18 @@ impl ApplicationHandler for Shell<'_> {
 
     fn user_event(&mut self, el: &ActiveEventLoop, _: ()) {
         #[cfg(target_os = "macos")]
-        if crate::shell::quit::wanted() {
-            self.close(el);
+        {
+            if crate::shell::quit::wanted() {
+                self.close(el);
+            }
+            let files = crate::shell::opened::take();
+            if !files.is_empty() {
+                self.app.files_opened(&files);
+                if let Some(w) = &self.window {
+                    // It may have to ask something first.
+                    w.set_minimized(false);
+                }
+            }
         }
         if let Some(w) = &self.window {
             w.request_redraw();

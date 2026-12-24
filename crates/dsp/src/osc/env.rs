@@ -388,7 +388,9 @@ struct Drawn {
     pts: Vec<[f32; 2]>,
     /// Index of the held point.
     hold: Option<usize>,
-    t: f32,
+    /// In double precision: minutes into a slow shape, a frame is less than
+    /// single precision can add.
+    t: f64,
     seg: usize,
     running: bool,
     v: f32,
@@ -461,14 +463,14 @@ impl Kernel for Drawn {
             }
             if self.running {
                 let stop = self.hold.unwrap_or(last);
-                if held && self.t >= self.pts[stop][0] && (self.hold.is_some() || inp[4][i] > 0.5) {
+                if held && self.t >= self.pts[stop][0] as f64 && (self.hold.is_some() || inp[4][i] > 0.5) {
                     if inp[4][i] > 0.5 && stop > 0 {
                         self.start();
                     } else {
-                        self.t = self.pts[stop][0];
+                        self.t = self.pts[stop][0] as f64;
                     }
                 }
-                while self.seg < last && self.t >= self.pts[self.seg + 1][0] {
+                while self.seg < last && self.t >= self.pts[self.seg + 1][0] as f64 {
                     self.seg += 1;
                 }
                 if self.seg >= last {
@@ -476,10 +478,10 @@ impl Kernel for Drawn {
                     self.running = held && self.hold == Some(last);
                 } else {
                     let (a, b) = (self.pts[self.seg], self.pts[self.seg + 1]);
-                    let x = (self.t - a[0]) / (b[0] - a[0]).max(1e-6);
+                    let x = (self.t - a[0] as f64) as f32 / (b[0] - a[0]).max(1e-6);
                     self.v = a[1] + (b[1] - a[1]) * shape(x.clamp(0.0, 1.0), inp[3][i]);
                 }
-                self.t += 1.0 / (self.sr * fin(inp[2][i], 0.001, 1000.0));
+                self.t += 1.0 / (self.sr as f64 * fin(inp[2][i], 0.001, 1000.0) as f64);
             }
             out[0][i] = self.v + self.slip.next();
         }
@@ -494,7 +496,7 @@ impl Kernel for Drawn {
         self.trig = Edge::default();
     }
     fn telemetry(&self, out: &mut [f32]) -> usize {
-        show(out, [self.v, if self.running { self.t } else { 0.0 }])
+        show(out, [self.v, if self.running { self.t as f32 } else { 0.0 }])
     }
 }
 
@@ -597,5 +599,20 @@ mod tests {
         );
         assert!((x[4800 + 9600] - 1.0).abs() < 0.02 && (x[4800 + 19_200] - 1.0).abs() < 0.02);
         assert!(max_step(&x) < 0.02, "{}", max_step(&x));
+    }
+
+    #[test]
+    fn a_long_drawn_envelope_ends_on_time() {
+        let cfg = Config { points: vec![[0.0, 1.0], [16.0, 1.0], [20.0, 0.0]], ..Default::default() };
+        // Stretched ten times, at a rate where single precision stood still.
+        // Two minutes in, the shape is at 16 of its 20 seconds.
+        let sr = 192_000.0;
+        let mut k = make("env.points", &cfg, sr, &SamplePool::default());
+        let n = (180.0 * sr) as usize;
+        let x = run("env.points", k.as_mut(), &[("gate", &[1.0]), ("time", &[10.0])], n).remove(0);
+        for (seconds, want) in [(159.0, 1.0f32), (170.0, 0.75), (179.0, 0.525)] {
+            let v = x[(seconds * sr) as usize];
+            assert!((v - want).abs() < 0.01, "{seconds} s: {v}, not {want}");
+        }
     }
 }

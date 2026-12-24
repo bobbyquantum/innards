@@ -27,7 +27,7 @@ use crate::parts::schematic::{self, Board, tidy::tidy};
 use edit::Picked;
 use inspector::{Ask, Card};
 use lab::{Lab, STOP, Setup};
-use node::{Site, Source};
+use node::{Put, Site, Source};
 use scope::{Probe, Scope};
 use stage::{Gesture, Placing, Under};
 
@@ -162,22 +162,31 @@ impl Bench {
 
     /// The circuit is now `new`: one undo step.
     fn change(&mut self, desk: &mut Desk, o: &mut Open, name: &str, new: Circuit) {
-        self.write(desk, o, name, None, new);
+        self.write(desk, o, name, None, new, Put::Edited);
+    }
+
+    /// Another circuit goes in its place.
+    fn swap(&mut self, desk: &mut Desk, o: &mut Open, name: &str, new: Circuit) {
+        self.write(desk, o, name, None, new, Put::Another);
     }
 
     fn change_in_gesture(&mut self, desk: &mut Desk, o: &mut Open, name: &str, new: Circuit) {
         let key = crate::desk::id_of(&("bench", o.stroke, name));
-        self.write(desk, o, name, Some(key), new);
+        self.write(desk, o, name, Some(key), new, Put::Edited);
+        // Only now is there something that Esc has to take back.
+        if let Some(Gesture::Move { changed, .. } | Gesture::Slide { changed, .. } | Gesture::Value { changed, .. }) = &mut o.gesture {
+            *changed = true;
+        }
     }
 
-    fn write(&mut self, desk: &mut Desk, o: &mut Open, name: &str, key: Option<u64>, new: Circuit) {
+    fn write(&mut self, desk: &mut Desk, o: &mut Open, name: &str, key: Option<u64>, new: Circuit, put: Put) {
         let new = Arc::new(new);
         let nodes = self.boards(desk, o);
-        let put = |p: &mut innards_engine::Patch| nodes.iter().for_each(|n| node::replace(p, *n, &new));
+        let place = |p: &mut innards_engine::Patch| nodes.iter().for_each(|n| node::replace(p, *n, &new, put));
         let Site { device, path, .. } = &o.site;
         match key {
-            Some(key) => desk.rewire_drag(name, key, *device, path, put),
-            None => desk.rewire(name, *device, path, put),
+            Some(key) => desk.rewire_drag(name, key, *device, path, place),
+            None => desk.rewire(name, *device, path, place),
         };
         o.circuit = new;
         o.stale();
@@ -259,7 +268,7 @@ impl Bench {
         }
         if ui.command(c("Revert circuit").icon(Icon::Undo).enabled(*o.opened != *o.circuit)) {
             let as_opened = (*o.opened).clone();
-            self.change(desk, o, "Revert circuit", as_opened);
+            self.swap(desk, o, "Revert circuit", as_opened);
         }
         let some = !o.picked.is_empty();
         let turnable = some || self.placing.is_some();
@@ -299,12 +308,12 @@ impl Bench {
     /// Let go of one thing, the most recent first.
     fn escape(&mut self, desk: &mut Desk, o: &mut Open) {
         match o.gesture.take() {
-            Some(Gesture::Move { by, .. } | Gesture::Slide { by, .. }) => {
-                if by != [0, 0] {
+            // Without a change of its own it would undo the edit before.
+            Some(Gesture::Move { changed, .. } | Gesture::Slide { changed, .. } | Gesture::Value { changed, .. }) => {
+                if changed {
                     desk.abort();
                 }
             }
-            Some(Gesture::Value { steps, .. }) if steps != 0 => desk.abort(),
             Some(Gesture::Turn { part, start }) => {
                 self.turn(desk, o, part, start);
                 desk.seal();
@@ -401,7 +410,7 @@ impl Bench {
         let w = b.width(ui, 28.0);
         if b.show(ui, right.take_right(w)).clicked {
             let as_opened = (*o.opened).clone();
-            self.change(desk, o, "Revert circuit", as_opened);
+            self.swap(desk, o, "Revert circuit", as_opened);
         }
         right.take_right(8.0);
         let b = button("Stock circuits", Icon::Circuit).tip("Stock circuits", "Put another circuit in this place, or add one beside it.");
@@ -519,8 +528,7 @@ impl Bench {
             }
             Some(Ask::AddKnob) => {
                 let nodes = self.boards(desk, o);
-                let Site { device, path, .. } = o.site.clone();
-                desk.rewire("Add knob", device, &path, |p| node::add_knob(p, &nodes, id));
+                node::add_knobs(desk, &o.site, &nodes, &[id]);
             }
             None => {}
         }
@@ -555,8 +563,7 @@ impl Bench {
             at = rect(at.x, at.y - 28.0, at.w, 0.0);
             if b.show(ui, rect(at.x, at.y, w, 28.0)).clicked {
                 let nodes = self.boards(desk, o);
-                let Site { device, path, .. } = o.site.clone();
-                desk.rewire("Add knobs", device, &path, |p| free.iter().for_each(|id| drop(node::add_knob(p, &nodes, *id))));
+                node::add_knobs(desk, &o.site, &nodes, &free);
             }
             at.y -= 6.0;
         }
@@ -587,7 +594,11 @@ impl Bench {
     fn choose(&mut self, ui: &mut Ui, desk: &mut Desk, o: &mut Open) {
         match self.gallery.show(ui) {
             Some(gallery::Choice::Replace(s)) => {
-                self.change(desk, o, &format!("Load {}", s.title), tidy(&s.circuit));
+                // Its parts get numbers that neither this circuit nor the one
+                // to revert to has.
+                let highest = |c: &&Circuit| c.parts.iter().map(|p| p.id).max();
+                let new = [&*o.opened, &o.board.circuit].into_iter().max_by_key(highest).map(|old| tidy(&s.circuit).renumbered_after(old));
+                self.swap(desk, o, &format!("Load {}", s.title), new.unwrap_or_default());
                 o.picked = Picked::default();
                 o.probes = o.first_probes();
                 o.refit = true;
@@ -662,9 +673,10 @@ impl Open {
     }
 
     fn redraw(&mut self, ui: &mut Ui, circuit: Arc<Circuit>) {
+        // Whatever it is that differs: edits start from the board.
+        self.board = Board::new(&circuit, &mut ui.p);
         let print = schematic::fingerprint(&circuit).max(1);
         if print != self.print {
-            self.board = Board::new(&circuit, &mut ui.p);
             self.print = print;
             // Start the colour scale anew rather than let it drift there.
             self.lab.motion.scale = 0.0;

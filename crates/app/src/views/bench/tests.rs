@@ -28,11 +28,11 @@ impl Table {
     }
 
     fn load(&mut self, key: &str) {
-        let new = Arc::new(tidy(&stock::by_key(key).expect("stock").circuit));
+        let new = Arc::new(tidy(&stock::by_key(key).expect("stock").circuit).renumbered_after(&self.circuit()));
         let Site { device, path, node } = self.site.clone();
         self.shell.desk.rewire("Load", device, &path, |p| {
             for n in node::siblings(p, node).into_iter().chain([node]) {
-                node::replace(p, n, &new);
+                node::replace(p, n, &new, Put::Another);
             }
         });
         let o = self.shell.views.bench.open.as_mut().expect("open");
@@ -66,6 +66,15 @@ impl Table {
     }
     fn kind(&self, label: &str) -> PartKind {
         self.circuit().part(self.id(label)).map(|p| p.kind.clone()).expect(label)
+    }
+    /// As the card and the menu do it.
+    fn set_kind(&mut self, label: &str, kind: PartKind) {
+        let id = self.id(label);
+        let bench = &mut self.shell.views.bench;
+        let mut o = bench.open.take().expect("open");
+        bench.set_kind(&mut self.shell.desk, &mut o, id, kind, false);
+        bench.open = Some(o);
+        self.run(2);
     }
     fn picture(&mut self, name: &str) {
         if let Ok(dir) = std::env::var("SHEETS") {
@@ -390,7 +399,7 @@ fn broken_circuits_explain_themselves() {
     let picked = Picked { parts: ground, wires: vec![] };
     let new = Arc::new(edit::delete(&tidy(&t.circuit()), &picked));
     let Site { device, path, node } = t.site.clone();
-    t.shell.desk.rewire("Delete", device, &path, |p| node::replace(p, node, &new));
+    t.shell.desk.rewire("Delete", device, &path, |p| node::replace(p, node, &new, Put::Edited));
     t.run(4).picture("no-ground");
     assert!(t.open().board.nets.warnings.iter().any(|w| w.message.contains("round")));
     t.shell.desk.undo();
@@ -477,4 +486,128 @@ fn a_circuit_is_named_where_its_name_stands() {
     assert_eq!(t.circuit().parts, was.parts);
     t.shell.desk.undo();
     assert_eq!(t.circuit().name, was.name);
+}
+
+/// An undone taper or valve is gone from the bench too, and the next edit
+/// doesn't bring it back.
+#[test]
+fn what_was_undone_stays_undone() {
+    use innards_circuit::model::{Taper, TriodeKind};
+    let mut t = Table::new(1200, 760, 1.0);
+    t.load("triode-preamp");
+    for label in ["V1", "Level"] {
+        let was = t.kind(label);
+        let new = match &was {
+            PartKind::Triode(TriodeKind::HighMu) => PartKind::Triode(TriodeKind::MediumMu),
+            PartKind::Triode(_) => PartKind::Triode(TriodeKind::HighMu),
+            PartKind::Pot { ohms, taper, set } => {
+                PartKind::Pot { ohms: *ohms, set: *set, taper: if *taper == Taper::Linear { Taper::Log } else { Taper::Linear } }
+            }
+            k => panic!("{k:?}"),
+        };
+        let print = t.open().print;
+        t.set_kind(label, new.clone());
+        assert_eq!(t.kind(label), new);
+        assert_ne!(t.open().print, print, "{label}: measured anew");
+        t.shell.desk.undo();
+        t.run(2);
+        let shown = |t: &Table| t.open().board.circuit.part(t.id(label)).map(|p| p.kind.clone());
+        assert_eq!(shown(&t), Some(was.clone()));
+        t.set_kind("R1", PartKind::Resistor(123.0));
+        assert_eq!(t.kind(label), was);
+        t.shell.desk.undo();
+        t.run(2);
+    }
+    // The name isn't part of the picture, but of the circuit.
+    let was = t.circuit().name.clone();
+    let mut new = (*t.circuit()).clone();
+    new.name = "Another".into();
+    let Site { device, path, node } = t.site.clone();
+    t.shell.desk.rewire("Rename", device, &path, |p| node::replace(p, node, &Arc::new(new), Put::Edited));
+    t.run(2);
+    t.shell.desk.undo();
+    t.run(2);
+    t.set_kind("R1", PartKind::Resistor(123.0));
+    assert_eq!(t.circuit().name, was);
+}
+
+/// Esc takes back what the hand did just now, and only that.
+#[test]
+fn escape_undoes_nothing_when_nothing_happened() {
+    let mut t = Table::new(1200, 760, 1.0);
+    t.set_kind("R1", PartKind::Resistor(100e6));
+    let before = t.circuit();
+    // Already as large as it gets.
+    let at = t.at("value-R1");
+    t.h.drag_hold(at, at - vec2(0.0, 60.0));
+    t.run(2);
+    assert_eq!(*t.circuit(), *before);
+    t.h.key("escape");
+    t.run(1);
+    t.h.release(innards_ui::MouseButton::Primary);
+    t.run(2);
+    assert_eq!(*t.circuit(), *before);
+    // There and back again is a step of its own, which goes.
+    let steps = t.shell.desk.can_undo().map(String::from);
+    let at = t.at("part-R1");
+    t.h.drag_hold(at, at + vec2(0.0, 60.0));
+    t.run(1);
+    assert_ne!(*t.circuit(), *before);
+    t.h.move_to(at);
+    t.run(1);
+    t.h.key("escape");
+    t.run(1);
+    t.h.release(innards_ui::MouseButton::Primary);
+    t.run(2);
+    assert_eq!(*t.circuit(), *before);
+    assert_eq!(t.shell.desk.can_undo().map(String::from), steps);
+}
+
+/// A knob in another part of the device has the name already, and one of
+/// long ago left its setting behind.
+#[test]
+fn a_new_knob_is_a_new_knob() {
+    use innards_engine::{NodeKind, ParamSpec, Patch, Prim};
+    let mut t = Table::new(1200, 760, 1.0);
+    t.load("tone-stack");
+    let device = t.site.device;
+    let (part, stem) = t.circuit().inputs().into_iter().zip(&t.open().sources).find(|(p, s)| p.min >= 0.0 && **s == Source::Free).map(|(p, _)| (p.part, p.name.to_lowercase())).expect("a free pot");
+    let mut inner = Patch { name: "group".into(), ..Default::default() };
+    inner.add_node(stem.clone(), NodeKind::Prim(Prim::Param(ParamSpec::new(&stem, 1000.0, 20.0, 20e3))), [0.0; 2]);
+    t.shell.desk.edit("Group", |p| {
+        let d = p.device_mut(device).expect("device");
+        Arc::make_mut(&mut d.patch).add_node("group".into(), NodeKind::Sub(Arc::new(inner)), [0.0; 2]);
+        d.params.insert(format!("{stem} 2"), 0.9);
+    });
+    t.run(2);
+    let site = t.site.clone();
+    node::add_knobs(&mut t.shell.desk, &site, &[site.node], &[part]);
+    t.run(2);
+    let name = format!("{stem} 2");
+    assert!(matches!(t.open().source(part), Some(Source::Knob { name: n, .. }) if *n == name), "{:?}", t.open().source(part));
+    assert_eq!(t.shell.desk.p.device(device).and_then(|d| d.1.params.get(&name).copied()), None);
+}
+
+/// Pots moved by a signal are measured where they are, not at zero.
+#[test]
+fn the_response_knows_where_the_pots_are() {
+    use innards_engine::{NodeKind, Port, Prim};
+    let mut t = Table::new(1200, 760, 1.0);
+    let port = t.circuit().inputs().iter().position(|p| p.name == "Level").expect("level");
+    let Site { device, path, node } = t.site.clone();
+    t.shell.desk.stop();
+    t.shell.views.bench.scope.mode = scope::Mode::Response;
+    let mut curve = |level: f32| {
+        t.shell.desk.rewire("Constant", device, &path, |p| {
+            p.edges.retain(|e| e.to != Port { node, port });
+            let c = p.add_node("fixed".into(), NodeKind::Prim(Prim::Const(level)), [0.0; 2]);
+            p.connect(Port { node: c, port: 0 }, Port { node, port }).expect("fits");
+        });
+        t.run(240);
+        assert!(!t.open().lab.hears_song());
+        let (_, db) = t.open().lab.response.clone().expect("a curve");
+        db[0][db[0].len() / 40]
+    };
+    let (low, high) = (curve(0.1), curve(0.9));
+    assert!(high > low + 6.0 && high > -40.0, "{low} dB and {high} dB");
 }

@@ -14,10 +14,11 @@ use innards_content::factory;
 use innards_content::songs::{self, Song};
 use innards_song::Project;
 use innards_ui::theme::{self, Hue, NEUTRAL};
-use innards_ui::widgets::{ScrollArea, progress};
+use innards_ui::widgets::{Button, ScrollArea, progress};
 use innards_ui::{Align, Cursor, Icon, Id, Key, Rect, Response, Sense, Tip, Ui, Vec2, rect, smoothstep, vec2};
 
 use crate::desk::{Desk, Wish};
+use crate::news::{self, News};
 use crate::parts::catalogue;
 use crate::parts::miniature::{Miniature, duration};
 use backdrop::{Backdrop, Look};
@@ -114,6 +115,8 @@ enum Item {
     Open,
     /// Make a program of this page.
     Install,
+    /// What is new since the last visit.
+    News,
     Recent(usize),
     Film(usize),
     /// The place after the last film.
@@ -134,7 +137,7 @@ struct Plan {
 const GAP: f32 = 16.0;
 
 impl Plan {
-    fn new(view: Vec2, starts: &[usize], back: bool, install: bool, recent: usize, films: usize) -> Self {
+    fn new(view: Vec2, starts: &[usize], back: bool, install: bool, news: bool, recent: usize, films: usize) -> Self {
         // Phones have room for one thing beside another at most.
         let slim = view.x < 560.0;
         let margin = if slim { 16.0 } else { (view.x * 0.045).clamp(28.0, 96.0) };
@@ -170,7 +173,13 @@ impl Plan {
             let (c, l) = (i % columns as usize, i / columns as usize);
             items.push((item, rect(margin + c as f32 * (each + 10.0), y + l as f32 * (h + 10.0), each, h)));
         }
-        y += (n / columns).ceil() * (h + 10.0) + 30.0;
+        y += (n / columns).ceil() * (h + 10.0);
+        if news {
+            // As wide as the cards above it.
+            items.push((Item::News, rect(margin, y, columns * (each + 10.0) - 10.0, NEWS_H)));
+            y += NEWS_H + 10.0;
+        }
+        y += 30.0;
 
         let heading = |y: &mut f32| {
             let r = rect(margin, *y, w, 20.0);
@@ -227,6 +236,7 @@ impl Plan {
 
 const START_H: f32 = 86.0;
 const RECENT_H: f32 = 104.0;
+const NEWS_H: f32 = 38.0;
 
 impl Home {
     pub fn show(&mut self, ui: &mut Ui, desk: &mut Desk, r: Rect) {
@@ -241,7 +251,11 @@ impl Home {
         let shelf = catalogue::ready();
         let possible = |i: &usize| shelf.is_none_or(|s| (STARTS[*i].possible)(s));
         let starts: Vec<usize> = (0..STARTS.len()).filter(possible).collect();
-        let plan = Plan::new(r.size(), &starts, desk.has_song(), ui.can_install(), self.recent.songs.len(), self.songs.len());
+        let news = desk.news.is_fresh();
+        if news {
+            News::shown(&desk.library);
+        }
+        let plan = Plan::new(r.size(), &starts, desk.has_song(), ui.can_install(), news, self.recent.songs.len(), self.songs.len());
 
         if desk.has_song() && !ui.any_popup_open() && ui.key_pressed(Key::Escape) {
             ui.consume_key(Key::Escape);
@@ -387,6 +401,12 @@ impl Home {
                 }
                 Item::Recent(i) => self.recent_card(ui, r, &self.recent.songs[*i], &resp, lit, mine, fade),
                 Item::Blank => blank(ui, r, self.songs.len() + 1, lit, fade),
+                Item::News => {
+                    if news_line(ui, r, lit, fade) {
+                        desk.news.put_away();
+                        ui.request_redraw();
+                    }
+                }
                 other => self.start_card(ui, desk, r, *other, &resp, lit, mine, fade),
             }
             ui.focus_ring(&resp, r, theme::R_PLATE);
@@ -431,13 +451,14 @@ impl Home {
             Item::Film(i) => self.songs[i].title,
             Item::Recent(i) => &self.recent.songs[i].name,
             Item::Start(i) => STARTS[i].name,
-            Item::Back | Item::Open | Item::Install | Item::Blank => "",
+            Item::Back | Item::Open | Item::Install | Item::News | Item::Blank => "",
         }
     }
 
     fn choose(&mut self, desk: &mut Desk, item: Item) {
         match item {
             Item::Install => {}
+            Item::News => desk.news.read(),
             Item::Back => desk.go([]),
             Item::Blank => desk.wishes.push(Wish::New(STARTS[0].name, STARTS[0].build)),
             Item::Start(i) => desk.wishes.push(Wish::New(STARTS[i].name, STARTS[i].build)),
@@ -515,6 +536,33 @@ impl Home {
             }
         });
     }
+}
+
+/// One line about what is new; a click on it tells all. True if it is to go.
+fn news_line(ui: &mut Ui, r: Rect, lit: f32, faded: f32) -> bool {
+    ui.name("New in", r);
+    let mut away = false;
+    ui.opacity(1.0 - 0.72 * faded, |ui| {
+        card(ui, r, theme::hue(LIGHT), lit);
+        let mut x = r.inset_xy(14.0, 0.0);
+        let side = NEWS_H - 6.0;
+        let cross = rect(r.right() - side - 3.0, r.y + 3.0, side, side);
+        let b = Button::icon(Icon::Close).id("put news away").ghost();
+        away = b.tip("Put it away", "It stays in the settings, under “What's new”.").show(ui, cross).clicked;
+        x.take_right(side);
+        let at = x.take_left(18.0).center();
+        ui.p.with_glow(0.5 * lit, |p| p.icon(Icon::Bell, at, 16.0, theme::hue(LIGHT).base));
+        x.take_left(8.0);
+        let head = format!("New in {}", news::VERSION);
+        let w = ui.p.text_in(x, Align::Left, &head, &theme::strong().color(theme::BONE_DIM.mix(theme::BONE, 0.5 + 0.5 * lit)));
+        x.take_left(w + 12.0);
+        let all = news::all();
+        let short: Vec<&str> = all.first().into_iter().flat_map(|c| &c.points).map(|p| p.0.as_str()).collect();
+        let st = theme::small().color(theme::BONE_DIM);
+        let text = ui.p.ellipsize(&short.join("  ·  "), &st, x.w);
+        ui.p.text_in(x, Align::Left, &text, &st);
+    });
+    away
 }
 
 /// A film nobody has exposed yet.

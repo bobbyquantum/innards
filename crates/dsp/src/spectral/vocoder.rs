@@ -8,6 +8,7 @@
 
 use crate::kernel::{Config, Kernel, MakeCtx, Rng};
 use crate::math::{db_to_gain, exp2};
+use crate::osc::util::hiss_gain;
 use crate::pitch::util::{audio, ctl};
 use crate::spectral::tools::log2_rough;
 
@@ -252,13 +253,14 @@ impl Kernel for Vocoder {
             ctl(i[at::RELEASE][0], 1.0, 10_000.0, 30.0) * 1e-3,
         );
         let follow = 1.0 - (-1.0 / (0.02 * self.sr)).exp();
+        let white = 1.5 * hiss_gain(self.sr);
         for s in 0..o[0].len() {
             let voice = audio(i[at::VOICE][s]);
             let noise = self.rng.bipolar()
                 * self.hiss
                 * ctl(i[at::NOISE][s], 0.0, 2.0, 0.0)
                 * self.loud
-                * 1.5;
+                * white;
             self.voice.run(voice);
             self.left.run(audio(i[at::LEFT][s]) + noise);
             self.right.run(audio(i[at::RIGHT][s]) + noise);

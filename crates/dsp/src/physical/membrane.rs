@@ -4,7 +4,7 @@ use super::modes::{Modes, Spread, Strike, fall};
 use crate::kernel::{Kernel, KernelDef, MakeCtx, Rng, port};
 use crate::math::exp2;
 use crate::osc::LEVEL;
-use crate::osc::util::{Edge, bi, fin, lane_seed};
+use crate::osc::util::{Edge, bi, fin, hiss_gain, lane_seed};
 
 pub const DEF: KernelDef = KernelDef {
     kind: "membrane",
@@ -244,6 +244,7 @@ impl Kernel for Membrane {
         let slap_k = (-1.0 / (0.0025 * self.sr)).exp();
         let follow = 1.0 / (0.004 * self.sr);
         let hp_k = (std::f32::consts::TAU * 1800.0 / self.sr).min(0.8);
+        let hiss = hiss_gain(self.sr);
         for i in 0..out[0].len() {
             let hit = self.trig.rise(inp[1][i]);
             if self.count == 0 || hit {
@@ -263,7 +264,7 @@ impl Kernel for Membrane {
             let (im, re) = self.m.tick(x + self.strike.next(), self.keep);
             let (l, r) = self.spread.mix(&im, &re);
             // Contact noise of the stick, and wires bouncing off the skin.
-            let noise = self.rng.bipolar();
+            let noise = self.rng.bipolar() * hiss;
             let wires = fin(inp[11][i], 0.0, 1.0);
             let shake = (l + r).abs() * 0.5;
             self.rattle += (shake - self.rattle)

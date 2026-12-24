@@ -1,6 +1,7 @@
 //! Tape machine.
 
 use super::parts::*;
+use crate::osc::util::hiss_gain;
 use crate::kernel::{Config, MakeCtx, Rng};
 use crate::math::{db_to_gain, exp2, tanh};
 
@@ -129,7 +130,7 @@ impl Fx<N> for Tape {
 
         let g = 0.35 * exp2(4.5 * c.v[DRIVE]);
         let hiss = c.v[HISS];
-        let level = hiss * hiss * db_to_gain(-36.0) * (1.0 + age) * (15.0 / speed).sqrt().min(2.0);
+        let level = hiss * hiss * db_to_gain(-36.0) * (1.0 + age) * (15.0 / speed).sqrt().min(2.0) * hiss_gain(self.sr);
         self.gain.aim(&[g, level]);
         // Fades of a few milliseconds around each dropout.
         let goal = self.drop_gain(age);

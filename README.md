@@ -9,13 +9,34 @@ part of more wired parts, until you reach a single multiplication or a single
 transistor. Every level is a place you can go, look at while it plays, and
 change. Double-click anything to go in, `esc` or **Back** to come out.
 
+## Getting it
+
+**In a browser**: [innards.quantum.observer](https://innards.quantum.observer).
+Nothing to install, and after the first visit it also starts without a network.
+What it can't do there is in [docs/WEB.md](docs/WEB.md#what-is-different-from-the-mac).
+
+**On a Mac** with macOS 11 or later:
+
+1. Open `innards-0.9.0.dmg` and drag innards into Applications.
+2. Open innards. If the image wasn't signed with a paid Apple account, macOS says
+   that it can't check it, and only offers to throw it away. Press *Done*.
+3. Go to *System Settings → Privacy & Security*, scroll down to where innards is
+   named, and press *Open Anyway*. That is needed once for each version.
+
+After that a double-click on a song or a transplant opens it, and so does dropping
+it on the icon in the Dock. If innards ever fails to start, `Library/Logs/innards.log` says why.
+
+**From the source**, with [Rust](https://rustup.rs):
+
 ```bash
-cargo run --release
+cargo run --release      # innards itself
+cargo mac                # the app and its disk image, into out/mac/
+cargo web serve          # the page, at a local address
 ```
 
 The first build takes a few minutes. Written in Rust for macOS on Apple
-silicon; other systems have never been tried. `cargo web serve` puts the studio
-on a web page, with some limits: see [docs/WEB.md](docs/WEB.md).
+silicon; other systems have never been tried, apart from browsers. How a version
+goes out into the world is in [docs/RELEASE.md](docs/RELEASE.md).
 
 ## Start here
 
@@ -129,6 +150,9 @@ Unsaved work is copied every 15 seconds and offered again after a crash.
 
 A song you save today opens in every later version and sounds the same. How that
 is kept: [docs/FORMAT.md](docs/FORMAT.md).
+
+What each version brought is in [CHANGES.md](CHANGES.md), and in the program under
+“What's new”.
 
 ## Transplants
 

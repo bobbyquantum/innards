@@ -335,18 +335,28 @@ fn lettering(p: &mut Painter, l: &board::Label, size: f32) {
     p.text_in(l.value_at.inset_xy(-1.0, 0.0), Align::Center, &l.value, &board::value_style(size));
 }
 
-/// A fingerprint that changes when the drawing does.
+/// A fingerprint that changes when the drawing does, or the way the circuit
+/// works.
 pub fn fingerprint(c: &Circuit) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for p in &c.parts {
         (p.id, &p.label, p.at, p.rot, p.flip, std::mem::discriminant(&p.kind)).hash(&mut h);
-        let look = value::main_value(&p.kind).map_or(0.0, |m| m.value) + 7.0 * turn(&p.kind) as f64;
-        look.to_bits().hash(&mut h);
+        // Every kind by name, so that a new one isn't forgotten here.
+        use PartKind::*;
+        let mut numbers = |a: f64, b: f64| (a.to_bits(), b.to_bits()).hash(&mut h);
         match &p.kind {
-            PartKind::Diode(k) => std::mem::discriminant(k).hash(&mut h),
-            PartKind::Npn(k) | PartKind::Pnp(k) => std::mem::discriminant(k).hash(&mut h),
-            PartKind::Transformer { ratio } => ratio.to_bits().hash(&mut h),
-            _ => {}
+            Resistor(v) | Capacitor(v) | Inductor(v) | Battery(v) | Rail(v) => numbers(*v, 0.0),
+            OpAmp { rail: v } | Transformer { ratio: v } => numbers(*v, 0.0),
+            Pot { ohms, taper, set } | Rheostat { ohms, taper, set } => {
+                numbers(*ohms, *set);
+                std::mem::discriminant(taper).hash(&mut h);
+            }
+            Input { volts: a, ohms: b } | Ota { gm: a, imax: b } => numbers(*a, *b),
+            Output { gain, ac } => numbers(*gain, *ac as u8 as f64),
+            Diode(k) => std::mem::discriminant(k).hash(&mut h),
+            Npn(k) | Pnp(k) => std::mem::discriminant(k).hash(&mut h),
+            Triode(k) => std::mem::discriminant(k).hash(&mut h),
+            Njf | Nmos | Pmos | Ground => {}
         }
     }
     c.wires.iter().for_each(|w| w.points.hash(&mut h));

@@ -3,7 +3,7 @@
 
 mod support;
 
-use innards_circuit::{Circuit, PartKind, stock};
+use innards_circuit::{Circuit, CircuitSim, Part, PartKind, Wire, stock};
 use support::*;
 
 /// No circuit in the library gets louder than this from a sane input, not
@@ -190,4 +190,60 @@ fn absurd_values() {
             }
         }
     }
+}
+
+/// Files come from strangers: a circuit that nobody could draw is refused
+/// before it takes the memory it asks for.
+#[test]
+fn a_monstrous_circuit_is_refused_at_once() {
+    let part = |id: u32, kind: PartKind, at| Part { id, label: String::new(), kind, at, rot: 0, flip: false };
+    let many = |n: u32, kind: &PartKind, apart: i32| Circuit {
+        parts: (0..n).map(|i| part(i + 1, kind.clone(), [i as i32 * apart, 0])).collect(),
+        ..Default::default()
+    };
+    let r = PartKind::Resistor(1e3);
+    let amp = PartKind::OpAmp { rail: 9.0 };
+    let c = PartKind::Capacitor(1e-6);
+    for (what, circuit) in [
+        ("nets", many(40_000, &r, 10)),
+        ("nets within the number of parts", many(1_400, &r, 10)),
+        ("amplifiers on one spot", many(1_400, &amp, 0)),
+        ("capacitors on one spot", many(1_400, &c, 0)),
+        ("corners", Circuit { wires: vec![Wire { points: (0..100_000).map(|i| [i, i % 2]).collect() }], ..Default::default() }),
+    ] {
+        let start = std::time::Instant::now();
+        let error = CircuitSim::new(&circuit, SR, 1).err().unwrap_or_default();
+        assert!(error.contains("too large"), "{what}: {error}");
+        assert!(start.elapsed().as_secs_f32() < 1.0, "{what} took {:?}", start.elapsed());
+    }
+    // What is large, but can be drawn, still runs.
+    assert!(CircuitSim::new(&many(300, &c, 0), SR, 1).is_ok());
+}
+
+/// Another circuit in the same place starts at rest, not with the charges of
+/// parts that happen to have the same numbers.
+#[test]
+fn a_circuit_in_the_place_of_another_does_not_take_its_charges() {
+    let of = |key: &str| stock::by_key(key).unwrap().circuit;
+    let (old, new) = (of("triode-preamp"), of("inverter-drive"));
+    let was = CircuitSim::new(&old, SR, 1).unwrap();
+    let burst = |c: &Circuit| {
+        let mut b = Bench::new(c.clone(), SR, 1);
+        b.sim.copy_state_from(&was);
+        peak(&feed(&mut b, &vec![0.0; 4_800])[0])
+    };
+    let fresh = new.renumbered_after(&old);
+    assert!(burst(&new) > 5.0, "the trap is gone: {}", burst(&new));
+    assert!(burst(&fresh) < 0.2, "{}", burst(&fresh));
+    let names = |c: &Circuit| c.inputs().iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&fresh), names(&new));
+    assert!(fresh.parts.iter().all(|p| old.part(p.id).is_none()));
+}
+
+#[test]
+fn a_new_part_gets_a_number_even_after_the_highest() {
+    let mut c = stock::all()[0].circuit.clone();
+    c.parts[0].id = u32::MAX;
+    let id = c.fresh_id();
+    assert!(c.part(id).is_none() && id > 0);
 }

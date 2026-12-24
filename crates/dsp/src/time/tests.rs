@@ -446,4 +446,12 @@ fn looper_loops_layers_and_clears() {
     let x: Vec<f32> = (0..n).map(|i| if i < 50_000 { 0.2 } else if i < 95_000 { 0.1 } else { 0.0 }).collect();
     let out = fx("looper", &[("left", &x), ("right", &x), ("record", &second)], n);
     assert!((out[0][n - 5000] - 0.3).abs() < 0.01, "{}", out[0][n - 5000]);
+
+    // A knob turned while layering doesn't leave a hard edge on the tape.
+    let speed: Vec<f32> = (0..n).map(|i| if gate(70_000, 72_000)(i) > 0.0 { 1.5 } else { 1.0 }).collect();
+    let second: Vec<f32> = (0..n).map(|i| gate(9600, 33_600)(i) + gate(60_000, 70_500)(i)).collect();
+    let x: Vec<f32> = (0..n).map(|i| if i < 95_000 { 0.2 } else { 0.0 }).collect();
+    let out = fx("looper", &[("left", &x), ("right", &x), ("record", &second), ("speed", &speed)], n);
+    let step = crate::osc::measure::max_step(&out[0][96_000..]);
+    assert!(step < 0.003, "the layer ends with a step of {step}");
 }

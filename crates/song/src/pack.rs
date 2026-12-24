@@ -404,8 +404,8 @@ mod tests {
     }
 
     fn pack() -> Pack {
-        let mut p = Pack::default();
-        p.card = Card { name: "Tin roof".into(), maker: "Näh".into(), words: "Rain\non it.".into(), donor: true, hue: 0.3, ..Default::default() };
+        let card = Card { name: "Tin roof".into(), maker: "Näh".into(), words: "Rain\non it.".into(), donor: true, hue: 0.3, ..Default::default() };
+        let mut p = Pack { card, ..Default::default() };
         for (name, sound) in [("Drip", "drop"), ("Drop", "factory/x")] {
             let mut d = Device::new(7, sampler(sound));
             d.set("level", 0.25);

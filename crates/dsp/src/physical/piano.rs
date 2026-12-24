@@ -9,7 +9,7 @@
 use super::modes::{Modes, Spread, Strike, fall};
 use crate::kernel::{Kernel, KernelDef, MakeCtx, Rng, port};
 use crate::osc::LEVEL;
-use crate::osc::util::{Declick, Edge, fin, lane_seed};
+use crate::osc::util::{Declick, Dull, Edge, fin, lane_seed};
 
 pub const DEF: KernelDef = KernelDef {
     kind: "piano",
@@ -77,6 +77,8 @@ struct Piano {
     /// Pitch the partials were laid out for, and the current one.
     base: f32,
     hz: f32,
+    /// Decay, detune and stretch the partials were laid out with.
+    knobs: [f32; 3],
     keep: f32,
     knock_gain: f32,
     noise: f32,
@@ -138,6 +140,7 @@ impl Piano {
             strings: 1,
             base: 0.0,
             hz: 0.0,
+            knobs: [0.0; 3],
             keep: 1.0,
             knock_gain: 0.0,
             noise: 0.0,
@@ -149,10 +152,16 @@ impl Piano {
         }
     }
 
+    fn knobs(inp: &[&[f32]], i: usize) -> [f32; 3] {
+        [fin(inp[6][i], 0.05, 120.0), fin(inp[7][i], 0.0, 1.0), fin(inp[8][i], 0.0, 20.0)]
+    }
+
     /// Lay out strings and partials for a new note.
     fn build(&mut self, inp: &[&[f32]], i: usize, hz: f32) {
         self.base = hz;
         self.hz = hz;
+        self.knobs = Self::knobs(inp, i);
+        let [decay, detune, stretch] = self.knobs;
         let top = (0.46 * self.sr).min(11_000.0);
         let wanted = (top / hz) as usize + 1;
         self.strings = if hz < 55.0 {
@@ -164,10 +173,8 @@ impl Piano {
         };
         let per = (MODES / self.strings).min(wanted.next_multiple_of(8 / gcd(self.strings, 8)));
         self.m.used = (per * self.strings).div_ceil(8).min(GROUPS);
-        let b = inharmonicity(hz) * fin(inp[8][i], 0.0, 20.0);
-        let decay = fin(inp[6][i], 0.05, 120.0);
+        let b = inharmonicity(hz) * stretch;
         let first = decay * (hz / 261.63).powf(if hz < 261.63 { -0.45 } else { -0.85 });
-        let detune = fin(inp[7][i], 0.0, 1.0);
         let cents = 0.35 * detune + 9.0 * detune * detune;
         // (pitch offset, share of the blow, decay): the first string couples
         // best to the bridge and is spent first.
@@ -234,6 +241,12 @@ impl Piano {
             for v in self.m.re.iter_mut().chain(self.m.im.iter_mut()).flatten() {
                 *v *= 0.75;
             }
+            // Its knobs were turned: the partials move and ring on.
+            if self.knobs != Self::knobs(inp, i) {
+                self.build(inp, i, self.base);
+                self.hz = hz;
+                self.m.tune(hz / self.base);
+            }
         }
         // Contact time: about 4 ms in the bass, under 1 at the top; felt
         // stiffens as it is compressed, so hard blows are shorter.
@@ -261,6 +274,7 @@ fn gcd(a: usize, b: usize) -> usize {
 
 impl Kernel for Piano {
     fn process(&mut self, inp: &[&[f32]], out: &mut [&mut [f32]]) {
+        let felt = Dull::new(0.25, self.sr);
         for i in 0..out[0].len() {
             let hit = self.trig.rise(inp[1][i]);
             if self.count == 0 || hit {
@@ -281,7 +295,7 @@ impl Kernel for Piano {
             let (im, re) = self.m.tick(x, self.keep);
             self.last = self.spread.mix(&im, &re);
             // The action: a woody thud and a breath of felt.
-            self.lp += (self.rng.bipolar() * self.noise - self.lp) * 0.25;
+            self.lp = felt.next(self.lp, self.rng.bipolar() * self.noise);
             self.noise *= self.noise_k;
             let (thud, _) = self.knock.tick(x * self.knock_gain, 1.0);
             let thud = thud.iter().sum::<f32>() + self.lp;
@@ -383,6 +397,23 @@ mod tests {
             c(1.0, 1.0)
         );
         assert!(c(1.0, 0.35) > 1.3 * c(0.2, 0.35) && c(1.0, 1.0) > 1.3 * c(1.0, 0.35));
+    }
+
+    #[test]
+    fn a_repeated_key_follows_the_knobs() {
+        let n = 96_000;
+        let trig: Vec<f32> = (0..n).map(|i| (i == 0 || i == 24_000) as u8 as f32).collect();
+        // The knob goes from one value to another before the second blow.
+        let play = |knob: &str, from: f32, to: f32| {
+            let way: Vec<f32> = (0..n).map(|i| if i < 24_000 { from } else { to }).collect();
+            let mut k = make("piano", &Config::default(), SR, &SamplePool::default());
+            run("piano", k.as_mut(), &[("trig", &trig), (knob, &way)], n).remove(0)
+        };
+        let late = |to: f32| rms(&play("decay", 8.0, to)[72_000..]);
+        assert!(late(0.5) < 0.1 * late(8.0), "{} {}", late(0.5), late(8.0));
+        // Turned while it rings, without a click.
+        let (moved, still) = (max_step(&play("detune", 1.0, 0.2)), max_step(&play("detune", 1.0, 1.0)));
+        assert!(moved < 1.3 * still, "{moved} {still}");
     }
 
     #[test]

@@ -1,0 +1,99 @@
+# How words have to be read, one syllable per dot. All of it was checked by eye;
+# but for the first lines none of these words is in the dictionary itself.
+ain't ent pity pI.xi bother ba.DR united yu.nY.xId chorus kO.r@s chaos ke.as ache ek anchor AN.kR cough kOf pear pEr
+aisle Yl isle Yl tomb tum theme Tim mission mI.S@n queue kyu quiver kwI.vR triumph trY.@mf nothin' nV.TIn
+merry mE.ri uh-oh V.o ambition Am.bI.S@n doesn't dV.z@nt hopes hops hoping ho.pIN hoped hopt sites sYts
+starship star.SIp friendship frEnd.SIp staring stE.rIN careful kEr.f@l stopping sta.pIN ringing rIN.IN singin sIN.In
+runnin rV.nIn lovin lV.vIn somethin sVm.TIn feelin fi.lIn darlin' dar.lIn cryin krY.In tryin trY.In rollin ro.lIn
+rockin ra.kIn shakin Se.kIn cabins kA.b@nz stories stO.riz ladies le.diz bodies ba.diz sooo so looong lON yeahhh yA
+noooo no heyyy he they've Dev could've kU.d@v couldn't kU.d@nt 'cause kOz 'cuz kVz 'neath niT 'round rWnd
+abide A.bYd absence Ab.s@ns action Ak.S@n addicted A.dIk.tId airplane Er.plen album Al.b@m ambulance Am.byu.l@ns
+annie A.ni anthem An.TEm apartment A.p@rt.m@nt arson ar.s@n artist ar.tIst attic A.xIk bachelor bA.C@.lR
+background bAk.grWnd badge bAj baggage bA.gIj bait bet baker be.kR balance bA.l@ns balcony bAl.ko.ni banner bA.nR
+baptize bAp.tYz basement be.sm@nt basket bA.sk@t bastard bA.stRd battery bA.x@.ri beacon bi.k@n beads bidz
+beating bi.xIN beats bits beauties byu.xiz beehive bi.hIv beep bip beggar bE.gR begging bE.gIN believer bI.li.vR
+belt bElt bench bEnC benz bEnz billy bI.li bind bYnd bitch bIC blackbird blAk.bRd blackout blAk.Wt bladder blA.dR
+bleeding bli.dIN blessing blE.sIN blindfold blYnd.fold bling blIN blister blI.stR blizzard blI.zRd blowin' blo.In
+boast bost bobby ba.bi boiling bJ.lIN bonfire ban.fYr booth buT boots buts borrowed ba.rod boston ba.st@n braid bred
+brass brAs breaths brETs bringin' brIN.In brood brUd brooklyn brU.klIn broom brum brutal bru.x@l bucket bV.k@t
+buckle bV.k@l buddy bV.di bundle bVn.d@l burden bR.d@n burnin' bR.nIn buzz bVz cable ke.b@l cadillac kA.dI.l@k
+cancel kAn.s@l cancer kAn.sR cannon kA.n@n canvas kAn.v@z capital kA.pI.x@l capture kAp.CR carefree kEr.fri
+cargo kar.go cattle kA.x@l caution kO.S@n celebration sE.l@.bre.S@n cellar sE.lR chains Cenz charge Carj
+charlie Car.li cheatin' Ci.xIn checkmate CEk.met cheerful CIr.f@l cherries CE.riz chess CEs chief Cif chimney CIm.ni
+christ krIst cider sY.dR cinema sI.n@.m@ cinnamon sI.n@.m@n claim klem clap klAp classic klA.sIk cliff klIf
+cloths klOTs clue klu collar ka.lR comet ka.m@t comin' kV.mIn conscious kan.S@s copper ka.pR corpse kOrps
+cottage ka.xIj cotton ka.t@n couch kWC court kOrt coz kaz credit krE.dIt crescent krE.s@nt crew kru cricket krI.k@t
+crimson krIm.s@n cripple krI.p@l croutons kru.xanz crumbs krVmz cuba kyu.b@ cuddle kV.d@l culture kVl.CR
+cupid kyu.pId custom kV.st@m cuz kVz daisy de.zi damsel dAm.s@l dashboard dAS.bord dealer di.lR denver dEn.vR
+depths dEpTs derby dR.bi desk dEsk determined dI.tR.mInd devoted dI.vo.xId dice dYs doin' du.In doom dum doomed dumd
+doowop du.wap dope dop dragonfly drA.g@n.flY drastic drA.stIk drinkin' drIN.kIn drummer drV.mR drunken drVN.k@n
+dublin dV.blIn duel du.@l dusk dVsk dwarf dwOrf dwell dwEl dynamite dY.n@.mYt eagle i.g@l echoes E.koz eh E em Em
+embers Em.bRz envy En.vi epic E.pIk everythin' Ev.ri.TIn fabric fA.brIk fabulous fA.byu.l@s faded fe.dId faint fent
+fairy fE.ri fallin' fO.lIn falling fO.lIN fearless fIr.l@s feelin' fi.lIn fellow fE.lo fender fEn.dR fiddle fI.d@l
+fifth fIfT firefly fYr.flY fireplace fYr.ples flare flEr flicker flI.kR flirt flRt flowin' flo.In flute flut
+foggy fa.gi folly fa.li fraction frAk.S@n fracture frAk.CR fragment frAg.m@nt fragrance frA.gr@ns france frAns
+frantic frAn.tIk freckles frE.k@lz freestyle fri.stYl freshly frES.li frown frWn fuel fyu.@l funky fVN.ki
+fuzzy fV.zi gambler gAm.b@.lR gangster gAN.stR gettin gE.xIn gettin' gE.xIn giggle gI.g@l girlfriend gRl.frEnd
+giver gI.vR givin' gI.vIn glare glEr glimmer glI.mR glimpse glImps gloom glum gloria glO.ri.@ glorious glO.ri.@s
+glove glVv glue glu gnaw nO goddess ga.d@s goldmine gold.mYn gospel ga.sp@l graph grAf gravel grA.v@l greedy gri.di
+grind grYnd groom grum groove gruv grove grVv growin' gro.In grudge grVj guest gEst guilt gIlt gutter gV.xR
+habit hA.bIt halfway hAf.we hallway hOl.we hammer hA.mR hangin' hAN.In hare hEr harvest har.v@st hazard hA.zRd
+headlight hEd.lYt headline hEd.lYn healer hi.lR health hElT healthy hEl.Ti heavenly hE.v@n.li helpless hEl.pl@s
+helter hEl.tR hennessy hE.n@.si hidin' hY.dIn hillside hIl.sYd homeless hom.l@s hometown hom.tWn homie ho.mi
+homies ho.miz hopeful hop.f@l hopin' ho.pIn hover hV.vR howdy hW.di huggin' hV.gIn humble hVm.b@l hustle hV.s@l
+ignore Ig.nOr indigo In.dI.go inner In.nR instant In.st@nt intentions In.tEn.S@nz ivy Y.vi jack jAk jaded je.dId
+jail jel james jemz jane jen janie je.ni jaws jOz jelly jE.li jenny jE.ni jersey jR.si jessica jE.sI.k@ jimmy jI.mi
+jingle jIN.g@l joe jo john jan johnny ja.ni joyful jJ.f@l judgement jVj.m@nt judgment jVj.m@nt juice jus juicy ju.si
+julia ju.li.@ julie ju.li junkie jVN.ki kate ket katie ke.xi kettle kE.x@l keyboard ki.bord kidney kId.ni
+killer kI.lR kissin' kI.sIn kitten kI.t@n knack nAk kneel nil knit nIt knives nYvz knob nab knot nat knowin' no.In
+knuckle nV.k@l knuckles nV.k@lz ladder lA.dR lair lEr lamb lAm lambo lAm.bo lantern lAn.tRn laundry lOn.dri
+lavender lA.v@n.dR layla le.l@ leavin' li.vIn lemonade lE.m@.ned levee lE.vi limb lIm linger lIN.gR
+lipstick lIps.tIk lit lIt liver lI.vR liverpool lI.vR.pul livin' lI.vIn lizard lI.zRd lobster lab.stR locket la.k@t
+logic la.jIk lookin' lU.kIn loom lum looney lu.ni losin' lu.zIn louder lW.dR lousy lW.zi lovin' lV.vIn lucy lu.si
+lust lVst maggie mA.gi maiden me.d@n makin' me.kIn manner mA.nR mansion mAn.S@n marble mar.b@l mare mEr
+marvel mar.v@l marvelous mar.v@.l@s mary mE.ri massacre mA.s@.kR medley mEd.li member mEm.bR mentally mEn.t@l.li
+mention mEn.S@n merciful mR.si.f@l merciless mR.si.l@s mightn't mY.t@nt mild mYld milky mIl.ki missin' mI.sIn
+mistaken mI.ste.k@n modern ma.dRn molly ma.li moonshine mun.SYn mornin mOr.nIn mornin' mOr.nIn moscow ma.sko
+movement muv.m@nt movin' mu.vIn muddy mV.di musical myu.zI.k@l mystic mI.stIk myth mIT naughty nO.xi navy ne.vi
+naw nO needn't ni.d@nt netflix nEt.flIks nevermore nE.vR.mOr nickel nI.k@l nothin nV.TIn nuisance nu.z@ns nurse nRs
+ouch WC owner o.nR oxygen ak.sI.j@n oyster J.stR paddle pA.d@l painful pen.f@l painter pen.tR paranoid pE.r@.nJd
+parasite pE.re.sYt parents pE.r@nts parking par.kIN parlor par.lR partner part.nR password pAs.wRd paths pATs
+paul pOl pebble pE.b@l pedestal pE.d@.st@l pepper pE.pR permanent pR.m@.n@nt phrase fres pinball pIn.bOl ping pIN
+pistol pI.st@l playground ple.grWnd playin' ple.In pledge plEj pong pON portrait pOr.tret potion po.S@n powder pW.dR
+prairie prE.ri prayers prErz prayin' pre.In presence prE.z@ns quart kwOrt queer kwIr quench kwEnC
+quicksand kwIks.And quicksilver kwIk.sIl.vR quilt kwIlt quote kwot rabbit rA.bIt radical rA.dI.k@l raincoat ren.kot
+raindrop ren.drap raindrops ren.draps random rAn.d@m rapper rA.pR rattle rA.x@l reaper ri.pR regrets rI.grEts
+restless rEst.l@s rhythms rI.D@mz riddle rI.d@l ridin' rY.dIn ringin' rIN.In ripple rI.p@l risin' rY.zIn
+roadhouse rod.hWs rockin' ra.kIn rocky ra.ki rollin' ro.lIn rome rom rooftop ruf.tap rooster ru.stR rosie ro.zi
+rotten ra.t@n ruby ru.bi rumble rVm.b@l runner rV.nR runnin' rV.nIn runway rVn.we rusty rV.sti ruthless rVT.l@s
+saddle sA.d@l samba sAm.b@ sandal sAn.d@l sandwich sAn.dwIC sanity sA.nI.xi santa sAn.t@ satisfaction sA.xI.sfAk.S@n
+saxophone sAk.s@.fon sayin' se.In scandal skAn.d@l scenery sE.n@.ri scheme skim scratch skrAC seize siz
+seldom sEl.d@m selfie sEl.fi senseless sEn.sl@s sensitive sEn.sI.xIv sentence sEn.t@ns series sI.riz servant sR.v@nt
+service sR.vIs shackles SA.k@lz shakin' Se.kIn shalala Sa.la.la shameless Sem.l@s shatter SA.xR sheriff SE.rIf
+shimmy SI.mi shinin' SY.nIn shivers SI.vRz showin' So.In shuffle SV.f@l shutter SV.xR sidewalk sYd.wOk silky sIl.ki
+similar sI.mI.lR singin' sIN.In sinner sI.nR skyline skY.lYn slaughter slO.xR sleepy sli.pi sleigh sle
+slender slEn.dR slippers slI.pRz slither slI.DR smokin' smo.kIn smoky smo.ki snare snEr snowman sno.mAn
+soldiers sol.jRz someplace sVm.ples somethin' sVm.TIn sometime sVm.tYm soothe suD sorrows sa.roz sorta sOr.x@
+sought sOt spain spen sparrow spA.ro speakers spi.kRz sphere sfir spiral spY.r@l spirits spI.r@ts splash splAS
+splendor splEn.dR splinter splIn.tR spook spUk spool spul sprinkle sprIN.k@l stable ste.b@l stalk stOk
+starving star.vIN steeple sti.p@l stencil stEn.sIl stigma stIg.m@ strengths strENkTs struggle strV.g@l sucker sV.kR
+suffer sV.fR suitcase sut.kes sulphur sVl.fR summit sV.mIt superman su.pR.mAn superstar su.pR.star supper sV.pR
+susie su.zi swag swAg swallowed swa.lod swarm swOrm swat swat sweater swE.xR sweden swE.d@n sweetness swit.n@s
+swingin' swIN.In swollen swa.l@n sydney sId.ni sylvia sIl.vi.@ symbol sIm.b@l symptom sImp.t@m syndrome sIn.drom
+tabloid tA.blJd takin' te.kIn talent tA.l@nt talkin tO.kIn talkin' tO.kIn tango tAN.go tavern tA.vRn teacup ti.kVp
+teddy tE.di telescope tE.l@.skop tempo tEm.po temptation tEmp.te.S@n tenderly tEn.dR.li tenderness tEn.dR.n@s
+tenement tEn.m@nt tension tEn.S@n terminal tR.mI.n@l tesla tE.sl@ testament tE.st@.m@nt thankful TANk.f@l
+thinkin' TIN.kIn thug TVg thumb TVm tickle tI.k@l timber tIm.bR timeless tYm.l@s tinsel tIn.s@l toast tost
+toilet tJ.l@t token to.k@n tommy ta.mi ton tVn tooth tuT topaz ta.p@z torch tOrC torture tOr.CR toxic tak.sIk
+tractor trAk.tR tragic trA.jIk tranquil trAn.kwIl treason tri.z@n treaty tri.xi treble trE.b@l tricky trI.ki
+triple trI.p@l troubled trV.b@ld trunk trVNk trusted trV.stId truths truTs tryin' trY.In tulip tu.lIp tulsa tVl.s@
+tumble tVm.b@l turntable tRn.te.b@l turtle tR.x@l twelfth twElfT twenties twEn.tiz twinkle twIN.k@l twitter twI.xR
+unchained Vn.Cend unfair Vn.fEr unfold Vn.fold unspoken Vn.spo.k@n upright V.prYt uptown Vp.tWn urgent R.j@nt
+usher V.SR vagabond vA.g@.b@nd valerie vA.lI.ri vandal vAn.d@l vanish vA.nIS vault vOlt venom vE.n@m vermin vR.mIn
+verse vRs vertigo vR.xI.go vessel vE.s@l vibe vYb vibes vYbz vibing vY.bIN victor vIk.tR virgin vR.jIn vodka vad.k@
+voodoo vu.du vroom vrum vulture vVl.CR wagon wA.g@n waitin' we.xIn walkin' wO.kIn waltz wOltz wanderer wan.dR.R
+ward wOrd wardrobe wOr.drob warmth wOrmT warn wOrn warp wOrp wart wOrt wasp wasp watcher wa.CR weaver wi.vR
+website wEb.sYt western wE.stRn wheelchair wil.CEr whirlpool wRl.pul whisky wI.ski why's wYz wildfire wYld.fYr
+wintertime wIn.tR.tYm wiser wY.zR wishful wIS.f@l wishin' wI.SIn wizard wI.zRd workin wR.kIn workin' wR.kIn worm wRm
+worried wR.id worries wR.iz worthless wRT.l@s worthwhile wRT.wYl wrapped rApt wreath riT wrinkle rIN.k@l wrist rIst
+yearn yRn yield yild yonder yan.dR york yOrk youngster yVN.stR zipper zI.pR zoom zum

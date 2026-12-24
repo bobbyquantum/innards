@@ -1,10 +1,9 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use innards::desk::midi_file::is_midi;
 use innards::parts::nodeface;
-use innards::{Desk, Shell, cli, shot};
-use innards_ui::{WindowOptions, run_window};
+use innards::{Desk, Shell, cli, mishap, shot};
+use innards_ui::{App, WindowOptions, run_window};
 
 fn main() -> std::process::ExitCode {
     let Err(e) = start() else { return std::process::ExitCode::SUCCESS };
@@ -16,7 +15,7 @@ fn main() -> std::process::ExitCode {
 fn start() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        [] => window(Desk::live()),
+        [] => window(&[]),
         ["help" | "--help" | "-h", ..] => {
             print!("{}", cli::HELP);
             Ok(())
@@ -33,31 +32,35 @@ fn start() -> Result<()> {
         ["midi", ..] => cli::midi(&args[1..]),
         ["rehearse", ..] => cli::rehearse(&args[1..]),
         ["shot", ..] => shot::command(&args[1..]),
-        [song] if innards_song::file::is_song(Path::new(song)) || is_midi(Path::new(song)) => {
-            let mut desk = Desk::live();
-            desk.open_file(Path::new(song));
-            window(desk)
-        }
+        [_, ..] if args.iter().all(|a| Path::new(a).exists()) => window(&args.iter().map(PathBuf::from).collect::<Vec<_>>()),
         _ => bail!("unknown command; try `innards help`"),
     }
 }
 
 fn demo(id: &str, show: bool) -> Result<()> {
     let song = innards_content::songs::find(id).with_context(|| format!("no demo `{id}`; see `innards demos`"))?;
-    let mut desk = Desk::live();
-    desk.open_demo(song, true);
-    let mut shell = Shell::new(desk);
-    if show {
-        shell.show.open();
-    }
-    run(shell)
+    run(|shell| {
+        shell.desk.open_demo(song, true);
+        if show {
+            shell.show.open();
+        }
+    })
 }
 
-fn window(desk: Desk) -> Result<()> {
-    run(Shell::new(desk))
+/// The files go the same way as those that are dropped on the icon.
+fn window(files: &[PathBuf]) -> Result<()> {
+    run(|shell| {
+        if !files.is_empty() {
+            shell.files_opened(files);
+        }
+    })
 }
 
-fn run(mut shell: Shell) -> Result<()> {
-    nodeface::layouts::in_background();
-    run_window(&mut shell, WindowOptions::default())
+fn run(begin: impl FnOnce(&mut Shell)) -> Result<()> {
+    mishap::watched(|| {
+        let mut shell = Shell::new(Desk::live());
+        begin(&mut shell);
+        nodeface::layouts::in_background();
+        run_window(&mut shell, WindowOptions::default())
+    })
 }

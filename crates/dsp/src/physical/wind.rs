@@ -8,7 +8,7 @@ use super::line::{Doze, Line, Loss, MIN_DELAY, Tuner};
 use super::string::BodyFilter;
 use crate::kernel::{BLOCK, Batch, Config, Job, Kernel, KernelDef, MakeCtx, Rng, port};
 use crate::osc::LEVEL;
-use crate::osc::util::{DcBlock, fin, lane_seed};
+use crate::osc::util::{DcBlock, Dull, fin, lane_seed};
 use crate::simd::F4;
 
 pub const BOW: KernelDef = KernelDef {
@@ -145,6 +145,7 @@ struct Bow {
     dc: DcBlock,
     speed: f32,
     noise: f32,
+    dull: Dull,
 }
 
 impl Bow {
@@ -165,6 +166,7 @@ impl Bow {
             dc: DcBlock::new(c.sample_rate),
             speed: 0.0,
             noise: 0.0,
+            dull: Dull::new(0.3, c.sample_rate),
         }
     }
 }
@@ -351,6 +353,7 @@ impl Bow {
             }
         }
         let sr = bows.iter().flatten().next().map_or(48_000.0, |b| b.sr);
+        let dull = Dull::new(0.3, sr);
         let mut m = FourBows::load(&bows);
         let s4 = F4::splat;
         let one = s4(1.0);
@@ -377,7 +380,7 @@ impl Bow {
             m.damp = bridge + (m.damp - bridge) * m.loss;
             let from_bridge = s4(-0.985) * m.damp;
             let from_nut = s4(-0.995) * neck;
-            m.noise += (rosin - m.noise) * s4(0.3);
+            m.noise += (rosin * s4(dull.gain) - m.noise) * s4(dull.k);
             let v = s4(0.2) * bow.sqrt() * (one + s4(0.9) * ports[5][s].lim(0.0, 1.0) * m.noise);
             let string = from_bridge + from_nut;
             let slip = v - string;
@@ -443,7 +446,7 @@ impl Kernel for Bow {
             let from_bridge = -0.985 * self.damp.next(self.bridge.read(near));
             let from_nut = -0.995 * self.neck.read(total - near);
             // Rosin noise lives in the bow's speed, smoothed a little.
-            self.noise += (self.rng.bipolar() - self.noise) * 0.3;
+            self.noise = self.dull.next(self.noise, self.rng.bipolar());
             let v = 0.2 * bow.sqrt() * (1.0 + 0.9 * fin(inp[5][i], 0.0, 1.0) * self.noise);
             let string = from_bridge + from_nut;
             let slip = v - string;
@@ -487,6 +490,7 @@ struct Reed {
     tuner: Tuner,
     dc: DcBlock,
     noise: f32,
+    dull: Dull,
     hum: f32,
     p: f32,
 }
@@ -505,6 +509,7 @@ impl Reed {
             tuner: Tuner::new(),
             dc: DcBlock::new(c.sample_rate),
             noise: 0.0,
+            dull: Dull::new(0.35, c.sample_rate),
             hum: 0.0,
             p: 0.0,
         }
@@ -542,7 +547,7 @@ impl Kernel for Reed {
             // Nearer to a true cone (0.2) the octave takes over.
             let split = 0.36 + 0.14 * fin(inp[2][i], 0.0, 1.0);
             let near = (split * total).max(MIN_DELAY);
-            self.noise += (self.rng.bipolar() - self.noise) * 0.35;
+            self.noise = self.dull.next(self.noise, self.rng.bipolar());
             self.hum += f * 0.498;
             self.hum -= self.hum.floor();
             let growl = fin(inp[6][i], 0.0, 1.0) * crate::osc::util::sine(self.hum);
@@ -593,6 +598,7 @@ struct Flute {
     dc: DcBlock,
     out_dc: DcBlock,
     noise: f32,
+    dull: Dull,
     p: f32,
 }
 
@@ -611,6 +617,7 @@ impl Flute {
             dc: DcBlock::new(c.sample_rate),
             out_dc: DcBlock::new(c.sample_rate),
             noise: 0.0,
+            dull: Dull::new(0.4, c.sample_rate),
             p: 0.0,
         }
     }
@@ -648,7 +655,7 @@ impl Kernel for Flute {
             let early = 1.0133 + 0.705 / period - 0.055 * (loose - 0.4);
             let total = (period - self.damp.delay) * early * self.tuner.trim;
             let jet = (0.5 * period * (0.92 + 0.19 * loose)).max(MIN_DELAY);
-            self.noise += (self.rng.bipolar() - self.noise) * 0.4;
+            self.noise = self.dull.next(self.noise, self.rng.bipolar());
             let push = (breath * 20.0).min(1.0) * (0.86 + 0.19 * breath);
             let rough = fin(inp[4][i], 0.0, 1.0) * (0.25 + 0.5 * loose);
             let press = push * (1.0 + rough * self.noise);
