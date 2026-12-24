@@ -217,3 +217,211 @@ na na da da uh V um Vm hmm hm mmm m mm m shh S woah wo ay e aye Y yay ye doo du 
 heh hE yep yEp nope nop nah na ya ya yup yVp wo wo hoo hu woo wu boo bu dum dVm ding dIN dong dON tick tIk tock tak la la li li lu lu ba ba bam bAm wham wAm doobie dubi
 # Digits
 0 zIro 1 wVn 2 tu 3 Tri 4 fOr 5 fYv 6 sIks 7 sEv@n 8 et 9 nYn 10 tEn
+# What the spelling rules got wrong, found with a few thousand common lyric words.
+'bout bWt 'em @m 'tis tIz 'twas tw@z 2day t@d'e 2gether t@g'EDR 2night t@n'Yt 2nite t@n'Yt 2pac tupak 4ever fR'EvR
+4get fRg'Et 4got fRg'at abc ebis'i ability @b'Il@ti ache ek achieve @C'iv addict AdIkt addiction @d'IkS@n
+address @dr'Es admire @dm'Yr admit @dm'It adventure @dv'EnCR advice @dv'Ys affair @f'Er affection @f'EkS@n
+afford @f'Ord africa AfrIk@ agony Ag@ni agree @gr'i ahead @h'Ed aimless eml@s ain't ent aint ent aisle Yl
+alabama Al@b'Am@ alibi Al@bY align @l'Yn alike @l'Yk alley Ali alligator Al@getR allow @l'W aloud @l'Wd
+amanda @m'And@ amen em'En amnesia Amn'iZ@ amsterdam Amst@rdAm ancestor AnsEstR anchor ANkR angela AnjIl@ angie Anji
+anticipate Ant'Is@pet anxiety ANz'Y@ti anxious ANkS@s anyways Eniwez apologize @p'al@jYz apology @p'al@ji
+appear @p'Ir appetite Ap@tYt applause @pl'Oz appreciate @pr'iSiet approach @pr'oC approve @pr'uv arena @r'in@
+arent arnt argue argyu argument argy@m@nt arise @r'Yz arizona Er@z'on@ asphalt AsfOlt assassin @s'As@n assign @s'Yn
+assume @s'um asylum @s'Yl@m atlanta @tl'Ant@ atlantic @tl'AntIk atmosphere Atm@sfIr atom At@m attack @t'Ak
+attempt @t'Empt attitude At@tud attract @tr'Akt austin Ost@n australia Ostr'ely@ automatic Ot@m'AtIk
+avalanche Av@lAnC avoid @v'Jd aware @w'Er awkward OkwRd ayy e b4 bIf'Or babylon bAb@lan bacardi b@k'ardi
+backseat bAksit backward bAkwRd backyard bAkyard ballerina bAl@r'in@ ballet bAl'e balm balm banana b@n'An@
+bandit bAndIt barcelona bars@l'on@ barefoot bErfUt bargain barg@n barrel bEr@l barricade bEr@ked basin bes@n
+bathing beDIN bathtub bATtVb bayou bYu beautify byut@fY behave bIh'ev behold bIh'old beige beZ beloved bIl'Vv@d
+berlin bRl'In bestow bIst'o betrayal bItr'e@l betrayed bItr'ed beware bIw'Er bible bYb@l bicycle bYsIk@l
+bikini bIk'ini billionaire bIly@n'Er billionth bIly@nT biscuit bIskIt bishop bIS@p bitcoin bItkJn bizarre bIz'ar
+blessed blEst bloody blVdi blouse blWs blueberry blubEri bmw biEmdVb@ly'u bobbin bab@n bohemian boh'imi@n
+bonbon banban boogie bUgi boredom bOrd@m bother baDR bough bW boulder boldR boulevard bUl@vard bouquet buk'e
+bourbon bRb@n bracelet bresl@t bravery brevRi brazil br@z'Il breakfast brEkf@st breathin briDIn bribe brYb
+bridal brYd@l brilliance brIly@ns britain brIt@n brochure broS'Ur brook brUk brotherhood brVDRhUd bruised bruzd
+bubblegum bVb@lgVm buffalo bVf@lo buffet b@f'e bugle byug@l bull bUl bumblebee bVmb@lbi bureau byUro burial bEri@l
+bush bUS butcher bUCR c'mon k@m'an cabaret kAb@r'e cabin kAb@n cactus kAkt@s cafe k@f'e caffeine kAf'in
+calendar kAl@ndR calf kAf camouflage kAm@flaZ campaign kAmp'en canary k@n'Eri canoe k@n'u cant kAnt canyon kAny@n
+capable kep@b@l caravan kEr@vAn caress k@r'Es carolina kEr@l'Yn@ caroline kEr@lYn carousel kEr@s'El carpet karpIt
+carriage kErIj cartoon kart'un casino k@s'ino casket kAskIt casual kAZu@l casualty kAZu@lti catalog kAt@log
+catastrophe k@t'Astr@fi cathedral k@T'idr@l cavalry kAv@lri cd sid'i cecilia s@s'ily@ cemetery sEm@tEri
+ceremony sEr@moni chalet SAl'e chalk COk challenge CAl@nj chamber CembR champagne SAmp'en champion CAmpi@n
+chandelier SAnd@l'Ir chanel S@n'El channel CAn@l chaos keas chapel CAp@l character kErIktR charade S@r'ed
+chariot CEri@t charity CEr@ti charlotte Sarl@t chauffeur Sof'R cheers CIrz chef SEf cherish CErIS chic Sik
+chicago SIk'ago chicken CIk@n childhood CYldhUd china CYn@ chord kOrd chorus kOr@s christine krIst'in chrome krom
+cigar sIg'ar circuit sRkIt citizen sIt@z@n civil sIv@l clarity klEr@ti cliche kliS'e cloth klOT clothed kloDd
+clothing kloDIN clover klovR cmon k@m'an cobra kobr@ cocaine kok'en cocktail kaktel coconut kok@n@t cocoon k@k'un
+codeine kod'in coffin kOfIn coincidence ko'InsId@ns collect k@l'Ekt college kalIj collision k@l'IZ@n
+colorado kal@r'ado colossal k@l'as@l comb kom comin kVmIn command k@m'And commit k@m'It communicate k@my'un@ket
+community k@my'un@ti companion k@mp'Any@n compare k@mp'Er compass kVmp@s compete k@mp'it complain k@mpl'en
+complicated kampl@ketId compromise kampr@mYz computer k@mpy'utR conceal k@ns'il concrete kankrit condemn k@nd'Em
+condition k@nd'IS@n confession k@nf'ES@n confetti k@nf'Eti confidence kanf@d@ns confusion k@nfy'uZ@n
+congregation kaNgr@g'eS@n connection k@n'EkS@n conquer kaNkR conscience kanS@ns consequence kans@kwEns
+consider k@ns'IdR constant kanst@nt constantly kanst@ntli constellation kanst@l'eS@n contagious k@nt'ej@s
+convince k@nv'Ins cookie kUki corridor kOrIdR cosmic kazmIk costume kastum cough kOf could've kUd@v coulda kUd@
+couldnt kUd@nt couldve kUd@v coup ku courtesy kRt@si cousin kVz@n coyote kY'oti creation kri'eS@n creek krik
+criminal krIm@n@l crisis krYsIs crochet kroS'e crook krUk crooked krUkId croquet krok'e crossroads krOsrodz
+crouton krutan cruelty kru@lti crumb krVm cuckoo kuku curfew kRfyu curiosity kyUri'as@ti current kR@nt cushion kUS@n
+cyanide sY@nYd cycle sYk@l cynical sIn@k@l cypher sYfR daffodil dAf@dIl dallas dAl@s dandelion dAnd@lY@n
+daniel dAny@l david devId deadly dEdli dealt dElt debris d@br'i decade dEked deceive dIs'iv decent dis@nt
+decision dIs'IZ@n declare dIkl'Er decorate dEk@ret decoy dikJ dee di defense dIf'Ens defy dIf'Y degree dIgr'i
+delay dIl'e delicious dIl'IS@s delight dIl'Yt delilah dIl'Yl@ delirious dIl'Iri@s delusion dIl'uZ@n demand dIm'And
+denial dIn'Y@l denim dEnIm depart dIp'art depression dIpr'ES@n deputy dEpy@ti descend dIs'End deserve dIz'Rv
+design dIz'Yn desolate dEs@l@t despair dIsp'Er destination dEst@n'eS@n destruction dIstr'VkS@n detail ditel
+detective dIt'EktIv determine dIt'RmIn detroit dItr'Jt devote dIv'ot devotion dIv'oS@n diary dYRi
+dictionary dIkS@nEri diddy dIdi didnt dId@nt diesel diz@l difficult dIf@k@lt digital dIj@t@l dignity dIgn@ti
+dilemma dIl'Em@ dimension dIm'EnS@n dinosaur dYn@sOr diplomat dIpl@mAt direct dIr'Ekt disappoint dIs@p'Jnt
+discover dIsk'VvR disease dIz'iz disguise dIsg'Yz dismiss dIsm'Is disorder dIs'OrdR display dIspl'e
+distraction dIstr'AkS@n disturb dIst'Rb divide dIv'Yd division dIv'IZ@n divorce dIv'Ors dj dij'e dna di@n'e
+doesnt dVz@nt doin duIN dolphin dalf@n donkey daNki dont dont dough do dove dVv dozen dVz@n drawer drOr dread drEd
+dreadful drEdf@l drought drWt drugs drVgz drumstick drVmstIk duet du'Et dungeon dVnj@n dunno d@n'o dustin dVst@n
+duty duti dvd divid'i e'er Er earring IrIN easier iziR easter istR eclipse Ikl'Ips ecstasy Ekst@si
+education Ej@k'eS@n effect If'Ekt effort EfRt egypt ij@pt eighteenth et'inT eighth etT eightieth eti@T either iDR
+eleanor El@nOr electricity IlEktr'Is@ti elegant El@g@nt element El@m@nt elephant El@f@nt elevator El@vetR
+eleventh Il'EvEnT email imel embarrass Imb'Er@s emerald Em@r@ld emergency Im'Rj@nsi emily Em@li emoji Im'oji
+emotional Im'oS@n@l emperor EmpRR enemies En@miz england INgl@nd enjoy Enj'J enormous In'Orm@s entertain EntRt'en
+entire Ent'YR envelope Env@lop equal ikw@l era Er@ erase Ir'es essence Es@ns euro yUro europe yUr@p
+evaporate Iv'Ap@ret evenin' ivnIn event Iv'Ent eventually Iv'EnCu@li evidence Ev@d@ns evolution Ev@l'uS@n
+example Igz'Amp@l excite Iks'Yt excited Iks'YtId excitement Iks'Ytm@nt exhale Eksh'el exile EgzYl
+existence Igz'Ist@ns exit EgzIt exotic Igz'atIk expensive Iksp'EnsIv explosion Ikspl'oZ@n express Ikspr'Es
+extraordinary Ikstr'Ord@nEri extreme Ikstr'im ey e eyelashes YlASIz eyeliner YlYnR facade f@s'ad facebook fesbUk
+failure felyR fairytale fEritel familiar f@m'IlyR farewell fErw'El fashion fAS@n fasten fAs@n fatal fet@l
+fatigue f@t'ig favor fevR fbi Efbi'Y feast fist feisty fYsti female fimel ferrari f@r'ari fiance fians'e fiend find
+fiesta fi'Est@ fifteenth fIft'inT fifth fIfT fiftieth fIfti@T filthy fIlTi fisherman fISRm@n flamingo fl@m'INgo
+flavor flevR florida flOr@d@ flour flWR flourish flRIS fluorescent flUr'Es@nt folk fok folks foks forehead fOrhEd
+foreign fOr@n foreigner fOr@nR forevermore fREvRm'Or fortieth fOrti@T fourteenth fOrt'inT frankenstein frANk@nstYn
+freeway friwe freight fret frequency frikw@nsi friendship frEndSIp frontier frVnt'Ir frustrated frVstretId
+fugitive fyuj@tIv furious fyUri@s furniture fRnICR galaxy gAl@ksi gallery gAl@ri gallows gAloz garage g@r'aZ
+garbage garbIj garlic garlIk genius jiny@s gentleman jEnt@lm@n genuine jEnyuIn geography ji'agr@fi georgia jOrj@
+germany jRm@ni ghetto gEto gigi jiji gimme gImi ginger jInjR giraffe j@r'Af glacier gleSR glamorous glAmRR@s
+global glob@l gnome nom goblin gabl@n goin goIn gorgeous gOrj@s gossip gas@p gourmet gUrm'e gr8 gret gracious greS@s
+gradually grAju@li graduate grAjuet graffiti gr@f'iti grandfather grAndfaDR grandma grAnma grandpa grAnpa
+granite grAnIt greyhound grehWnd guarantee gEr@nt'i guardian gardi@n gucci guCi gypsy jIpsi h8 het hadnt hAd@nt
+hafta hAft@ hah ha haha haha halloween hAl@w'in handkerchief hANkRCIf handsome hAns@m hashtag hAStAg hasnt hAz@nt
+hasten hes@n hatred hetrId havana h@v'An@ havent hAv@nt hawaii h@w'Yi headache hEdek hee hi heist hYst here's hIrz
+heroine hEroIn hes hiz hesitate hEz@tet heya heya hideaway hYd@we hind hYnd hiya hYy@ ho ho homeward homwRd
+honesty an@sti honeymoon hVnimun hop hap horrible hOr@b@l hostage hastIj hostile hast@l houston hyust@n
+hundredth hVndr@dT hurried hRid husband hVzb@nd hustler hVslR hymn hIm hypnotize hIpn@tYz hysteria hIst'Iri@
+hysterical hIst'ErIk@l iceberg YsbRg ideal Yd'il identity Yd'Ent@ti idiot Idi@t idle Yd@l idol Yd@l
+ignorance IgnR@ns illuminate Il'um@net im Ym image ImIj immortal Im'Ort@l impatient Imp'eS@nt imperfect Imp'RfIkt
+important Imp'Ort@nt impress Impr'Es impression Impr'ES@n improve Impr'uv impulse ImpVls incredible Inkr'Ed@b@l
+independence Ind@p'End@ns independent Ind@p'End@nt indian Indi@n infall InfOl infatuation InfACu'eS@n
+infected Inf'EktId infinite Inf@n@t infinity Inf'In@ti influence Influ@ns information InfRm'eS@n inhale Inh'el
+inherit Inh'ErIt initial In'IS@l injury InjRi insanity Ins'An@ti insecure Ins@ky'Ur insomnia Ins'amni@
+inspire Insp'YR instagram Inst@grAm instinct InstINkt intense Int'Ens intention Int'EnS@n internet IntRnEt
+intimate Int@m@t intoxicated Int'aks@ketId intrigue Intr'ig introduce Intr@d'us invade Inv'ed invent Inv'Ent
+invincible Inv'Ins@b@l invitation InvIt'eS@n invite Inv'Yt iphone Yfon ireland YRl@nd irony Yr@ni isabella Iz@b'El@
+isle Yl isnt Iz@nt isolation Ys@l'eS@n italian It'Aly@n italy It@li ive Yv ivory Yv@ri jackpot jAkpat jagged jAgId
+jamaica j@m'ek@ japan j@p'An jealousy jEl@si jeopardy jEpRdi jericho jErIko jerusalem j@r'us@l@m jewelry ju@lri
+jolene jol'in journal jRn@l jude jud jukebox jukbaks juliet juli'Et jupiter jup@tR jury jUri justin jVst@n
+juvenile juv@nYl kamikaze kam@k'azi kansas kAnz@s karaoke kEri'oki keeper kipR kentucky k@nt'Vki kerosene kEr@s'in
+kevin kEv@n kidnap kIdnAp kiki kiki kilometer kIl'am@tR kindness kYndn@s knowledge nalIj kokomo kok@mo l8 let
+l8r letR laboratory lAbr@tOri ladybug ledibVg lagoon l@g'un lala lala lama lama lament l@m'Ent laptop lAptap
+laser lezR latin lAt@n laura lOr@ lawyer lOyR league lig leapt lEpt legacy lEg@si legendary lEj@ndEri leisure liZR
+lemme lEmi lengths lENkTs leopard lEpRd library lYbrEri license lYs@ns lilac lYlAk limousine lIm@zin liquor lIkR
+literally lItR@li loathe loD loathing loDIN locomotive lok@m'otIv login lagIn lola lol@ lollipop lalipap lotus lot@s
+louis lui louisiana luizi'An@ lounge lWnj lovin lVvIn loyalty lJ@lti lucifer lus@fR lunatic lun@tIk luxury lVkSRi
+lyric lIrIk lyrics lIrIks m8 met ma'am mAm machinery m@S'in@ri madonna m@d'an@ magazine mAg@zin magician m@j'IS@n
+magnet mAgnIt magnetic m@gn'EtIk magnificent mAgn'If@s@nt magnolia m@gn'oly@ mainstream menstrim majesty mAj@sti
+major mejR malibu mAl@bu manchester mAnCEstR mandolin mAnd@l'In mango mANgo manhattan mAnh'At@n mannequin mAn@kIn
+marathon mEr@TAn margarita marg@r'it@ margin marj@n maria m@r'i@ marie m@r'i marijuana mEr@w'an@
+marionette mEri@n'Et market markIt marriage mErIj married mErid martin mart@n martini mart'ini mascara mAsk'Er@
+masquerade mAskR'ed masterpiece mAstRpis material m@t'Iri@l matilda m@t'Ild@ matinee mAt@n'e mattress mAtr@s
+mayhem mehEm mc Ems'i meadow mEdo medicine mEd@s@n mediocre midi'okR melancholy mEl@nkali memento m@m'Ento
+memorial m@m'Ori@l memphis mEmfIs menace mEn@s mercedes mRs'ediz mercury mRky@ri merlin mRl@n merry mEri
+merrygoround mErigorWnd messenger mEs@njR messiah m@s'Y@ meteor mitiR method mET@d mexico mEks@ko mhm mh'Vm
+miami mY'Ami mic mYk michael mYk@l michelle mIS'El michigan mIS@g@n microphone mYkr@fon mics mYks midsummer mIdsVmR
+might've mYt@v military mIl@tEri millionaire mIly@n'Er millionth mIly@nT mineral mInR@l minnesota mIn@s'ot@
+minor mYnR mirage m@r'aZ mischief mIsCIf misfit mIsfIt missile mIs@l mission mIS@n missionary mIS@nEri
+mississippi mIs@s'Ipi missouri m@z'Uri mistletoe mIs@lto momentum mom'Ent@m monastery man@stEri montana mant'An@
+monument many@m@nt morphine mOrfin mosquito m@sk'ito moth mOT moths mOTs motor motR motorcycle motRsYk@l mould mold
+moustache mVstAS mouths mWDz mtv Emtiv'i muffin mVf@n multiply mVlt@plY murmur mRmR muscle mVs@l museum myuz'i@m
+musician myuz'IS@n must've mVst@v mustang mVstAN mustn't mVs@nt mysterious mIst'Iri@s n @n naive nY'iv nana nana
+nancy nAnsi napkin nApk@n narcissist nars@sIst nashville nASvIl nasty nAsti ne'er nEr nebraska n@br'Ask@
+necessary nEs@sEri necessity n@s'Es@ti necklace nEkl@s negative nEg@tIv neglect nIgl'Ekt neighborhood nebRhUd
+nephew nEfyu neptune nEptun nevada n@v'ad@ newspaper nuzpepR niagara nY'Agr@ niche nIC nightingale nYt@ngel
+nina nin@ nineteenth nYnt'inT ninetieth nYnti@T ninth nYnT nocturnal nakt'Rn@l nonsense nansEns notion noS@n
+nourish nRIS novel nav@l nuclear nukliR nursery nRsRi nyc EnwYs'i nylon nYlan o'er Or oasis o'esIs obey ob'e
+object abjEkt obscene @bs'in obsessed @bs'Est obstacle abst@k@l obvious abvi@s occasion @k'eZ@n octopus akt@pUs
+odyssey ad@si offend @f'End office OfIs officer Of@sR ohno on'o oklahoma okl@h'om@ olive alIv omen om@n omg oEmj'i
+onion Vny@n opera apr@ operator ap@retR opportunity apRt'un@ti opposite ap@zIt oracle Or@k@l orchestra OrkIstr@
+orchid OrkId origin Or@j@n original Or'Ij@n@l orleans Orl'inz osiris os'YrIs outlaw WtlO outrageous Wtr'ej@s
+outta Wt@ oval ov@l oven Vv@n overture ovRCR ozone ozon pacific p@s'IfIk package pAkIj panda pAnd@ panther pAnTR
+papa pap@ papaya p@p'Y@ parachute pEr@Sut paradox pEr@daks parallel pEr@lEl paralyzed pEr@lYzd paranoia pEr@n'J@
+parole p@r'ol particular pRt'Iky@lR passenger pAs@njR passionate pAS@n@t patient peS@nt patrol p@tr'ol
+pavement pevm@nt pc pis'i peacock pikak peanut pinVt pear pEr peasant pEz@nt peculiar pIky'ulyR penalty pEn@lti
+penguin pENgwIn pension pEnS@n percent pRs'Ent percocet pRk@sEt perfection pRf'EkS@n perform pRf'Orm perfume pRfy'um
+permission pRm'IS@n perpetual pRp'ECu@l persuade pRsw'ed petal pEt@l peter pitR petroleum p@tr'oli@m phantom fAnt@m
+pharaoh fEro pharmacy farm@si philadelphia fIl@d'Elfi@ philosophy f@l'as@fi phoenix finIks physical fIzIk@l
+physics fIzIks pickup pIkVp picnic pIknIk pigeon pIj@n pint pYnt pioneer pY@n'Ir pity pIti placebo pl@s'ibo
+plague pleg platinum plAt@n@m playlist plelIst pleasant plEz@nt plough plW plumber plVmR policeman p@l'ism@n
+polite p@l'Yt politician pal@t'IS@n polka polk@ popular papy@lR porcelain pOrs@l@n porsche pOrS@ position p@z'IS@n
+positive paz@tIv possess p@z'Es possession p@z'ES@n possibility pas@b'Il@ti postcard postkard potato p@t'eto
+poultry poltri pound pWnd poverty pavRti pow pW prada prad@ preacher priCR predator prEd@tR prefer prIf'R
+pregnant prEgn@nt prejudice prEj@dIs premonition prEm@n'IS@n president prEz@d@nt principle prIns@p@l
+prisoner prIz@nR privilege prIv@lIj procession pr@s'ES@n profit praf@t program progrAm progress pragr@s
+promised pramIst propaganda prap@g'And@ proper prapR prophecy praf@si prophet praf@t prophets praf@ts
+protection pr@t'EkS@n protein protin protest protEst psalm salm psychedelic sYk@d'ElIk psycho sYko pudding pUdIN
+puffin pVf@n punish pVnIS puppet pVpIt purgatory pRg@tOri pursuit pRs'ut pyramid pIr@mId quality kwal@ti
+quarter kwOrtR quay ki queue kyu quiche kiS quiver kwIvR rachel reC@l radar redar radiant redi@nt
+radiation redi'eS@n radioactive redio'AktIv railway relwe raisin rez@n rama rama rascal rAsk@l rattlesnake rAt@lsnek
+reaction ri'AkS@n realm rElm rebellion rIb'Ely@n recall rIk'Ol recipe rEs@pi recognize rEk@gnYz
+recollection rEk@l'EkS@n recover rIk'VvR recruit rIkr'ut redeem rId'im redeemer rId'imR redemption rId'EmpS@n
+reflect rIfl'Ekt refugee rEfyuj'i rehab rihAb reign ren reindeer rendIr reject rIj'Ekt rejoice rIj'Js
+relation rIl'eS@n relax rIl'Aks relief rIl'if religious rIl'Ij@s remedy rEm@di remix rimIks remove rIm'uv
+renegade rEn@ged repair rIp'Er repeat rIp'it repent rIp'Ent replace rIpl'es reply rIpl'Y reputation rEpy@t'eS@n
+request rIkw'Est requiem rEkwi@m resign rIz'Yn resin rEz@n resist rIz'Ist resolution rEz@l'uS@n respect rIsp'Ekt
+restaurant rEst@rant resume rIz'um resurrection rEz@r'EkS@n retreat rItr'it reunion riy'uny@n reveal rIv'il
+revelation rEv@l'eS@n revenge rIv'Enj reverie rEv@ri reverse rIv'Rs revival rIv'Yv@l revolver rIv'alvR
+reward rIw'Ord rhapsody rAps@di rhinestone rYnston ricochet rIk@Se ridiculous rId'Iky@l@s rifle rYf@l
+righteous rYC@s rio rio riot rY@t risen rIz@n rising rYzIN robert rabRt robin rab@n robot robat rodeo rodio
+rogue rog rook rUk rosary roz@ri rosemary rozmEri roulette rul'Et route rut routine rut'in roxanne raks'An
+rugged rVgId ruins ru@nz rural rUr@l russia rVS@ russian rVS@n sabotage sAb@taZ safari s@f'ari sahara s@h'Er@
+sally sAli salmon sAm@n salvation sAlv'eS@n samantha s@m'AnT@ sanctuary sANkCuEri sapphire sAfYR sarah sEr@
+satan set@n satin sAt@n satisfied sAt@sfYd saviour sevyR scarecrow skErkro scarlet skarl@t scent sEnt
+schedule skEjul scissors sIzRz scorpion skOrpi@n scripture skrIpCR sculpture skVlpCR seattle si'At@l
+security sIky'Ur@ti seduce sId'us sensation sEns'eS@n sensual sEnSu@l sentimental sEnt@m'Ent@l serenity s@r'En@ti
+sergeant sarj@nt seventeenth sEv@nt'inT seventh sEv@nT seventieth sEv@nti@T severe s@v'Ir shampoo SAmp'u shan't SAnt
+sharona S@r'on@ shattered SAtRd shepherd SEpRd sherry SEri shes Siz shook SUk shoop Sup should've SUd@v shoulda SUd@
+shouldnt SUd@nt shouldve SUd@v shove SVv shovel SVv@l siege sij sierra si'Er@ silhouette sIlu'Et sincere sIns'Ir
+site sYt sixteenth sIkst'inT sixth sIksT sixths sIksTs sixtieth sIksti@T skeleton skEl@t@n skyscraper skYskrepR
+slavery slevRi sleight slYt slogan slog@n smother smVDR snowy snoi society s@s'Y@ti soda sod@ sofa sof@ soften sOf@n
+solemn sal@m solitary sal@tEri solitude sal@tud solution s@l'uS@n sonata s@n'at@ soot sUt source sOrs southern sVDRn
+souvenir suv@n'Ir sovereign savr@n spaceship spesSIp splendid splEndId sponge spVnj spotify spat@fY
+spotlight spatlYt squad skwad squash skwaS squirrel skwR@l stadium stedi@m staircase stErkes stallion stAly@n
+standard stAndRd starry stari statue stACu steak stek stephen stiv@n steven stiv@n stoned stond stove stov
+strawberry strObEri stubborn stVbRn submarine sVbmR'in subtle sVt@l suburban s@b'Rb@n subway sVbwe success s@ks'Es
+suffering sVfRIN suicide su@sYd suite swit superhero supRhIro superstition supRst'IS@n supply s@pl'Y support s@p'Ort
+supreme supr'im surgeon sRj@n survival sRv'Yv@l suspicion s@sp'IS@n suspicious s@sp'IS@s suzanne suz'An
+swagger swAgR swamp swamp swan swan swap swap sweatshirt swEtSRt sworn swOrn syllable sIl@b@l sympathy sImp@Ti
+synth sInT syrup sIr@p tambourine tAmb@r'in tarot tEro tattoo tAt'u tattooed tAt'ud taxi tAksi technicolor tEknIkVlR
+technology tEkn'al@ji telegram tEl@grAm telegraph tEl@grAf temperature tEmpr@CR tempos tEmpoz tenth tEnT
+tequila t@k'il@ terrified tEr@fYd terror tERR testify tEst@fY thats DAts theater Ti@tR theatre Ti@tR
+thematic TIm'AtIk theme Tim theology Ti'al@ji therapy TEr@pi there've DEr@v therefore DErfOr theres DErz
+thermometer TRm'am@tR theyre DEr theyve Dev thieves Tivz thirteenth TRt'inT thirtieth TRti@T thistle TIs@l
+thorough TRo thousandth TWz@ndT threat TrEt threshold TrEShold throttle Trat@l tiktok tIktak tiptoe tIpto tis tIz
+tissue tISu titanic tYt'AnIk tobacco t@b'Ako tokyo tokio tomato t@m'eto tomb tum tombstone tumston tornado tOrn'edo
+torpedo tOrp'ido tour tUr tourist tUrIst towel tWl tradition tr@d'IS@n traitor tretR transform trAnsf'Orm
+transistor trAnz'IstR translate trAnzl'et transmission trAnzm'IS@n transparent trAnsp'Er@nt traveler trAvlR
+traveling trAvlIN treacherous trECR@s tremendous trIm'End@s triangle trYANg@l tribute trIbyut trinity trIn@ti
+triumph trY@mf trophy trofi tropical trap@k@l troubadour trub@dOr trouser trWzR tryna trYn@ turmoil tRmJl
+tuxedo tVks'ido twas tw@z twelfth twElfT twentieth twEnti@T tycoon tYk'un typical tIp@k@l tyrant tYr@nt ufo yuEf'o
+uhoh Vo uhuh VhV unbelievable Vnb@l'iv@b@l underwater VndRw'atR unfortunate Vnf'OrC@n@t unhappy Vnh'Api
+uniform yun@fOrm union yuny@n unique yun'ik unit yun@t unite yun'Yt united yun'YtId unity yun@ti
+universal yun@v'Rs@l university yun@v'Rs@ti untouchable Vnt'VC@b@l unusual Vny'uZu@l uranium yUr'eni@m usa yuEs'e
+utopia yut'opi@ vacancy vek@nsi vacant vek@nt vacation vek'eS@n vacuum vAkyum vague veg valet vAl'e valiant vAly@nt
+valuable vAly@b@l vanilla v@n'Il@ variety v@r'Y@ti various vEri@s vegetable vEjt@b@l vehicle vihIk@l veil vel
+velocity v@l'as@ti vendetta vEnd'Et@ vengeance vEnj@ns venice vEnIs venus vin@s veranda v@r'And@ verdict vRdIkt
+vermont vRm'ant veronica v@r'anIk@ versace vRs'aCi version vRZ@n vibration vYbr'eS@n vicious vIS@s
+victoria vIkt'Ori@ victorious vIkt'Ori@s vienna vi'En@ vietnam vietn'am vigilante vIj@l'Anti villain vIl@n
+vinegar vIn@gR vintage vIntIj vinyl vYn@l vip viYp'i virginia vRj'Iny@ virtue vRCu virus vYr@s visible vIz@b@l
+visit vIzIt visitor vIzItR vital vYt@l vocal vok@l vogue vog volcano valk'eno voltage voltIj volume valyum
+voyage vJIj vulnerable vVlnR@b@l w8 wet wallet walIt walnut wOlnVt warfare wOrfEr warrant wOr@nt washington waSINt@n
+wasnt waz@nt wasteland westlAnd watermelon watRmEl@n watt wat weatherman wEDRmAn weekday wikde werent wRnt
+werewolf wErwUlf weve wiv what're wVtR whats wVts whatsoever wVtso'EvR when's wEnz where'd wErd whirlwind wRlwInd
+whistling wIslIN who're huR whoah wo wholesome hols@m william wIly@m winding wYndIN windmill wIndmIl
+windshield wIndSild windy wIndi wok wak womb wum wondrous wVndr@s wont wont woogie wUgi wool wUl wop wap
+worship wRS@p would've wUd@v woulda wUd@ wouldnt wUd@nt wouldve wUd@v wounded wundId wrath rAT wreckage rEkIj
+wrestle rEs@l writhe rYD wyoming wY'omIN y'all yOl yacht yat yall yOl yankee yANki yea ye yeahh yA yoga yog@
+yogurt yogRt yolk yok youre yUr youths yuTs youtube yutub youve yuv yuletide yultYd zap zAp zebra zibr@ zenith zinIT
+zephyr zEfR zeroth zIroT zigzag zIgzAg zip zIp zodiac zodiAk

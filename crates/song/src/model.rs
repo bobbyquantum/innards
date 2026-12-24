@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use innards_dsp::SamplePool;
+use innards_dsp::{Sample, SamplePool};
 use innards_engine::graph::Origin;
 use innards_engine::{NodeKind, ParamSpec, Patch, Prim, VoiceMode};
 use serde::{Deserialize, Serialize};
@@ -477,6 +477,16 @@ impl Project {
         self.whose.remove(name);
     }
 
+    /// These sounds were missing and have been found.
+    pub fn found(&mut self, sounds: &[Arc<Sample>]) {
+        for s in sounds.iter().filter(|s| self.missing.iter().any(|d| d.name == s.name)) {
+            if self.samples.get(&s.name).is_none() {
+                self.samples.insert(s.name.clone(), s.clone());
+            }
+        }
+        self.missing.retain(|d| !sounds.iter().any(|s| s.name == d.name));
+    }
+
     pub fn new(name: &str, bpm: f64) -> Self {
         Self {
             name: name.into(),
@@ -793,6 +803,20 @@ impl Clip {
                 a.fade_in = if a.fade_in.is_finite() { a.fade_in.max(0.0) } else { usual.fade_in };
                 a.fade_out = if a.fade_out.is_finite() { a.fade_out.max(0.0) } else { usual.fade_out };
             }
+        }
+    }
+
+    /// Recordings keep their own time. Let one that plays through say where in
+    /// the file it begins, instead of how many ticks were cut off: how long
+    /// those are depends on the tempo before the clip. Nothing changes to hear.
+    /// Repeats begin on the beat, so that their offset stays in ticks.
+    pub fn pin(&mut self, tempo: &TempoMap) {
+        if self.offset == 0 || self.loop_len.is_some_and(|l| l > 0) {
+            return;
+        }
+        if let Content::Audio(a) = &mut self.content {
+            a.start += (tempo.seconds(self.start as f64) - tempo.seconds((self.start - self.offset) as f64)) * a.rate;
+            self.offset = 0;
         }
     }
 

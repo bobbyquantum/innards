@@ -3,7 +3,7 @@
 //!
 //! All functions take a tidied circuit and return a tidied one.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use innards_circuit::model::Pt;
 use innards_circuit::{Circuit, Part, PartKind, Wire, nets};
@@ -275,19 +275,47 @@ pub fn copy(c: &Circuit, picked: &Picked) -> Circuit {
     c
 }
 
-/// Add a copied piece, moved by `by`. Returns what was added.
+/// Add a copied piece, moved by `by`. Returns what was added. Pots, inputs
+/// and outputs keep their names where they are free; pots that turn together
+/// by having the same name still do.
 pub fn paste(c: &Circuit, piece: &Circuit, by: Pt) -> (Circuit, Picked) {
     let mut c = c.clone();
     let mut new = Picked::default();
     let go = |p: Pt| [p[0] + by[0], p[1] + by[1]];
+    let mut taken: Vec<String> = c.parts.iter().map(|p| p.label.to_lowercase()).collect();
+    let mut names: BTreeMap<&str, String> = BTreeMap::new();
     for p in &piece.parts {
         let id = c.fresh_id();
-        let label = fresh_label(&c, &p.kind);
+        let label = if p.label.is_empty() || !p.is_port() && !matches!(p.kind, PartKind::Output { .. }) {
+            fresh_label(&c, &p.kind)
+        } else if let Some(gang) = names.get(p.label.as_str()).filter(|_| p.is_control()) {
+            gang.clone()
+        } else {
+            let label = free_name(&p.label, &taken, piece);
+            taken.push(label.to_lowercase());
+            if p.is_control() {
+                names.insert(&p.label, label.clone());
+            }
+            label
+        };
         c.parts.push(Part { id, label, at: go(p.at), ..p.clone() });
         new.parts.insert(id);
     }
     c.wires.extend(piece.wires.iter().map(|w| Wire { points: w.points.iter().map(|p| go(*p)).collect() }));
     (tidy(&c), new)
+}
+
+/// `name` if nobody has it, else with a number, like `Cutoff 2`. Names that
+/// others in `piece` bring along are left to them.
+fn free_name(name: &str, taken: &[String], piece: &Circuit) -> String {
+    let free = |s: &str| !taken.contains(&s.to_lowercase());
+    if free(name) {
+        return name.into();
+    }
+    let stem = name.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end();
+    let stem = if stem.is_empty() { name } else { stem };
+    let brought = |s: &str| piece.parts.iter().any(|p| p.label.eq_ignore_ascii_case(s));
+    (2..).map(|i| format!("{stem} {i}")).find(|s| free(s) && !brought(s)).unwrap_or_default()
 }
 
 /// Add one part. Dropped on a wire, a part with two ends goes into it.
@@ -341,6 +369,7 @@ pub fn fresh_label(c: &Circuit, kind: &PartKind) -> String {
         Triode(_) => ("V", false),
         OpAmp { .. } | Ota { .. } => ("U", false),
         Transformer { .. } => ("T", false),
+        Opto { .. } => ("LD", false),
         Battery(_) => ("B", false),
         Input { .. } => ("In", true),
         Output { .. } => ("Out", true),
@@ -422,6 +451,34 @@ mod tests {
         names.sort();
         names.dedup();
         assert_eq!(names.len(), n);
+    }
+
+    /// The pots of a gang still turn as one in the copy, and names that are
+    /// free stay.
+    #[test]
+    fn gangs_and_names_survive_copying() {
+        let ports = |c: &Circuit| c.inputs().iter().map(|i| i.name.clone()).collect::<Vec<_>>();
+        for s in stock::all() {
+            let c = tidy(&s.circuit);
+            let piece = copy(&c, &Picked::everything(&c));
+            // Cut and pasted, or put beside another circuit.
+            let (alone, _) = paste(&Circuit::default(), &piece, [2, 2]);
+            assert_eq!(ports(&alone), ports(&c), "{}", s.key);
+            let outs = |c: &Circuit| c.outputs().iter().map(|o| o.1.clone()).collect::<Vec<_>>();
+            assert_eq!(outs(&alone), outs(&c), "{}", s.key);
+            // Twice into itself.
+            let (two, _) = paste(&c, &piece, [60, 0]);
+            let (three, _) = paste(&two, &piece, [120, 0]);
+            assert_eq!(three.inputs().len(), 3 * c.inputs().len(), "{}: {:?}", s.key, ports(&three));
+            let mut names = ports(&three);
+            names.sort();
+            names.dedup();
+            assert_eq!(names.len(), three.inputs().len(), "{}: {names:?}", s.key);
+        }
+        let c = tidy(&stock::by_key("state-variable").expect("stock").circuit);
+        let cutoff = c.parts.iter().find(|p| p.label == "Cutoff").map(|p| Picked::part(p.id)).expect("pot");
+        let (new, _) = paste(&c, &copy(&c, &cutoff), [40, 0]);
+        assert!(new.parts.iter().any(|p| p.label == "Cutoff 2"), "{:?}", ports(&new));
     }
 
     #[test]

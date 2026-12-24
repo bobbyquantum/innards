@@ -10,6 +10,7 @@ use innards_ui::{Align, Icon, Key, Placement, Rect, Sense, Ui, Vec2, rect, vec2}
 
 use super::{Here, Level, PatchView, edits, words};
 use crate::desk::Desk;
+use crate::library::Saved;
 use crate::parts::nodeface::{capital, explain, family, input_facts, mini, plain, reach, title};
 use crate::parts::synonyms;
 use innards_devices::blocks;
@@ -18,6 +19,19 @@ use innards_devices::blocks;
 pub(super) enum Pick {
     Kind(NodeKind),
     Stock(&'static str),
+    /// Something that the user has kept, and what is in it. Its sounds are
+    /// only fetched when it is taken.
+    Own(Saved, Arc<Patch>),
+}
+
+impl Pick {
+    fn kind(&self) -> Option<NodeKind> {
+        match self {
+            Self::Kind(k) => Some(k.clone()),
+            Self::Stock(id) => innards_devices::patch(id).map(NodeKind::Sub),
+            Self::Own(_, p) => Some(NodeKind::Sub(p.clone())),
+        }
+    }
 }
 
 /// What the chosen part is for.
@@ -94,16 +108,18 @@ fn subs(p: &Patch, into: &mut BTreeMap<String, Arc<Patch>>) {
     }
 }
 
-fn entries(root: &Patch, here: &Patch, own: &[Arc<Patch>]) -> Vec<Entry> {
+fn entries(root: &Patch, here: &Patch, own: Vec<(Saved, Arc<Patch>)>) -> Vec<Entry> {
     let mut out = Vec::new();
+    for (saved, p) in own {
+        let kind = NodeKind::Sub(p.clone());
+        let (ins, outs) = (kind.num_inputs(), kind.num_outputs());
+        out.push(Entry { name: p.name.clone(), group: "My own", doc: explain(&kind), also: words::of(&kind), pick: Pick::Own(saved, p), ins, outs });
+    }
     let mut add = |name: String, group, doc, kind: NodeKind| {
         let (ins, outs) = (kind.num_inputs(), kind.num_outputs());
         out.push(Entry { name, group, doc, also: words::of(&kind), pick: Pick::Kind(kind), ins, outs });
     };
-    for p in own {
-        let kind = NodeKind::Sub(p.clone());
-        add(p.name.clone(), "My own", explain(&kind), kind);
-    }
+
     for p in Prim::palette() {
         let group = family(&p);
         let kind = NodeKind::Prim(p);
@@ -158,8 +174,8 @@ impl Finder {
     pub fn open(&mut self, ui: &mut Ui, desk: &Desk, here: &Here, purpose: Purpose, at: Vec2) {
         let p = here.patch();
         let lib = &desk.library;
-        let own: Vec<Arc<Patch>> = lib.parts().iter().chain(&lib.devices()).filter_map(|s| lib.load_device(s).ok()).collect();
-        self.all = entries(&here.root, p, &own);
+        let own = lib.parts().into_iter().chain(lib.devices()).filter_map(|s| lib.load_device(&s).ok().map(|p| (s, p))).collect();
+        self.all = entries(&here.root, p, own);
         self.query.clear();
         self.asked = None;
         self.purpose = purpose;
@@ -362,11 +378,7 @@ impl PatchView {
             side.skip_top(4.0);
             let h = ui.p.paragraph(side, Align::Left, &e.doc, &theme::small().color(theme::BONE_DIM.mix(theme::BONE, 0.3)));
             side.skip_top(h + 10.0);
-            let kind = match &e.pick {
-                Pick::Kind(k) => Some(k.clone()),
-                Pick::Stock(id) => innards_devices::patch(id).map(NodeKind::Sub),
-            };
-            let Some(kind) = kind else { return };
+            let Some(kind) = e.pick.kind() else { return };
             let ins = match &kind {
                 NodeKind::Prim(p) => p.input_names(),
                 NodeKind::Sub(p) => p.inputs.clone(),
@@ -417,11 +429,8 @@ impl PatchView {
 }
 
 fn face_of(ui: &mut Ui, pick: &Pick, r: Rect, hue: theme::Hue, time: f32) {
-    match pick {
-        Pick::Kind(k) => mini(ui, k, r, hue, time),
-        Pick::Stock(id) => match innards_devices::patch(id) {
-            Some(p) => mini(ui, &NodeKind::Sub(p), r, hue, time),
-            None => ui.p.icon(Icon::Fx, r.center(), 14.0, theme::BONE_DIM),
-        },
+    match pick.kind() {
+        Some(k) => mini(ui, &k, r, hue, time),
+        None => ui.p.icon(Icon::Fx, r.center(), 14.0, theme::BONE_DIM),
     }
 }

@@ -11,19 +11,20 @@ use crate::tempo::TempoMap;
 
 pub struct Score {
     pub tempo: TempoMap,
-    /// Ticks per bar.
+    /// Ticks per bar and per beat, the lower number of the time signature.
     pub bar: f64,
+    pub beat: f64,
     pub tracks: Vec<TrackScore>,
 }
 
 #[derive(Default)]
 pub struct TrackScore {
     pub id: u64,
-    /// Sorted by tick; at equal ticks note-offs come first, except that a
-    /// slide starts before the note it slides from ends.
+    /// Sorted by tick. At equal ticks notes end first, then those begin that
+    /// slide on from them, each on the string nearest to it, then the others.
     pub events: Vec<(Tick, Event)>,
     /// (on, off, event) sorted by start, to pick up held notes when
-    /// starting in the middle.
+    /// starting in the middle: struck, as there is nothing to slide from.
     pub held: Vec<(Tick, Tick, Event)>,
     pub regions: Vec<Region>,
     pub lanes: Vec<Curves>,
@@ -129,7 +130,7 @@ impl Score {
                 s
             })
             .collect();
-        Score { tempo, bar: p.bar() as f64, tracks }
+        Score { tempo, bar: p.bar() as f64, beat: (4 * PPQ) as f64 / p.signature.1.max(1) as f64, tracks }
     }
 }
 
@@ -181,12 +182,12 @@ fn notes(t: &Track, tempo: &TempoMap, s: &mut TrackScore) {
         let ev = Event::NoteOn { key, velocity: velocity.clamp(0.01, 1.0), syllable, slide };
         s.events.push((on, ev));
         s.events.push((off, Event::NoteOff { key }));
-        s.held.push((on, off, ev));
+        s.held.push((on, off, Event::NoteOn { key, velocity: velocity.clamp(0.01, 1.0), syllable, slide: false }));
     }
     s.events.sort_by_key(|(tick, e)| {
         let rank = match e {
-            Event::NoteOn { slide: true, .. } => 0,
-            Event::NoteOff { .. } => 1,
+            Event::NoteOff { .. } => 0,
+            Event::NoteOn { slide: true, .. } => 1,
             _ => 2,
         };
         (*tick, rank)
@@ -202,14 +203,8 @@ pub fn ideas(p: &Project, clip: u64) -> Vec<Option<Idea>> {
     ids.unwrap_or_default().into_iter().map(Idea::of).collect()
 }
 
-/// What each note sings. The notes of a chord sing the same words together,
-/// so a choir's lyric reads as one line; a chord note with words of its own
-/// sings those in place of the others'.
-fn syllables(notes: &[Note], seconds: impl Fn(Tick) -> f64) -> Vec<u32> {
-    let mut out = vec![0; notes.len()];
-    if notes.iter().all(|n| n.lyric.is_empty()) {
-        return out;
-    }
+/// Which notes sing one word together, in time, and the lower first.
+pub fn chords(notes: &[Note]) -> Vec<Vec<usize>> {
     let mut order: Vec<usize> = (0..notes.len()).collect();
     order.sort_by_key(|&i| (notes[i].start, notes[i].key));
     // Players roll chords a little: notes still belong together when they
@@ -221,6 +216,18 @@ fn syllables(notes: &[Note], seconds: impl Fn(Tick) -> f64) -> Vec<u32> {
             _ => chords.push(vec![i]),
         }
     }
+    chords
+}
+
+/// What each note sings. The notes of a chord sing the same words together,
+/// so a choir's lyric reads as one line; a chord note with words of its own
+/// sings those in place of the others'.
+fn syllables(notes: &[Note], seconds: impl Fn(Tick) -> f64) -> Vec<u32> {
+    let mut out = vec![0; notes.len()];
+    if notes.iter().all(|n| n.lyric.is_empty()) {
+        return out;
+    }
+    let chords = chords(notes);
     let words = |c: &Vec<usize>| c.iter().map(|&i| notes[i].lyric.as_str()).find(|l| !l.is_empty()).unwrap_or("");
     let mut line: Vec<&str> = chords.iter().map(words).collect();
     // A choir follows its highest part.

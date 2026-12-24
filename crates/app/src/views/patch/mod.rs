@@ -4,7 +4,7 @@
 mod actions;
 mod canvas;
 mod connect;
-mod edits;
+pub(super) mod edits;
 mod finder;
 mod front;
 mod hints;

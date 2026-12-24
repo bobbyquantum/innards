@@ -319,6 +319,9 @@ impl Shell {
                 return None;
             }
         };
+        if innards_song::file::is_newer(&o.made_with) {
+            self.desk.notice(format!("A newer innards ({}) made this pack. Something in it may not work here until you update", o.made_with));
+        }
         self.desk.packs.look(&self.desk.library);
         let kept = self.desk.packs.at(&path).is_some();
         let replaces = !kept && self.desk.packs.earlier(&o.card).is_some();

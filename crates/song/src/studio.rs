@@ -4,13 +4,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use innards_dsp::{Sample, SamplePool};
+use innards_dsp::{BLOCK, Sample, SamplePool};
 use innards_dsp::math::db_to_gain;
 use innards_engine::{CompileOptions, Engine, Event, Host, NodeKind, Patch, PatchBuilder, Prim, VoiceMode};
 
 use crate::ear::EarSender;
 use crate::model::{Device, MASTER, Project, Tick, Track, TrackKind};
-use crate::rig::{AudioSide, Cmd, Link, MAX_SENDS, Rig, Slot, Source, StripShared, Tap, TrackRt, load, store};
+use crate::course::MOST_WAIT;
+use crate::rig::{AudioSide, Cmd, Link, MAIN, MAX_SENDS, Rig, Side, Slot, Source, StripShared, Tap, TrackRt, load, store};
 use crate::score::Score;
 
 /// Buffers whose peaks a meter still shows when frames are rare.
@@ -176,6 +177,7 @@ impl Studio {
         let mut fresh: HashMap<u64, Box<Engine>> = HashMap::new();
         let mut alive = HashSet::new();
         let behind = std::mem::take(&mut self.behind);
+        let open = open(p);
         for t in p.all_tracks() {
             let same = stale.is_empty() && !behind && last.track(t.id).is_some_and(|o| Arc::ptr_eq(o, t));
             for d in t.devices() {
@@ -185,7 +187,7 @@ impl Studio {
                 }
                 self.sync_device(d, p, &stale, &mut fresh);
             }
-            self.sync_strip(t, p);
+            self.sync_strip(t, open[&t.id]);
         }
 
         let shape = self.shapes(p);
@@ -232,14 +234,15 @@ impl Studio {
         };
         r.resample |= !stale.is_empty() && uses_samples(&d.patch, stale);
         r.host.set_samples(p.samples.clone(), r.resample);
-        let changed = !Arc::ptr_eq(&r.patch, &d.patch) || r.resample || r.voice != d.voice;
-        if changed && r.host.is_busy() {
+        let another = !Arc::ptr_eq(&r.patch, &d.patch) || r.resample;
+        if (another || r.voice != d.voice) && r.host.is_busy() {
             self.behind = true;
             return;
         }
-        if !Arc::ptr_eq(&r.patch, &d.patch) || r.resample {
+        if another {
             r.resample = false;
-            r.error = r.host.load(&d.patch).err().map(|e| e.0);
+            r.error = r.host.load_as(&d.patch, d.voice).err().map(|e| e.0);
+            r.voice = d.voice;
             r.patch = d.patch.clone();
             // It may be another device altogether, whose knobs have the same
             // names.
@@ -270,13 +273,14 @@ impl Studio {
         }
     }
 
-    fn sync_strip(&mut self, t: &Track, p: &Project) {
+    fn sync_strip(&mut self, t: &Track, (open, shut): (bool, u32)) {
         let s = self.strips.entry(t.id).or_insert_with(|| Arc::new(StripShared::new()));
         let gain = |db: f32| if db <= -60.0 { 0.0 } else { db_to_gain(db) };
         store(&s.gain, gain(t.strip.gain_db));
         store(&s.pan, t.strip.pan);
         store(&s.width, t.strip.width);
-        s.audible.store(audible(t, p), Ordering::Relaxed);
+        s.audible.store(open, Ordering::Relaxed);
+        s.shut.store(shut, Ordering::Relaxed);
         for (a, send) in s.sends.iter().zip(&t.sends) {
             store(a, gain(send.gain_db));
         }
@@ -343,34 +347,74 @@ impl Studio {
         for (j, &i) in order.iter().enumerate() {
             job_of[i] = j;
         }
+        let heard: Vec<Vec<_>> = (0..tracks.len())
+            .map(|i| hears[i].iter().copied().filter(|h| !dropped.contains(&(i, h.0))).collect())
+            .collect();
+        // Side chains with the device's place in the chain, and by how much
+        // the devices before it are late.
+        let latency = |t: &Track, d: &Device| if t.is_off(d) { 0 } else { self.devices.get(&d.id).map_or(0, |r| r.host.latency()) };
+        let keys: Vec<Vec<(u64, usize, usize)>> = (0..tracks.len())
+            .map(|i| {
+                let mut far = 0;
+                let slots = tracks[i].devices().filter_map(|d| {
+                    let before = far;
+                    far += latency(tracks[i], d);
+                    let from = sides[i].iter().find(|s| s.0 == d.id && !dropped.contains(&(i, s.1)) && s.1 != i)?;
+                    Some((d.id, from.1, before))
+                });
+                slots.collect()
+            })
+            .collect();
+        let own: Vec<usize> = tracks.iter().map(|t| t.devices().map(|d| latency(t, d)).sum()).collect();
+        let on = |i: usize, id: u64| tracks[i].devices().any(|d| d.id == id && !tracks[i].is_off(d));
+
+        // When the sound of a track arrives before its first device: as soon
+        // as all that it hears is there, side chains included.
+        let mut arrive = vec![0usize; tracks.len()];
         let mut late = vec![0usize; tracks.len()];
+        for &i in &order {
+            let inputs = heard[i].iter().map(|h| late[h.0]).max().unwrap_or(0);
+            let sides = keys[i].iter().filter(|k| on(i, k.0)).map(|k| late[k.1].saturating_sub(k.2)).max().unwrap_or(0);
+            arrive[i] = inputs.max(sides);
+            if heard[i].is_empty() {
+                // It makes its sound itself, block by block.
+                arrive[i] = arrive[i].next_multiple_of(BLOCK);
+            }
+            late[i] = arrive[i] + own[i];
+        }
+        // Now as late as possible: who begins late needs no delay after it.
+        // By whole blocks, so that they are cut as before.
+        let mut need = vec![usize::MAX; tracks.len()];
+        for &i in order.iter().rev() {
+            if need[i] != usize::MAX {
+                let more = need[i].saturating_sub(late[i]).min(MOST_WAIT.saturating_sub(arrive[i])) / BLOCK * BLOCK;
+                arrive[i] += more;
+                late[i] += more;
+            }
+            for h in &heard[i] {
+                need[h.0] = need[h.0].min(arrive[i]);
+            }
+            for k in keys[i].iter().filter(|k| on(i, k.0)) {
+                need[k.1] = need[k.1].min(arrive[i] + k.2);
+            }
+        }
         let mut rts = Vec::new();
         let mut deps = Vec::new();
         for &i in &order {
             let t = tracks[i];
-            let heard: Vec<_> = hears[i].iter().copied().filter(|h| !dropped.contains(&(i, h.0))).collect();
-            let arrive = heard.iter().map(|h| late[h.0]).max().unwrap_or(0);
-            let own: usize = t
-                .devices()
-                .filter(|d| !t.is_off(d))
-                .filter_map(|d| self.devices.get(&d.id))
-                .map(|r| r.host.latency())
-                .sum();
-            late[i] = arrive + own;
-            let sources = heard.iter().map(|&(j, k)| Source::new(job_of[j], k, arrive - late[j])).collect();
-            let mut dep: Vec<usize> = heard.iter().map(|h| job_of[h.0]).collect();
-            let mut far = arrive;
+            let source = |&(j, k): &(usize, Option<usize>)| Source::new(job_of[j], tracks[j].id, k, arrive[i] - late[j]);
+            let sources = heard[i].iter().map(source).collect();
+            let mut dep: Vec<usize> = heard[i].iter().map(|h| job_of[h.0]).collect();
+            let mut far = arrive[i];
             let slots = t
                 .devices()
                 .map(|d| {
-                    if !t.is_off(d) {
-                        far += self.devices.get(&d.id).map_or(0, |r| r.host.latency());
-                    }
-                    let side = sides[i]
-                        .iter()
-                        .find(|s| s.0 == d.id && !dropped.contains(&(i, s.1)) && s.1 != i)
-                        .map(|s| job_of[s.1]);
-                    dep.extend(side);
+                    far += latency(t, d);
+                    let side = keys[i].iter().find(|k| k.0 == d.id).map(|&(_, from, before)| {
+                        let wait = (arrive[i] + before).saturating_sub(late[from]);
+                        Side::new(job_of[from], tracks[from].id, wait)
+                    });
+                    dep.extend(side.as_ref().map(|s| s.job));
                     Slot::new(d.id, fresh.remove(&d.id), t.is_off(d), far, side)
                 })
                 .collect();
@@ -378,10 +422,12 @@ impl Studio {
             dep.dedup();
             let shared = self.strips.entry(t.id).or_insert_with(|| Arc::new(StripShared::new())).clone();
             let sends = t.sends.iter().take(MAX_SENDS).map(|s| s.pre).collect();
-            rts.push(TrackRt::new(t.id, shared, t.instrument.is_some(), slots, sources, sends, late[i]));
+            let wait = (arrive[i] / BLOCK * BLOCK).min(MOST_WAIT);
+            let mut rt = TrackRt::new(t.id, shared, t.instrument.is_some(), slots, sources, sends, late[i]);
+            rt.wait = wait;
+            rts.push(rt);
             deps.push(dep);
         }
-        self.link.mix_delay.store((late[master] as f32).to_bits(), Ordering::Relaxed);
         self.late = tracks.iter().zip(&late).map(|(t, l)| (t.id, *l)).collect();
         Rig::new(rts, deps)
     }
@@ -509,6 +555,11 @@ impl Studio {
         self.touch();
         self.push(Cmd::Live(track, ev));
     }
+    /// The same to hear what is being edited: it isn't recorded.
+    pub fn strike(&self, track: u64, ev: Event) {
+        self.touch();
+        self.push(Cmd::Strike(track, ev));
+    }
     /// Track that [`LiveSender`]s play; 0 = none.
     pub fn set_live_target(&self, track: u64) {
         self.live_target.store(track, Ordering::Relaxed);
@@ -625,31 +676,64 @@ fn same_sound(a: &Project, b: &Project) -> bool {
         && a.samples.same(&b.samples)
 }
 
-/// Mute and solo. Soloing a track keeps the buses it plays into and all
-/// effect returns open; soloing a bus keeps everything that feeds it.
-pub(crate) fn audible(t: &Track, p: &Project) -> bool {
-    if t.strip.mute {
-        return false;
-    }
-    if t.id == MASTER || !p.tracks.iter().any(|t| t.strip.solo) || t.strip.solo {
-        return true;
-    }
-    let up = |from: &Track| {
-        let mut out = from.output;
-        let mut n = 0;
-        std::iter::from_fn(move || {
-            let b = p.track(out?)?;
-            out = b.output;
-            n += 1;
-            (n < 64).then_some(b)
-        })
+/// Mute and solo: per track, is it open, and which of its ways out are shut
+/// all the same (see [`StripShared::shut`])? Soloing a track keeps everything
+/// open that it is heard through, and soloing a bus everything that feeds it.
+/// A track that feeds it only by a send is heard only there.
+pub(crate) fn open(p: &Project) -> HashMap<u64, (bool, u32)> {
+    let soloed = p.tracks.iter().any(|t| t.strip.solo);
+    let bus = |id: Option<u64>| id.filter(|id| p.track(*id).is_some_and(|b| b.kind == TrackKind::Bus));
+    let ways = |t: &Track| -> Vec<u64> {
+        let sends = t.sends.iter().take(MAX_SENDS).map(|s| Some(s.to));
+        std::iter::once(t.output).chain(sends).filter_map(bus).collect()
     };
-    if up(t).any(|b| b.strip.solo) {
-        return true;
+    let outputs: HashMap<u64, Option<u64>> = p.tracks.iter().map(|t| (t.id, bus(t.output))).collect();
+    // Soloed, or played into a soloed bus.
+    let within = |t: &Track| {
+        let (mut at, mut left) = (Some(t.id), p.tracks.len());
+        while let Some(id) = at.filter(|_| left > 0) {
+            if p.track(id).is_some_and(|t| t.strip.solo) {
+                return true;
+            }
+            (at, left) = (outputs.get(&id).copied().flatten(), left - 1);
+        }
+        false
+    };
+    let mut whole: HashSet<u64> = HashSet::new();
+    let mut next: Vec<u64> = p.tracks.iter().filter(|t| soloed && within(t)).map(|t| t.id).collect();
+    while let Some(id) = next.pop() {
+        if whole.insert(id) {
+            next.extend(p.track(id).map(|t| ways(t)).unwrap_or_default());
+        }
     }
-    t.kind == TrackKind::Bus
-        && (p.tracks.iter().any(|s| s.strip.solo && up(s).any(|b| b.id == t.id))
-            || p.tracks.iter().any(|s| s.sends.iter().any(|s| s.to == t.id)))
+    // Buses from which something gets to a soloed one.
+    let mut toward: HashSet<u64> = p.tracks.iter().filter(|t| t.kind == TrackKind::Bus && t.strip.solo).map(|t| t.id).collect();
+    while let Some(t) = p.tracks.iter().find(|t| {
+        t.kind == TrackKind::Bus && !toward.contains(&t.id) && ways(t).iter().any(|w| toward.contains(w))
+    }) {
+        toward.insert(t.id);
+    }
+    let returns: HashSet<u64> = p.tracks.iter().flat_map(|t| &t.sends).map(|s| s.to).collect();
+    let one = |t: &Track| {
+        if t.strip.mute {
+            return (false, 0);
+        }
+        if !soloed || t.id == MASTER || whole.contains(&t.id) {
+            return (true, 0);
+        }
+        let shut = |to: Option<u64>, bit: u32| if to.is_some_and(|b| toward.contains(&b)) { 0 } else { bit };
+        let main = shut(t.output, MAIN);
+        let (mut bits, mut some) = (main, main == 0);
+        for (i, s) in t.sends.iter().take(MAX_SENDS).enumerate() {
+            let bit = shut(Some(s.to), 1 << i);
+            (bits, some) = (bits | bit, some || bit == 0);
+        }
+        match some {
+            true => (true, bits),
+            false => (t.kind == TrackKind::Bus && returns.contains(&t.id), 0),
+        }
+    };
+    p.all_tracks().map(|t| (t.id, one(t))).collect()
 }
 
 fn changed_samples(a: &SamplePool, b: &SamplePool) -> HashSet<String> {
@@ -724,7 +808,7 @@ pub fn side_chain_loops(p: &Project, device: u64, from: u64) -> bool {
     for (i, sides) in side_chains(&tracks, &index, &hears).into_iter().enumerate() {
         all[i].extend(sides.into_iter().filter(|s| s.0 != device).map(|s| s.1));
     }
-    is_heard_by(&all, on, from)
+    from == tracks.len() - 1 || is_heard_by(&all, on, from)
 }
 
 /// (device, track it listens to) for every track, without those that would
@@ -736,10 +820,13 @@ fn side_chains(
 ) -> Vec<Vec<(u64, usize)>> {
     let mut all: Vec<Vec<usize>> = hears.iter().map(|h| h.iter().map(|x| x.0).collect()).collect();
     let mut out = vec![Vec::new(); tracks.len()];
+    // The master hears everything, also what goes round in a ring that never
+    // gets there.
+    let master = tracks.len() - 1;
     for (i, t) in tracks.iter().enumerate() {
         for d in t.devices() {
             let from = d.sidechain.and_then(|s| index.get(&s).copied());
-            if let Some(from) = from.filter(|&f| !is_heard_by(&all, i, f)) {
+            if let Some(from) = from.filter(|&f| f != master && !is_heard_by(&all, i, f)) {
                 all[i].push(from);
                 out[i].push((d.id, from));
             }

@@ -152,7 +152,10 @@ pub fn duplicate(desk: &mut Desk, id: u64) {
 
 pub fn copy(desk: &mut Desk, id: u64) {
     if let Some((_, d)) = desk.p.device(id) {
+        let mut sounds = Vec::new();
+        innards_song::pack::mentioned(&d.patch, &mut sounds);
         desk.clipboard = Clipboard::Device(Box::new(d.clone()));
+        desk.pack_sounds(sounds);
     }
 }
 
@@ -168,7 +171,16 @@ pub fn paste(desk: &mut Desk, track: u64, after: Option<u64>) {
     let Some(spot) = fitting(&desk.p, track, &d.patch, at) else {
         return desk.complain("An instrument needs an instrument track.");
     };
+    if !desk.copied_here() {
+        // It listened to a track of another song, and controllers moved it
+        // there.
+        d.sidechain = None;
+        d.links.clear();
+    }
+    let here = desk.copied_here();
+    let sounds = desk.luggage.clone();
     let id = desk.edit(&format!("Paste {}", d.name), |p| {
+        innards_song::pack::rename(&mut d.patch, &sounds.unpack(p));
         d.id = p.fresh_id();
         let id = d.id;
         name_after_sound(p, track, |p| {
@@ -178,7 +190,15 @@ pub fn paste(desk: &mut Desk, track: u64, after: Option<u64>) {
                 take(p, old);
             }
             put(p, track, spot, d);
+            crate::parts::listen(p, id);
         });
+        // Nobody here to listen to: then to what goes through it.
+        if !here
+            && let Some(d) = p.device_mut(id).filter(|d| d.sidechain.is_none())
+            && let Some(on) = d.params.get_mut("sidechain")
+        {
+            *on = 0.0;
+        }
         id
     });
     select(desk, track, Some(id));
@@ -210,6 +230,63 @@ mod tests {
         desk.undo();
         assert_eq!(desk.p.track(a).expect("a").inserts[0].id, id);
         assert!(desk.p.track(a).expect("a").lane(&target).is_some());
+    }
+
+    #[test]
+    fn a_device_from_another_song_has_its_sounds_and_listens_to_nobody_there() {
+        let sample = |x: f32| Arc::new(innards_dsp::Sample::mono("knock", 48_000.0, vec![x; 100]));
+        let mut desk = Desk::offline();
+        desk.open(fixture::song(), None);
+        let t = desk.p.tracks[0].id;
+        let mut b = innards_engine::PatchBuilder::new("knocker");
+        let config = innards_dsp::Config { sample: Some("knock".into()), ..Default::default() };
+        let y = b.kernel("player", "sampler", config, &[]);
+        let y = b.voice_sum(y.first());
+        b.output("left", y);
+        let knocker = b.build();
+        let comp = desk.edit("Set up", |p| {
+            p.samples.insert("knock", sample(0.5));
+            p.set_instrument(t, &knocker);
+            let comp = p.add_insert(t, &innards_devices::patch("comp").expect("a compressor"));
+            let other = p.tracks[1].id;
+            let d = p.device_mut(comp).expect("there");
+            d.sidechain = Some(other);
+            d.params.insert("sidechain".into(), 1.0);
+            comp
+        });
+        // In the same song it goes on listening.
+        copy(&mut desk, comp);
+        paste(&mut desk, t, None);
+        let last = |d: &Desk, t: u64| d.p.track(t).expect("track").inserts.last().expect("pasted").clone();
+        assert_eq!(last(&desk, t).sidechain, Some(desk.p.tracks[1].id));
+        let mut quiet = Project::new("Other", 100.0);
+        quiet.samples.insert("knock", sample(0.1));
+        let new = quiet.add_track("Keys", TrackKind::Instrument, 0.0);
+        quiet.add_track("Bass", TrackKind::Instrument, 0.0);
+        desk.open(quiet.clone(), None);
+        paste(&mut desk, new, None);
+        let d = last(&desk, new);
+        assert_eq!((d.sidechain, d.params.get("sidechain")), (None, Some(&0.0)));
+        // The sampler, copied there and pasted here. Its sound is Ann's.
+        let anns = innards_engine::graph::Origin { work: "“Doors” by Ann".into(), alike: true, words: String::new() };
+        desk.open(fixture::song(), None);
+        desk.edit("Set up", |p| {
+            p.samples.insert("knock", sample(0.5));
+            p.whose.insert("knock".into(), vec![anns.clone()]);
+            p.set_instrument(t, &knocker);
+        });
+        let id = desk.p.track(t).expect("track").instrument.as_ref().expect("knocker").id;
+        copy(&mut desk, id);
+        desk.open(quiet, None);
+        paste(&mut desk, new, None);
+        let mut names = Vec::new();
+        let i = desk.p.track(new).expect("track").instrument.clone().expect("pasted");
+        innards_song::pack::mentioned(&i.patch, &mut names);
+        assert_eq!(names, ["knock 2"]);
+        assert_eq!(desk.p.samples.get("knock 2").map(|s| s.left()[0]), Some(0.5));
+        assert_eq!(desk.p.whose.iter().collect::<Vec<_>>(), [(&"knock 2".to_string(), &vec![anns])]);
+        desk.undo();
+        assert!(desk.p.samples.names() == ["knock"] && desk.p.whose.is_empty());
     }
 
     #[test]

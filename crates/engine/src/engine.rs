@@ -153,7 +153,8 @@ pub struct Shared {
     events: ArrayQueue<Event>,
     swaps: ArrayQueue<Box<Program>>,
     graveyard: ArrayQueue<Box<Program>>,
-    modes: ArrayQueue<VoiceMode>,
+    /// Numbered like those that come with programs: the newest one holds.
+    modes: ArrayQueue<(u64, VoiceMode)>,
     probes: Vec<Probe>,
     /// Frames written to every probe ring.
     probe_head: AtomicU32,
@@ -201,6 +202,8 @@ pub struct Host {
     bank: Arc<ParamBank>,
     opts: CompileOptions,
     mode: VoiceMode,
+    /// Goes up with every change of `mode`.
+    mode_age: u64,
     layout: Vec<StateEntry>,
     running: Running,
     kernel_keys: Vec<(u64, usize)>,
@@ -257,6 +260,7 @@ impl Host {
             bank: Arc::default(),
             opts,
             mode,
+            mode_age: 0,
             layout: Vec::new(),
             running: Running::new(),
             kernel_keys: Vec::new(),
@@ -277,6 +281,8 @@ impl Host {
             plain: false,
             seam: Seam::default(),
             fuse: None,
+            mode_age: 0,
+            wished: None,
         };
         Ok((host, engine))
     }
@@ -305,6 +311,7 @@ impl Host {
             self.bank.set(slot as usize, default);
         }
         program.bank = self.bank.clone();
+        program.mode = (self.mode_age, self.mode);
         program.migrate_from = self.generation;
         program.migrate_map = migration_map(&self.layout, &program.state_layout);
         // Chips keep running across edits: move matching instances over.
@@ -345,14 +352,29 @@ impl Host {
         Ok(carried)
     }
 
+    /// The same with other voices. They change together with the program,
+    /// which has the lanes for them; neither does when it can't be compiled.
+    pub fn load_as(&mut self, patch: &Patch, mode: VoiceMode) -> Result<usize, CompileError> {
+        let before = (self.mode, self.opts.voices);
+        if mode != self.mode {
+            self.mode_age += 1;
+        }
+        (self.mode, self.opts.voices) = (mode, mode.lanes());
+        let made = self.load(patch);
+        if made.is_err() {
+            (self.mode, self.opts.voices) = before;
+        }
+        made
+    }
+
     /// Change polyphony, unison, glide. Recompiles if the lane count changes.
     pub fn set_voice_mode(&mut self, patch: &Patch, mode: VoiceMode) -> Result<(), CompileError> {
-        self.mode = mode;
-        let _ = self.shared.modes.force_push(mode);
         if mode.lanes() != self.opts.voices {
-            self.opts.voices = mode.lanes();
-            self.load(patch)?;
+            return self.load_as(patch, mode).map(|_| ());
         }
+        self.mode_age += 1;
+        self.mode = mode;
+        let _ = self.shared.modes.force_push((self.mode_age, mode));
         Ok(())
     }
 
@@ -614,6 +636,10 @@ pub struct Engine {
     plain: bool,
     seam: Seam,
     fuse: Option<Fuse>,
+    /// Of the voices' mode, see [`Program::mode`]; and one that waits for a
+    /// program with as many lanes.
+    mode_age: u64,
+    wished: Option<(u64, VoiceMode)>,
 }
 
 /// Outputs that are looked after; devices have two.
@@ -755,9 +781,6 @@ impl Fuse {
 
 /// Knob smoothing time.
 const GLIDE_SECONDS: f32 = 0.006;
-/// Effects and idle synths stop computing after this much silence, which
-/// must be longer than any gap between echoes.
-const SLEEP_SECONDS: f32 = 5.0;
 const QUIET: f32 = 1e-6;
 
 impl Engine {
@@ -772,7 +795,7 @@ impl Engine {
     }
     /// Is the device currently skipping work because nothing is audible?
     pub fn asleep(&self) -> bool {
-        !self.plain && self.quiet as f32 > SLEEP_SECONDS * self.sr
+        !self.plain && self.quiet as f32 > self.program.doze * self.sr
     }
 
     /// Compute everything the long way and never sleep, to check that
@@ -833,10 +856,15 @@ impl Engine {
         self.program.generation != before
     }
 
-    fn poll(&mut self) {
-        while let Some(mode) = self.shared.modes.pop() {
+    /// Older ones than the one at work come too late.
+    fn take_mode(&mut self, (age, mode): (u64, VoiceMode)) {
+        if age > self.mode_age {
+            self.mode_age = age;
             self.voices.set_mode(mode);
         }
+    }
+
+    fn poll(&mut self) {
         while let Some(mut next) = self.shared.swaps.pop() {
             let old = &mut *self.program;
             if next.migrate_from == old.generation {
@@ -870,7 +898,17 @@ impl Engine {
                 // Host isn't collecting; leak rather than free on this thread.
                 std::mem::forget(old);
             }
+            // After `part`, which hides the step where voices go.
+            self.take_mode(self.program.mode);
             self.quiet = 0;
+        }
+        while let Some(mode) = self.shared.modes.pop() {
+            self.wished = Some(mode);
+        }
+        // Its program may still be on the way.
+        let fits = self.program.voices;
+        if let Some(mode) = self.wished.take_if(|m| m.1.lanes() == fits) {
+            self.take_mode(mode);
         }
     }
 

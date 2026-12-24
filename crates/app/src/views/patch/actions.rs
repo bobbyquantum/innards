@@ -211,7 +211,10 @@ impl PatchView {
             }
             Do::Copy | Do::Cut_ => {
                 let f = innards_engine::Fragment { from: edits::owed(&here.root, here.path), ..fragment(p, l, &chosen) };
+                let mut sounds = Vec::new();
+                innards_song::pack::mentioned(&Patch { nodes: f.nodes.clone(), ..Patch::default() }, &mut sounds);
                 desk.clipboard = Clipboard::Nodes(f);
+                desk.pack_sounds(sounds);
                 self.copied = desk.p.device(here.device).map(|d| (here.device, d.1.params.clone()));
                 if matches!(d, Do::Cut_) {
                     here.edit(desk, l, "Cut", |p| p.remove_healing(&chosen));
@@ -219,7 +222,14 @@ impl PatchView {
                 }
             }
             Do::Paste => {
-                let Clipboard::Nodes(f) = desk.clipboard.clone() else { return };
+                let Clipboard::Nodes(mut f) = desk.clipboard.clone() else { return };
+                // Its sounds come along; what they are called here is found
+                // out on a copy, so that all of it is one step.
+                let sounds = desk.luggage.clone();
+                let names = sounds.unpack(&mut desk.p.clone());
+                let mut parts = Arc::new(Patch { nodes: f.nodes, ..Patch::default() });
+                innards_song::pack::rename(&mut parts, &names);
+                f.nodes = Arc::unwrap_or_clone(parts).nodes;
                 let c = edits::corner(&f);
                 let at = if ui.pointer().is_some_and(|q| stage.contains(q)) { l.pointer } else { l.canvas.center };
                 let by = [(at.x - c[0]).round(), (at.y - c[1]).round()];
@@ -232,6 +242,9 @@ impl PatchView {
                     p.meta.from.append(&mut f.from);
                     p.paste(&f, by)
                 });
+                if ids.is_some() {
+                    desk.extend(|p| _ = sounds.unpack(p));
+                }
                 l.expect = ids.map(|v| v.into_iter().collect());
                 // Knobs that are new here come with their settings, and to
                 // the front.
@@ -288,6 +301,10 @@ impl PatchView {
             Do::Dissolve => {
                 let Some(id) = l.one() else { return };
                 let Some(NodeKind::Sub(inner)) = p.node(id).map(|n| n.kind.clone()) else { return };
+                if p.node(id).is_some_and(|n| n.off) {
+                    desk.notice("Switch it on first: its parts would sound again");
+                    return;
+                }
                 // Its parts come out where they are seen inside.
                 let mut auto = std::collections::HashMap::new();
                 let scene = crate::parts::nodeface::Scene::new(&inner, &mut auto);
@@ -414,7 +431,7 @@ impl PatchView {
                 let mut s = (**s).clone();
                 let known = s.meta.from.clone();
                 s.meta.from.extend(edits::owed(&here.root, here.path).into_iter().filter(|o| !known.contains(o)));
-                match desk.library.save_part(&s, &n.label) {
+                match desk.library.save_part(&s, &n.label, &desk.p) {
                     Ok(name) => desk.notice(format!("“{name}” is among the parts now, for every device")),
                     Err(e) => desk.complain(format!("Couldn't keep it: {e}")),
                 }
@@ -648,6 +665,11 @@ impl PatchView {
             Pick::Stock(id) => match innards_devices::patch(id) {
                 Some(p) => NodeKind::Sub(p),
                 None => return,
+            },
+            // Its sounds come into the song with it.
+            Pick::Own(saved, _) => match desk.load_own(&saved) {
+                Ok(p) => NodeKind::Sub(p),
+                Err(e) => return desk.complain(format!("Can't read “{}”: {e}", saved.name)),
             },
         };
         let kind = match kind {

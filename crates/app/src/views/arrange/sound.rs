@@ -190,9 +190,10 @@ pub fn pull_limit(c: &Clip, by: Tick) -> Tick {
 }
 
 /// The end moves by `by` ticks and all of the sound in the clip with it.
-/// With the name of a stretched sample that is what is played; without, the
-/// old one runs slower or faster, which looks the same.
-pub fn stretch_clip(p: &mut Project, id: u64, by: Tick, made: Option<&str>) {
+/// With the name of a stretched sample, and where the clip begins in it, that
+/// is what is played; without, the old one runs slower or faster, which looks
+/// the same.
+pub fn stretch_clip(p: &mut Project, id: u64, by: Tick, made: Option<(&str, f64)>) {
     let Some(ratio) = ratio(p, id, by) else { return };
     let Some((track, mut c)) = p.clip(id).map(|(t, c)| (t.id, (**c).clone())) else { return };
     let k = (c.len + by) as f64 / c.len as f64;
@@ -200,7 +201,7 @@ pub fn stretch_clip(p: &mut Project, id: u64, by: Tick, made: Option<&str>) {
     (c.len, c.offset, c.loop_len) = (c.len + by, longer(c.offset), c.loop_len.map(longer));
     if let Content::Audio(a) = &mut c.content {
         match made {
-            Some(name) => (a.sample, a.start) = (name.into(), a.start * ratio),
+            Some((name, start)) => (a.sample, a.start) = (name.into(), start),
             None => a.rate /= ratio,
         }
     }
@@ -218,12 +219,50 @@ pub fn ratio(p: &Project, id: u64, by: Tick) -> Option<f64> {
     (old > start && new > start).then(|| (new - start) / (old - start))
 }
 
+/// Seconds around what a clip plays that are stretched along with it, so that
+/// its ends can still be pulled.
+const MARGIN: f64 = 2.0;
+
+/// The part of a sound that a clip needs, and where the clip begins in it.
+struct Part {
+    from: usize,
+    to: usize,
+    start: f64,
+}
+
+impl Part {
+    /// `seconds` of `of` from `start` on, as played, with what is around them.
+    /// Out of a long recording that is far less to stretch and to keep.
+    fn new(of: &Sample, start: f64, seconds: f64, reverse: bool) -> Self {
+        let (rate, n) = (of.sample_rate as f64, of.len());
+        let frame = |s: f64| ((s * rate).max(0.0) as usize).min(n);
+        let (a, b) = (frame((start - MARGIN).floor()), frame((start + seconds + MARGIN).ceil()));
+        if b <= a || (b - a) * 4 > n * 3 {
+            return Self { from: 0, to: n, start };
+        }
+        let (from, to) = if reverse { (n - b, n - a) } else { (a, b) };
+        Self { from, to, start: start - a as f64 / rate }
+    }
+
+    fn of(&self, s: &Arc<Sample>) -> Arc<Sample> {
+        if (self.from, self.to) == (0, s.len()) {
+            return s.clone();
+        }
+        let channels = s.channels.iter().map(|c| c[self.from..self.to].to_vec()).collect();
+        let slices = s.slices.iter().filter(|m| (self.from..self.to).contains(m)).map(|m| m - self.from).collect();
+        let looped = s.loop_points.filter(|l| l.0 >= self.from && l.1 <= self.to).map(|l| (l.0 - self.from, l.1 - self.from));
+        Arc::new(Sample { name: s.name.clone(), channels, slices, loop_points: looped, ..**s })
+    }
+}
+
 /// A clip whose sound is being made longer or shorter.
 pub struct Stretching {
     id: u64,
     /// As it was at the start: if it changes meanwhile, nothing comes of it.
     clip: Arc<Clip>,
     by: Tick,
+    /// Where the clip will begin in the new sample.
+    start: f64,
     /// What the new sample is made from, and how much longer it will be.
     source: (Arc<Sample>, f64),
     job: Job<Sample>,
@@ -243,9 +282,14 @@ impl Stretcher {
         let Content::Audio(a) = &clip.content else { return };
         let (Some(sample), Some(k)) = (desk.p.samples.get(&a.sample), ratio(&desk.p, id, by)) else { return };
         let (first, before) = self.made.get(&a.sample).cloned().unwrap_or((sample.clone(), 1.0));
-        let (from, time) = (first.clone(), before * k);
+        let map = desk.p.tempo_map();
+        let end = clip.start + clip.loop_len.filter(|l| *l > 0).unwrap_or(clip.len);
+        let seconds = (map.seconds(end as f64) - map.seconds(clip.start as f64)) * a.rate;
+        let part = Part::new(&first, a.start / before, seconds / before, a.reverse);
+        let (first, time) = (part.of(&first), before * k);
+        let from = first.clone();
         let job = Job::new(ui.waker(), ui.time(), move || stretch(&from, time, 0.0));
-        self.now = Some(Stretching { id, clip: clip.clone(), by, source: (first, time), job });
+        self.now = Some(Stretching { id, clip: clip.clone(), by, start: part.start * time, source: (first, time), job });
     }
 
     /// Take over what is ready.
@@ -263,9 +307,9 @@ impl Stretcher {
                 return desk.complain("This clip could not be stretched");
             }
         };
-        let Some(Stretching { id, clip, by, source, .. }) = self.now.take() else { return };
+        let Some(Stretching { id, clip, by, start, source, .. }) = self.now.take() else { return };
         let Content::Audio(a) = &clip.content else { return };
-        let name = desk.edit_sample("Stretch clip", &a.sample, Some(id), new, |p, name| stretch_clip(p, id, by, Some(name)));
+        let name = desk.edit_sample("Stretch clip", &a.sample, Some(id), new, |p, name| stretch_clip(p, id, by, Some((name, start))));
         self.made.insert(name, source);
         ui.request_redraw();
     }

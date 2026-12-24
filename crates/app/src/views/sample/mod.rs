@@ -12,7 +12,7 @@ mod ops;
 mod panel;
 mod player;
 mod spectro;
-mod subject;
+pub(super) mod subject;
 #[cfg(test)]
 mod tests;
 mod wave;

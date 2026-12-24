@@ -20,8 +20,9 @@ use innards_engine::{NodeKind, Patch, Prim};
 use innards_host::fs;
 use serde::{Deserialize, Serialize};
 
-use crate::file::{FACTORY, MADE_WITH, Packed, SampleDef, pack_all, present, read_with_devices, replace, write_with_devices};
+use crate::file::{FACTORY, MADE_WITH, Packed, SampleDef, pack_all, present, read_made, replace, write_with_devices};
 use crate::model::{Device, Project};
+use crate::zip::most;
 
 /// Of a file with one instrument or effect.
 pub const ORGAN: &str = "organ";
@@ -153,13 +154,13 @@ impl Pack {
         }
         replace(at, |tmp| {
             let file = fs::File::create(tmp).map_err(|e| plain(&e))?;
-            pack_all(FILE, &text, &self.needed(), BufWriter::new(file)).map(|_| ())
+            pack_all(FILE, &text, &self.needed(), BufWriter::new(file), |_| Ok(())).map(|_| ())
         })
     }
 
     /// The whole file, in memory.
     pub fn bytes(&self) -> Result<Vec<u8>, String> {
-        pack_all(FILE, &self.text()?, &self.needed(), Cursor::new(Vec::new())).map(Cursor::into_inner)
+        pack_all(FILE, &self.text()?, &self.needed(), Cursor::new(Vec::new()), |_| Ok(())).map(Cursor::into_inner)
     }
 
     /// Only what something in it plays goes along.
@@ -195,6 +196,8 @@ pub struct Opened {
     pub card: Card,
     pub organs: Vec<Organ>,
     pub sounds: Vec<String>,
+    /// The innards that wrote it.
+    pub made_with: String,
     defs: Vec<SampleDef>,
     file: Packed,
 }
@@ -204,6 +207,9 @@ const NAME: usize = 120;
 const WORDS: usize = 4000;
 /// More than anybody makes, and few enough to be listed.
 const MOST: usize = 2000;
+/// Sounds in all, with those that instruments are sampled from. Left out they
+/// would be missed, so a pack with more is refused.
+const MOST_SOUNDS: usize = 20_000;
 
 /// What strangers write, made fit to be shown.
 fn tame(s: &mut String, most: usize) {
@@ -220,8 +226,11 @@ impl Opened {
     pub fn at(at: &Path) -> Result<Self, String> {
         let mut file = Packed::with(at, FILE)?.ok_or("there is no pack in it")?;
         let text = file.text(FILE)?;
-        let (text, _) = present(&text, FILE, OLDEST, STEPS)?;
-        let Loaded { mut card, samples, mut organs, mut sounds } = read_with_devices(&text, FILE)?;
+        let (text, made_with) = present(&text, FILE, OLDEST, STEPS)?;
+        let Loaded { mut card, mut samples, mut organs, mut sounds } = read_made(&text, FILE, &made_with)?;
+        if samples.len() > MOST_SOUNDS {
+            return Err("there are too many sounds in it".into());
+        }
         for (s, most) in [(&mut card.name, NAME), (&mut card.maker, NAME), (&mut card.words, WORDS), (&mut card.terms, WORDS)] {
             tame(s, most);
         }
@@ -239,18 +248,27 @@ impl Opened {
             tame(&mut o.name, NAME);
             tame(&mut o.words, WORDS);
             for d in &mut o.chain {
+                tame(&mut d.name, NAME);
                 d.params.retain(|_, v| v.is_finite());
                 // That was in another song.
                 d.sidechain = None;
                 d.links.clear();
             }
         }
-        sounds.retain(|n| samples.iter().any(|d| d.name == *n));
+        // Songs have the sounds of the factory by name only: one of a stranger
+        // under such a name would be lost, or take the place of the real one.
+        samples.retain(|d| !d.name.starts_with(FACTORY));
         sounds.truncate(MOST);
+        let names: BTreeSet<&str> = samples.iter().map(|d| d.name.as_str()).collect();
+        sounds.retain(|n| names.contains(n.as_str()));
         if card.name.is_empty() {
             card.name = at.file_stem().map_or(String::new(), |n| n.to_string_lossy().into());
         }
-        Ok(Self { card, organs, sounds, defs: samples, file })
+        let opened = Self { card, organs, sounds, made_with, defs: samples, file };
+        if opened.size() > most(fs::metadata(at).map_or(0, |m| m.len())) {
+            return Err("it claims to have far more sound in it than fits into such a file".into());
+        }
+        Ok(opened)
     }
 
     /// One of its own sounds.
@@ -279,9 +297,11 @@ impl Opened {
     /// All of it.
     pub fn whole(mut self) -> Pack {
         let mut samples = SamplePool::default();
-        for n in self.defs.iter().map(|d| d.name.clone()).collect::<Vec<_>>() {
-            if let Some(s) = self.sound(&n) {
-                samples.insert(n, s);
+        for d in &self.defs {
+            if samples.get(&d.name).is_none()
+                && let Some(s) = d.plain_file().and_then(|f| self.file.sound(f))
+            {
+                samples.insert(d.name.clone(), Arc::new(d.dress(s)));
             }
         }
         Pack { card: self.card, organs: self.organs, sounds: self.sounds, samples }
@@ -299,6 +319,13 @@ fn mark_of(name: &str, s: &Sample) -> String {
     def.file.as_deref().and_then(mark).unwrap_or_default().to_string()
 }
 
+/// Is what is written about both the same: root note, loop, slices and tempo?
+fn same_marks(a: &Sample, b: &Sample) -> bool {
+    // By their bits: a number that is none equals itself, too.
+    let numbers = |s: &Sample| (s.root.to_bits(), s.bpm.map(f32::to_bits));
+    numbers(a) == numbers(b) && a.loop_points == b.loop_points && a.slices == b.slices
+}
+
 /// Put a sound into a song; tells the name it has there. One that is there
 /// already is used, and another of the same name stays what it is.
 pub fn take_sound(p: &mut Project, name: &str, s: Arc<Sample>) -> String {
@@ -307,7 +334,7 @@ pub fn take_sound(p: &mut Project, name: &str, s: Arc<Sample>) -> String {
         let called = if i == 1 { name.to_string() } else { format!("{name} {i}") };
         match p.samples.get(&called) {
             // The mark counts the name in, so compare under the same one.
-            Some(there) if mark_of(name, there) != mark => continue,
+            Some(there) if !same_marks(there, &s) || mark_of(name, there) != mark => continue,
             Some(_) => return called,
             None => {
                 p.samples.insert(&called, s);
@@ -355,7 +382,7 @@ pub fn mentioned(p: &Patch, out: &mut Vec<String>) {
 }
 
 /// Let a patch play the same sounds by other names.
-fn rename(p: &mut Arc<Patch>, names: &BTreeMap<String, String>) {
+pub fn rename(p: &mut Arc<Patch>, names: &BTreeMap<String, String>) {
     let mut has = Vec::new();
     mentioned(p, &mut has);
     if !has.iter().any(|n| names.contains_key(n)) {
@@ -480,6 +507,63 @@ mod tests {
         // Nothing to rename: the wiring stays shared.
         let c = take_in(&mut p, &pack.organs[1], get);
         assert!(Arc::ptr_eq(&c[0].patch, &pack.organs[1].chain[0].patch));
+    }
+
+    /// The players go by these as much as by the sound itself.
+    #[test]
+    fn a_sound_with_other_marks_is_another_sound() {
+        let mut p = Project::default();
+        let first = tone(0.5);
+        assert_eq!(take_sound(&mut p, "vox", first.clone()), "vox");
+        let others = [
+            Sample { root: 60.0, ..(*first).clone() },
+            Sample { slices: vec![10, 30], ..(*first).clone() },
+            Sample { loop_points: Some((1, 9)), ..(*first).clone() },
+            Sample { bpm: Some(f32::NAN), ..(*first).clone() },
+        ];
+        for round in 0..2 {
+            for (i, s) in others.iter().enumerate() {
+                assert_eq!(take_sound(&mut p, "vox", Arc::new(s.clone())), format!("vox {}", i + 2), "{round}");
+            }
+            assert_eq!(take_sound(&mut p, "vox", first.clone()), "vox");
+        }
+        assert_eq!(p.samples.len(), 5);
+    }
+
+    #[test]
+    fn what_a_newer_innards_made_is_not_called_damaged() {
+        let dir = folder("newer");
+        let at = dir.0.join("a.organ");
+        let write = |text: &str| std::fs::write(&at, crate::zip::write(&[(FILE.into(), text.as_bytes().to_vec())]).unwrap()).unwrap();
+        let text = pack().text().unwrap();
+        let newer = |t: &str| t.replacen(&format!("made_with: \"{MADE_WITH}\""), "made_with: \"999.0\"", 1);
+        let odd = text.replacen("kind: Input(", "kind: Telepathy(", 1).replacen("kind: Output(", "kind: Telepathy(", 1);
+        assert!(newer(&text) != text && odd != text);
+        write(&newer(&text));
+        assert_eq!(Opened::at(&at).unwrap().made_with, "999.0");
+        write(&newer(&odd));
+        assert_eq!(Opened::at(&at).err().unwrap(), wiring::NEWER);
+        write(&odd);
+        assert!(Opened::at(&at).err().unwrap().contains("damaged"));
+    }
+
+    #[test]
+    fn nobody_brings_sounds_in_the_name_of_the_factory() {
+        let dir = folder("factory");
+        let at = dir.0.join("a.transplant");
+        let mut p = pack();
+        p.organs[0].chain[0].name = format!("a\u{7}b{}", "x".repeat(500));
+        let text = p.text().unwrap().replace("\"patter\"", "\"factory/kick big\"");
+        let sound = |n: &str| {
+            let mut wav = Cursor::new(Vec::new());
+            p.samples.get(n).unwrap().write_wav(&mut wav).unwrap();
+            (format!("samples/{}", SampleDef::of(n, p.samples.get(n).unwrap()).file.unwrap()), wav.into_inner())
+        };
+        std::fs::write(&at, crate::zip::write(&[(FILE.into(), text.into_bytes()), sound("drop"), sound("patter")]).unwrap()).unwrap();
+        let mut o = Opened::at(&at).unwrap();
+        assert!(o.sounds.is_empty() && o.sound("factory/kick big").is_none() && o.sound("drop").is_some());
+        assert!(o.organs[0].chain[0].name.starts_with("abx") && o.organs[0].chain[0].name.len() == NAME);
+        assert_eq!(o.whole().samples.names(), ["drop"]);
     }
 
     #[test]

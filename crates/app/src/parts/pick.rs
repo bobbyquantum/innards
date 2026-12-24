@@ -73,6 +73,9 @@ fn lines(desk: &Desk, query: &str) -> Vec<Line> {
 /// What plays there now.
 fn playing(desk: &Desk, to: &Seat) -> Option<String> {
     let c = to.sampler.config(&desk.p)?;
+    if !to.sampler.has_zones(&desk.p) {
+        return c.sample.clone();
+    }
     let zone = match to.at {
         At::Zone(i) => c.zones.get(i),
         At::Pad(key) => super::drums::loudest(&c.zones.iter().filter(|z| z.lo == key).collect::<Vec<_>>()),

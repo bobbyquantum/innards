@@ -200,7 +200,8 @@ fn describe(text: &str) -> Place {
             "bright" | "glass" | "ice" | "marble" => bright *= 1.6,
             _ => {
                 if let Some(s) = w.trim_end_matches('s').parse::<f32>().ok().filter(|s| *s > 0.0) {
-                    seconds = Some(s);
+                    // "infinity" is a number, too.
+                    seconds = Some(s.clamp(0.02, LONGEST));
                 } else if place.is_none() {
                     place = known(w);
                     unknown = unknown.or(Some(*w));
@@ -296,7 +297,7 @@ fn ring(p: &Place, ir: &mut Response, gap: usize, sr: f32, rng: &mut Rng) {
             let phase = rng.unit();
             let detuned = hz * (1.0 + 0.004 * rng.bipolar());
             let mut g = a * 1.6;
-            for (i, v) in side[gap..].iter_mut().enumerate() {
+            for (i, v) in side.iter_mut().skip(gap).enumerate() {
                 *v += g * crate::math::sin2pi((detuned as f64 * i as f64 / sr as f64).fract() as f32 + phase);
                 g *= fall;
                 if g < 1e-7 {
@@ -344,9 +345,10 @@ mod tests {
         assert!(rt("dark hall", 6000.0) < 0.75 * rt("hall", 6000.0));
         assert_eq!(imagine("grandma's attic", sr), imagine("grandma's attic", sr));
         assert_ne!(imagine("zorp", sr)[0].len(), imagine("blip", sr)[0].len());
-        for t in ["", "tin can", "forest", "tunnel", "canyon", "pipe", "underwater", "void", "?!", "0s", "9999 s room"] {
+        for t in ["", "tin can", "forest", "tunnel", "canyon", "pipe", "underwater", "void", "?!", "0s", "9999 s room", "infinity", "inf", "infinity pool", "tunnel 1e9", "tunnel 1e-30"] {
             let ir = imagine(t, sr);
             assert!(ir[0].len() == ir[1].len() && ir.iter().flatten().all(|v| v.is_finite()), "{t}");
+            assert!(ir[0].iter().any(|v| v.abs() > 1e-3), "{t} is silent");
         }
     }
 }

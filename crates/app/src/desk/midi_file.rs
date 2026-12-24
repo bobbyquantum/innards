@@ -44,10 +44,18 @@ pub fn song(m: &Music, or_name: &str) -> Project {
     p.key = m.key.unwrap_or(Key { root: 0, scale: 0 });
     p.markers.clone_from(&m.markers);
     p.notes.clone_from(&m.about);
+    note_down(&mut p.notes, &m.words);
     lay(&mut p, m, 0);
     let bar = p.bar();
     p.loop_range = (0, ((p.end() + bar - 1).div_euclid(bar) * bar).clamp(bar, 16 * bar));
     p
+}
+
+/// Words that nobody sings go below what is written about a song.
+fn note_down(notes: &mut String, words: &str) {
+    if !words.is_empty() {
+        *notes = format!("{notes}\n\n{words}").trim().into();
+    }
 }
 
 /// How much quieter than its own a part of so many has to be. Files are mixed
@@ -177,7 +185,10 @@ impl Desk {
             }
         };
         let at = at.max(0);
-        let tracks = self.edit("Import MIDI file", |p| lay(p, &m, at));
+        let tracks = self.edit("Import MIDI file", |p| {
+            note_down(&mut p.notes, &m.words);
+            lay(p, &m, at)
+        });
         if let Some(t) = tracks.first() {
             self.select_track(*t);
         }
@@ -253,7 +264,11 @@ mod tests {
                 let of = format!("{}, {}", s.id, part.name);
                 assert_eq!(t.held.len(), part.notes.len(), "{of}");
                 for ((on, off, ev), n) in t.held.iter().zip(&part.notes) {
-                    let Event::NoteOn { key, velocity, slide, .. } = *ev else { panic!("{ev:?}") };
+                    let Event::NoteOn { key, velocity, .. } = *ev else { panic!("{ev:?}") };
+                    // What is held is for starting in the middle, where nothing slides.
+                    let from = t.events.partition_point(|e| e.0 < *on);
+                    let mut now = t.events[from..].iter().take_while(|e| e.0 == *on);
+                    let slide = now.any(|(_, e)| matches!(e, Event::NoteOn { key: k, slide: true, .. } if *k == key));
                     assert_eq!((*on, *off, key, slide), (n.start, n.end(), n.key, n.slide), "{of}");
                     assert!((velocity - n.vel).abs() < 0.005, "{of}: {velocity} {}", n.vel);
                 }
@@ -302,6 +317,38 @@ mod tests {
         d.open_file(&file);
         d.import_midi(&file, 0);
         assert!(d.notices.len() == 2 && d.notices.iter().all(|n| n.bad && n.text.contains("not a MIDI file")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn words_that_nobody_sings_are_in_the_notes_about_the_song() {
+        // Four beats of one key, and a track of words long after them.
+        let mut tune: Vec<u8> = (0..4).flat_map(|_| [0, 0x90, 60, 90, 0x60, 0x80, 60, 0]).collect();
+        let mut words = vec![0xa0, 0];
+        words.extend(["Glo", "ri", "a"].iter().flat_map(|w| [&[0xff, 5, w.len() as u8], w.as_bytes(), &[0x60]].concat()));
+        let mut file = b"MThd\0\0\0\x06\0\x01\0\x02\0\x60".to_vec();
+        for t in [&mut tune, &mut words] {
+            if t.last() == Some(&0) {
+                t.push(0);
+            }
+            t.extend([0xff, 0x2f, 0]);
+            file.extend(b"MTrk");
+            file.extend((t.len() as u32).to_be_bytes());
+            file.extend(t.iter());
+        }
+        let dir = std::env::temp_dir().join(format!("innards-midi-words-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = dir.join("Hymn.mid");
+        std::fs::write(&at, file).unwrap();
+        assert_eq!(song(&read(&at).unwrap(), "").notes, "Gloria");
+        let mut d = Desk::offline();
+        d.open(crate::fixture::song(), None);
+        d.edit("Write", |p| p.notes = "Slowly".into());
+        d.import_midi(&at, 0);
+        assert_eq!(d.p.notes, "Slowly\n\nGloria");
+        assert!(d.notices.iter().any(|n| n.text.contains("in the notes about the song")));
+        d.undo();
+        assert_eq!(d.p.notes, "Slowly");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

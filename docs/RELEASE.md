@@ -16,7 +16,9 @@ GitHub. In this order, so that nothing is announced that isn't there yet.
        ./target/release/innards shot home new.png --news
        ./target/release/innards shot home phone.png --news --touch --size 412x915
 
-4. Commit. Both builds name the commit in the settings, with a plus after it if files
+4. If songs or packs have something in them that the version before didn't write, keep
+   some for the tests, as [FORMAT.md](FORMAT.md) says.
+5. Commit. Both builds name the commit in the settings, with a plus after it if files
    had been changed since, so build what is committed.
 
 ## 2. The Mac app

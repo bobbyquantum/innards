@@ -92,7 +92,9 @@ impl Roll {
         match act {
             Act::ClipEnd => c.len = (t - a).max(least),
             Act::ClipStart => {
-                // Not before the song or the first of the contents.
+                // Not before the song or the first of the contents. Clips can
+                // be shorter than a step of the grid.
+                let least = least.min(c.len);
                 let t = t.clamp((a - c.start).max(0), b - least);
                 (c.start, c.offset, c.len) = (c.start + t - a, t, b - t);
             }

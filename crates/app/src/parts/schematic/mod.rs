@@ -299,6 +299,7 @@ fn activity(k: &PartKind, b: &Board, m: &Moment, i: usize, scale: f32) -> (f32, 
     let v: Vec<(f32, f32)> = m.part(b, i).collect();
     let flow = |amps: f32| ((amps.abs() / 1e-6).max(1.0).log10() / 4.0).min(1.0);
     match k {
+        Opto { .. } => (if v[0].0 > v[1].0 { flow(v[0].1) } else { 0.0 }, 0.0),
         Diode(_) => (if v[0].0 > v[1].0 { flow(v[0].1) } else { flow(v[0].1) * 0.7 }, 0.0),
         Npn(_) | Pnp(_) | Njf | Nmos | Pmos | Triode(_) | OpAmp { .. } | Ota { .. } => (flow(v[1].1.abs().max(v.get(2).map_or(0.0, |x| x.1.abs()))), 0.0),
         Capacitor(_) => (0.0, ((v[0].0 - v[1].0).abs() / scale).min(1.0).sqrt()),
@@ -335,18 +336,32 @@ fn lettering(p: &mut Painter, l: &board::Label, size: f32) {
     p.text_in(l.value_at.inset_xy(-1.0, 0.0), Align::Center, &l.value, &board::value_style(size));
 }
 
-/// A fingerprint that changes when the drawing does.
+/// A fingerprint that changes when the drawing does, or the way the circuit
+/// works.
 pub fn fingerprint(c: &Circuit) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for p in &c.parts {
         (p.id, &p.label, p.at, p.rot, p.flip, std::mem::discriminant(&p.kind)).hash(&mut h);
-        let look = value::main_value(&p.kind).map_or(0.0, |m| m.value) + 7.0 * turn(&p.kind) as f64;
-        look.to_bits().hash(&mut h);
+        // Every kind by name, so that a new one isn't forgotten here.
+        use PartKind::*;
+        let mut numbers = |a: f64, b: f64| (a.to_bits(), b.to_bits()).hash(&mut h);
         match &p.kind {
-            PartKind::Diode(k) => std::mem::discriminant(k).hash(&mut h),
-            PartKind::Npn(k) | PartKind::Pnp(k) => std::mem::discriminant(k).hash(&mut h),
-            PartKind::Transformer { ratio } => ratio.to_bits().hash(&mut h),
-            _ => {}
+            Resistor(v) | Capacitor(v) | Inductor(v) | Battery(v) | Rail(v) => numbers(*v, 0.0),
+            OpAmp { rail: v } | Transformer { ratio: v } => numbers(*v, 0.0),
+            Pot { ohms, taper, set } | Rheostat { ohms, taper, set } => {
+                numbers(*ohms, *set);
+                std::mem::discriminant(taper).hash(&mut h);
+            }
+            Input { volts: a, ohms: b } | Ota { gm: a, imax: b } => numbers(*a, *b),
+            Opto { dark, lit, fall } => {
+                numbers(*dark, *lit);
+                numbers(*fall, 0.0);
+            }
+            Output { gain, ac } => numbers(*gain, *ac as u8 as f64),
+            Diode(k) => std::mem::discriminant(k).hash(&mut h),
+            Npn(k) | Pnp(k) => std::mem::discriminant(k).hash(&mut h),
+            Triode(k) => std::mem::discriminant(k).hash(&mut h),
+            Njf | Nmos | Pmos | Ground => {}
         }
     }
     c.wires.iter().for_each(|w| w.points.hash(&mut h));

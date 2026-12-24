@@ -116,6 +116,20 @@ pub enum PartKind {
     /// I(a→b) = gm · (Vp − Vn), saturating smoothly at ±`imax` amps
     /// (an OTA with fixed bias).
     Ota { gm: f64, imax: f64 },
+    /// Light-controlled resistor: a red light-emitting diode and a
+    /// photoresistor in one dark case. The more current flows from + to -,
+    /// the less resistance there is between a and b, a moment later.
+    Opto {
+        /// Ohms long after the light has gone out.
+        dark: f64,
+        /// Ohms with a steady 10 mA through the light.
+        lit: f64,
+        /// Seconds from putting out a steady light of 10 mA until the
+        /// resistance is a hundred times `lit` (with nothing in parallel: it
+        /// never exceeds `dark`). It climbs fast at first and then ever more
+        /// slowly.
+        fall: f64,
+    },
 }
 
 /// An input port of the circuit as seen from the patch.
@@ -152,6 +166,7 @@ impl PartKind {
                 ("s1", [2, -2]),
                 ("s2", [2, 2]),
             ],
+            Opto { .. } => &[("+", [-2, -2]), ("-", [-2, 2]), ("a", [2, -2]), ("b", [2, 2])],
             Ota { .. } => &[("p", [-3, 1]), ("n", [-3, -1]), ("a", [3, 0]), ("b", [0, 3])],
             Rail(_) => &[("v", [0, 1])],
             Ground => &[("0", [0, -1])],
@@ -205,7 +220,36 @@ impl Circuit {
         self.parts.iter_mut().find(|p| p.id == id)
     }
     pub fn fresh_id(&self) -> u32 {
-        self.parts.iter().map(|p| p.id + 1).max().unwrap_or(1)
+        let top = self.parts.iter().map(|p| p.id).max().unwrap_or(0);
+        // Files may hold any number; then a gap will do.
+        top.checked_add(1).or_else(|| (1..).find(|id| self.part(*id).is_none())).unwrap_or(1)
+    }
+
+    /// The same circuit with other ids than any in `old`, for putting it in
+    /// the place of that one: what is kept by id, like charges and cables,
+    /// must not go to a part that has nothing to do with it.
+    pub fn renumbered_after(&self, old: &Circuit) -> Circuit {
+        let mut new = self.clone();
+        let ids: Vec<u32> = new.parts.iter().map(|p| p.id).collect();
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        let most = u32::MAX - sorted.len() as u32;
+        let first = old.parts.iter().map(|p| p.id).max().map_or(1, |top| if top < most { top + 1 } else { 1 });
+        // Ports are in the order of the ids, so that stays.
+        for (p, id) in new.parts.iter_mut().zip(ids) {
+            p.id = first + sorted.partition_point(|x| *x < id) as u32;
+        }
+        new
+    }
+
+    /// Why this is more than anybody draws, if it is. Quick, whatever the
+    /// size: ask before doing anything that looks at every pair of parts.
+    pub fn too_large(&self) -> Option<String> {
+        const MOST_PARTS: usize = 1500;
+        const MOST_POINTS: usize = 8000;
+        let points: usize = self.wires.iter().map(|w| w.points.len()).sum();
+        (self.parts.len() > MOST_PARTS || points > MOST_POINTS)
+            .then(|| format!("circuit is too large ({} parts, wires with {points} corners)", self.parts.len()))
     }
 
     /// Input ports of the circuit node: audio `Input`s first, then pots and

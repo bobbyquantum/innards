@@ -73,6 +73,11 @@ impl History {
         }
     }
 
+    /// Something came to light that was true all the time.
+    pub fn all(&mut self, f: impl FnMut(&mut Project)) {
+        self.undo.iter_mut().chain(&mut self.redo).map(|s| &mut s.before).for_each(f);
+    }
+
     /// The same number as long as the last step is the same one.
     pub fn top(&self) -> u64 {
         self.turns
@@ -84,6 +89,11 @@ impl History {
             s.name = name.into();
             self.open = Some(gesture);
         }
+    }
+
+    /// The song before the gesture that an edit with this key goes on with.
+    pub fn began(&self, gesture: u64) -> Option<&Project> {
+        self.undo.last().filter(|_| self.open == Some(gesture)).map(|s| &s.before)
     }
 
     /// The gesture that further edits would belong to.

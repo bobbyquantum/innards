@@ -12,7 +12,9 @@ use super::gesture::sort_markers;
 use super::input::Hit;
 use super::lanes::{self, Grab, LaneAct, blocks};
 use super::layout::Layout;
+use super::super::sample::subject::reverse;
 use super::{Arrange, Named, ops, song_end};
+use crate::desk::luggage::rename;
 use crate::desk::{Clipboard, Desk, Place, id_of};
 use crate::parts::bounce::Order;
 use crate::sung::{Recording, Wanted};
@@ -247,10 +249,9 @@ impl Arrange {
             Act::Paste => self.paste(ui, desk, desk.cursor),
             Act::PasteAt(t) => self.paste(ui, desk, t),
             Act::Duplicate => {
-                let swept = desk.sel.range.map(|(a, b)| b - a);
-                let along = self.along;
+                let (swept, along) = (desk.sel.range, self.along);
                 let new = desk.edit("Duplicate clips", |p| match swept {
-                    Some(len) => ops::shift(p, &ids, len, ops::Across::Same, true, along),
+                    Some(range) => ops::duplicate_part(p, &ids, range, along),
                     None => ops::duplicate(p, &ids, along),
                 });
                 desk.sel.range = desk.sel.range.map(|(a, b)| (b, b + b - a));
@@ -279,7 +280,7 @@ impl Arrange {
                 let looped = ids.iter().filter_map(|c| desk.p.clip(*c)).all(|c| c.1.loop_len.is_some());
                 desk.edit("Repeat content", |p| if looped { ops::unloop(p, &ids) } else { ops::make_loop(p, &ids) });
             }
-            Act::Reverse => desk.edit("Reverse", |p| reverse(p, &ids)),
+            Act::Reverse => desk.edit("Reverse", |p| ids.iter().for_each(|c| reverse(p, *c))),
             Act::ClipsToAudio => desk.wants_audio = Order::clips(&desk.p, &ids),
             Act::TrackToAudio => desk.wants_audio = vec![Order { track, clips: None }],
             Act::Hear(wanted) => {
@@ -325,10 +326,9 @@ impl Arrange {
                 }
             }
             Act::ClipAt(t) => {
-                let t = t / desk.p.bar() * desk.p.bar();
                 let hue = desk.next_hue();
-                let bar = desk.p.bar();
-                let id = desk.edit("New clip", |p| ops::draw_clip(p, Some(track), t, t + bar, hue));
+                let (a, b) = super::input::gap(&desk.p, Some(track), t);
+                let id = desk.edit("New clip", |p| ops::draw_clip(p, Some(track), a, b, hue));
                 desk.sel.clips = [id].into();
             }
             Act::Shell(name) => {
@@ -515,9 +515,17 @@ impl Arrange {
     }
 
     fn paste(&mut self, ui: &mut Ui, desk: &mut Desk, at: Tick) {
-        let Clipboard::Clips(held, along) = desk.clipboard.clone() else { return self.paste_blocks(ui, desk, at) };
+        let Clipboard::Clips(mut held, mut along) = desk.clipboard.clone() else { return self.paste_blocks(ui, desk, at) };
         let onto = desk.sel.track;
-        let new = desk.edit("Paste clips", |p| ops::paste(p, &held, &along, at, onto));
+        if !desk.copied_here() {
+            blocks::leave_devices(&mut along);
+        }
+        let sounds = desk.luggage.clone();
+        let new = desk.edit("Paste clips", |p| {
+            let names = sounds.unpack(p);
+            held.iter_mut().for_each(|(_, c)| rename(&mut c.content, &names));
+            ops::paste(p, &held, &along, at, onto)
+        });
         if new.is_empty() {
             desk.undo();
             return desk.complain("There is no track these clips fit on");
@@ -679,7 +687,7 @@ impl Arrange {
     fn space_menu(&self, m: &mut Menu, desk: &Desk, track: Option<u64>, at: Tick, out: &mut Option<Act>) {
         let t = track.and_then(|t| desk.p.track(t));
         if t.is_some_and(|t| t.kind == TrackKind::Instrument) {
-            row(m, out, Act::ClipAt(at), "New clip here", true);
+            row(m, out, Act::ClipAt(self.menu_at), "New clip here", true);
         }
         row(m, out, Act::PasteAt(at), "Paste here", self.can(desk, &Act::Paste));
         if t.is_some_and(|t| !t.clips.is_empty()) {
@@ -784,16 +792,14 @@ fn copy(desk: &mut Desk, along: bool) {
     let first = held.first().map_or(0, |c| c.1.start);
     held.iter_mut().for_each(|c| c.1.start -= first);
     moves.iter_mut().for_each(|h| h.from -= first);
+    let sounds: Vec<String> = held.iter().filter_map(|(_, c)| match &c.content {
+        Content::Audio(a) => Some(a.sample.clone()),
+        Content::Notes(_) => None,
+    }).collect();
     desk.clipboard = Clipboard::Clips(held, moves);
+    desk.pack_sounds(sounds);
 }
 
-fn reverse(p: &mut Project, ids: &BTreeSet<u64>) {
-    for id in ids {
-        if let Some(Content::Audio(a)) = p.clip_mut(*id).map(|c| &mut c.content) {
-            a.reverse = !a.reverse;
-        }
-    }
-}
 
 fn step_marker(desk: &mut Desk, by: i32) {
     let now = if desk.playing() { desk.now() as Tick } else { desk.cursor };

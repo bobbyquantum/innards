@@ -473,7 +473,7 @@ impl Shell {
             });
             d.only_loop = which == 1;
             r.take_top(10.0);
-            Switch::new("Also one file per track").tip(if innards_host::WEB { "All in one zip file, for mixing elsewhere." } else { "In a folder beside it, for mixing elsewhere." }).show(ui, r.take_top(28.0), &mut d.stems);
+            Switch::new("Also one file per track").tip(if innards_host::WEB { "All in one zip file, for mixing elsewhere. 32 bit, so that nothing is cut off." } else { "In a folder beside it, for mixing elsewhere. 32 bit, so that nothing is cut off." }).show(ui, r.take_top(28.0), &mut d.stems);
             r.take_top(6.0);
             let map = p.tempo_map();
             let (a, b) = part.unwrap_or((0, p.end()));

@@ -3,7 +3,7 @@
 use super::*;
 use crate::model::{Project, SCALES, Target, Track, TrackKind};
 use crate::score::{self, Struck};
-use crate::studio::audible;
+use crate::studio::open;
 
 /// How far apart the steps of moving controllers are at least.
 const STEP: Tick = PPQ / 48;
@@ -21,7 +21,13 @@ pub struct Written {
 /// then one for each instrument. `voice` says what General MIDI has for one.
 pub fn write(p: &Project, voice: impl Fn(&Track) -> Voice) -> Result<Written, String> {
     let mut remarks = Vec::new();
-    let sounds = |t: &Track| audible(t, p);
+    // A track in a muted group is silent, although it isn't muted itself.
+    let muted = |t: &Track| {
+        let up = |from: &Option<u64>| p.tracks.iter().find(|b| Some(b.id) == *from).map(|b| &**b);
+        std::iter::successors(up(&t.output), |b| up(&b.output)).take(64).any(|b| b.strip.mute)
+    };
+    let open = open(p);
+    let sounds = |t: &Track| open.get(&t.id).is_some_and(|o| o.0) && !muted(t);
     let mut parts = Vec::new();
     let (mut silent, mut recorded) = (0, 0);
     for t in &p.tracks {
@@ -45,6 +51,13 @@ pub fn write(p: &Project, voice: impl Fn(&Track) -> Voice) -> Result<Written, St
     if recorded > 0 {
         remarks.push(count(recorded, "audio track is not in it", "audio tracks are not in it"));
     }
+    // All of them, so that they stay in balance.
+    let over = parts.iter().map(|(t, _)| loudness(t)).fold(f32::MIN, f32::max) - loudest();
+    // Less than that is less than a step of the numbers.
+    let less = if over > 0.05 { over } else { 0.0 };
+    if less > 0.0 {
+        remarks.push(format!("All tracks are {less:.1} dB quieter in it, because MIDI files can't go louder."));
+    }
     let end = parts.iter().flat_map(|(_, n)| n).map(|n| n.off).max().unwrap_or(0).min(LATEST);
 
     let mut chunks = vec![conductor(p, end)];
@@ -61,7 +74,7 @@ pub fn write(p: &Project, voice: impl Fn(&Track) -> Voice) -> Result<Written, St
             ((melodic - 1) / MELODIC, chan + (chan >= DRUMS) as u8)
         };
         // More ports than there are numbers for: then they share.
-        chunks.push(instrument(t, notes, voice, (port % 16) as u8, chan, end));
+        chunks.push(instrument(t, notes, voice, less, (port % 16) as u8, chan, end));
         knobs |= t.automation.iter().any(|l| !l.off && matches!(l.target, Target::Param { .. } | Target::Send(_)));
     }
     if knobs {
@@ -183,7 +196,13 @@ fn signs(key: Key) -> Option<(i8, bool)> {
     Some((((major * 7 + 5).rem_euclid(12) - 5) as i8, minor))
 }
 
-fn instrument(t: &Track, notes: &[Struck], voice: Voice, port: u8, chan: u8, end: Tick) -> Vec<u8> {
+/// The loudest that the fader of a track goes, in dB.
+fn loudness(t: &Track) -> f32 {
+    let moves = t.lane(&Target::Gain).filter(|l| !l.off && !l.points.is_empty());
+    moves.map_or(t.strip.gain_db, |l| l.points.iter().map(|p| p.value).fold(f32::MIN, f32::max).min(score::gain_spec().max))
+}
+
+fn instrument(t: &Track, notes: &[Struck], voice: Voice, less: f32, port: u8, chan: u8, end: Tick) -> Vec<u8> {
     use Turn::*;
     let mut e = Events::default();
     let set = |n: u8, v: u8| [0xb0 | chan, n, v];
@@ -193,7 +212,7 @@ fn instrument(t: &Track, notes: &[Struck], voice: Voice, port: u8, chan: u8, end
         e.meta(0, Setup, meta::PORT, &[port]);
     }
     e.add(0, Setup, &[0xc0 | chan, voice.program & 0x7f]);
-    e.add(0, Setup, &set(cc::VOLUME, volume(t.strip.gain_db)));
+    e.add(0, Setup, &set(cc::VOLUME, volume(t.strip.gain_db, less)));
     e.add(0, Setup, &set(cc::PAN, pan_value(t.strip.pan)));
     if lane(Target::Bend).is_some_and(|l| !l.off && !l.points.is_empty()) {
         // Bends go up to an octave; usual are two semitones.
@@ -202,14 +221,14 @@ fn instrument(t: &Track, notes: &[Struck], voice: Voice, port: u8, chan: u8, end
         }
     }
     for (target, usual) in [
-        (Target::Gain, volume(t.strip.gain_db) as u16),
+        (Target::Gain, volume(t.strip.gain_db, less) as u16),
         (Target::Pan, pan_value(t.strip.pan) as u16),
         (Target::Wheel, 0),
         (Target::Pressure, 0),
         (Target::Bend, 8192),
     ] {
         let value = |x: f32| match target {
-            Target::Gain => volume(x) as u16,
+            Target::Gain => volume(x, less) as u16,
             Target::Pan => pan_value(x) as u16,
             Target::Bend => bend_value(x / WIDEST),
             _ => (x * 127.0).round().clamp(0.0, 127.0) as u16,

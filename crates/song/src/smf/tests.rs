@@ -289,6 +289,81 @@ fn what_is_no_midi_file_says_so() {
     assert_eq!(read(&wrapped), read(&inside));
 }
 
+/// A name, a note of a beat on the first channel, and words.
+fn named(name: &[u8], words: &[&[u8]]) -> Vec<u8> {
+    let text = |kind: u8, t: &[u8]| [&[0xff, kind, t.len() as u8], t].concat();
+    let mut e = vec![(0, text(meta::NAME, name))];
+    for w in words {
+        e.extend([(0, text(meta::LYRIC, w)), (0, vec![0x90, 60, 80]), (480, vec![0x80, 60, 0])]);
+    }
+    track(&e.iter().map(|(d, b)| (*d, &b[..])).collect::<Vec<_>>())
+}
+
+#[test]
+fn texts_from_the_nineties_keep_their_letters() {
+    let m = read(&file(1, 480, &[named(b"Song", &[]), named(b"Caf\xe9", &[b"\xe9", b"da\xdf ", b"d\xe9", b"don\x92t ", b"c\x9cur"])])).unwrap();
+    assert_eq!(m.parts[0].name, "Café");
+    let sung: Vec<_> = m.parts[0].notes.iter().map(|n| n.lyric.trim_end_matches('-')).collect();
+    assert_eq!(sung, ["é", "daß", "dé", "don't", "cœur"]);
+    // What was cut off in the middle of a sign loses only that.
+    let name = |b: &[u8]| read(&file(1, 480, &[named(b"", &[]), named(b, &[b"la"])])).unwrap().parts[0].name.clone();
+    assert_eq!(name("Bärenhöhl\u{e9}".as_bytes().split_last().unwrap().1), "Bärenhöhl");
+    let mut long = b"\xff\x01\xa0\x20".to_vec();
+    long.extend("a".repeat(4095).bytes().chain("é".bytes()).chain("b".repeat(31).bytes()));
+    let m = read(&file(0, 480, &[track(&[(0, &long), (0, &[0x90, 60, 80]), (480, &[0x80, 60, 0])])])).unwrap();
+    assert_eq!(m.about, "a".repeat(4000));
+}
+
+#[test]
+fn tracks_are_found_whatever_their_lengths_say() {
+    let tracks: Vec<Vec<u8>> = ["Title", "a", "b", "c", "d", "e"].iter().map(|n| named(n.as_bytes(), &[b"la"])).collect();
+    let good = read(&file(1, 480, &tracks)).unwrap();
+    assert_eq!(good.parts.len(), 6);
+    for by in -7..=7i32 {
+        let wrong = tracks.iter().map(|t| {
+            let len = (t.len() as i32 - 8 + by) as u32;
+            [&t[..4], &len.to_be_bytes(), &t[8..]].concat()
+        });
+        let m = read(&file(1, 480, &wrong.collect::<Vec<_>>())).unwrap();
+        assert_eq!(m.parts.iter().map(|p| &p.name).collect::<Vec<_>>(), good.parts.iter().map(|p| &p.name).collect::<Vec<_>>(), "{by}");
+        // Without the event that says that the track ends nothing is missing.
+        assert!(m.remarks.is_empty() || (-7..=-1).contains(&by) && by != -4, "{by}: {:?}", m.remarks);
+    }
+}
+
+#[test]
+fn a_few_bytes_more_at_the_end_are_no_damage() {
+    let whole = file(1, 480, &[named(b"Song", &[]), named(b"a", &[b"la"]), named(b"b", &[b"la"])]);
+    let good = read(&whole).unwrap();
+    assert!(good.remarks.is_empty());
+    for more in [&b"\0"[..], b"\r\n", b"MTrk\0", b"\0\0\0\0\0\0\0\0\0\0\0\0"] {
+        assert_eq!(read(&[&whole, more].concat()).unwrap(), good);
+    }
+    // But if a track is missing, that is said.
+    let last = whole.windows(4).rposition(|w| w == b"MTrk").unwrap();
+    for left in [last + 4, last + 8, last + 20] {
+        assert!(read(&whole[..left]).unwrap().remarks[0].contains("damaged"), "{left}");
+    }
+}
+
+#[test]
+fn a_song_has_the_time_signature_that_holds_longest() {
+    let of = |signatures: &[(u32, u8, u8)]| {
+        let e: Vec<(u32, [u8; 7])> = signatures.iter().map(|(d, n, power)| (*d, [0xff, 0x58, 4, *n, *power, 24, 8])).collect();
+        let mut e: Vec<(u32, &[u8])> = e.iter().map(|(d, b)| (*d, &b[..])).collect();
+        e.extend([(0, &[0x90, 60, 80][..]), (480 * 40, &[0x80, 60, 0])]);
+        let m = read(&file(0, 480, &[track(&e)])).unwrap();
+        (m.signature.unwrap(), m.remarks)
+    };
+    let (s, r) = of(&[(0, 1, 2), (480, 4, 2)]);
+    assert_eq!(s, (4, 4));
+    assert!(r.len() == 1 && r[0].contains("time signature changes once"), "{r:?}");
+    assert_eq!(of(&[(0, 4, 2), (0, 3, 2)]), ((3, 4), vec![]));
+    assert_eq!(of(&[(0, 3, 2), (480 * 60, 4, 2), (480 * 10, 3, 2)]).0, (3, 4));
+    // As long as each other.
+    assert_eq!(of(&[(0, 5, 2), (480 * 40, 4, 2)]).0, (5, 4));
+}
+
 fn song() -> Project {
     let mut p = Project::new("Round trip", 97.0);
     p.artist = "someone".into();
@@ -394,6 +469,60 @@ fn what_is_silent_stays_out() {
     }
     assert!(write(&p, voice).is_err_and(|e| e.contains("muted")));
     assert!(write(&Project::new("", 120.0), voice).is_err_and(|e| e.contains("no notes")));
+}
+
+#[test]
+fn what_is_in_a_muted_group_stays_out() {
+    let mut p = song();
+    let (inner, outer) = (p.add_track("Inner", TrackKind::Bus, 0.0), p.add_track("Outer", TrackKind::Bus, 0.0));
+    p.track_mut(inner).unwrap().output = Some(outer);
+    let ids: Vec<u64> = p.tracks.iter().map(|t| t.id).collect();
+    p.track_mut(ids[0]).unwrap().output = Some(inner);
+    p.track_mut(ids[1]).unwrap().output = Some(outer);
+    let names = |p: &Project| read(&write(p, voice).unwrap().bytes).unwrap().parts.iter().map(|x| x.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&p)[..3], ["Lead", "Kit", "Pad 0"]);
+    p.track_mut(inner).unwrap().strip.mute = true;
+    assert_eq!(names(&p)[..2], ["Kit", "Pad 0"]);
+    p.track_mut(inner).unwrap().strip.mute = false;
+    p.track_mut(outer).unwrap().strip.mute = true;
+    assert_eq!(names(&p)[0], "Pad 0");
+    assert!(write(&p, voice).unwrap().remarks[0].contains("2 tracks are muted"));
+    // Round in a circle, as only a damaged song has it.
+    p.track_mut(outer).unwrap().strip.mute = false;
+    p.track_mut(outer).unwrap().output = Some(inner);
+    assert_eq!(names(&p).len(), 19);
+}
+
+#[test]
+fn loud_songs_keep_their_balance() {
+    let mut p = Project::new("", 120.0);
+    let mut add = |db: f32| {
+        let t = p.add_track("t", TrackKind::Instrument, 0.0);
+        p.add_notes(t, 0, beats(4.0), "", vec![Note::new(0.0, 4.0, 60, 1.0)]);
+        p.track_mut(t).unwrap().strip.gain_db = db;
+        t
+    };
+    let (_, lead, moving, quiet) = (add(0.0), add(4.1), add(-60.0), add(-50.0));
+    let gains = |p: &Project| read(&write(p, voice).unwrap().bytes).unwrap().parts.iter().map(|x| x.gain_db).collect::<Vec<_>>();
+    let apart = |g: &[f32], i: usize| g[i] - g[0];
+    assert!(write(&p, voice).unwrap().remarks.is_empty());
+    assert!(gains(&p)[0] == 0.0);
+    p.track_mut(lead).unwrap().strip.gain_db = 10.0;
+    let g = gains(&p);
+    assert!((apart(&g, 1) - 10.0).abs() < 0.3 && g[2] == SILENCE && g[3] > SILENCE, "{g:?}");
+    let said = write(&p, voice).unwrap().remarks;
+    assert!(said.len() == 1 && said[0].contains("5.8 dB quieter"), "{said:?}");
+    // A lane counts instead of the fader, unless it is off.
+    let lane = p.track_mut(moving).unwrap().lane_mut(Target::Gain);
+    lane.points = vec![Point::new(0.0, 4.0), Point::new(4.0, 12.0)];
+    let m = read(&write(&p, voice).unwrap().bytes).unwrap();
+    let l = self::lane(&m.parts[2], &Target::Gain);
+    assert!((at(l, beats(3.99)) - at(l, 0) - 8.0).abs() < 0.4 && (at(l, 0) - m.parts[0].gain_db - 4.0).abs() < 0.4);
+    p.track_mut(moving).unwrap().lane_mut(Target::Gain).off = true;
+    assert_eq!(gains(&p), g);
+    // What isn't in the file doesn't count.
+    p.track_mut(lead).unwrap().strip.mute = true;
+    assert!(quiet > lead && gains(&p)[0] == 0.0);
 }
 
 /// Other programs read these bytes, not our own: the parts that they depend
@@ -503,4 +632,28 @@ fn huge_files_have_an_end() {
     assert_eq!(m.parts.len(), 128);
     assert!(m.remarks[0].contains("only the first 128"), "{:?}", m.remarks);
     assert!(clock.elapsed().as_secs() < 20, "{:?}", clock.elapsed());
+}
+
+#[test]
+fn small_files_do_not_become_huge_songs() {
+    // A note for each of a hundred programs, on several tracks.
+    let e: Vec<(u32, Vec<u8>)> = (0..100u8).flat_map(|i| [(0, vec![0xc0, i]), (0, vec![0x90, 60, 80]), (48, vec![0x80, 60, 0])]).collect();
+    let one = track(&e.iter().map(|(d, b)| (*d, &b[..])).collect::<Vec<_>>());
+    for tracks in [2, 100] {
+        let m = read(&file(1, 480, &vec![one.clone(); tracks])).unwrap();
+        assert_eq!(m.parts.len(), 128);
+        assert!(m.remarks.len() == 1 && m.remarks[0].contains("only the first 128"), "{:?}", m.remarks);
+    }
+    assert!(read(&file(1, 480, &[one])).unwrap().remarks.is_empty());
+    // Patterns with nothing but signatures and words, and a great many of nothing.
+    let clock = innards_host::time::Instant::now();
+    let events: Vec<(u32, &[u8])> = (0..20).flat_map(|_| [(1, &[0xff, 0x58, 4, 4, 2, 24, 8][..]), (1, &[0xff, 5, 1, b'a'])]).collect();
+    let mut tracks = vec![track(&events); 60_000];
+    tracks.push(track(&[(0, &[0x90, 60, 80]), (480, &[0x80, 60, 0])]));
+    assert_eq!(read(&file(2, 480, &tracks)).unwrap().parts.len(), 1);
+    let mut bytes = file(1, 480, &tracks[60_000..]);
+    bytes.extend(b"MTrk\0\0\0\0".repeat(1_000_000));
+    let m = read(&bytes).unwrap();
+    assert!(m.remarks.len() == 1 && m.remarks[0].contains("more in it than fits"), "{:?}", m.remarks);
+    assert!(clock.elapsed().as_secs() < 10, "{:?}", clock.elapsed());
 }

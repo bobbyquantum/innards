@@ -19,8 +19,11 @@ const VEL_W: f32 = 48.0;
 pub struct Info {
     /// What is being typed.
     text: [String; 3],
-    /// Undo step of the velocity being turned.
+    /// Which of them.
+    editing: Option<usize>,
+    /// Undo step of the velocity being turned, and the notes before.
     key: u64,
+    before: Option<Phrase>,
 }
 
 impl Info {
@@ -63,7 +66,8 @@ impl Roll {
             r.take_left(4.0);
             let field = TextField::new(("info", i)).bare().style(theme::number().color(theme::BONE));
             let id = field.id(ui);
-            if !ui.has_focus(id) {
+            // A field that has just been left still has to give its value.
+            if !ui.has_focus(id) && self.info.editing != Some(i) {
                 self.info.text[i].clone_from(&now[i]);
             }
             let hair = ui.p.hair();
@@ -76,6 +80,11 @@ impl Roll {
             if out.status == TextStatus::Submitted {
                 ui.clear_focus();
             }
+            if out.status == TextStatus::Editing {
+                self.info.editing = Some(i);
+            } else if self.info.editing == Some(i) {
+                self.info.editing = None;
+            }
             self.info.text[i] = text;
             ui.name(name, c);
             ui.tooltip(&out.response, || Tip::new(name).value(now[i].as_str()).text(help));
@@ -86,13 +95,19 @@ impl Roll {
         let out = field.default(80.0).tip("Drag up or down, or type.").show(ui, c, &mut vel);
         if out.edit.began {
             self.info.key = self.next_gesture();
+            self.info.before = None;
         }
         if out.edit.changed {
-            let mut q = p;
-            q.louder(vel / 100.0 - first.vel);
+            // Always from where they were, or loud notes that have reached the
+            // top would stay with the others on the way back.
+            let mut q = self.info.before.take().filter(|b| b.pick == p.pick).unwrap_or(p);
+            self.info.before = Some(q.clone());
+            let first = q.order().first().map_or(0.0, |i| q.notes[*i].vel);
+            q.louder(vel / 100.0 - first);
             self.put(desk, "Change velocity", Some(self.info.key), q);
         }
         if out.edit.ended {
+            self.info.before = None;
             desk.seal();
         }
     }

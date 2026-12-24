@@ -23,7 +23,7 @@ fn drawer() -> [(&'static str, Vec<(&'static str, PartKind)>); 4] {
             ("Coil", Inductor(100e-3)),
             ("Transf.", Transformer { ratio: 1.0 }),
         ]),
-        ("Diodes", vec![("Diode", Diode(DiodeKind::Silicon)), ("LED", Diode(DiodeKind::RedLed))]),
+        ("Diodes, light", vec![("Diode", Diode(DiodeKind::Silicon)), ("LED", Diode(DiodeKind::RedLed)), ("Opto", Opto { dark: 10e6, lit: 1e3, fall: 0.2 })]),
         ("Amplify", vec![
             ("NPN", Npn(BjtKind::Silicon)),
             ("PNP", Pnp(BjtKind::Silicon)),

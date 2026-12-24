@@ -537,6 +537,26 @@ fn grouping_and_dissolving_do_not_change_the_sound() {
 }
 
 #[test]
+fn dissolving_keeps_the_names_of_those_whose_work_it_is() {
+    use crate::graph::{Meta, Origin};
+    let by = |who: &str| Origin { work: who.into(), alike: true, words: String::new() };
+    let mut inner = PatchBuilder::new("inner");
+    let x = inner.param("x", 0.5, 0.0, 1.0);
+    inner.output("out", x);
+    let mut inner = (*inner.build()).clone();
+    inner.meta = Meta { from: vec![by("Ann"), by("Bob")], ..Default::default() };
+    let mut p = Patch { meta: Meta { from: vec![by("Bob")], ..Default::default() }, ..Default::default() };
+    let id = p.add_node("inner".into(), NodeKind::Sub(Arc::new(inner)), [0.0; 2]);
+    assert_eq!(p.dissolve(id).len(), 1);
+    assert_eq!(p.meta.from, [by("Bob"), by("Ann")]);
+    // And what is folded up again can leave as a part with its names on.
+    let all: Vec<_> = p.nodes.iter().map(|n| n.id).collect();
+    let g = p.group(&all, "part").expect("grouped");
+    let NodeKind::Sub(part) = &p.node(g).expect("there").kind else { panic!("not a part") };
+    assert_eq!(part.meta.from, p.meta.from);
+}
+
+#[test]
 fn removing_from_a_chain_heals_it_and_splicing_restores_it() {
     let mut b = PatchBuilder::new("t");
     let x = b.param("x", 0.5, 0.0, 1.0);
@@ -924,4 +944,218 @@ fn a_voice_waits_for_its_echo() {
     assert!(x.iter().any(|x| x.abs() > 0.1), "the echo was cut off");
     run(&mut e, 72_000, &[]);
     assert_eq!(h.sounding_voices(), 0);
+}
+
+#[test]
+fn a_loop_comes_round_again_after_a_long_rest() {
+    let mut b = PatchBuilder::new("t");
+    let (l, r) = (b.input("left"), b.input("right"));
+    let record = b.param("record", 0.0, 0.0, 1.0);
+    let k = b.kernel("loop", "looper", Config::default(), &[("left", l), ("right", r), ("record", record)]);
+    b.output("left", k.out("left"));
+    let (h, mut e) = host(&b.build(), 1);
+    let mut play = |seconds: f32, hit: f32| {
+        let n = (seconds * SR) as usize;
+        let mut x = vec![0.0; n];
+        x[..480].fill(hit);
+        let mut out = vec![0.0; n];
+        e.process(&Clock::default(), &[&x, &x], &[], &mut [&mut out]);
+        out
+    };
+    play(0.1, 0.0);
+    h.set_param("record", 1.0);
+    play(8.0, 0.5);
+    h.set_param("record", 0.0);
+    // The first time round, then the rest, and then the hit again.
+    play(7.9, 0.0);
+    assert!(rms(&play(0.2, 0.0)) > 0.01);
+}
+
+#[test]
+fn late_taps_are_waited_for() {
+    let mut b = PatchBuilder::new("t");
+    let l = b.input("left");
+    let k = b.kernel("taps", "multitap", Config::default(), &[("left", l)]);
+    b.output("left", k.out("left"));
+    let (_h, mut e) = host(&b.build(), 1);
+    run(&mut e, 8 * 48_000, &[]);
+    assert!(!e.asleep());
+    run(&mut e, 2 * 48_000, &[]);
+    assert!(e.asleep());
+}
+
+/// A sine per voice, summed inside a loop if `around`, where a cable leads
+/// back into the voices without adding anything.
+fn sines(around: bool) -> Arc<Patch> {
+    let mut b = PatchBuilder::new("t");
+    let n = b.voice_note();
+    let hz = b.offset(n, -69.0);
+    let hz = b.scale(hz, 1.0 / 12.0);
+    let hz = b.exp2(hz);
+    let hz = b.scale(hz, 440.0);
+    let s = b.kernel("osc", "osc", Default::default(), &[("hz", hz)]).out("sine");
+    let (back, close) = b.feedback("back");
+    let none = b.param("none", 0.0, 0.0, 1.0);
+    let back = b.mul(back, none);
+    let s = if around { b.add(s, back) } else { s };
+    let sum = b.voice_sum(s);
+    b.close(close, sum);
+    b.output("out", sum);
+    b.build()
+}
+
+#[test]
+fn voices_fade_out_of_a_sum_in_a_loop_as_out_of_any_other() {
+    let on = |frame, key| Timed { frame, event: Event::on(key, 1.0) };
+    let [plain, around] = [false, true].map(|around| {
+        let (_h, mut e) = Host::new(&sines(around), CompileOptions::new(SR, 2), VoiceMode::poly(2)).unwrap();
+        run(&mut e, 4800, &[on(0, 57), on(0, 45)]);
+        run(&mut e, 4800, &[on(1000, 52), on(2003, 50), on(3001, 62)])
+    });
+    let far = plain.iter().zip(&around).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+    assert!(far < 1e-5, "{far}");
+}
+
+#[test]
+fn summing_the_sum_again_in_a_loop_adds_nothing() {
+    let mut b = PatchBuilder::new("t");
+    let (n, g) = (b.voice_note(), b.voice_gate());
+    let (prev, fb) = b.feedback("fb");
+    let back = b.scale(prev, 0.5);
+    let x = b.mul(n, g);
+    let x = b.add(x, back);
+    let s = b.voice_sum(x);
+    // Half of the mix goes back into every voice, once.
+    let once = b.scale(s, 0.5);
+    let again = b.voice_sum(once);
+    b.close(fb, again);
+    b.output("out", s);
+    let (_h, mut e) = host(&b.build(), 4);
+    // y = 30 + 2 · y/4
+    let out = run(&mut e, 400, &[Timed { frame: 0, event: Event::on(10, 1.0) }, Timed { frame: 0, event: Event::on(20, 1.0) }]);
+    assert!((out[399] - 60.0).abs() < 1e-3, "{}", out[399]);
+}
+
+#[test]
+fn fewer_voices_come_with_their_program_and_without_a_click() {
+    let p = sines(false);
+    let (mut h, mut e) = Host::new(&p, CompileOptions::new(SR, 8), VoiceMode::poly(8)).unwrap();
+    let on = |key| Timed { frame: 0, event: Event::on(key, 1.0) };
+    let mut all = run(&mut e, 4800, &[on(45), on(49), on(52), on(57)]);
+    h.set_voice_mode(&p, VoiceMode::mono(0.0, false)).unwrap();
+    all.extend(run(&mut e, 4800, &[]));
+    let steep = |x: &[f32]| x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+    assert!(steep(&all[4700..5200]) < 1.5 * steep(&all[..4700]), "{} {}", steep(&all[4700..5200]), steep(&all[..4700]));
+    assert_eq!(e.active_voices(), 1);
+    // A change of the glide needs no program, but not before this one is in.
+    h.set_voice_mode(&p, VoiceMode::poly(4)).unwrap();
+    h.set_voice_mode(&p, VoiceMode { glide: 0.5, ..VoiceMode::poly(4) }).unwrap();
+    run(&mut e, 64, &[on(60)]);
+    assert_eq!((h.voice_mode().glide, e.active_voices()), (0.5, 2));
+}
+
+#[test]
+fn voices_stay_as_they_are_when_their_program_cannot_be_made() {
+    let p = sines(false);
+    let (mut h, mut e) = Host::new(&p, CompileOptions::new(SR, 2), VoiceMode::poly(2)).unwrap();
+    let broken = PatchBuilder::new("no outputs").build();
+    assert!(h.set_voice_mode(&broken, VoiceMode::poly(6)).is_err());
+    assert_eq!(h.voice_mode(), VoiceMode::poly(2));
+    let on = |key| Timed { frame: 0, event: Event::on(key, 1.0) };
+    run(&mut e, 4800, &[on(45), on(49), on(52), on(57)]);
+    assert_eq!(e.active_voices(), 2);
+}
+
+/// Something with sockets that take 1 and ½ for granted, in a sub-patch.
+fn amplifier(wired: usize) -> (Patch, NodeId) {
+    let mut b = PatchBuilder::new("amp");
+    let (x, gain, t, through) = (b.input("in"), b.input("gain"), b.input("t"), b.input("through"));
+    let one = b.konst(1.0);
+    let y = b.mul(x, gain);
+    let z = b.mix(x, one, t);
+    let y = b.add(y, z);
+    b.output("out", y);
+    b.output("through", through);
+    let inner = b.build();
+    let mut b = PatchBuilder::new("t");
+    let x = b.konst(0.25);
+    let sub = b.instance("amp", &inner, &[x; 4][..wired]);
+    let (y, z) = (sub[0], sub[1]);
+    let z = b.mul(x, z);
+    let y = b.add(y, z);
+    b.output("out", y);
+    let p = (*b.build()).clone();
+    let id = p.nodes.iter().find(|n| matches!(n.kind, NodeKind::Sub(_))).unwrap().id;
+    (p, id)
+}
+
+#[test]
+fn open_inputs_stay_silent_when_a_sub_patch_is_dissolved() {
+    for wired in 1..=4 {
+        let (mut p, id) = amplifier(wired);
+        let before = sound(&p);
+        assert!(!p.dissolve(id).is_empty());
+        assert!(sound(&p) == before, "{wired} wired: {} {}", before[9], sound(&p)[9]);
+        let zeros = p.nodes.iter().filter(|n| matches!(n.kind, NodeKind::Prim(Prim::Const(x)) if x == 0.0)).count();
+        assert_eq!(zeros, (wired < 4) as usize);
+    }
+}
+
+#[test]
+fn a_switched_off_sub_patch_is_not_dissolved() {
+    let (mut p, id) = amplifier(4);
+    p.node_mut(id).unwrap().off = true;
+    let before = (p.nodes.len(), sound(&p));
+    assert!(p.dissolve(id).is_empty());
+    assert!((p.nodes.len(), sound(&p)) == before);
+}
+
+#[test]
+fn only_a_signal_takes_the_place_of_a_part_that_is_removed() {
+    // What listens to outputs 0 and 1 after `kind` was removed, that had
+    // cables in its first two inputs.
+    let left = |kind: &str| {
+        let mut p = Patch::default();
+        let from: Vec<NodeId> = (0..2).map(|i| p.add_input(&format!("i{i}"), [0.0; 2])).collect();
+        let part = p.add_node(kind.into(), NodeKind::Prim(Prim::kernel(kind)), [0.0; 2]);
+        let to: Vec<NodeId> = (0..2).map(|i| p.add_output(&format!("o{i}"), [0.0; 2])).collect();
+        for i in 0..2 {
+            p.connect(Port { node: from[i], port: 0 }, Port { node: part, port: i }).unwrap();
+            let _ = p.connect(Port { node: part, port: i }, Port { node: to[i], port: 0 });
+        }
+        p.remove_healing(&[part]);
+        [0, 1].map(|i| p.edge_into(Port { node: to[i], port: 0 }).map(|e| from.iter().position(|n| *n == e.from.node).unwrap()))
+    };
+    for kind in ["osc", "lfo", "adsr", "string", "piano", "sampler", "follow", "singer"] {
+        assert_eq!(left(kind), [None, None], "{kind}");
+    }
+    assert_eq!(left("comp"), [Some(0), Some(1)]);
+    for kind in ["svf", "slew", "s&h", "quantize"] {
+        assert_eq!(left(kind), [Some(0), None], "{kind}");
+    }
+}
+
+#[test]
+fn a_circuit_that_cannot_be_simulated_says_nothing_about_the_others() {
+    use innards_circuit::{PartKind, stock};
+    let good = stock::all().into_iter().find(|c| c.category == "Passive").unwrap().circuit;
+    let mut bad = good.clone();
+    let resistor = bad.parts.iter().find(|p| matches!(p.kind, PartKind::Resistor(_))).unwrap().clone();
+    for i in 0..400 {
+        let mut p = resistor.clone();
+        p.id = 10_000 + i;
+        p.at[0] += 100_000 + 40 * i as i32;
+        bad.parts.push(p);
+    }
+    let latency = |c: &innards_circuit::Circuit| {
+        let mut b = PatchBuilder::new("t");
+        let x = b.input("left");
+        let k = b.circuit("board", &Arc::new(c.clone()), 4, &[(&c.inputs()[0].name, x)]);
+        b.output("left", k.first());
+        // A rate nobody else uses: what was measured is remembered.
+        compile_with(&b.build(), &CompileOptions::new(45_678.0, 1), &mut ParamRegistry::default(), &Default::default()).unwrap().info.latency
+    };
+    let first = latency(&bad);
+    assert!(first > 0);
+    assert_eq!(latency(&good), first);
 }

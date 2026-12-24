@@ -839,3 +839,225 @@ fn fingers_scroll_over_notes_and_move_them_after_a_rest() {
     let now = b.has(n.start, n.key + 2).expect("still there");
     assert!((now.len - n.len - 4 * STEP).abs() <= STEP, "{} from {}", now.len, n.len);
 }
+
+#[test]
+fn commands_leave_the_clip_and_what_it_hides_alone() {
+    use super::tools::Once::*;
+    // Four of eight bars are shown, and another clip follows at once.
+    let mut p = fixture::song();
+    let bass = p.tracks.iter().position(|t| t.clips.iter().any(|c| c.name == "Line")).expect("a bass");
+    let id = p.tracks[bass].clips[0].id;
+    let track = p.tracks[bass].id;
+    let c = p.clip_mut(id).expect("a clip");
+    (c.loop_len, c.len) = (None, 2 * 3840 - 960);
+    let from = 2 * 3840 - 960;
+    p.add_notes(track, from, 4 * 3840, "Next", vec![Note::new(0.0, 1.0, 40, 0.8)]);
+    let mut b = bed(p, "Line");
+    let clips = |b: &Bed| b.shell.desk.p.tracks[bass].clips.iter().map(|c| (c.start, c.len, c.offset, c.loop_len)).collect::<Vec<_>>();
+    let (was, before) = (clips(&b), b.notes());
+    let hidden = |n: &[Note]| n.iter().filter(|n| n.start >= from).cloned().collect::<Vec<_>>();
+    assert!(!hidden(&before).is_empty());
+    for what in [Reverse, Snap, Invert, Faster] {
+        let Bed { shell, .. } = &mut b;
+        shell.views.roll.once(&mut shell.desk, what);
+        b.run(2);
+        assert_eq!(clips(&b), was);
+        let n = b.notes();
+        assert!(hidden(&before).iter().all(|h| n.contains(h)));
+        if b.undoable().is_some() {
+            b.undo();
+        }
+        assert_eq!(b.notes(), before);
+    }
+    // Twice as long needs the room, by whole bars.
+    let Bed { shell, .. } = &mut b;
+    shell.views.roll.once(&mut shell.desk, Slower);
+    b.run(2);
+    assert_eq!(clips(&b)[0].1 % 3840, 0);
+    assert!(clips(&b)[0].1 > was[0].1);
+    b.undo();
+    assert_eq!((clips(&b), b.notes()), (was, before));
+}
+
+#[test]
+fn short_loops_stay_short_when_turned_around() {
+    let mut p = fixture::song();
+    let id = p.tracks.iter().flat_map(|t| &t.clips).find(|c| c.name == "Line").expect("a clip").id;
+    let c = p.clip_mut(id).expect("a clip");
+    c.loop_len = Some(1920);
+    let mut b = bed(p, "Line");
+    let Bed { shell, .. } = &mut b;
+    shell.views.roll.once(&mut shell.desk, super::tools::Once::Reverse);
+    assert_eq!(b.shell.desk.p.clip(id).map(|c| c.1.loop_len), Some(Some(1920)));
+}
+
+#[test]
+fn an_open_tool_goes_on_from_what_was_done_meanwhile() {
+    let mut b = bed(fixture::song(), "Line");
+    b.key("cmd+a").key("alt+right").key("q");
+    let (p, to) = (b.cell(0, 33), b.cell(STEP * 2, 45));
+    b.drag(p, to);
+    let moved = b.notes();
+    assert!(b.has(STEP * 2, 45).is_some());
+    let s = b.view.find("Strength").expect("slider");
+    b.drag(s.center(), s.center() - vec2(60.0, 0.0));
+    assert!(b.notes().iter().any(|n| n.key == 45), "the note that was moved stays");
+    assert_eq!(b.notes().len(), moved.len());
+}
+
+#[test]
+fn a_clip_shorter_than_a_step_can_be_pulled_at_its_start() {
+    let mut p = fixture::song();
+    let track = p.tracks[2].id;
+    p.add_notes(track, 40 * 3840, 100, "Tiny", vec![Note::new(0.0, 0.1, 60, 0.8)]);
+    let mut b = bed(p, "Tiny");
+    let r = b.view.find("ruler").expect("ruler");
+    let (a, to) = (vec2(b.at(0, 60).x + 1.0, r.y + 16.0), vec2(b.at(80, 60).x, r.y + 16.0));
+    b.drag(a, to);
+    assert!(b.shell.desk.p.clip(b.clip).is_some_and(|c| c.1.len > 0 && c.1.start + c.1.len == 40 * 3840 + 100));
+}
+
+#[test]
+fn values_are_taken_when_a_field_is_left() {
+    let mut b = bed(fixture::song(), "Line");
+    let p = b.cell(0, 33);
+    b.click(p).click_on("Length").key("cmd+a");
+    b.view.type_text("1/8");
+    b.key("tab");
+    assert_eq!(b.has(0, 33).map(|n| n.len), Some(480));
+    b.click_on("Pitch").key("cmd+a");
+    b.view.type_text("c3");
+    let away = b.cell(STEP * 3, 60);
+    b.view.click(away);
+    b.run(3);
+    assert!(b.has(0, 48).is_some());
+    // Thinking better of it changes nothing.
+    let p = b.cell(0, 48);
+    b.click(p).click_on("Pitch").key("cmd+a");
+    b.view.type_text("d3");
+    b.key("escape");
+    assert!(b.has(0, 48).is_some());
+}
+
+#[test]
+fn velocities_keep_their_distances_on_the_way_back() {
+    let mut p = fixture::song();
+    let track = p.tracks[2].id;
+    let notes = [0.3, 0.9, 0.7].into_iter().enumerate().map(|(i, v)| Note::new(i as f64, 1.0, 64, v)).collect();
+    p.add_notes(track, 40 * 3840, 3840, "Loud and soft", notes);
+    let mut b = bed(p, "Loud and soft");
+    let before = b.notes();
+    b.key("cmd+a");
+    // The strip below has the same name.
+    let l = b.view.find("Length").expect("field");
+    let v = vec2(l.right() + 28.0, l.center().y);
+    b.view.drag_hold(v, v - vec2(0.0, 150.0));
+    b.run(2);
+    assert!(b.notes()[1..].iter().all(|n| n.vel > 0.99));
+    b.view.move_to(v);
+    b.run(2);
+    b.release();
+    for (n, was) in b.notes().iter().zip(&before) {
+        assert!((n.vel - was.vel).abs() < 0.02, "{} {}", n.vel, was.vel);
+    }
+}
+
+#[test]
+fn rows_that_were_muted_are_again_after_a_solo() {
+    let mut b = bed(fixture::groove(), "Beat");
+    let call = |b: &mut Bed, f: fn(&mut Roll, &mut Desk, &super::Scene, u8, bool), key: u8, on: bool| {
+        let s = super::Scene::of(&b.shell.desk.p, b.clip).expect("a clip");
+        let Bed { shell, .. } = b;
+        f(&mut shell.views.roll, &mut shell.desk, &s, key, on);
+        b.run(2);
+    };
+    call(&mut b, Roll::mute_row, 38, true);
+    let before = b.notes();
+    call(&mut b, Roll::solo_row, 36, true);
+    call(&mut b, Roll::solo_row, 42, true);
+    assert!(b.notes().iter().all(|n| n.muted == (n.key != 42)));
+    call(&mut b, Roll::solo_row, 42, false);
+    assert_eq!(b.notes(), before);
+}
+
+#[test]
+fn words_in_the_strip_stay_on_their_notes() {
+    let mut p = fixture::song();
+    let track = p.tracks.iter().find(|t| t.clips.iter().any(|c| c.name == "Tune")).expect("a singer").id;
+    let words = ["hold", "", "me", "river", "so"];
+    let notes = words.iter().enumerate().map(|(i, w)| Note::new(i as f64, 1.0, 64, 0.8).lyric(w)).collect();
+    p.add_notes(track, 40 * 3840, 2 * 3840, "Verse", notes);
+    let mut b = bed(p, "Verse");
+    let sung = |b: &Bed| b.notes().iter().map(|n| n.lyric.clone()).collect::<Vec<_>>();
+    // Nothing typed, nothing done.
+    b.click_on("words").key("enter");
+    assert_eq!((sung(&b), b.undoable()), (words.map(String::from).to_vec(), None));
+    b.click_on("words").key("end");
+    b.view.type_text("n");
+    b.run(2).shoot("one letter more");
+    assert_eq!(sung(&b), ["hold", "", "me", "river", "son"]);
+    b.view.type_text(" now");
+    b.run(2).key("enter");
+    assert_eq!(sung(&b), ["hold", "", "me", "river", "son", "now"]);
+    b.undo().undo();
+    assert_eq!((sung(&b), b.undoable()), (words.map(String::from).to_vec(), None));
+    // A key that changes nothing leaves Esc nothing to take back.
+    b.click_on("words").key("end");
+    b.view.type_text(" ");
+    b.run(2).key("escape");
+    assert_eq!((sung(&b), b.undoable()), (words.map(String::from).to_vec(), None));
+}
+
+#[test]
+fn words_that_cannot_be_read_are_marked_once_they_are_typed() {
+    let mut p = fixture::song();
+    let track = p.tracks.iter().find(|t| t.clips.iter().any(|c| c.name == "Tune")).expect("a singer").id;
+    let notes = ["hold", "me", "-", "жду"].iter().enumerate().map(|(i, w)| Note::new(i as f64, 1.0, 64, 0.8).lyric(w)).collect();
+    p.add_notes(track, 40 * 3840, 3840, "Verse", notes);
+    let mut b = bed(p, "Verse");
+    let said = |b: &mut Bed| {
+        let notes = std::sync::Arc::new(b.notes());
+        b.roll().words.phones(&notes).to_vec()
+    };
+    let s = said(&mut b);
+    assert!(s[..3].iter().all(|s| s != "?") && s[3] == "?", "{s:?}");
+    b.run(2).shoot("not to be read");
+    b.click_on("words").key("end");
+    b.view.type_text(" да");
+    b.run(2).shoot("still typing");
+    assert!(b.roll().words.is_new("да") && !b.roll().words.is_new("жду"));
+    b.key("escape");
+    assert!(!b.roll().words.is_new("жду"));
+}
+
+#[test]
+fn correcting_a_syllable_stays_on_its_note() {
+    let mut p = fixture::song();
+    let track = p.tracks.iter().find(|t| t.clips.iter().any(|c| c.name == "Tune")).expect("a singer").id;
+    let words = ["wait[W EH Y T]", "for", "tru-", "ly"];
+    let notes = words.iter().enumerate().map(|(i, w)| Note::new(i as f64, 1.0, 64, 0.8).lyric(w)).collect();
+    p.add_notes(track, 40 * 3840, 3840, "Verse", notes);
+    let mut b = bed(p, "Verse");
+    let sung = |b: &Bed| b.notes().iter().map(|n| n.lyric.clone()).collect::<Vec<_>>();
+    let edit = |b: &mut Bed, beat: Tick, keys: &[&str], text: &str| {
+        let p = b.cell(beat * 960, 64);
+        b.view.double_click(p);
+        b.run(2);
+        for k in keys {
+            b.key(k);
+        }
+        for c in text.chars() {
+            b.view.type_text(&c.to_string());
+            b.run(1);
+        }
+        b.key("enter");
+    };
+    edit(&mut b, 0, &["end"], "!");
+    assert_eq!(sung(&b), ["wait[W EH Y T]!", "for", "tru-", "ly"]);
+    edit(&mut b, 2, &["end", "left"], "th");
+    assert_eq!(sung(&b), ["wait[W EH Y T]!", "for", "truth-", "ly"]);
+    edit(&mut b, 1, &["cmd+a"], "[HH AH L OW]");
+    assert_eq!(sung(&b)[1], "[HH AH L OW]");
+    edit(&mut b, 0, &["cmd+a"], "go now");
+    assert_eq!(sung(&b), ["go", "now", "truth-", "ly"]);
+}

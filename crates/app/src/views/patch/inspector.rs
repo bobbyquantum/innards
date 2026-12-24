@@ -492,7 +492,8 @@ impl PatchView {
             let name = names[i].clone();
             desk.rewire("Change recording", here.device, here.path, |p| {
                 if let Some(NodeKind::Prim(Prim::Kernel(k))) = p.node_mut(n.id).map(|n| &mut n.kind) {
-                    match k.config.zones.first_mut() {
+                    // Only a sampler reads its zones.
+                    match k.config.zones.first_mut().filter(|_| k.kind == "sampler") {
                         Some(z) => z.sample = name,
                         None => k.config.sample = Some(name),
                     }

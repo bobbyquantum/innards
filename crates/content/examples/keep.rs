@@ -1,6 +1,10 @@
 //! Keeps what this version of innards makes, for all later ones to open:
 //! `keep crates/content/tests/old/VERSION`. Done once for every version that
 //! writes files another way; what is there already is never made anew.
+//!
+//! With `small` behind it, only a song and two packs that have everything in
+//! them that can be saved, without the demo songs and stock devices: enough
+//! for a version that writes something new, but nothing in another way.
 
 use std::fmt::Write;
 use std::path::PathBuf;
@@ -18,6 +22,13 @@ fn main() {
         std::fs::write(&at, data).expect("written");
         println!("{:>9}  {}", data.len(), at.display());
     };
+    write("song.innards", &file::pack(&promise::song()).expect("packed"));
+    for (name, p) in promise::packs() {
+        write(name, &p.bytes().expect("packed"));
+    }
+    if std::env::args().nth(2).is_some_and(|a| a == "small") {
+        return;
+    }
     let mut sounds = String::new();
     for s in SONGS {
         let p = (s.build)();

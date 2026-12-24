@@ -288,6 +288,43 @@ fn a_cable_into_the_void_asks_for_a_part() {
 }
 
 #[test]
+fn ones_own_parts_come_with_their_sounds() {
+    use innards_dsp::{Config, Sample};
+    let dir = std::env::temp_dir().join(format!("innards-own-parts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let l = crate::library::Library::at(&dir);
+    let mut b = innards_engine::PatchBuilder::new("Doorbell");
+    let chip = b.kernel("player", "sampler", Config { sample: Some("ding".into()), ..Default::default() }, &[]);
+    b.output("out", chip.first());
+    let part = b.build();
+    let mut song = innards_song::Project::default();
+    let ding = |x: f32| Arc::new(Sample::mono("ding", 48_000.0, vec![x; 100]));
+    song.samples.insert("ding", ding(0.5));
+    let bobs = innards_engine::graph::Origin { work: "“Bell” by Bob".into(), alike: false, words: String::new() };
+    song.whose.insert("ding".into(), vec![bobs.clone()]);
+    assert_eq!(l.save_part(&part, "Doorbell", &song).as_deref(), Ok("Doorbell"));
+    assert_eq!(l.save_part(&part, "Doorbell", &song).as_deref(), Ok("Doorbell 2"));
+    let mut h = Hands::new(false);
+    h.shell.desk.library = l;
+    // This song has something else of that name.
+    h.shell.desk.p.samples.insert("ding", ding(0.1));
+    let before = h.raw();
+    h.view.move_to(vec2(700.0, 860.0)).key("a");
+    h.wait(300);
+    h.view.type_text("doorbell").key("enter");
+    h.wait(200);
+    let desk = &h.shell.desk;
+    let mut played = Vec::new();
+    innards_song::pack::mentioned(&h.raw(), &mut played);
+    assert_eq!(played, ["ding 2"]);
+    assert_eq!(desk.p.samples.get("ding 2").map(|s| s.left()[0]), Some(0.5));
+    assert_eq!(desk.p.whose.get("ding 2"), Some(&vec![bobs]));
+    h.undo_is_one_step(&before);
+    assert!(h.shell.desk.p.samples.get("ding 2").is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn parts_are_found_and_placed() {
     let mut h = Hands::new(true);
     let before = h.raw();

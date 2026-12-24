@@ -148,7 +148,7 @@ pub fn set_window(p: &mut Project, id: u64, from: f64, to: f64) {
     let rate = a.rate.max(1e-3);
     let Some(clip) = p.clip_mut(id) else { return };
     if let Content::Audio(a) = &mut clip.content {
-        a.start = from / sr - hidden(&map, &c) * rate;
+        a.start = from / sr;
     }
     let len = ticks(&map, c.start, (to - from) / sr / rate);
     match &mut clip.loop_len {
@@ -157,7 +157,26 @@ pub fn set_window(p: &mut Project, id: u64, from: f64, to: f64) {
             *l = len;
             clip.offset = clip.offset.rem_euclid(len);
         }
-        None => clip.len = len,
+        None => (clip.offset, clip.len) = (0, len),
+    }
+}
+
+/// Let clips play backwards what they play forwards, and the other way round.
+pub fn reverse(p: &mut Project, id: u64) {
+    let map = p.tempo_map();
+    let Some(c) = p.clip(id).map(|c| c.1.clone()) else { return };
+    let Some(a) = parts(&c) else { return };
+    let Some(all) = p.samples.get(&a.sample).map(|s| s.len() as f64 / s.sample_rate as f64) else { return };
+    let from = a.start + hidden(&map, &c) * a.rate;
+    let end = c.start + c.loop_len.unwrap_or(c.len);
+    let long = (map.seconds(end as f64) - map.seconds(c.start as f64)) * a.rate;
+    let Some(clip) = p.clip_mut(id) else { return };
+    if c.loop_len.is_none() {
+        clip.offset = 0;
+    }
+    if let Content::Audio(a) = &mut clip.content {
+        // The place in a sound that is turned around is counted from its end.
+        (a.start, a.reverse) = (all - from - long, !a.reverse);
     }
 }
 
@@ -199,6 +218,29 @@ mod tests {
             let w = s.clip.as_ref().expect("clip");
             assert!((w.from - 6000.0).abs() < 1.0 && (w.to - 30_000.0).abs() < 30.0, "{} {}", w.from, w.to);
             assert_eq!(s.flip(s.flip(123.0)), 123.0);
+        }
+    }
+
+    #[test]
+    fn backwards_is_the_same_part_backwards() {
+        let (mut desk, id) = hats();
+        for looped in [false, true] {
+            let c = desk.p.clip_mut(id).expect("clip");
+            c.loop_len = looped.then_some(1920);
+            set_window(&mut desk.p, id, 6000.0, 30_000.0);
+            let before = desk.p.clone();
+            let seen = |desk: &Desk| {
+                let s = Subject::find(desk, &Which::Clip(id)).expect("there");
+                let w = s.clip.as_ref().expect("clip");
+                (s.flip(w.from).min(s.flip(w.to)).round(), s.flip(w.from).max(s.flip(w.to)).round(), w.audio.reverse)
+            };
+            let (a, b, _) = seen(&desk);
+            let len = desk.p.clip(id).expect("clip").1.len;
+            reverse(&mut desk.p, id);
+            assert_eq!((seen(&desk), desk.p.clip(id).expect("clip").1.len), ((a, b, true), len));
+            reverse(&mut desk.p, id);
+            assert_eq!(seen(&desk), (a, b, false));
+            desk.p = before;
         }
     }
 

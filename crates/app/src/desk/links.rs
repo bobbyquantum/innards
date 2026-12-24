@@ -16,7 +16,7 @@ use innards_ui::widgets::ValueRange;
 
 use super::{Desk, id_of};
 use super::moves::WHEEL_REST;
-use crate::midi::{COMMANDS, Hub, Turned, Wire};
+use crate::midi::{COMMANDS, Hub, PEDAL, Turned, WHEEL, Wire};
 use crate::parts::{lanes, plate};
 
 /// So close to its knob a control counts as meeting it, of the whole way:
@@ -36,12 +36,21 @@ pub struct Links {
     learning: Option<Learning>,
     /// What is known of the hardware behind a link.
     ends: HashMap<(u64, Target), End>,
-    /// Song, state and controllers that the hub was last told the links of.
-    told: Option<(u64, u64, Vec<String>)>,
+    /// What there was when the hub was last told of the links.
+    told: Option<Told>,
     /// Seconds since a controller has moved a knob.
     quiet: f32,
     /// One without hardware, for pictures and tests.
     box_of_knobs: Option<Wire>,
+}
+
+#[derive(PartialEq)]
+struct Told {
+    song: u64,
+    revision: u64,
+    /// See [`Hub::wired`].
+    wired: u64,
+    there: Vec<String>,
 }
 
 /// Somebody has chosen a knob and is about to turn something.
@@ -61,6 +70,9 @@ pub enum Hint {
     Turn,
     /// More is needed to tell what it is.
     GoOn,
+    /// A button, perhaps one that stays down. Pressed again it would look
+    /// like one that doesn't.
+    Wait,
     /// A knob without ends that could be of two kinds.
     OtherWay,
     /// It speaks a dialect that isn't understood here (NRPN).
@@ -74,8 +86,9 @@ struct End {
     at: Option<f32>,
     /// It has met its knob, and this is where it has put it since.
     gave: Option<f32>,
-    /// The coarse and the fine part of its place.
-    parts: (u8, u8),
+    /// The coarse and the fine part of its place. The coarse one is only said
+    /// when it changes, and without it the other means nothing.
+    parts: (Option<u8>, u8),
     /// The fine part is still to come.
     half: bool,
     /// Seconds since its last message.
@@ -119,15 +132,16 @@ fn steps(sends: Sends, v: u8) -> i32 {
     }
 }
 
-/// Is a message of `t` meant for this link? The name of the controller only
-/// matters if the one that was linked is there among others.
+/// Is a message of `t` meant for this link?
 fn is_for(c: &Control, t: &Turned, there: &[String]) -> bool {
     let fine = c.sends == Sends::Fine && t.number == c.number + 32;
     c.channel == t.channel && (c.number == t.number || fine) && answers(c, &t.from, there)
 }
 
+/// Another controller stands in for one that isn't there. Only its wheel and
+/// its pedal don't: they are for playing.
 fn answers(c: &Control, name: &str, there: &[String]) -> bool {
-    c.from == name || !there.contains(&c.from)
+    c.from == name || c.from.is_empty() || (!there.contains(&c.from) && !matches!(c.number, WHEEL | PEDAL))
 }
 
 fn links(p: &Project) -> Vec<(u64, Target, Control)> {
@@ -168,6 +182,7 @@ impl Learning {
             // A button that stays down until it is pressed again. One that is
             // only held would have come up by now.
             [0 | 127] if long => return Ok(control(n, Sends::Place)),
+            [0 | 127] => return Err(Hint::Wait),
             _ if values.len() < 3 => return Err(Hint::GoOn),
             _ => {}
         }
@@ -205,7 +220,7 @@ impl End {
             Sends::Place => self.go(place(v as u16, 64), knob, NEAR, spec, range),
             Sends::Fine => {
                 if number == c.number {
-                    (self.parts.0, self.half) = (v, true);
+                    (self.parts.0, self.half) = (Some(v), true);
                 } else {
                     (self.parts.1, self.half) = (v, false);
                 }
@@ -225,7 +240,7 @@ impl End {
 
     /// Both parts of the place have come, or the second one doesn't.
     fn settle(&mut self, knob: f32, spec: &ParamSpec, range: &ValueRange) -> Option<f32> {
-        let at = place((self.parts.0 as u16) << 7 | self.parts.1 as u16, 8192);
+        let at = place((self.parts.0? as u16) << 7 | self.parts.1 as u16, 8192);
         (self.at != Some(at)).then(|| self.go(at, knob, FINELY, spec, range))?
     }
 
@@ -330,8 +345,16 @@ impl Desk {
 
     /// Once per frame: what was turned on controllers.
     pub(super) fn follow_controllers(&mut self, dt: f32) {
+        // In this order: whoever sent these is counted, and who comes in after
+        // the count is noticed in the next frame.
         let turned = self.links.hub.turned();
-        let there = self.links.hub.names();
+        let wired = self.links.hub.wired();
+        let now = Told { song: self.songs, revision: self.history.revision, wired, there: self.links.hub.names() };
+        // While a controller is away, it can be moved without anybody hearing.
+        let same = |t: &Told| (t.song, t.wired, &t.there) == (now.song, now.wired, &now.there);
+        if !self.links.told.as_ref().is_some_and(same) {
+            self.links.ends.clear();
+        }
         self.links.ends.values_mut().for_each(|e| e.still += dt);
         self.links.quiet += dt;
         if self.links.quiet > WHEEL_REST && self.history.open() == Some(gesture()) {
@@ -340,16 +363,13 @@ impl Desk {
         if self.links.learning.is_some() {
             self.follow_learning(turned, dt);
         } else if !turned.is_empty() || self.links.ends.values().any(|e| e.half) {
-            self.follow_turned(&turned, &there);
+            self.follow_turned(&turned, &now.there);
         }
-        let now = (self.songs, self.history.revision, there);
+        let now = Told { revision: self.history.revision, ..now };
         if self.links.told.as_ref() != Some(&now) {
-            if self.links.told.as_ref().is_some_and(|t| t.0 != now.0) {
-                self.links.ends.clear();
-            }
             let all = links(&self.p);
             self.links.hub.take(|name| {
-                let mine = all.iter().map(|l| &l.2).filter(|c| answers(c, name, &now.2));
+                let mine = all.iter().map(|l| &l.2).filter(|c| answers(c, name, &now.there));
                 mine.flat_map(|c| [Some(c.number), (c.sends == Sends::Fine).then_some(c.number + 32)].into_iter().flatten().map(|n| (c.channel, n))).collect()
             });
             self.links.told = Some(now);
@@ -634,7 +654,7 @@ mod tests {
         // A button that stays down says one thing only; that takes a while.
         let heard = vec![Turned { from: "x".into(), channel: 0, number: 9, value: 127 }];
         let l = |since| Learning { track: 1, target: Target::Gain, song: 0, heard: heard.clone(), since, quiet: since };
-        assert_eq!(l(0.5).learned(), Err(Hint::GoOn));
+        assert_eq!(l(0.5).learned(), Err(Hint::Wait));
         assert_eq!(l(1.5).learned().unwrap().sends, Sends::Place);
     }
 
@@ -819,6 +839,73 @@ mod tests {
         r.d.edit("remove", |p| p.track_mut(r.track).unwrap().instrument = None);
         r.turn(21, [70]);
         assert_eq!(links(&r.d.p).iter().filter(|l| l.0 == r.track).count(), 1);
+    }
+
+    #[test]
+    fn a_controller_that_was_away_has_to_meet_its_knob_again() {
+        // Gone for a while, and gone and back between two frames.
+        for seconds in [0.1, 0.0] {
+            let mut r = rig();
+            r.put(&Target::Gain, 0.5);
+            r.learn(&Target::Gain, 7, [60, 61, 62, 63, 64]);
+            r.learn(&Target::Pan, 1, [60, 61, 62, 63, 64]);
+            r.turn(7, (30..64).rev());
+            r.turn(1, [64, 65]);
+            let at = place(30, 64);
+            assert!((r.at(&Target::Gain) - at).abs() < 1e-3);
+            r.nano = Arc::new(Hub::default()).wire("nothing");
+            r.wait(seconds);
+            // It was moved meanwhile, and speaks before the next frame.
+            r.nano = r.d.links.hub.wire("nano");
+            r.turn(7, [126, 125]);
+            assert!((r.at(&Target::Gain) - at).abs() < 1e-3, "{}", r.at(&Target::Gain));
+            // What is linked still is, and doesn't mean the wheel as well.
+            r.played.clear();
+            r.turn(1, [66, 67]);
+            assert_eq!(r.played, []);
+            r.turn(7, [80, 20]);
+            assert!((r.at(&Target::Gain) - place(20, 64)).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn a_fine_part_alone_is_no_place() {
+        let mut r = rig();
+        r.put(&Target::Gain, 0.3);
+        r.d.learn(r.track, &Target::Gain);
+        for v in 0..6 {
+            r.cc(5, 90);
+            r.cc(37, v);
+            r.wait(FRAME);
+        }
+        r.wait(0.5);
+        assert_eq!(r.link(&Target::Gain).unwrap().sends, Sends::Fine);
+        // It leaves out the coarse part for as long as that is the same.
+        r.turn(37, [7, 8]);
+        assert_eq!(r.d.waiting(r.d.p.track(r.track).unwrap(), &Target::Gain), None);
+        r.cc(5, 91);
+        r.cc(37, 0);
+        r.wait(0.1);
+        assert!((r.at(&Target::Gain) - 0.3).abs() < 1e-3, "{}", r.at(&Target::Gain));
+        assert!(!r.d.waiting(r.d.p.track(r.track).unwrap(), &Target::Gain).unwrap().up);
+    }
+
+    #[test]
+    fn wheel_and_pedal_of_a_stranger_are_its_own() {
+        let mut r = rig();
+        r.learn(&Target::Gain, 1, [60, 61, 62, 63, 64]);
+        r.learn(&Target::Pan, 64, [60, 61, 62, 63, 64]);
+        let (gain, pan) = (r.at(&Target::Gain), r.at(&Target::Pan));
+        r.nano = r.d.links.hub.wire("a keyboard");
+        r.wait(0.1);
+        r.played.clear();
+        r.turn(1, [0, 127]);
+        assert_eq!(r.played, [Event::ModWheel(0.0), Event::ModWheel(1.0)]);
+        r.send(&[0x90, 60, 100]);
+        r.turn(64, [0, 127]);
+        r.send(&[0x80, 60, 0]);
+        assert_eq!(r.played.len(), 3, "the pedal holds the note");
+        assert_eq!((r.at(&Target::Gain), r.at(&Target::Pan)), (gain, pan));
     }
 
     #[test]

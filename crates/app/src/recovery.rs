@@ -240,9 +240,15 @@ impl Leftover {
         if let Some((heard, spot)) = tape::read(&self.dir) {
             let taken = |p: &Project, n: &str| p.samples.get(n).is_some() || p.missing.iter().any(|d| d.name == n);
             let name = (1..).map(|i| format!("rescued take {i}")).find(|n| !taken(&p, n)).unwrap_or_default();
-            take::lay(&mut p, heard, spot, &name, 0.0);
+            let tempo = p.tempo_map();
+            take::lay(&mut p, heard, &spot, &tempo, &name, 0.0);
         }
         Ok(p)
+    }
+
+    /// Sounds are in it that couldn't be read, but perhaps rescued.
+    pub fn has_more(&self, p: &Project) -> bool {
+        file::holds_missing(&self.dir, p)
     }
 
     pub fn throw_away(&self) {

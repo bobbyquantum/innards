@@ -16,7 +16,7 @@ mod touch;
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::hash::Hash;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use anyhow::Result;
@@ -137,8 +137,8 @@ pub struct Ui {
     fingers: touch::Fingers,
     keys: Vec<(KeyEvent, bool)>,
     keys_down: Vec<Key>,
-    /// The window lost the keyboard since the last frame.
-    focus_lost: bool,
+    /// The same by position on the keyboard, whatever they type.
+    places_down: Vec<char>,
     text: Vec<TextInput>,
     preedit: String,
     scroll: Vec2,
@@ -206,7 +206,7 @@ impl Ui {
             fingers: Default::default(),
             keys: Vec::new(),
             keys_down: Vec::new(),
-            focus_lost: false,
+            places_down: Vec::new(),
             text: Vec::new(),
             preedit: String::new(),
             scroll: Vec2::ZERO,
@@ -276,7 +276,6 @@ impl Ui {
         self.ids.truncate(1);
         self.names.clear();
         self.keys.clear();
-        self.focus_lost = false;
         self.text.clear();
         self.scroll = Vec2::ZERO;
         self.pointer_moved = false;
@@ -346,8 +345,10 @@ impl Ui {
             Event::Mods(m) => self.mods = m,
             Event::Key(k) => {
                 self.keys_down.retain(|d| *d != k.key);
+                self.places_down.retain(|d| Some(*d) != k.position);
                 if k.pressed {
                     self.keys_down.push(k.key);
+                    self.places_down.extend(k.position);
                 }
                 self.keys.push((k, false));
                 self.text.push(TextInput::Key(k));
@@ -360,7 +361,7 @@ impl Ui {
             Event::FocusLost => {
                 self.mods = Mods::NONE;
                 self.keys_down.clear();
-                self.focus_lost = true;
+                self.places_down.clear();
                 self.preedit.clear();
                 self.fingers.forget();
                 self.button(MouseButton::Primary, false);
@@ -899,11 +900,9 @@ impl Ui {
     pub fn is_key_down(&self, key: Key) -> bool {
         self.keys_down.contains(&key)
     }
-    /// Every key that is pressed or let go is heard of. Not while someone is
-    /// typing text, a popup is above or the window has just lost the
-    /// keyboard: what is held down then has to be let go of.
-    pub fn hears_keys(&self) -> bool {
-        !self.is_typing() && self.keys_reach() && !self.focus_lost
+    /// The key at this position is being held down, whoever gets its events.
+    pub fn is_place_down(&self, position: char) -> bool {
+        self.places_down.contains(&position)
     }
     /// All unused key events of this frame, for playing notes. Empty while
     /// someone is typing text.
@@ -1054,14 +1053,15 @@ impl Ui {
     pub fn files_hovering(&self) -> bool {
         self.files_hovering
     }
-    /// Files dropped on `r` this frame.
-    pub fn files_dropped_on(&mut self, r: Rect) -> Vec<PathBuf> {
-        let inside = self.pointer().is_some_and(|p| r.contains(p));
-        if inside {
-            std::mem::take(&mut self.files_dropped)
-        } else {
-            Vec::new()
+    /// Files dropped on `r` this frame that are `wanted` there. The others go
+    /// on to whoever takes them.
+    pub fn files_dropped_on(&mut self, r: Rect, wanted: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
+        if !self.pointer().is_some_and(|p| r.contains(p)) {
+            return Vec::new();
         }
+        let (taken, left) = std::mem::take(&mut self.files_dropped).into_iter().partition(|f| wanted(f));
+        self.files_dropped = left;
+        taken
     }
 
     /// Files that nobody took this frame.

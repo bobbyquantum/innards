@@ -17,6 +17,7 @@ pub fn of(k: &NodeKind) -> String {
 fn circuit_words(name: &str) -> &'static str {
     match name {
         n if n.contains("filter") || n.contains("ladder") => "vcf lowpass low pass",
+        "low-pass gate" => "lpg vcf vca lowpass pluck bongo light ldr photoresistor opto",
         n if n.contains("fuzz") || n.contains("screamer") || n.contains("clip") => "distortion overdrive",
         n if n.contains("tone") || n.contains("stack") => "eq treble bass",
         _ => "",

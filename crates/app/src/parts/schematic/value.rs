@@ -134,6 +134,12 @@ pub struct Main {
     pub series: bool,
 }
 
+/// How far the lit resistance may go up to the dark one and the other way
+/// round. Files may say anything.
+fn limit(ohms: f64, otherwise: f64) -> f64 {
+    if ohms.is_finite() { ohms.clamp(10.0, 1e9) } else { otherwise }
+}
+
 pub fn main_value(k: &PartKind) -> Option<Main> {
     use PartKind::*;
     let series = |value, unit, min, max| Main { value, unit, min, max, series: true };
@@ -145,6 +151,7 @@ pub fn main_value(k: &PartKind) -> Option<Main> {
         Battery(v) | Rail(v) => Main { value: *v, unit: "V", min: -500.0, max: 500.0, series: false },
         OpAmp { rail } => Main { value: *rail, unit: "V", min: 1.0, max: 50.0, series: false },
         Ota { gm, .. } => series(*gm, "S", 1e-7, 1.0),
+        Opto { dark, lit, .. } => series(*lit, "Ω", 10.0, limit(*dark, 1e9)),
         _ => return None,
     })
 }
@@ -158,22 +165,50 @@ pub fn set_main(k: &mut PartKind, v: f64) {
         Pot { ohms, .. } | Rheostat { ohms, .. } => *ohms = v,
         OpAmp { rail } => *rail = v,
         Ota { gm, .. } => *gm = v,
+        Opto { lit, .. } => *lit = v,
+        _ => {}
+    }
+}
+
+/// All numbers of a part, each with what it is; the main one first, which
+/// needs no name where it is the only one.
+pub fn values(k: &PartKind) -> Vec<(&'static str, Main)> {
+    let Some(main) = main_value(k) else { return vec![] };
+    let PartKind::Opto { dark, lit, fall } = k else { return vec![("", main)] };
+    let more = |value, unit, min, max| Main { value, unit, min, max, series: true };
+    vec![("Lit", main), ("Dark", more(*dark, "Ω", limit(*lit, 10.0), 1e9)), ("Fades in", more(*fall, "s", 0.005, 20.0))]
+}
+
+/// Set the value that is at place `i` in [`values`].
+pub fn set_value(k: &mut PartKind, i: usize, v: f64) {
+    let all = values(k);
+    let Some((_, m)) = all.get(i) else { return };
+    let v = v.clamp(m.min, m.max);
+    match (k, i) {
+        (k, 0) => set_main(k, v),
+        (PartKind::Opto { dark, .. }, 1) => *dark = v,
+        (PartKind::Opto { fall, .. }, 2) => *fall = v,
         _ => {}
     }
 }
 
 /// The main value moved by `n` steps.
 pub fn nudge(k: &PartKind, n: i32, fine: bool) -> Option<f64> {
-    let m = main_value(k)?;
-    let v = if m.series {
-        step(m.value, n, fine)
-    } else {
-        let by = if fine { 0.1 } else if m.value.abs() >= 60.0 { 10.0 } else { 1.0 };
-        ((m.value / by).round() + n as f64) * by
-    };
-    Some(v.clamp(m.min, m.max))
+    Some(main_value(k)?.moved(n, fine))
 }
 
+impl Main {
+    /// Moved by `n` steps.
+    pub fn moved(&self, n: i32, fine: bool) -> f64 {
+        let v = if self.series {
+            step(self.value, n, fine)
+        } else {
+            let by = if fine { 0.1 } else if self.value.abs() >= 60.0 { 10.0 } else { 1.0 };
+            ((self.value / by).round() + n as f64) * by
+        };
+        v.clamp(self.min, self.max)
+    }
+}
 /// How the value is written next to the part.
 pub fn text(k: &PartKind) -> String {
     use PartKind::*;
@@ -225,6 +260,26 @@ mod tests {
         assert_eq!(eng(-9.0, "V"), "−9 V");
         assert_eq!(reading(0.0123, "A"), "12.3 mA");
         assert_eq!(reading(-0.5, "V"), "−500 mV");
+    }
+
+    /// Whatever a file says, every value can be shown and stepped.
+    #[test]
+    fn all_three_values_of_a_light_controlled_resistor_can_be_set() {
+        let mut k = PartKind::Opto { dark: 10e6, lit: 1e3, fall: 0.2 };
+        for (i, v) in [(0, 470.0), (1, 1e6), (2, 0.5)] {
+            set_value(&mut k, i, v);
+        }
+        assert_eq!(k, PartKind::Opto { dark: 1e6, lit: 470.0, fall: 0.5 });
+        // Never darker in the light than in the dark.
+        set_value(&mut k, 0, 5e6);
+        assert_eq!(k, PartKind::Opto { dark: 1e6, lit: 1e6, fall: 0.5 });
+        assert_eq!(text(&k), "1 MΩ");
+        for odd in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let k = PartKind::Opto { dark: odd, lit: odd, fall: odd };
+            for (_, m) in values(&k) {
+                m.moved(1, false);
+            }
+        }
     }
 
     #[test]

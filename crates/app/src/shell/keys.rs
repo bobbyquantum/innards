@@ -54,9 +54,11 @@ impl Keys {
             self.release(desk);
             return;
         }
-        if !ui.hears_keys() {
-            // Nobody would tell that they are let go.
-            return self.release(desk);
+        // One can be let go of while another window, a text or a menu gets
+        // the keys.
+        while let Some(i) = self.held.iter().position(|h| !ui.is_place_down(h.0)) {
+            let (_, key) = self.held.swap_remove(i);
+            self.send(desk, Event::off(key));
         }
         for e in ui.key_events() {
             let Some(c) = e.position else { continue };
@@ -117,7 +119,7 @@ impl Keys {
         let n = ((x.w / 44.0) as usize).clamp(7, 29) - 1;
         let first = (self.base - 12 * (n as i32 / 14)).clamp(0, 108);
         let last = (first + 12 * (n / 7) as i32 + WHITES[n % 7]).min(127);
-        let track = desk.sel.track.and_then(|t| desk.p.track(t)).filter(|t| t.instrument.is_some());
+        let track = desk.played().and_then(|t| desk.p.track(t));
         let hue = track.map_or(theme::NEUTRAL, |t| crate::parts::hue_of(t));
         let played = Piano::new("keys").hue(hue).range(first as u8, last as u8).show(ui, x).played;
         ui.name("keyboard", x);
@@ -150,7 +152,7 @@ impl Keys {
         }
         let (w, h) = (548.0, 178.0);
         let r = rect((under.right() - w + 60.0).min(ui.window().w - w - 8.0), under.bottom() + 12.0, w, h);
-        let target = desk.sel.track.and_then(|t| desk.p.track(t)).filter(|t| t.instrument.is_some());
+        let target = desk.played().and_then(|t| desk.p.track(t));
         let text = target.map_or("Select a track with an instrument to play it".to_string(), |t| format!("Your letter keys play {}", t.name));
         ui.overlay(layer::POPUP, |ui| {
             ui.interact(ui.id("lesson"), r, Sense::BLOCK);

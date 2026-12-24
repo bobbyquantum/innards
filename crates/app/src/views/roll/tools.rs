@@ -381,7 +381,11 @@ impl Roll {
     pub(super) fn once(&mut self, desk: &mut Desk, what: Once) {
         self.keep_tool(desk);
         let Some(s) = Scene::of(&desk.p, self.clip) else { return };
-        let mut p = self.phrase(&s).or_all();
+        let mut p = self.phrase(&s);
+        if p.pick.is_empty() {
+            // What a cut has hidden is not meant.
+            p.pick = (0..s.notes.len()).filter(|i| s.is_heard(&s.notes[*i])).collect();
+        }
         let name = match what {
             Once::Reverse => {
                 p.reverse();
@@ -405,7 +409,10 @@ impl Roll {
             }
         };
         p.tidy();
-        self.put_growing(desk, &s, name, p);
+        match what {
+            Once::Slower => self.put_growing(desk, &s, name, p),
+            _ => _ = self.put(desk, name, None, p),
+        }
     }
 
     /// Put notes that may reach beyond the end; the clip grows by whole bars.
@@ -415,17 +422,16 @@ impl Roll {
         let whole = |n: &Note| if n.len >= s.bar / 4 { n.end() } else { n.start + 1 };
         let last = p.picked().map(whole).max().unwrap_or(0);
         let need = (last + s.bar - 1).div_euclid(s.bar) * s.bar;
-        self.put_with(desk, name, None, p, |c| {
-            if let Some(l) = c.loop_len
-                && need > l
-            {
+        let longer = last > s.clip.offset + s.clip.len;
+        let changed = self.put_with(desk, name, None, p, |c| {
+            if c.loop_len.is_some_and(|l| last > l) {
                 c.loop_len = Some(need);
             }
-            if need > c.offset + c.len {
+            if longer {
                 c.len = need - c.offset;
             }
         });
-        if need > s.clip.offset + s.clip.len {
+        if longer && changed {
             desk.extend(|p| ops::settle(p, s.id));
         }
     }
