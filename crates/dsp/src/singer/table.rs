@@ -34,8 +34,14 @@ pub fn intern(s: &Syllable) -> u32 {
     id as u32
 }
 
+/// The number without the plan it may carry, see [`super::Idea::onto`].
+pub fn bare(id: u32) -> u32 {
+    id & (CAPACITY as u32 - 1)
+}
+
 /// The syllable with this number; "ah" if there is none. Never blocks.
 pub fn get(id: u32) -> &'static Syllable {
+    let id = bare(id);
     SLOTS.get(id as usize).and_then(OnceLock::get).unwrap_or(&PLAIN)
 }
 
@@ -58,6 +64,6 @@ mod tests {
         for (s, id) in s.iter().zip(&ids) {
             assert_eq!(get(*id), s);
         }
-        assert_eq!(*get(u32::MAX), Syllable::AH);
+        assert_eq!(*get(CAPACITY as u32 - 1), Syllable::AH);
     }
 }

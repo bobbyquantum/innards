@@ -11,6 +11,7 @@ use crate::kernel::{BLOCK, Kernel, KernelDef, MakeCtx, Rng, port};
 use crate::math::{clean, db_to_gain, exp2, log2, note_to_hz, sin2pi, smooth_coef};
 
 use super::glottis::{Glottis, LEVELS, Tone};
+use super::lines::Idea;
 use super::perform::{Performer, View};
 use super::phone::Phone;
 use super::score::{Plan, Seg, Tracks, held, par::*};
@@ -34,7 +35,7 @@ pub const DEF: KernelDef = KernelDef {
         port("gate", 0.0, 0.0, 1.0, "sing while high; the last consonants follow its end"),
         port("trig", 0.0, 0.0, 1.0, "starts a syllable; while the gate is high, legato"),
         port("velocity", 0.8, 0.0, 1.0, "loudness, and with it effort"),
-        port("syllable", 0.0, 0.0, 8191.0, "number of the syllable in the lyric table"),
+        port("syllable", 0.0, 0.0, super::lines::LARGEST as f32, "number of the syllable in the lyric table"),
         port("breath", 0.2, 0.0, 1.0, "air in the voice: 0 clear, 1 almost a whisper"),
         port("vibrato", 0.3, 0.0, 2.0, "vibrato depth in semitones"),
         port("vibrato rate", 5.6, 0.1, 9.0, "Hz"),
@@ -107,6 +108,8 @@ struct Event {
     free: bool,
     note: f32,
     vel: f32,
+    /// What was planned for it, if its line was known beforehand.
+    idea: Option<Idea>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -398,6 +401,7 @@ impl Singer {
                     free: true,
                     note: 60.0,
                     vel: 0.0,
+                    idea: None,
                 }; 32],
                 n: 0,
             },
@@ -518,10 +522,12 @@ impl Singer {
         let loose = (input[inp::DRIFT] - 0.5).max(0.0) * 0.07;
         let late = loose * (0.6 * self.lag + 0.4 * self.rng.unit());
         let at = self.tick + self.look as i64 + (late / self.dt) as i64;
-        let free = (input[inp::SYLLABLE] as u32) == 0;
-        let syllable = if free { station(input[inp::MOUTH]) } else { table::get(input[inp::SYLLABLE] as u32) };
+        let number = input[inp::SYLLABLE] as u32;
+        let free = table::bare(number) == 0;
+        let syllable = if free { station(input[inp::MOUTH]) } else { table::get(number) };
         // A new lyric under a held note counts as a new note.
-        let changed = self.was_gated && input[inp::SYLLABLE] != was[inp::SYLLABLE] && self.tick > 1;
+        let changed = self.was_gated && table::bare(number) != table::bare(was[inp::SYLLABLE] as u32) && self.tick > 1;
+        let idea = Idea::of(number);
         let e = Event {
             at,
             what: What::On,
@@ -529,8 +535,12 @@ impl Singer {
             free,
             note: input[inp::NOTE],
             vel: input[inp::VEL],
+            idea,
         };
         if self.rose || changed {
+            // On purpose a little off the beat, if it can be seen coming.
+            let off = idea.filter(|_| self.look > 0).map_or(0.0, |i| i.late() * input[inp::PHRASING]);
+            let e = Event { at: at + (off / self.dt) as i64, ..e };
             if self.stage == Stage::Silent && self.queue.n == 0 {
                 self.phrase = self.tick;
             }
@@ -676,7 +686,7 @@ impl Singer {
             self.syl = e.syllable;
             self.vel = e.vel;
             self.vowel_since = self.tick;
-            self.performer.syllable(e.syllable.stress, true, &mut self.rng);
+            self.performer.syllable(e.syllable.stress, true, e.idea, &mut self.rng);
             return true;
         }
         // Finish what is being said first; `advance` hurries meanwhile.
@@ -699,7 +709,8 @@ impl Singer {
             if first && c[inp::BREATHS] > 0.0 && room > 0.06 {
                 self.inhaled = true;
                 self.plan.clear();
-                self.plan.inhale(e.syllable, room, c[inp::BREATHS]);
+                let deep = e.idea.map_or(1.0, |i| 1.0 + c[inp::PHRASING] * (i.breath() - 1.0));
+                self.plan.inhale(e.syllable, room, c[inp::BREATHS] * deep);
                 self.begin(Stage::Coda);
             }
             return false;
@@ -735,7 +746,7 @@ impl Singer {
         self.mouth = MOUTHS.iter().position(|m| m == e.syllable).unwrap_or(3) as f32;
         self.held = held(e.syllable);
         self.vel = e.vel;
-        self.performer.syllable(e.syllable.stress, false, &mut self.rng);
+        self.performer.syllable(e.syllable.stress, false, e.idea, &mut self.rng);
         self.begin(Stage::Onset);
         true
     }
@@ -853,7 +864,7 @@ impl Singer {
         );
         moment.db += act.db;
         // Effort: loud singing is pressed and bright, soft singing breathy.
-        let effort = (0.55 * self.vel + 0.75 * c[inp::TENSION] - 0.1 + 0.03 * moment.db).clamp(0.0, 1.0);
+        let effort = (0.55 * self.vel + 0.75 * c[inp::TENSION] - 0.1 + 0.035 * moment.db).clamp(0.0, 1.0);
         let k = if self.sets_in { 1.0 } else { smooth_coef(0.03, 1.0 / dt) };
         self.effort += k * (effort - self.effort);
 
@@ -872,7 +883,7 @@ impl Singer {
         if self.stage != Stage::Silent {
             self.vib_age += dt;
         }
-        let open = self.vib_age > c[inp::VIB_DELAY];
+        let open = self.vib_age > c[inp::VIB_DELAY] * moment.wait;
         self.vib_fade += smooth_coef(0.22, 1.0 / dt) * (open as u8 as f32 - self.vib_fade);
         self.vib_phase += c[inp::VIB_RATE] * moment.vibrato[1] * (1.0 + 0.08 * drift * hum[2]) * dt;
         self.vib_phase -= self.vib_phase.floor();

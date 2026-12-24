@@ -614,3 +614,23 @@ fn everything_at_once_stays_sane() {
         assert!(rms(part(&x, 0.7, 1.9)) > 0.01, "{} is silent", who.name);
     }
 }
+
+/// With `phrasing` at 0 it makes no difference what a line is about; above
+/// it, the word it is about is louder than it would be otherwise.
+#[test]
+fn a_plan_is_followed_as_far_as_one_likes() {
+    let line = |marked: usize, amount: f32| {
+        let words = ["sold", "my", "old", "blue", "car"];
+        let own: Vec<String> = words.iter().enumerate().map(|(i, w)| if i == marked { format!(">{w}") } else { w.to_string() }).collect();
+        let notes: Vec<_> = own.iter().enumerate().map(|(i, w)| (0.6 + 0.4 * i as f64, 0.4, 50.0 + i as f32 % 2.0, w.as_str())).collect();
+        sing_with(&notes, &PLAIN, SR, &[("phrasing", amount)], 3)
+    };
+    assert_eq!(line(0, 0.0), line(4, 0.0));
+    let at = |i: usize| (0.6 + 0.4 * i as f64 + 0.12, 0.6 + 0.4 * i as f64 + 0.36);
+    for i in [0, 2, 4] {
+        let level = |x: &[f32]| 20.0 * rms(part(x, at(i).0 as _, at(i).1 as _)).log10();
+        let (about, passing) = (level(&line(i, 1.0)), level(&line((i + 2) % 6, 1.0)));
+        println!("word {i}: {about:.1} dB if the line is about it, else {passing:.1}");
+        assert!(about > passing + 1.0);
+    }
+}

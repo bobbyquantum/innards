@@ -218,7 +218,9 @@ impl Voice {
         for i in 0..all.len() {
             let r = all[i];
             let here = pitch(self, &r);
-            let near = |o: Option<&Run>| o.filter(|o| o.to + ms(80) > r.from && r.to + ms(80) > o.from).map(|o| pitch(self, o));
+            // A scrap doesn't outvote the line it hangs on.
+            let counts = |o: &Run| 4 * (o.to - o.from) >= r.to - r.from;
+            let near = |o: Option<&Run>| o.filter(|o| counts(o) && o.to + ms(80) > r.from && r.to + ms(80) > o.from).map(|o| pitch(self, o));
             let sides = [i.checked_sub(1).and_then(|i| near(all.get(i))), near(all.get(i + 1))];
             for off in [12.0, -12.0, 19.0, -19.0, 24.0, -24.0f32] {
                 let astray = |s: &Option<f32>| s.is_some_and(|s| (here - s - off).abs() < 1.0);

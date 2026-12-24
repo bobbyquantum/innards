@@ -2,6 +2,7 @@
 
 use crate::kernel::{BLOCK, Config, Kernel, KernelSpec, MakeCtx, SamplePool};
 
+use super::lines::{self, Sung};
 use super::{presets::Preset, table, text};
 
 /// Sing notes given as (start seconds, length seconds, MIDI note, lyric),
@@ -53,6 +54,8 @@ pub(super) fn perform(
     let def = &super::kernel::DEF;
     let lyrics: Vec<&str> = notes.iter().map(|n| n.3).collect();
     let syllables = text::assign(&lyrics);
+    let known: Vec<Sung> = notes.iter().map(|n| Sung { start: n.0, end: n.0 + n.1, note: n.2, vel: 0.8 }).collect();
+    let ideas = lines::plan(&known, &syllables);
     let end = notes.iter().map(|n| n.0 + n.1).fold(0.0, f64::max) + 0.5;
     let late = k.latency();
     let frames = (end * sr as f64) as usize + late;
@@ -82,7 +85,7 @@ pub(super) fn perform(
             if let Some(n) = notes.get(next).filter(|n| now >= at(n.0)) {
                 let s = &syllables[next];
                 value[note] = n.2;
-                value[syl] = table::intern(s) as f32;
+                value[syl] = ideas[next].onto(table::intern(s)) as f32;
                 value[vel] = scale;
                 ins[trig][i] = 1.0;
                 off = at(n.0 + n.1);

@@ -61,7 +61,7 @@ down, the voice sings exactly what is written.
 
 | knob | what it does |
 |---|---|
-| `phrasing` | a line starts gently, comes into its own and tires; high notes are louder, "the" and "of" pass by quickly, held notes open up over a second and let go before they end; slides take 40–80 ms instead of 25; vibrato grows and is never twice the same; a soft last note may creak and sink |
+| `phrasing` | in a song, everything [planned](#how-a-line-is-planned) for a line; by hand, a line that starts gently, comes into its own and tires, with louder high notes. Always: "the" and "of" pass by quickly, held notes open up over a second and let go before they end; slides take 40–80 ms instead of 25; vibrato grows and is never twice the same; a soft last note may creak and sink |
 | `word starts` | the cords close for a moment before "**o**pen" or "**a**ll" when a sounding word comes right before |
 | `breaths` | a breath in before a line, if there are at least 0.12 s of silence |
 | `head voice` | where the voice lightens on its way up: down belts, up turns soft early. The bridge lies near key 63 for men and 68 for women, higher when pushed |
@@ -101,6 +101,30 @@ down, the voice sings exactly what is written.
 * Spelling out sounds with brackets is for names and invented words; it did not
   improve words the dictionary already knows.
 
+## How a line is planned
+
+In a song the singers read ahead. Before a line begins they know all of its
+words and notes, and decide how to get through it:
+
+* **What it is about.** One word gets the weight: a word that means something, on
+  a note that is higher, longer or louder than the others. The line swells
+  towards it and sinks after it. It comes a hair late, a touch bright, and its
+  vibrato opens early.
+* **Small words** in front of it hurry past, a hair early.
+* **Breath** is as deep as the line is long, or a quick catch if there is no time.
+* **The end** of a long line is a little tired in pitch, and its last note blooms.
+* **Said again**, the same line is meant a little more.
+
+The note editor shows it: a wave under the ruler for every line, with a dot and a
+thread to the word it is about, and a `’` where a breath is taken.
+
+To steer it, mark a word with `>`, or pick it and choose **The line is about
+this** from **Sing it**. Louder notes and `!` draw the weight as well. A rest of
+an eighth of a second ends a line and begins a new one. How much of all this is
+done is the knob `phrasing`, which can be automated; at 0 there is no plan.
+
+Played by hand nobody knows what comes next. Then only the habits below are left.
+
 ## Ways to sing a word
 
 Signs on a word say how it is meant, like the marks a singer pencils on a lyric
@@ -116,6 +140,7 @@ sheet. They work in every device that sings words, on any voice.
 | `/love` | Scoop | slides up into the note |
 | `love\` | Fall off | drops away at the end of the note |
 | `love~` | Shake | wide vibrato from the start |
+| `>love` | The line is about this | the line leads up to this word, see above |
 
 * The three pairs reach over as many words as you like: `(come a little closer)`.
   A pair that is never closed counts for its one word.

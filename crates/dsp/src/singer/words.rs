@@ -48,7 +48,7 @@ pub const DEF: KernelDef = KernelDef {
         port("gate", 0.0, 0.0, 1.0, "sing while high; the last consonants follow its end"),
         port("trig", 0.0, 0.0, 1.0, "starts a syllable; while the gate is high, legato"),
         port("velocity", 0.8, 0.0, 1.0, "loudness, and with it effort"),
-        port("syllable", 0.0, 0.0, 8191.0, "number of the syllable in the lyric table"),
+        port("syllable", 0.0, 0.0, super::lines::LARGEST as f32, "number of the syllable in the lyric table"),
         port("vibrato", 0.3, 0.0, 2.0, "vibrato depth in semitones"),
         port("vibrato rate", 5.6, 0.1, 9.0, "Hz"),
         port("vibrato delay", 0.35, 0.0, 2.0, "seconds of straight tone before vibrato grows"),

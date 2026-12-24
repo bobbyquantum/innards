@@ -3,9 +3,12 @@
 //! a line that swells and sinks, small words sung in passing, a held note
 //! that opens up and lets go, a vibrato that is never twice the same.
 //!
-//! Only the past and the look-ahead are known, so everything here is a habit,
-//! not a plan. All of it is scaled by one amount; at 0 nothing remains.
+//! Only the past and the look-ahead are known here, so all of it is habit. In a
+//! song every note also brings an [`Idea`] from [`super::lines`], where the
+//! whole line was known: then that decides which word matters, and habit fills
+//! in what happens within a note. All of it is scaled by one amount; at 0 nothing remains.
 
+use super::lines::Idea;
 use crate::kernel::Rng;
 
 /// What to do to the voice at this moment. At rest it changes nothing.
@@ -17,10 +20,12 @@ pub struct Moment {
     pub bend: f32,
     /// Factors for depth and speed of the vibrato.
     pub vibrato: [f32; 2],
+    /// Factor for the time before there is any.
+    pub wait: f32,
 }
 
 impl Moment {
-    pub const PLAIN: Moment = Moment { db: 0.0, bend: 0.0, vibrato: [1.0; 2] };
+    pub const PLAIN: Moment = Moment { db: 0.0, bend: 0.0, vibrato: [1.0; 2], wait: 1.0 };
 }
 
 /// What can be seen from here.
@@ -46,11 +51,14 @@ pub struct Performer {
     now: f32,
     accent: f32,
     vibrato: [f32; 2],
+    idea: Option<Idea>,
+    /// Semitones off the note at present.
+    tune: f32,
 }
 
 impl Performer {
     pub fn new() -> Self {
-        Self { line: 0.0, note: 0.0, centre: 60.0, weight: 0.0, now: 0.0, accent: 0.0, vibrato: [0.0; 2] }
+        Self { line: 0.0, note: 0.0, centre: 60.0, weight: 0.0, now: 0.0, accent: 0.0, vibrato: [0.0; 2], idea: None, tune: 0.0 }
     }
 
     /// A line begins.
@@ -61,11 +69,15 @@ impl Performer {
 
     /// A syllable of this weight (see `Syllable::stress`) begins; `tie` goes
     /// on with the vowel before.
-    pub fn syllable(&mut self, stress: u8, tie: bool, rng: &mut Rng) {
+    pub fn syllable(&mut self, stress: u8, tie: bool, idea: Option<Idea>, rng: &mut Rng) {
         self.note = 0.0;
+        self.idea = idea;
         self.vibrato = [rng.bipolar(), rng.bipolar()];
         if tie {
             self.accent = 0.0;
+            if let Some(i) = idea {
+                self.weight = i.db();
+            }
             return;
         }
         (self.weight, self.accent) = match stress {
@@ -74,7 +86,8 @@ impl Performer {
             _ => (0.6, 0.8),
         };
         // No two are the same.
-        self.weight += 0.5 * rng.bipolar();
+        let chance = rng.bipolar();
+        self.weight = idea.map_or(self.weight + 0.5 * chance, |i| i.db() + 0.3 * chance);
     }
 
     pub fn step(&mut self, v: View, amount: f32, dt: f32) -> Moment {
@@ -90,7 +103,15 @@ impl Performer {
         let tire = -(0.4 * (self.line - 3.0)).clamp(0.0, 1.8);
         // Up is louder: more pressure is how a voice gets there.
         let height = (0.28 * (v.note - self.centre)).clamp(-1.8, 2.4);
-        self.now += (dt / 0.05).min(1.0) * (self.weight + height - self.now);
+        // Who knows the line has thought of all that.
+        let (begin, tire, height, slow) = match self.idea {
+            Some(_) => (0.5 * begin, 0.0, 0.0, 0.08),
+            None => (begin, tire, height, 0.05),
+        };
+        let tune = self.idea.map_or(0.0, Idea::tune);
+        self.tune += (dt / 0.12).min(1.0) * (tune - self.tune);
+        let [deep, wait] = self.idea.map_or([1.0; 2], Idea::vibrato);
+        self.now += (dt / slow).min(1.0) * (self.weight + height - self.now);
         // A held note opens up, then settles.
         let t = self.note;
         let open = 1.4 * smooth((t - 0.3) / 0.9) - 1.2 * smooth((t - 1.6) / 2.0);
@@ -105,11 +126,12 @@ impl Performer {
         let hurry = v.end.map_or(0.0, |e| 0.07 * smooth(1.0 - e / 0.24));
         Moment {
             db: amount * db,
-            bend: amount * lean,
+            bend: amount * (lean + self.tune),
             vibrato: [
-                1.0 + amount * (0.3 * self.vibrato[0] + 0.3 * late - 0.15),
+                (1.0 + amount * (deep - 1.0)) * (1.0 + amount * (0.3 * self.vibrato[0] + 0.3 * late - 0.15)),
                 1.0 + amount * (0.045 * self.vibrato[1] + hurry),
             ],
+            wait: 1.0 + amount * (wait - 1.0),
         }
     }
 }
@@ -134,7 +156,7 @@ mod tests {
         let end: f32 = notes.iter().map(|n| n.0).sum();
         let (mut out, mut now) = (Vec::new(), 0.0);
         for (i, n) in notes.iter().enumerate() {
-            p.syllable(n.2, false, &mut rng);
+            p.syllable(n.2, false, None, &mut rng);
             for k in 0..(n.0 / DT) as usize {
                 let later = if n.0 - k as f32 * DT < 0.1 { notes.get(i + 1).map_or(n.1, |m| m.1) } else { n.1 };
                 let left = end - now;

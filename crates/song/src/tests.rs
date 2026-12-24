@@ -550,7 +550,7 @@ fn chords_sing_one_line_together() {
         let (p, _) = song(notes);
         let s = score::Score::build(&p, &|_, _| None);
         s.tracks[0].held.iter().map(|(_, _, e)| match e {
-            Event::NoteOn { syllable, .. } => *syllable,
+            Event::NoteOn { syllable, .. } => innards_dsp::singer::table::bare(*syllable),
             _ => 0,
         }).collect()
     };

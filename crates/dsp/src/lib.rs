@@ -54,3 +54,11 @@ pub(crate) static TABLES: &[&[KernelDef]] = &[
 pub fn syllable_ids(words: &[&str]) -> Vec<u32> {
     singer::assign(words).iter().map(singer::intern).collect()
 }
+
+/// The same for a part of which the notes are known: each number also carries
+/// how its note should be sung, planned with the whole line in view.
+pub fn planned_syllables(notes: &[singer::Sung], words: &[&str]) -> Vec<u32> {
+    let syllables = singer::assign(words);
+    let ideas = singer::lines::plan(notes, &syllables);
+    syllables.iter().zip(ideas).map(|(s, i)| i.onto(singer::intern(s))).collect()
+}

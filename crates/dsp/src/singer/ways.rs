@@ -6,7 +6,7 @@ use super::kernel::{Ctl, inp};
 
 /// Several at once are fine: a whispered word can fall off at its end.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Way(u8);
+pub struct Way(u16);
 
 impl Way {
     pub const PLAIN: Way = Way(0);
@@ -26,6 +26,8 @@ impl Way {
     pub const FALL: Way = Way(1 << 6);
     /// Half spoken: the pitch only hints at the note.
     pub const SAY: Way = Way(1 << 7);
+    /// What the line is about: the whole of it leads there and away again.
+    pub const POINT: Way = Way(1 << 8);
 
     pub const fn has(self, w: Way) -> bool {
         self.0 & w.0 != 0
@@ -52,7 +54,7 @@ const fn sign(way: Way, before: &'static str, after: &'static str, name: &'stati
     Sign { way, before, after, name, doc }
 }
 
-pub const SIGNS: [Sign; 8] = [
+pub const SIGNS: [Sign; 9] = [
     sign(Way::BELT, "", "!", "Belt it", "Loud and pressed, from the chest."),
     sign(Way::WHISPER, "(", ")", "Whisper", "Air alone, close to the ear."),
     sign(Way::SAY, "\"", "\"", "Half spoken", "The pitch only hints at the note, and sinks."),
@@ -61,6 +63,7 @@ pub const SIGNS: [Sign; 8] = [
     sign(Way::SCOOP, "/", "", "Scoop", "Slides up into the note."),
     sign(Way::FALL, "", "\\", "Fall off", "Drops away at the end of the note."),
     sign(Way::SHAKE, "", "~", "Shake", "Wide vibrato from the start."),
+    sign(Way::POINT, ">", "", "The line is about this", "The whole line leads up to this word."),
 ];
 
 /// A lyric without its signs, and what they said.
@@ -150,7 +153,7 @@ pub fn read_all(lyrics: &[&str]) -> (Vec<String>, Vec<Way>) {
         for s in SIGNS.iter().filter(|s| m.own.has(s.way)) {
             let last = (i..marked.len()).find(|&j| !holds(j)).unwrap_or(i);
             match s.way {
-                Way::BELT => put(word_start(i), word_end(i), s.way),
+                Way::BELT | Way::POINT => put(word_start(i), word_end(i), s.way),
                 Way::FLIP => put(i, word_end(i), s.way),
                 Way::SCOOP => put(i, i, s.way),
                 Way::FALL => put(last, last, s.way),
@@ -351,7 +354,7 @@ mod tests {
     fn ways(l: &[&str]) -> Vec<String> {
         let (core, ways) = read_all(l);
         assert!(core.iter().all(|c| !c.contains(['!', '*', '(', ')', '^', '/', '\\', '"'])), "{core:?}");
-        let short = |w: &Way| SIGNS.iter().zip("bwsgfcdv".chars()).filter(|(s, _)| w.has(s.way)).map(|x| x.1).collect();
+        let short = |w: &Way| SIGNS.iter().zip("bwsgfcdvp".chars()).filter(|(s, _)| w.has(s.way)).map(|x| x.1).collect();
         ways.iter().map(short).collect()
     }
 
@@ -359,7 +362,7 @@ mod tests {
     fn signs_are_read_and_taken_off() {
         let (core, _) = read_all(&["(hel-", "lo)", "/love~,", "-~", "*[AA M]*", "a/b", "~", "don't", "hel!-", "hey!?"]);
         assert_eq!(core, ["hel-", "lo", "love", "-", "[AA M]", "a/b", "~", "don't", "hel-", "hey"]);
-        assert_eq!(ways(&["love!", "(love)", "\"love\"", "*love*", "^love", "/love", "love\\", "love~"]), ["b", "w", "s", "g", "f", "c", "d", "v"]);
+        assert_eq!(ways(&["love!", "(love)", "\"love\"", "*love*", "^love", "/love", "love\\", "love~", ">love"]), ["b", "w", "s", "g", "f", "c", "d", "v", "p"]);
         assert_eq!(ways(&["love", "", "-", "~", "I", "love,"]), ["", "", "", "", "", ""]);
         assert_eq!(ways(&["*/love!*"]), ["bgc"]);
     }
@@ -401,7 +404,7 @@ mod tests {
         let mut rng = crate::Rng::new(9);
         let mut l: Vec<String> = line.iter().map(|s| s.to_string()).collect();
         for _ in 0..2000 {
-            let sign = &SIGNS[rng.next_u32() as usize % 8];
+            let sign = &SIGNS[rng.next_u32() as usize % SIGNS.len()];
             let (i, on) = (rng.next_u32() as usize % l.len(), rng.next_u32() & 1 == 1);
             l = mark(&l.iter().map(String::as_str).collect::<Vec<_>>(), &[i], sign, on);
             let refs: Vec<&str> = l.iter().map(String::as_str).collect();

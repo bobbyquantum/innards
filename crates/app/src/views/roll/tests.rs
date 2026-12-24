@@ -583,6 +583,25 @@ fn words_on_a_phone() {
 }
 
 #[test]
+fn one_says_what_a_line_is_about() {
+    let song = innards_content::songs::SONGS.iter().find(|s| s.id == "mouths").expect("a song");
+    let mut b = sized((song.build)(), "I sold the old piano", (1440, 900), false);
+    let about = |b: &mut Bed| {
+        let (notes, p) = (b.notes(), &b.shell.desk.p);
+        let i = innards_song::score::ideas(p, b.clip).iter().position(|i| i.is_some_and(|i| i.is_point())).expect("a plan");
+        notes[i].lyric.clone()
+    };
+    assert_eq!(about(&mut b), "sold");
+    let old = b.notes().into_iter().find(|n| n.lyric == "old").expect("old");
+    let at = b.cell(old.start - 60, old.key);
+    b.click(at).click_on("Sing it").run(2);
+    b.click_on("The line is about this   >la").run(2).shoot("what the line is about");
+    assert_eq!(about(&mut b), ">old");
+    b.undo();
+    assert_eq!(about(&mut b), "sold");
+}
+
+#[test]
 fn notes_stay_in_view_when_a_tablet_is_turned() {
     let song = innards_content::songs::SONGS.iter().find(|s| s.id == "mouths").expect("a song");
     let mut b = sized((song.build)(), "I sold the old piano", (820, 1180), true);

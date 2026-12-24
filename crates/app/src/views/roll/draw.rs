@@ -1,5 +1,6 @@
 //! The grid and the notes on it.
 
+use innards_dsp::singer::Idea;
 use innards_song::{Note, PPQ, Tick};
 use innards_ui::theme::{self, Hue};
 use innards_ui::widgets::{is_black, playhead};
@@ -7,6 +8,7 @@ use innards_ui::{Align, Color, Paint, Painter, Rect, Stroke, TextStyle, Ui, Vec2
 
 use super::gesture::Act;
 use super::scene::{Geo, Rows, Scene};
+use super::words::Intent;
 use super::{Face, Roll};
 use crate::desk::Desk;
 use crate::notes::harmony;
@@ -53,6 +55,9 @@ impl Roll {
             lines(p, s, geo, desk.grid.step);
             if self.prefs.others && !geo.rows.drums() {
                 self.draw_others(p, s, geo);
+            }
+            if face == Face::Words {
+                intent(p, s, geo, self.words.intent(&desk.p, s));
             }
             bounds(p, s, geo);
             let (from, to) = geo.visible();
@@ -278,6 +283,59 @@ impl Roll {
         ui.p.fill(r.centered(w, h + 8.0), 14.0, theme::FILM.alpha(0.75));
         for l in &lines {
             ui.p.text_in(at.take_top(20.0), Align::Center, l, &st);
+        }
+    }
+}
+
+/// How the singer means to sing the lines: a wave under the ruler that swells
+/// towards the word each of them is about, with a thread down to it.
+fn intent(p: &mut Painter, s: &Scene, geo: &Geo, plan: &Intent) {
+    let g = geo.grid;
+    if plan.amount <= 0.0 || g.h < 90.0 {
+        return;
+    }
+    let h = (g.h * 0.12).clamp(18.0, 40.0);
+    let base = g.y + h + 4.0;
+    let mut order: Vec<(&Note, Idea)> = s.notes.iter().zip(&plan.ideas).filter_map(|(n, i)| Some((n, (*i)?))).collect();
+    order.sort_by_key(|(n, _)| (n.start, std::cmp::Reverse(n.key)));
+    // A chord is sung as one.
+    order.dedup_by_key(|(n, _)| n.start);
+    let y = |i: Idea| base - h * (0.5 + 0.115 * i.db() * plan.amount.min(1.4)).clamp(0.06, 1.0);
+    let line = s.hue.base;
+    let mut from = 0;
+    while from < order.len() {
+        let to = (from + 1..order.len()).find(|k| order[*k].1.begins().is_some()).unwrap_or(order.len());
+        let of = &order[from..to];
+        from = to;
+        let (x0, x1) = (geo.px(of[0].0.start), geo.px(of[of.len() - 1].0.end()));
+        if x1 < g.x || x0 > g.right() {
+            continue;
+        }
+        // Through the middle of every note, level where it is.
+        let mut knots = vec![vec2(x0, base)];
+        knots.extend(of.iter().map(|(n, i)| vec2(geo.px(n.start + n.len / 2), y(*i))));
+        knots.push(vec2(x1, base));
+        let mut wave = Vec::with_capacity(8 * knots.len());
+        for w in knots.windows(2) {
+            let steps = (((w[1].x - w[0].x) / 3.0) as usize).clamp(1, 24);
+            wave.extend((0..steps).map(|k| {
+                let t = k as f32 / steps as f32;
+                vec2(w[0].x + t * (w[1].x - w[0].x), w[0].y + t * t * (3.0 - 2.0 * t) * (w[1].y - w[0].y))
+            }));
+        }
+        wave.push(vec2(x1, base));
+        p.area(&wave, base, line.alpha(0.26), line.alpha(0.02));
+        p.polyline(&wave, Stroke::new(1.25, line.alpha(0.7)));
+        if let Some(deep) = of[0].1.begins() {
+            // The breath before it, as singers write it.
+            p.text(x0 - 7.0, base - 2.0, "’", &theme::strong().size(10.0 + 5.0 * deep).color(theme::BONE_DIM));
+        }
+        for (n, i) in of.iter().filter(|(_, i)| i.is_point()).take(1) {
+            let c = vec2(geo.px(n.start + n.len / 2), y(*i));
+            if let Some(r) = geo.note(n, 0).filter(|r| r.y > c.y) {
+                p.line(c, vec2(c.x, r.y), Stroke::new(1.0, line.alpha(0.35)).dashed(2.0, 4.0));
+            }
+            p.with_glow(0.6, |p| p.circle(c, 2.6, s.hue.bright));
         }
     }
 }

@@ -12,6 +12,7 @@ mod kernel;
 pub mod mouth;
 mod offline;
 mod perform;
+pub mod lines;
 pub mod phone;
 pub mod presets;
 mod score;
@@ -27,6 +28,7 @@ pub mod ways;
 mod words;
 
 pub use kernel::{LOOK_AHEAD, phone_of};
+pub use lines::{Idea, Sung};
 pub use offline::{sing, sing_with};
 pub use phone::Phone;
 pub use presets::{CHOIR, PRESETS, Preset, preset};

@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use innards_dsp::singer::{Idea, Sung};
 use innards_dsp::{Sample, math};
 use innards_engine::{Curve, Event, Hand, ParamSpec, Unit};
 
@@ -122,7 +123,7 @@ impl Score {
             .all_tracks()
             .map(|t| {
                 let mut s = TrackScore { id: t.id, ..Default::default() };
-                notes(t, &mut s);
+                notes(t, &tempo, &mut s);
                 regions(t, p, &tempo, &mut s);
                 s.lanes = t.automation.iter().filter_map(|l| curves(l, slot)).collect();
                 s
@@ -132,13 +133,13 @@ impl Score {
     }
 }
 
-fn notes(t: &Track, s: &mut TrackScore) {
+fn notes(t: &Track, tempo: &TempoMap, s: &mut TrackScore) {
     let mut clips: Vec<_> = t.clips.iter().filter(|c| !c.muted).collect();
     clips.sort_by_key(|c| c.start);
     let mut all = Vec::new();
     for c in clips {
         let Some(notes) = c.notes() else { continue };
-        let syllable = syllables(notes);
+        let syllable = syllables(notes, |at| tempo.seconds((at - c.offset + c.start) as f64));
         for (on, off, i) in c.sounding() {
             let n = &notes[i];
             let key = (n.key as i32 + c.transpose as i32).clamp(0, 127) as u8;
@@ -172,10 +173,19 @@ fn notes(t: &Track, s: &mut TrackScore) {
     });
 }
 
+/// How the singer means to sing each note of a clip, see
+/// [`innards_dsp::singer::lines`]. Nothing for notes without words.
+pub fn ideas(p: &Project, clip: u64) -> Vec<Option<Idea>> {
+    let Some((_, c)) = p.clip(clip) else { return Vec::new() };
+    let tempo = p.tempo_map();
+    let ids = c.notes().map(|n| syllables(n, |at| tempo.seconds((at - c.offset + c.start) as f64)));
+    ids.unwrap_or_default().into_iter().map(Idea::of).collect()
+}
+
 /// What each note sings. The notes of a chord sing the same words together,
 /// so a choir's lyric reads as one line; a chord note with words of its own
 /// sings those in place of the others'.
-fn syllables(notes: &[Note]) -> Vec<u32> {
+fn syllables(notes: &[Note], seconds: impl Fn(Tick) -> f64) -> Vec<u32> {
     let mut out = vec![0; notes.len()];
     if notes.iter().all(|n| n.lyric.is_empty()) {
         return out;
@@ -193,7 +203,16 @@ fn syllables(notes: &[Note]) -> Vec<u32> {
     }
     let words = |c: &Vec<usize>| c.iter().map(|&i| notes[i].lyric.as_str()).find(|l| !l.is_empty()).unwrap_or("");
     let mut line: Vec<&str> = chords.iter().map(words).collect();
-    let shared = innards_dsp::syllable_ids(&line);
+    // A choir follows its highest part.
+    let tune: Vec<Sung> = chords
+        .iter()
+        .map(|c| {
+            let of = |f: fn(&Note) -> f32| c.iter().map(|&i| f(&notes[i])).fold(0.0, f32::max);
+            let end = c.iter().map(|&i| notes[i].end()).max().unwrap_or(0);
+            Sung { start: seconds(notes[c[0]].start), end: seconds(end), note: of(|n| n.key as f32), vel: of(|n| n.vel) }
+        })
+        .collect();
+    let shared = innards_dsp::planned_syllables(&tune, &line);
     for (at, chord) in chords.iter().enumerate() {
         for &i in chord {
             let own = notes[i].lyric.as_str();
@@ -201,7 +220,7 @@ fn syllables(notes: &[Note]) -> Vec<u32> {
                 shared[at]
             } else {
                 let others = std::mem::replace(&mut line[at], own);
-                let id = innards_dsp::syllable_ids(&line)[at];
+                let id = innards_dsp::planned_syllables(&tune, &line)[at];
                 line[at] = others;
                 id
             };

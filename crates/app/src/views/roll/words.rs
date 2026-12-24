@@ -3,8 +3,8 @@
 
 use std::sync::{Arc, Weak};
 
-use innards_dsp::singer::{self, SIGNS, Sign};
-use innards_song::{Note, Tick};
+use innards_dsp::singer::{self, Idea, SIGNS, Sign};
+use innards_song::{Note, Project, TempoPoint, Tick, Track};
 use innards_ui::widgets::{Button, Menu, MenuRow, TextField, TextStatus};
 use innards_ui::{Align, Icon, Key, Rect, Ui, rect, theme};
 
@@ -23,6 +23,7 @@ pub struct Words {
     on: Option<(usize, String)>,
     fresh: bool,
     said: Said,
+    intent: Intent,
 }
 
 /// How the notes' words are pronounced.
@@ -30,6 +31,18 @@ pub struct Words {
 struct Said {
     of: Weak<Vec<Note>>,
     phones: Vec<String>,
+}
+
+/// What the singer plans to do with the lines, see
+/// [`innards_dsp::singer::lines`].
+#[derive(Default)]
+pub(super) struct Intent {
+    of: Weak<Track>,
+    clip: u64,
+    tempo: Vec<TempoPoint>,
+    pub ideas: Vec<Option<Idea>>,
+    /// How much of it the voice follows; 0 also if it can't.
+    pub amount: f32,
 }
 
 impl Words {
@@ -40,6 +53,16 @@ impl Words {
     pub fn edit(&mut self, note: usize, s: &Scene) {
         self.on = s.notes.get(note).map(|n| (note, n.lyric.clone()));
         self.fresh = true;
+    }
+
+    pub(super) fn intent(&mut self, p: &Project, s: &Scene) -> &Intent {
+        let i = &mut self.intent;
+        if !std::ptr::eq(i.of.as_ptr(), Arc::as_ptr(&s.track)) || i.clip != s.id || i.tempo != p.tempo {
+            (i.of, i.clip, i.tempo) = (Arc::downgrade(&s.track), s.id, p.tempo.clone());
+            i.amount = s.track.instrument.as_ref().and_then(|d| d.param("phrasing")).unwrap_or(0.0);
+            i.ideas = if i.amount > 0.0 { innards_song::score::ideas(p, s.id) } else { Vec::new() };
+        }
+        i
     }
 
     /// Phones of each note, by its place in the list.
