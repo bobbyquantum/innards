@@ -283,7 +283,8 @@ Drive interactions with `innards_ui::Headless` in tests.
 * Commands are declared with `ui.command(Command::new(…).category(…).shortcut(…))`
   only while they apply; they then show up in the ⌘K palette by themselves.
   Taken everywhere: space, enter, r, l, k, f, ⌘ with n o s e z k b j t , . 1 2 3 ↑.
-  With "letter keys play notes" on, letters never arrive.
+  With "letter keys play notes" on, letters never arrive, except `r`, which
+  records while no note is held.
 * Esc first lets go of what a view holds (`wants_escape`), then goes up a level.
 * Nothing may allocate or compute per frame what it can cache (waveform peaks,
   layouts). Target: under 4 ms of CPU per frame for a song with 24 tracks.

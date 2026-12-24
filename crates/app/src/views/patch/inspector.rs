@@ -215,7 +215,8 @@ impl PatchView {
             ("H", "listen to the selected part"),
         ] {
             let r = c.row(21.0);
-            let w = ui.p.text_in(r, Align::Left, key, &theme::small().color(theme::BONE));
+            let key = ui.hands(key);
+            let w = ui.p.text_in(r, Align::Left, &key, &theme::small().color(theme::BONE));
             ui.p.text_in(rect(r.x + w + 8.0, r.y, r.w - w - 8.0, r.h), Align::Left, what, &theme::small().color(theme::BONE_DIM));
         }
     }

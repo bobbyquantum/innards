@@ -253,7 +253,7 @@ fn swept_time_can_be_deleted_and_inserted() {
     t.go();
     let (from, to) = (t.at(2, 1.0), t.at(2, 3.0));
     t.drag(from, to);
-    t.key("cmd+alt+i");
+    t.key("cmd+shift+enter");
     assert_eq!(t.p().end(), bar * 10);
     t.undoes_to(&before);
 }

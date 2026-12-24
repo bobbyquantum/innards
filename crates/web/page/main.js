@@ -470,8 +470,10 @@ class Program {
   keys() {
     const s = this.studio;
     // The browser and the system need these: reload, close, hide, tools.
+    // They go by the place of a letter where other scripts are on the keys.
+    const letter = (e) => (/^[^\x00-\x7f]$/.test(e.key) && /^Key[A-Z]$/.test(e.code) ? e.code[3] : e.key).toLowerCase();
     const theirs = (e, cmd) => {
-      const key = e.key.toLowerCase();
+      const key = letter(e);
       return /^f(5|11|12)$/.test(key) || (cmd && ('rwqh'.includes(key) || (key === 'm' && !e.shiftKey) || (e.altKey && /^Key[IJU]$/.test(e.code))));
     };
     this.on(window, 'keydown', (e) => {
@@ -480,7 +482,7 @@ class Program {
       if (e.isComposing || e.key === 'Process' || e.keyCode === 229) return;
       const cmd = mac ? e.metaKey : e.ctrlKey;
       if (theirs(e, cmd)) return;
-      if (cmd && e.key.toLowerCase() === 'v' && !e.altKey && !e.shiftKey) {
+      if (cmd && letter(e) === 'v' && !e.altKey && !e.shiftKey) {
         // The browser shows its clipboard only to a field that is pasted to.
         this.pasting = true;
         typed.focus({ preventScroll: true });
@@ -508,7 +510,11 @@ class Program {
       if (files.length) return this.drop(files, innerWidth / 2, innerHeight / 2);
       s.paste(e.clipboardData?.getData('text/plain') ?? '');
     });
+    // The field itself can't be seen, so the program draws it. With fingers
+    // in use touch.js gets there first.
+    this.on(typed, 'compositionupdate', (e) => s.preedit(e.data ?? ''));
     this.on(typed, 'compositionend', (e) => {
+      s.preedit('');
       if (e.data) s.text(e.data);
       typed.value = '';
     });

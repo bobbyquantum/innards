@@ -502,7 +502,8 @@ impl Shell {
                 let mut row = r.take_top(20.0);
                 ui.p.text_in(row, Align::Left, "Turn them on with", &theme::small().color(theme::BONE_DIM));
                 row.take_left(104.0);
-                super::steps::key_cap(ui, row, "⇧⌘K");
+                let key = innards_ui::Shortcut::parse("cmd+shift+k").map_or(String::new(), |s| s.to_string());
+                super::steps::key_cap(ui, row, &key);
                 r.take_top(6.0);
                 keys.picture(ui, r.take_top(126.0), &desk.p.key);
                 r.take_top(14.0);

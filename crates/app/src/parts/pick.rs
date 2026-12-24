@@ -121,7 +121,7 @@ impl Picker {
             r.take_top(8.0);
             let mut foot = r.take_bottom(28.0);
             r.take_bottom(8.0);
-            let file = Button::new("From a file…").with_icon(Icon::Folder).tip("From a file", "A WAV file from your disk. You can also drop one here from the Finder.");
+            let file = Button::new("From a file…").with_icon(Icon::Folder).tip("From a file", if innards_host::WEB { "A WAV file from your disk. You can also drop one here from a folder." } else { "A WAV file from your disk. You can also drop one here from the Finder." });
             let w = file.width(ui, 28.0);
             if file.show(ui, foot.take_left(w)).clicked {
                 desk.wants_file = self.to.clone();

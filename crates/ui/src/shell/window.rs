@@ -15,9 +15,9 @@ use winit::window::{CursorIcon, Fullscreen, Theme, Window, WindowId};
 
 use crate::geom::{Rect, Vec2, vec2};
 use crate::shell::awake::Awake;
-use crate::shell::surface::Surface;
+use crate::shell::surface::{Shown, Surface};
 use crate::shell::{App, Driver};
-use crate::ui::{Cursor, Event, Key, KeyEvent, Mods, MouseButton, SystemClipboard, Waker};
+use crate::ui::{Cursor, Event, Key, KeyEvent, Mods, MouseButton, SystemClipboard, Waker, latin};
 
 /// How the window looks at first.
 #[derive(Clone, Debug)]
@@ -49,6 +49,9 @@ const DROP_PATIENCE: Duration = Duration::from_millis(120);
 
 /// Before the next try to draw when the system refused.
 const BREATH: Duration = Duration::from_millis(50);
+/// Frames of a window that nobody can see: nothing waits for a display then,
+/// but the program still has to look after the sound and its files.
+const UNSEEN: Duration = Duration::from_millis(100);
 
 struct Shell<'a> {
     app: &'a mut dyn App,
@@ -153,17 +156,28 @@ impl Shell<'_> {
         let now = 1.0 + self.start.elapsed().as_secs_f64();
         self.driver.ui.set_full_screen(Some(window.fullscreen().is_some()));
         self.driver.run(self.app, size, scale, now);
-        let drawn = self.surface.as_mut().is_none_or(|s| s.present(&mut self.driver, || window.pre_present_notify()));
-        self.obey(el, &window, now);
-        if !drawn {
+        let shown = self.surface.as_mut().map_or(Shown::Yes, |s| s.present(&mut self.driver, || window.pre_present_notify()));
+        self.obey(el, &window);
+        self.next_frame(&window, now, shown);
+    }
+
+    fn next_frame(&mut self, window: &Window, now: f64, shown: Shown) {
+        let wanted = self.driver.ui.out.redraw_at.map(|at| Duration::from_secs_f64((at - now).max(0.0)));
+        let wait = match shown {
+            Shown::Yes => wanted,
             // Not at once: it may go on like this for a while.
-            let again = Instant::now() + BREATH;
-            self.wake_at = Some(self.wake_at.map_or(again, |t| t.min(again)));
+            Shown::Again => Some(BREATH),
+            Shown::Hidden => wanted.map(|w| w.max(UNSEEN)),
+        };
+        let at_once = wait.is_some_and(|w| w <= Duration::from_millis(2));
+        if at_once {
+            window.request_redraw();
         }
+        self.wake_at = wait.filter(|_| !at_once).map(|w| Instant::now() + w);
     }
 
     /// Carry out what the frame asked of the window.
-    fn obey(&mut self, el: &ActiveEventLoop, window: &Window, now: f64) {
+    fn obey(&mut self, el: &ActiveEventLoop, window: &Window) {
         let out = &mut self.driver.ui.out;
         if out.quit {
             el.exit();
@@ -203,15 +217,6 @@ impl Shell<'_> {
         }
         if zoom {
             window.set_maximized(!window.is_maximized());
-        }
-        self.wake_at = None;
-        match self.driver.ui.out.redraw_at {
-            Some(at) if at <= now + 0.002 => window.request_redraw(),
-            Some(at) => {
-                let wait = Duration::from_secs_f64(at - now);
-                self.wake_at = Some(Instant::now() + wait);
-            }
-            None => {}
         }
     }
 
@@ -292,6 +297,12 @@ impl ApplicationHandler for Shell<'_> {
                 self.redraw(el);
             }
             WindowEvent::RedrawRequested => self.redraw(el),
+            WindowEvent::Occluded(false) => {
+                // What is there may be old.
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
             WindowEvent::ModifiersChanged(m) => {
                 self.mods = m.state();
                 self.input(Event::Mods(self.mods()));
@@ -416,7 +427,7 @@ fn translate(e: &winit::event::KeyEvent) -> Option<Key> {
                 _ => None,
             };
             let c = plain.filter(|c| c.is_alphanumeric()).or(typed)?;
-            return Some(Key::Char(c.to_lowercase().next().unwrap_or(c)));
+            return Some(Key::Char(latin(c, position(e.physical_key))));
         }
     };
     Some(match named {

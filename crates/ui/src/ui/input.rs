@@ -185,6 +185,13 @@ impl Shortcut {
         key.map(|key| Self { mods, key })
     }
 
+    /// The key is this one going by its place on the keyboard: where digits
+    /// need shift, as in France, they are still the keys of digits.
+    pub(crate) fn matches_digit(&self, e: &KeyEvent) -> bool {
+        let digit = e.position.filter(char::is_ascii_digit);
+        digit.is_some_and(|c| self.matches(&KeyEvent { key: Key::Char(c), ..*e }))
+    }
+
     pub fn matches(&self, e: &KeyEvent) -> bool {
         // Characters that need shift to type ('?', '+') carry it themselves.
         let symbol = matches!(self.key, Key::Char(c) if !c.is_alphanumeric());
@@ -198,6 +205,18 @@ impl Shortcut {
         };
         e.pressed && e.key == self.key && mods == self.mods
     }
+}
+
+/// What a key is for shortcuts. Letters of other scripts count as those in
+/// their place on a US keyboard, as in other programs.
+pub(crate) fn latin(c: char, position: Option<char>) -> char {
+    let c = if c.is_ascii() { c } else { position.unwrap_or(c) };
+    c.to_lowercase().next().unwrap_or(c)
+}
+
+/// The signs on the keys of a Mac, in the words of other keyboards.
+pub(crate) fn in_words(text: &str) -> String {
+    [("⌘ G", "Ctrl+G"), ("⌘", "Ctrl"), ("⌥", "Alt"), ("⇧", "Shift")].iter().fold(text.into(), |t, (sign, word)| t.replace(sign, word))
 }
 
 impl std::fmt::Display for Shortcut {
@@ -245,6 +264,9 @@ mod tests {
             mods: Mods::NONE,
             ..e
         }));
+        assert_eq!(latin('я', Some('z')), 'z');
+        assert_eq!((latin('S', Some('o')), latin('§', None), latin('.', Some('e'))), ('s', '§', '.'));
+        assert_eq!(in_words("⌥-click, or ⌘ G and ⇧ or ⌘"), "Alt-click, or Ctrl+G and Shift or Ctrl");
         assert_eq!(Shortcut::parse("f12").unwrap().key, Key::F(12));
         assert!(Shortcut::parse("cmd+wat").is_none());
     }

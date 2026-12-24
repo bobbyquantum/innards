@@ -27,6 +27,7 @@ pub use system_clipboard::SystemClipboard;
 pub use command::{Command, CommandInfo};
 pub use id::Id;
 pub(crate) use id::IdSource;
+pub(crate) use input::latin;
 pub use input::{Cursor, Event, Key, KeyEvent, Mods, MouseButton, Shortcut};
 pub use popup::Placement;
 pub(crate) use popup::popup_plate;
@@ -136,6 +137,8 @@ pub struct Ui {
     fingers: touch::Fingers,
     keys: Vec<(KeyEvent, bool)>,
     keys_down: Vec<Key>,
+    /// The window lost the keyboard since the last frame.
+    focus_lost: bool,
     text: Vec<TextInput>,
     preedit: String,
     scroll: Vec2,
@@ -203,6 +206,7 @@ impl Ui {
             fingers: Default::default(),
             keys: Vec::new(),
             keys_down: Vec::new(),
+            focus_lost: false,
             text: Vec::new(),
             preedit: String::new(),
             scroll: Vec2::ZERO,
@@ -272,6 +276,7 @@ impl Ui {
         self.ids.truncate(1);
         self.names.clear();
         self.keys.clear();
+        self.focus_lost = false;
         self.text.clear();
         self.scroll = Vec2::ZERO;
         self.pointer_moved = false;
@@ -355,6 +360,8 @@ impl Ui {
             Event::FocusLost => {
                 self.mods = Mods::NONE;
                 self.keys_down.clear();
+                self.focus_lost = true;
+                self.preedit.clear();
                 self.fingers.forget();
                 self.button(MouseButton::Primary, false);
                 self.button(MouseButton::Middle, false);
@@ -891,6 +898,12 @@ impl Ui {
     /// `key` is being held down.
     pub fn is_key_down(&self, key: Key) -> bool {
         self.keys_down.contains(&key)
+    }
+    /// Every key that is pressed or let go is heard of. Not while someone is
+    /// typing text, a popup is above or the window has just lost the
+    /// keyboard: what is held down then has to be let go of.
+    pub fn hears_keys(&self) -> bool {
+        !self.is_typing() && self.keys_reach() && !self.focus_lost
     }
     /// All unused key events of this frame, for playing notes. Empty while
     /// someone is typing text.

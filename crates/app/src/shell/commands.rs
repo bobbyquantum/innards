@@ -178,7 +178,7 @@ impl Shell {
             self.views.browser.find = self.browser_open;
         }
         if ui.command(v("Visualiser").shortcut(SHOW_KEY).icon(Icon::Eye)) {
-            self.show.toggle();
+            self.show.toggle(ui);
         }
         if ui.command(v("Dock").shortcut("cmd+j").icon(Icon::ChevronDown)) {
             self.dock_open = !self.dock_open;

@@ -10,9 +10,9 @@ use anyhow::Result;
 use innards_host::time::Instant;
 
 use crate::geom::{Vec2, vec2};
-use crate::shell::surface::Surface;
+use crate::shell::surface::{Shown, Surface};
 use crate::shell::{App, Driver};
-use crate::ui::{Cursor, Event, Key, KeyEvent, Mods, MouseButton, SystemClipboard, Touch, Waker};
+use crate::ui::{Cursor, Event, Key, KeyEvent, Mods, MouseButton, SystemClipboard, Touch, Waker, latin};
 
 /// A canvas of the page.
 type Canvas = wgpu::SurfaceTarget<'static>;
@@ -118,7 +118,7 @@ impl<A: App> Page<A> {
         let size = vec2(self.size.0 as f32 / self.scale, self.size.1 as f32 / self.scale);
         self.driver.run(&mut self.app, size, self.scale, now);
         let start = Instant::now();
-        let drawn = self.surface.present(&mut self.driver, || ());
+        let drawn = self.surface.present(&mut self.driver, || ()) != Shown::Again;
         let painting = self.painting.clone();
         self.surface.on_painted(move || painting.store(start.elapsed().as_micros() as u32, Ordering::Relaxed));
         let out = &mut self.driver.ui.out;
@@ -205,6 +205,11 @@ impl<A: App> Page<A> {
         }
     }
 
+    /// Text that an input method is still working on.
+    pub fn preedit(&mut self, text: &str) {
+        self.push(Event::Preedit(text.into()));
+    }
+
     /// Text from an input method.
     pub fn text(&mut self, text: &str) {
         self.push(Event::Text(text.into()));
@@ -267,7 +272,7 @@ fn translate(key: &str, code: &str, mods: Mods) -> Option<Key> {
         }
         let on_key = position(code).filter(|c| c.is_ascii_alphanumeric());
         let c = if mods.alt || (mods.shift && c.is_ascii_punctuation() && mods.cmd) { on_key.unwrap_or(c) } else { c };
-        return Some(Key::Char(c.to_lowercase().next().unwrap_or(c)));
+        return Some(Key::Char(latin(c, position(code))));
     }
     Some(match key {
         "Enter" => Key::Enter,

@@ -204,6 +204,8 @@ impl<'a> TextField<'a> {
             }
         }
         let status = self.edit(ui, id, &resp, inner, text, &mut s, &mut edit);
+        // Esc brings back another text, which may be shorter.
+        s.editor.clamp(text);
         s.fresh &= s.editor.selection() == (0..text.chars().count());
         self.draw(ui, resp.focused, inner, text, &mut s);
         s.focused = resp.focused && status == TextStatus::Editing;

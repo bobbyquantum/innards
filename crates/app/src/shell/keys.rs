@@ -2,7 +2,7 @@
 
 use innards_song::Event;
 use innards_ui::widgets::{KeyPlay, Piano};
-use innards_ui::{Align, Icon, Rect, Sense, Tip, Ui, layer, rect, theme};
+use innards_ui::{Align, Icon, Key, Rect, Sense, Tip, Ui, layer, rect, theme};
 
 use crate::desk::Desk;
 
@@ -19,6 +19,10 @@ pub struct Keys {
     velocity: f32,
     /// Position on the keyboard → note, so that releases find their note.
     held: Vec<(char, u8)>,
+    /// What fingers hold on the keyboard of the screen, and whether that was
+    /// there in the last frame.
+    fingered: Vec<u8>,
+    shown: bool,
     /// Notes played since they were switched on: the picture goes once it is
     /// clear how this works.
     played: u32,
@@ -26,21 +30,33 @@ pub struct Keys {
     known: bool,
 }
 
+/// The one letter that is a command also while the others play.
+const RECORD: char = 'r';
+
 /// So many notes explain the picture.
 const LEARNT: u32 = 12;
 
 impl Default for Keys {
     fn default() -> Self {
-        Self { on: false, base: 60, velocity: 0.8, held: Vec::new(), played: 0, known: false }
+        Self { on: false, base: 60, velocity: 0.8, held: Vec::new(), fingered: Vec::new(), shown: false, played: 0, known: false }
     }
 }
 
 impl Keys {
     pub fn play(&mut self, ui: &mut Ui, desk: &Desk) {
+        if !std::mem::take(&mut self.shown) {
+            for key in std::mem::take(&mut self.fingered) {
+                self.send(desk, Event::off(key));
+            }
+        }
         if !self.on {
             self.played = 0;
             self.release(desk);
             return;
+        }
+        if !ui.hears_keys() {
+            // Nobody would tell that they are let go.
+            return self.release(desk);
         }
         for e in ui.key_events() {
             let Some(c) = e.position else { continue };
@@ -60,7 +76,11 @@ impl Keys {
                 'x' => self.base = (self.base + 12).min(96),
                 'c' => self.velocity = (self.velocity - 0.1).max(0.1),
                 'v' => self.velocity = (self.velocity + 0.1).min(1.0),
-                _ if step.is_none() => continue,
+                // Recording is what one plays for. It is easily brushed
+                // between two notes, though.
+                _ if e.key == Key::Char(RECORD) && self.held.is_empty() => continue,
+                // The other letters do nothing: they are too close.
+                _ if step.is_none() && !c.is_alphabetic() => continue,
                 _ => {}
             }
             ui.consume_key(e.key);
@@ -101,11 +121,19 @@ impl Keys {
         let hue = track.map_or(theme::NEUTRAL, |t| crate::parts::hue_of(t));
         let played = Piano::new("keys").hue(hue).range(first as u8, last as u8).show(ui, x).played;
         ui.name("keyboard", x);
+        self.shown = true;
         for k in played {
-            self.send(desk, match k {
-                KeyPlay::On(key, vel) => Event::on(key, vel),
-                KeyPlay::Off(key) => Event::off(key),
-            });
+            let e = match k {
+                KeyPlay::On(key, vel) => {
+                    self.fingered.push(key);
+                    Event::on(key, vel)
+                }
+                KeyPlay::Off(key) => {
+                    self.fingered.retain(|k| *k != key);
+                    Event::off(key)
+                }
+            };
+            self.send(desk, e);
         }
     }
 
@@ -158,6 +186,7 @@ impl Keys {
                     'x' => "oct +",
                     'c' => "soft",
                     'v' => "loud",
+                    RECORD => "rec",
                     _ => "",
                 };
                 let held = self.held.iter().any(|h| h.0 == c);

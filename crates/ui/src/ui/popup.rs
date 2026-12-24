@@ -86,7 +86,8 @@ impl Ui {
     pub fn open_popup(&mut self, id: Id, anchor: Rect) {
         self.open(id, anchor, false);
     }
-    pub(crate) fn modal_open(&self) -> bool {
+    /// A dialog is open; another one would take its place.
+    pub fn modal_open(&self) -> bool {
         self.popups.stack.iter().any(|o| o.modal)
     }
     pub(crate) fn open_modal(&mut self, id: Id) {

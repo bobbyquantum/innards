@@ -104,8 +104,8 @@ impl Ui {
         } else {
             let anchor = self.p.to_window().apply_rect(resp.rect);
             let mut tip = tip();
+            tip.text = self.hands(&tip.text).into_owned();
             if self.is_touch() {
-                tip.text = self.hands(&tip.text).into_owned();
                 tip.shortcut.clear();
             }
             self.tooltip.shown = Some((tip, anchor));

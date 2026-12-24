@@ -1,7 +1,7 @@
 //! The sheet with all shortcuts, opened with `?`.
 
 use innards_ui::theme;
-use innards_ui::{Align, Command, Rect, Ui, vec2};
+use innards_ui::{Align, Command, Rect, Shortcut, Ui, vec2};
 
 use super::Shell;
 use super::steps::key_cap;
@@ -39,24 +39,42 @@ struct Group {
     name: String,
     /// Things to do with the hand rather than keys.
     gestures: bool,
-    /// Key and what it does.
-    lines: Vec<(String, String)>,
+    lines: Vec<Line>,
+}
+
+struct Line {
+    key: String,
+    does: String,
+    /// Not at the moment, e.g. because nothing is selected.
+    off: bool,
+}
+
+/// Those that no command stands for.
+fn always() -> [Line; 2] {
+    let line = |key: &str, does: &str| Line { key: Shortcut::parse(key).map_or(String::new(), |s| s.to_string()), does: does.into(), off: false };
+    [line("cmd+k", "Find any command"), line("escape", "Back, or up one level")]
 }
 
 fn groups(ui: &Ui) -> Vec<Group> {
     let mut out: Vec<Group> = Vec::new();
-    for c in ui.commands() {
+    for (c, on) in ui.all_commands() {
         let Some(s) = &c.shortcut else { continue };
         let name = if c.category.is_empty() { "Here" } else { &c.category };
-        let line = (s.to_string(), c.name.clone());
+        let line = Line { key: s.to_string(), does: c.name.clone(), off: !on };
         match out.iter_mut().find(|g| g.name == name) {
             Some(g) => g.lines.push(line),
             None => out.push(Group { name: name.into(), gestures: false, lines: vec![line] }),
         }
     }
+    if out.iter().all(|g| g.name != "App") {
+        out.push(Group { name: "App".into(), gestures: false, lines: Vec::new() });
+    }
+    if let Some(g) = out.iter_mut().find(|g| g.name == "App") {
+        g.lines.splice(0..0, always());
+    }
     let place = |g: &Group| ORDER.iter().position(|o| *o == g.name).unwrap_or(ORDER.len());
     out.sort_by_key(place);
-    let hands = |all: &[(&str, &str)]| all.iter().map(|(k, t)| (k.to_string(), t.to_string())).collect();
+    let hands = |all: &[(&str, &str)]| all.iter().map(|(k, t)| Line { key: ui.hands(k).into(), does: ui.hands(t).into(), off: false }).collect();
     if ui.is_touch() {
         out.insert(0, Group { name: "Fingers".into(), gestures: true, lines: hands(&FINGERS) });
     } else {
@@ -125,7 +143,7 @@ fn column(ui: &mut Ui, mut r: Rect, groups: &[Group]) {
         let hair = ui.p.hair();
         ui.p.hline(r.x, r.right(), head.bottom(), hair, theme::EDGE);
         r.skip_top(4.0);
-        for (key, what) in &g.lines {
+        for Line { key, does: what, off } in &g.lines {
             let mut line = r.take_top(LINE);
             if g.gestures {
                 let w = ui.p.text_in(line, Align::Left, key, &theme::small().color(theme::BONE));
@@ -134,13 +152,15 @@ fn column(ui: &mut Ui, mut r: Rect, groups: &[Group]) {
                 ui.p.text_in(line, Align::Left, &what, &theme::small().color(theme::BONE_DIM));
                 continue;
             }
-            let mut keys = line.take_right(58.0);
-            let st = theme::small().size(11.0);
-            let w = (ui.p.text_width(key, &st) + 10.0).max(18.0);
+            let w = (ui.p.text_width(key, &theme::small().size(11.0)) + 10.0).max(18.0);
+            // In words, as on other keyboards, they take more than usual.
+            let mut keys = line.take_right(w.max(58.0));
             keys.x = keys.right() - w;
-            key_cap(ui, keys, key);
-            let what = ui.p.ellipsize(what, &theme::body(), line.w);
-            ui.p.text_in(line, Align::Left, &what, &theme::body().size(12.5));
+            ui.opacity(if *off { 0.45 } else { 1.0 }, |ui| {
+                key_cap(ui, keys, key);
+                let what = ui.p.ellipsize(what, &theme::body(), line.w);
+                ui.p.text_in(line, Align::Left, &what, &theme::body().size(12.5));
+            });
         }
         r.skip_top(4.0);
     }

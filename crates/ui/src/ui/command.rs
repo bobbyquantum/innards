@@ -77,6 +77,10 @@ pub struct CommandInfo {
 pub(super) struct Registry {
     building: Vec<CommandInfo>,
     listed: Vec<CommandInfo>,
+    /// Those that can't be used now, and before how many of `listed` they
+    /// were declared.
+    building_off: Vec<(usize, CommandInfo)>,
+    off: Vec<(usize, CommandInfo)>,
     hidden: Vec<Shortcut>,
     building_hidden: Vec<Shortcut>,
     invoked: Option<Id>,
@@ -90,6 +94,7 @@ impl Registry {
     pub fn end(&mut self) {
         self.listed = std::mem::take(&mut self.building);
         self.hidden = std::mem::take(&mut self.building_hidden);
+        self.off = std::mem::take(&mut self.building_off);
     }
     pub fn uses(&self, k: &KeyEvent) -> bool {
         let shown = self.listed.iter().filter_map(|c| c.shortcut.as_ref());
@@ -131,7 +136,7 @@ impl Ui {
     /// text field; while a dialog or popup is open, shortcuts only work for
     /// commands declared inside it.
     pub fn command(&mut self, c: Command) -> bool {
-        if !c.enabled {
+        if c.hidden && !c.enabled {
             return false;
         }
         let id = Id::new(("command", c.category, c.name));
@@ -141,13 +146,18 @@ impl Ui {
             parsed
         });
         if !c.hidden {
-            self.commands.building.push(CommandInfo {
+            let info = CommandInfo {
                 id,
                 name: c.name.to_string(),
                 category: c.category.to_string(),
                 shortcut,
                 icon: c.icon,
-            });
+            };
+            if !c.enabled {
+                self.commands.building_off.push((self.commands.building.len(), info));
+                return false;
+            }
+            self.commands.building.push(info);
         } else if let Some(s) = shortcut {
             self.commands.building_hidden.push(s);
         }
@@ -163,10 +173,12 @@ impl Ui {
         if digit && self.digits_wanted.is_some() {
             return false;
         }
+        let commands = &self.commands;
+        let ours = |k: &KeyEvent| s.matches(k) || s.matches_digit(k) && !commands.uses(k);
         let hit = self
             .keys
             .iter_mut()
-            .find(|(k, used)| !used && s.matches(k) && (c.repeats || !k.repeat));
+            .find(|(k, used)| !used && (c.repeats || !k.repeat) && ours(k));
         if let Some((_, used)) = hit {
             *used = true;
             self.request_redraw();
@@ -175,9 +187,23 @@ impl Ui {
         false
     }
 
-    /// The commands declared in the last frame.
+    /// The commands declared in the last frame that can be used.
     pub fn commands(&self) -> &[CommandInfo] {
         &self.commands.listed
+    }
+    /// All of them in the order they were declared, and whether they can be
+    /// used.
+    pub fn all_commands(&self) -> Vec<(&CommandInfo, bool)> {
+        let mut off = self.commands.off.iter().peekable();
+        let mut all = Vec::new();
+        for (i, c) in self.commands.listed.iter().enumerate() {
+            while let Some((_, o)) = off.next_if(|o| o.0 <= i) {
+                all.push((o, false));
+            }
+            all.push((c, true));
+        }
+        all.extend(off.map(|(_, o)| (o, false)));
+        all
     }
     /// Run a command as if its shortcut had been pressed, in the next frame.
     pub fn invoke(&mut self, id: Id) {

@@ -297,7 +297,8 @@ impl Ui {
     /// A dialog in the middle of the window that blocks everything else
     /// while `open`. Esc, the cross in its corner and a click beside it set
     /// `open` to false, so closing must always be harmless. `f` draws into
-    /// the inside, below the title.
+    /// the inside, below the title. If Enter does the main thing there, ask
+    /// for it after all buttons: it may belong to the one with the focus.
     ///
     /// Use it rarely: prefer doing things at once with undo.
     pub fn modal<R>(
@@ -325,6 +326,13 @@ impl Ui {
         let need = size.y - 48.0 - 34.0 + if self.window().w < size.x { 34.0 } else { 0.0 };
         let size = if small { vec2(size.x, need + 34.0 + 2.0 * edge) } else { size };
         let out = self.modal_plate(id, size, None, |ui, r| {
+            // Enter on the cross is meant for it, not for what the dialog
+            // does with Enter.
+            let cross_id = IdSource::new((title, "close dialog")).resolve(ui);
+            let left = ui.has_focus(cross_id) && ui.key_pressed(Key::Enter);
+            if left {
+                ui.consume_key(Key::Enter);
+            }
             let mut inner = r.inset(edge);
             let head = inner.take_top(20.0);
             ui.p.text_in(head, Align::Left, title, &theme::title());
@@ -343,7 +351,7 @@ impl Ui {
             });
             let cross = rect(r.right() - 44.0, head.center().y - 15.0, 30.0, 30.0);
             let b = Button::icon(Icon::Close).id((title, "close dialog")).ghost();
-            (out, b.tip_key("Close", "", "esc").show(ui, cross).clicked)
+            (out, b.tip_key("Close", "", "esc").show(ui, cross).clicked || left)
         });
         let closed = out.as_ref().is_some_and(|(_, closed)| *closed);
         let out = out.map(|(out, _)| out);

@@ -383,6 +383,11 @@ impl Studio {
         self.page.text(text);
     }
 
+    /// Text that an input method is still working on; empty when it is done.
+    pub fn preedit(&mut self, text: &str) {
+        self.page.preedit(text);
+    }
+
     pub fn paste(&mut self, text: &str) {
         self.page.paste(text);
     }

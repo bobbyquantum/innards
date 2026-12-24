@@ -249,12 +249,17 @@ impl Ui {
         self.fingers.type_into.take_if(|i| *i == id).is_some()
     }
 
-    /// Texts say what to do with a mouse; this is the same for fingers.
+    /// Texts say what to do with a mouse and the keyboard of a Mac; this is
+    /// the same for fingers and for other keyboards.
     pub fn hands<'a>(&self, text: &'a str) -> Cow<'a, str> {
-        if !self.fingers.on || !WORDS.iter().any(|w| text.contains(w.0)) {
-            return text.into();
+        let mut text = Cow::from(text);
+        if self.fingers.on && WORDS.iter().any(|w| text.contains(w.0)) {
+            text = WORDS.iter().fold(text.into_owned(), |t, (mouse, finger)| t.replace(mouse, finger)).into();
         }
-        WORDS.iter().fold(text.to_string(), |t, (mouse, finger)| t.replace(mouse, finger)).into()
+        if !innards_host::has_command_key() && text.contains(['⌘', '⌥', '⇧']) {
+            text = super::input::in_words(&text).into();
+        }
+        text
     }
 
     /// A mouse is in use.

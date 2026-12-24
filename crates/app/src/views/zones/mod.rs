@@ -143,7 +143,7 @@ impl Zones {
         let mut r = r.inset_xy(16.0, 8.0);
         let w = ui.p.text_in(r, Align::Left, "Sounds on the keys", &theme::title());
         r.skip_left(w + 14.0);
-        let add = Button::new("Add a sound…").with_icon(Icon::Plus).tip("Add a sound", "On the next free key. Or drop one on a key, from the browser or the Finder.");
+        let add = Button::new("Add a sound…").with_icon(Icon::Plus).tip("Add a sound", if innards_host::WEB { "On the next free key. Or drop one on a key, from the browser here or a folder." } else { "On the next free key. Or drop one on a key, from the browser or the Finder." });
         let aw = add.width(ui, r.h);
         let at = r.take_right(aw);
         if add.show(ui, at).clicked {

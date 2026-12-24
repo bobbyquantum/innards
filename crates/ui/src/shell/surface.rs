@@ -6,6 +6,16 @@ use crate::gfx::Renderer;
 use crate::gfx::renderer::open_device;
 use crate::shell::Driver;
 
+/// What became of a frame.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Shown {
+    Yes,
+    /// There was nothing to draw on; there may be in a moment.
+    Again,
+    /// Nobody can see the window: it is covered, or put away.
+    Hidden,
+}
+
 /// `T` is the window; it can be asked for another surface if one is lost.
 pub struct Surface<T> {
     window: T,
@@ -72,15 +82,14 @@ impl<T: Into<wgpu::SurfaceTarget<'static>> + Clone> Surface<T> {
         self.surface.configure(&self.renderer.device, &self.config);
     }
 
-    /// Returns false if there was nothing to draw on; try again then. Calls
-    /// `soon` just before the frame is shown.
-    pub fn present(&mut self, driver: &mut Driver, soon: impl FnOnce()) -> bool {
+    /// Calls `soon` just before the frame is shown.
+    pub fn present(&mut self, driver: &mut Driver, soon: impl FnOnce()) -> Shown {
         use wgpu::CurrentSurfaceTexture as T;
         let frame = match self.surface.get_current_texture() {
             T::Success(f) | T::Suboptimal(f) => f,
             T::Outdated => {
                 self.surface.configure(&self.renderer.device, &self.config);
-                return false;
+                return Shown::Again;
             }
             // Setting it up again is not enough then.
             T::Lost => {
@@ -88,17 +97,16 @@ impl<T: Into<wgpu::SurfaceTarget<'static>> + Clone> Surface<T> {
                     self.surface = s;
                     self.surface.configure(&self.renderer.device, &self.config);
                 }
-                return false;
+                return Shown::Again;
             }
-            // Hidden: drawing resumes with the next event.
-            T::Occluded => return true,
-            _ => return false,
+            T::Occluded => return Shown::Hidden,
+            _ => return Shown::Again,
         };
         let view = frame.texture.create_view(&Default::default());
         let size = (self.config.width, self.config.height);
         self.renderer.render(&mut driver.ui.p, &view, size);
         soon();
         self.renderer.queue.present(frame);
-        true
+        Shown::Yes
     }
 }

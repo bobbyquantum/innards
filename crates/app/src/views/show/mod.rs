@@ -67,9 +67,8 @@ impl Show {
         *self = Self { on: true, ..Self::default() };
     }
 
-    pub fn toggle(&mut self) {
-        self.on = !self.on;
-        self.since = None;
+    pub fn toggle(&mut self, ui: &mut Ui) {
+        if self.on { self.leave(ui) } else { self.open() }
     }
 
     /// There is a song, and nobody went elsewhere.

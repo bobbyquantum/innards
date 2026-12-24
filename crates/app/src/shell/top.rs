@@ -443,7 +443,7 @@ impl Shell {
         }
         let (lo, hi) = self.keys.range();
         let tip = format!(
-            "Letters play {} to {}. Z and X change the octave, C and V the strength.",
+            "Letters play {} to {}. Z and X change the octave, C and V the strength, R records.",
             self.desk.p.key.note_name(lo),
             self.desk.p.key.note_name(hi)
         );
