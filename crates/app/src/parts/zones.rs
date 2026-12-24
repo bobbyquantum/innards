@@ -25,6 +25,7 @@ pub enum At {
     /// What a key plays, with all its layers; a free key gets a zone.
     Pad(u8),
     /// Where nothing plays yet: a key, and how hard it is struck in percent.
+    /// One recording for all keys makes room there.
     Gap(u8, u8),
     /// One zone, by its place in the list.
     Zone(usize),
@@ -134,6 +135,31 @@ fn gap(zones: &[Zone], key: u8, v: f32) -> (f32, f32) {
     (if below > 0.0 { below + 0.001 } else { 0.0 }, if above < 1.0 { above - 0.001 } else { 1.0 })
 }
 
+/// One recording for the whole keyboard, written as a zone that can be edited.
+pub fn spelled_out(c: &mut Config, root: f32, looped: bool) {
+    if let Some(sample) = c.sample.take().filter(|_| c.zones.is_empty()) {
+        c.zones.push(Zone { sample, root, looped, ..Default::default() });
+    }
+}
+
+/// The same, but these keys are free for others.
+fn make_room(p: &mut Project, s: &Sampler, from: u8, count: usize) {
+    let whole = s.config(p).filter(|c| c.zones.is_empty()).and_then(|c| c.sample.clone());
+    let Some(whole) = whole.filter(|_| s.has_zones(p)) else { return };
+    let (root, looped) = p.samples.get(&whole).map_or((60.0, false), |s| (s.root, s.loop_points.is_some()));
+    s.change(p, |c| {
+        spelled_out(c, root, looped);
+        let Some(all) = c.zones.pop() else { return };
+        if let Some(hi) = from.checked_sub(1) {
+            c.zones.push(Zone { hi, ..all.clone() });
+        }
+        let lo = from as usize + count;
+        if lo <= 127 {
+            c.zones.push(Zone { lo: lo as u8, ..all });
+        }
+    });
+}
+
 /// Let `c` play `s` at this place. Returns where it is now.
 fn seat(c: &mut Config, at: At, kit: bool, name: &str, s: &Sample) -> At {
     match at {
@@ -180,10 +206,22 @@ fn seat(c: &mut Config, at: At, kit: bool, name: &str, s: &Sample) -> At {
 /// Put a recording in its place, within a step that has begun.
 pub fn place(p: &mut Project, to: &Seat, (name, s): &Sound) -> Option<At> {
     let kit = is_kit(p, to.sampler.device);
+    if let At::Gap(key, _) = to.at {
+        make_room(p, &to.sampler, key, 1);
+    }
     if p.samples.get(name).is_none() {
         p.samples.insert(name.clone(), s.clone());
     }
-    to.sampler.change(p, |c| seat(c, to.at, kit, name, s))
+    let zoned = to.sampler.has_zones(p);
+    to.sampler.change(p, |c| match zoned {
+        true => seat(c, to.at, kit, name, s),
+        // A slicer, grains or a tape: they play one recording, whatever else
+        // is written there.
+        false => {
+            c.sample = Some(name.clone());
+            At::Whole
+        }
+    })
 }
 
 pub fn is_kit(p: &Project, device: u64) -> bool {
@@ -196,6 +234,9 @@ pub fn put(desk: &mut Desk, to: &Seat, sounds: &[Sound]) {
     let Some((first, rest)) = sounds.split_first() else { return };
     let what = if to.sampler.config(&desk.p).is_some_and(|c| taken(c, to.at)) { "Swap sound" } else { "Add sound" };
     desk.edit(what, |p| {
+        if let At::Gap(key, _) = to.at {
+            make_room(p, &to.sampler, key, sounds.len());
+        }
         place(p, to, first);
         let (At::Pad(key) | At::Gap(key, _)) = to.at else { return };
         for (key, s) in (key.saturating_add(1)..=127).zip(rest) {
@@ -233,6 +274,8 @@ pub fn put_files(desk: &mut Desk, to: &Seat, files: &[PathBuf]) {
 
 #[cfg(test)]
 mod tests {
+    use innards_engine::Node;
+
     use super::*;
 
     fn sound(root: f32) -> Sample {
@@ -274,6 +317,56 @@ mod tests {
         c.zones.push(z(38, (0.5, 1.0)));
         seat(&mut c, At::Zone(3), true, "new", &sound(60.0));
         assert_eq!((c.zones[3].sample.as_str(), c.zones[3].vel_lo, c.zones[1].sample.as_str()), ("new", 0.5, "old 38"));
+    }
+
+    /// A song with this chip in it, set up like this.
+    fn chip(kind: &str, config: Config) -> (Project, Sampler) {
+        let node = NodeId(1);
+        let spec = innards_dsp::KernelSpec { kind: kind.into(), config };
+        let nodes = vec![Node { id: node, label: String::new(), kind: NodeKind::Prim(Prim::Kernel(spec)), pos: None, off: false }];
+        let mut p = Project::default();
+        let track = p.add_track("One", innards_song::TrackKind::Instrument, 0.0);
+        let device = p.set_instrument(track, &Arc::new(Patch { nodes, ..Default::default() }));
+        p.samples.insert("piano", Arc::new(sound(48.0)));
+        (p, Sampler { device, path: Vec::new(), node })
+    }
+
+    #[test]
+    fn one_recording_for_all_keys_makes_room_for_others() {
+        let whole = Config { sample: Some("piano".into()), ..Default::default() };
+        let clap = ("clap".to_string(), Arc::new(sound(60.0)));
+        let of = |p: &Project, s: &Sampler| -> Vec<(String, u8, u8, f32)> {
+            let c = s.config(p).expect("a sampler");
+            assert_eq!(c.sample, None);
+            c.zones.iter().map(|z| (z.sample.clone(), z.lo, z.hi, z.root)).collect()
+        };
+        let (mut p, s) = chip("sampler", whole.clone());
+        assert_eq!(place(&mut p, &s.at(At::Gap(60, 50)), &clap), Some(At::Zone(2)));
+        let zone = |n: &str, lo, hi, root| (n.to_string(), lo, hi, root);
+        assert_eq!(of(&p, &s), [zone("piano", 0, 59, 48.0), zone("piano", 61, 127, 48.0), zone("clap", 60, 60, 60.0)]);
+        // At the end of the keyboard, and several at once.
+        let (mut p, s) = chip("sampler", whole.clone());
+        place(&mut p, &s.at(At::Gap(0, 50)), &clap);
+        assert_eq!(of(&p, &s), [zone("piano", 1, 127, 48.0), zone("clap", 0, 0, 0.0)]);
+        let (p, s) = chip("sampler", whole);
+        let mut desk = Desk::offline();
+        desk.open(p, None);
+        put(&mut desk, &s.at(At::Gap(126, 50)), &[clap.clone(), clap.clone(), clap]);
+        assert_eq!(of(&desk.p, &s), [zone("piano", 0, 125, 48.0), zone("clap", 126, 126, 126.0), zone("clap", 127, 127, 127.0)]);
+        desk.undo();
+        assert_eq!(s.config(&desk.p).and_then(|c| c.sample.as_deref()), Some("piano"));
+    }
+
+    #[test]
+    fn a_slicer_takes_another_loop() {
+        let c = Config { sample: Some("old".into()), zones: vec![Zone::default()], ..Default::default() };
+        let new = ("new".to_string(), Arc::new(sound(60.0)));
+        for at in [At::Whole, At::Zone(0)] {
+            let (mut p, s) = chip("slicer", c.clone());
+            place(&mut p, &s.at(at), &new);
+            let now = s.config(&p).expect("a slicer");
+            assert_eq!((now.sample.as_deref(), &now.zones), (Some("new"), &c.zones));
+        }
     }
 
     #[test]

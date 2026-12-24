@@ -85,13 +85,12 @@ pub fn sample(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut S
     let view = rect(area.x, area.y + 12.0, area.w, area.h - 12.0);
     let mut out = [0.0; 96];
     let t = telemetry(desk, cx, s.source.as_ref(), &mut out);
+    // Others play one recording; a slicer tells which slice.
+    let zoned = chip_kind(s) == "sampler";
     let file = config(cx, s.source.as_ref()).and_then(|c| {
         // Of an instrument with many recordings, the loudest one playing.
-        let zoned = !matches!(chip_kind(s), "tapedeck" | "granular");
-        let loud = t.chunks_exact(3).filter(|z| zoned && z[2] > 1e-3).max_by(|a, b| a[2].total_cmp(&b[2]));
-        if let Some(z) = loud {
-            st.key = Some(z[0] as u8);
-        }
+        let loud = t.chunks_exact(3).filter(|z| z[2] > 1e-3).max_by(|a, b| a[2].total_cmp(&b[2]));
+        st.key = loud.map(|z| z[0] as u8).or(st.key).filter(|_| zoned);
         let sounding = st.key.and_then(|z| c.zones.get(z as usize)).map(|z| z.sample.as_str());
         sounding.or_else(|| sample_name(c)).map(str::to_string)
     });

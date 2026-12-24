@@ -119,14 +119,16 @@ fn dragged(was: &Zone, sides: Sides, keys: f32, v: f32, others: &[Zone], snap: f
         let near = edges.into_iter().filter(|e| (e - v).abs() < snap);
         near.min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs())).unwrap_or(round(v))
     };
+    // Not thinner than this, unless it was.
+    let least = 0.02f32.min(was.vel_hi - was.vel_lo).max(0.0);
     let beside: Vec<&Zone> = others.iter().filter(|o| o.lo <= z.hi && o.hi >= z.lo).collect();
     if sides.top {
         let edges = beside.iter().map(|o| o.vel_lo - STEP).filter(|e| *e > 0.0).collect();
-        z.vel_hi = near(was.vel_hi + v, edges).clamp(was.vel_lo + 0.02, 1.0);
+        z.vel_hi = near(was.vel_hi + v, edges).clamp((was.vel_lo + least).min(1.0), 1.0);
     }
     if sides.bottom {
         let edges = beside.iter().map(|o| o.vel_hi + STEP).filter(|e| *e < 1.0).collect();
-        z.vel_lo = near(was.vel_lo + v, edges).clamp(0.0, was.vel_hi - 0.02);
+        z.vel_lo = near(was.vel_lo + v, edges).clamp(0.0, (was.vel_hi - least).max(0.0));
     }
     z
 }
@@ -299,7 +301,6 @@ impl Zones {
             ui.p.fill(r, 3.0, theme::DYE.alpha(0.15));
             ui.p.stroke(r, 3.0, 1.5, theme::DYE);
         }
-        let new = s.zones.len();
         let mut done = false;
         if let Some(sound) = target.dropped.and_then(|d| zones::known(desk, &d.0)) {
             zones::put(desk, &seat(self), &[sound]);
@@ -311,7 +312,8 @@ impl Zones {
             done = true;
         }
         if done {
-            self.chosen = self.under(g, s, p).or(Some(new));
+            let on = |c: &innards_dsp::Config| c.zones.iter().rposition(|z| z.lo == g.key(p) && z.lo == z.hi);
+            self.chosen = self.under(g, s, p).or_else(|| s.sampler.config(&desk.p).and_then(on));
         }
     }
 
@@ -383,5 +385,12 @@ mod tests {
         let above = Zone { vel_lo: 0.7, vel_hi: 1.0, ..z.clone() };
         assert_eq!(dragged(&z, top, 0.0, 0.19, &[above], 0.02).vel_hi, 0.7 - STEP);
         assert_eq!(dragged(&z, top, 0.0, 0.194, &[], 0.02).vel_hi, 0.69);
+        // A very thin one at either end can be taken by its edges.
+        let bottom = Sides { bottom: true, ..all };
+        let (loud, soft) = (Zone { vel_lo: 0.99, vel_hi: 1.0, ..z.clone() }, Zone { vel_lo: 0.0, vel_hi: 0.01, ..z.clone() });
+        for (thin, sides) in [(&loud, top), (&loud, bottom), (&soft, top), (&soft, bottom)] {
+            let d = dragged(thin, sides, 0.0, 0.0, &[], 0.02);
+            assert!((d.vel_lo - thin.vel_lo).abs() < 1e-3 && (d.vel_hi - thin.vel_hi).abs() < 1e-3, "{d:?}");
+        }
     }
 }
