@@ -31,6 +31,7 @@ const DEVICES: &[(&str, &str)] = &[
     ("celesta", "musicbox toy glockenspiel"),
     ("strum", "guitar acoustic electric ukulele chords banjo mandolin"),
     ("upright", "bass guitar double contrabass acoustic slap fretless"),
+    ("contrabass", "double bass upright acoustic jazz walking contrabass standup"),
     ("bowed", "violin viola cello fiddle strings"),
     ("ensemble.strings", "violins orchestra orchestral strings cinematic"),
     ("wind", "flute sax saxophone clarinet recorder pan"),

@@ -1,8 +1,10 @@
 //! Missed the Last Bus: ska, 148 bpm, G minor and B flat, finally C.
 //!
 //! The bus leaves in the first bars and the bass has to walk home, four steps
-//! to the bar. The guitar plays nothing but the “and”; three horns do the
-//! laughing. In the last chorus everybody starts to run.
+//! to the bar. Its riff is what the song is made of: the singer's tune is laid
+//! over it, the horns laugh on top of it, and once they all play it together.
+//! The guitar plays nothing but the “and”. In the last chorus everybody
+//! starts to run.
 
 use innards_song::*;
 
@@ -56,57 +58,60 @@ const HUSH_CHORDS: [&str; 8] = ["Am", "Am", "F", "E7", "Am", "Am", "F", "G"];
 
 type Lines = [(f64, &'static str, &'static str)];
 
-/// (beat, words, tune); pickups lie before the bar.
+/// (beat, words, tune); pickups lie before the bar. The first line is the
+/// horns' tune, one octave down.
 const WORDS_1: &Lines = &[
-    (-1.0, "The last bus left at ten", "e3:1 a3:1! c4:1 b3:.5 a3 e4:1.75!"),
-    (7.0, "I saw the lights go round the bend", "d4:1? f4:1! e4:.5 d4:1! c4:.5 d4:1! c4:.5? a3:1.5!"),
-    (15.0, "My coat is full of rain", "g3:1 b3:1! d4:1 c4:.5 b3 d4:1.75!"),
-    (23.0, "my shoes are talking once again", "d4:1? e4:1! d4:.5 e4:1! c4:.5 d4:1! b3:.5? b3:1.5!"),
-    (31.0, "The driver waved goodbye", "e3:1 a3:1! c4:1 b3:.5! c4 e4:1.75!"),
-    (39.0, "he looked me in the eye", "d4:1? f4:1! e4:1 d4:.5 e4 f4:1.75!"),
-    (48.0, "Nobody rides for free", "f4:1! e4:.5 c4 d4:1! c4 a3:1.75!"),
-    (56.0, "so it's the pavement and it's me", "g3:1! b3:.5 b3 d4:1! d4:.5 e4:1 f4:.5 g4:2.5!"),
+    (-0.5, "The last bus left at ten", "e4:.5? e4:1! c4:.5 d4:1! c4:.5? a3:1.75!"),
+    (6.5, "I saw the lights go round the bend", "d4:.5? d4 e4 f4:1! d4:.5 e4:1! d4:.5? a3:1.75!"),
+    (15.5, "My coat is full of rain", "g3:.5? b3:1! b3:.5 d4:1! e4:.5? g4:1.75!"),
+    (23.5, "my shoes are talking once again", "e4:.5? g4:1! e4:.5 g4:1! e4:.5 e4 d4? b3:1.5!"),
+    (31.5, "The driver waved goodbye", "e4:.5? e4:1! c4:.5 d4:1! c4:.5 a3:1.75!"),
+    (39.5, "he looked me in the eye", "d4:.5? f4:1! d4:.5 e4:1! d4:.5? f4:1.75!"),
+    (48.0, "Nobody rides for free", "f4:.5! e4 f4 g4:1! f4:.5 a4:1.75!"),
+    (54.5, "so it's the pavement and it's me", "d4:.5? e4 f4 g4:1! d4:.5 d4? f4:1! g4:3!"),
 ];
 const WORDS_2: &Lines = &[
-    (-1.0, "The fox behind the bins", "e3:1 a3:1! c4:1 b3:.5 a3 e4:1.75!"),
-    (7.0, "looked at my shoes and gave a grin", "d4:1! f4:1 e4:.5 d4:1! c4:.5 d4:1! c4:.5? a3:1.5!"),
-    (15.0, "The moon was in the lake", "g3:1 b3:1! d4:1 c4:.5 b3 d4:1.75!"),
-    (23.0, "the baker's light was wide awake", "d4:1? e4:1! d4:.5 e4:1! c4:.5 d4:1! b3:.5? b3:1.5!"),
-    (31.0, "I counted every door", "e3:1 a3:1! c4:1 b3:.5! c4 e4:1.75!"),
-    (39.0, "from ninety nine to sixty four", "d4:1? f4:1! e4:.5 f4:1! d4:.5 e4:1! d4:.5? f4:1.5!"),
-    (47.0, "The wind came out to sing", "c4:1? f4:1! e4:1 d4:.5! c4 a3:1.75!"),
-    (55.0, "and both my feet began to swing", "g3:1 b3:1! b3:.5 d4:1! d4:.5 e4:1! f4:.5 g4:2.5!"),
+    (-0.5, "The fox behind the bins", "e4:.5? e4:1! c4:.5 d4:1! c4:.5? a3:1.75!"),
+    (6.5, "looked at my shoes and gave a grin", "d4:.5! d4? e4 f4:1! d4:.5 e4:1! d4:.5? a3:1.75!"),
+    (15.5, "The moon was in the lake", "g3:.5? b3:1! b3:.5 d4:1! e4:.5? g4:1.75!"),
+    (23.5, "the baker's light was wide awake", "e4:.5? g4:1! e4:.5 g4:1! e4:.5 e4 d4? b3:1.5!"),
+    (31.5, "I counted every door", "e4:.5? e4:1! c4:.5 d4:1! c4:.5 a3:1.75!"),
+    (39.5, "from ninety nine to sixty four", "d4:.5? f4! e4? f4:1! d4:.5? e4! d4? f4:1.75!"),
+    (47.5, "The wind came out to sing", "c4:.5? f4:1! e4:.5 f4:1! g4:.5? a4:1.75!"),
+    (55.5, "and both my feet began to swing", "d4:.5? g4:1! d4:.5 f4:1! d4:.5? e4! f4 g4:3!"),
 ];
+/// Left foot high, right foot low.
 const HOOK: &Lines = &[
-    (0.0, "Walk it", "e4:.5! g4:1!"),
-    (4.0, "Walk it home", "d4:.5! e4 g4:1!"),
-    (8.0, "Left foot right foot on my own", "e4:1! c4 e4! g4 f4:.5 e4 c4:2!"),
-    (16.0, "Walk it", "e4:.5! g4:1!"),
-    (20.0, "Walk it slow", "d4:.5! e4 g4:1!"),
-    (24.0, "only two more miles to go", "f4:.5 e4 f4:1! g4! f4 e4:.5 c4:2.25!"),
+    (0.0, "Walk it", "g4:1! e4:.75"),
+    (4.0, "Walk it home", "e4:.5! d4 g4:1!"),
+    (8.0, "Left foot right foot on my own", "g4:.5! e4:1? g4:.5! e4:1? f4:.5 e4 f4:2!"),
+    (16.0, "Walk it", "g4:1! e4:.75"),
+    (20.0, "Walk it slow", "e4:.5! d4 g4:1!"),
+    (24.0, "only two more miles to go", "f4:.5! e4 f4:1! g4:.5 f4:1! d4:.5? c4:2.25!"),
 ];
 /// He gets there at last, and so does the bus.
 const HOOK_LAST: &Lines = &[
-    (0.0, "Walk it", "e4:.5! g4:1!"),
-    (4.0, "Walk it home", "d4:.5! e4 g4:1!"),
-    (8.0, "Left foot right foot garden gate", "e4:1! c4 e4! g4 f4:.5 e4 c4:2!"),
-    (16.0, "Walk it", "e4:.5! g4:1!"),
-    (20.0, "Walk it straight", "d4:.5! e4 g4:1!"),
-    (24.0, "here comes the morning bus too late", "f4:.5 f4 f4 g4:1! g4:.5 g4:1! e4:.5 c4:2.5!"),
+    (0.0, "Walk it", "g4:1! e4:.75"),
+    (4.0, "Walk it home", "e4:.5! d4 g4:1!"),
+    (8.0, "Left foot right foot garden gate", "g4:.5! e4:1? g4:.5! e4:1? f4:.5 e4 f4:2!"),
+    (16.0, "Walk it", "g4:1! e4:.75"),
+    (20.0, "Walk it straight", "e4:.5! d4 g4:1!"),
+    (24.0, "here comes the morning bus too late", "f4:.5! e4 d4? f4! e4? f4:1! f4:.5 g4:2.5!"),
 ];
 /// The street answers: (beat, words, chord, lengths).
 const STREET: &[(f64, &str, &str)] = &[
-    (2.0, "Walk it", "(e4 g4 c5):.5! (e4 g4 c5):.9!"),
-    (6.0, "Walk it home", "(d4 g4 b4):.5! (d4 g4 b4) (d4 g4 b4):.9!"),
-    (18.0, "Walk it", "(e4 g4 c5):.5! (e4 g4 c5):.9!"),
+    (2.0, "Walk it", "(g4 c5 e5):.5! (e4 g4 c5):.9!"),
+    (6.0, "Walk it home", "(d4 g4 b4):.5! (b3 d4 g4) (d4 g4 b4):.9!"),
+    (18.0, "Walk it", "(g4 c5 e5):.5! (e4 g4 c5):.9!"),
 ];
+/// The same tune, with its shoes in its hand.
 const HUSH_WORDS: &Lines = &[
-    (0.0, "Quiet now the street's asleep", "e3:1! e3:.5 g3:1.5! .:1 g3:.5 c4:1! b3:.5 a3:2!"),
-    (16.0, "only the bass and both my feet", "e3:1! e3:.5 g3 a3:1.5! .:.5 g3:.5 f3:1! e3:.5 e3:2!"),
+    (0.0, "Quiet now the street's asleep", "e4:1! c4:.5 a3:1.5! .:.5 b3:.5 c4:1! b3:.5? a3:2!"),
+    (16.0, "only the bass and both my feet", "e4:1! c4:.5 c4? a3! .:1 b3:.5 c4:1! b3:.5? e3:2!"),
 ];
 
 fn lay(lines: &Lines) -> Notes {
-    lines.iter().flat_map(|(at, words, tune)| lyrics(words, tune).at(4.0 + at)).collect()
+    lines.iter().flat_map(|(at, words, tune)| lyrics(words, tune).at(4.0 + at)).collect::<Notes>().swing(0.5, SWING)
 }
 
 /// The same line on the next tone of the chord above it.
@@ -126,19 +131,19 @@ fn bar_of(n: &Note) -> usize {
 
 // ---- the horns -----------------------------------------------------------------
 
-/// What everybody whistles afterwards.
+/// What everybody whistles afterwards: a long note, a stumble and a laugh.
 const LAUGH: &str = "
-    a4:.5! a4? .:.5 c5 . e5:1! .:.5 | d5:.5 c5? .:.5 b4 . a4:1! .:.5
-    f5:.5! f5? .:.5 e5 . d5:1! .:.5 | e5:.5 d5? .:.5 c5 b4:1.5! .:.5
-    a4:.5! a4? .:.5 c5 . e5:1! .:.5 | d5:.5 c5? .:.5 b4 . a4:1! .:.5
-    f5:.5! e5 d5 c5? b4:1! g#4 | a4:.5! e5? .:.5 a5:.5! .:2";
+    e5:1.5! c5:.5 d5 c5? a4:1! | .:1 a4:.5! a4? a4! . c5? d5
+    f5:1.5! d5:.5 e5 d5? a4:1! | .:1 b4:.5! b4? b4! . d5? d#5
+    e5:1.5! c5:.5 d5 c5? a4:1! | .:.5 a4:.5? c5 e5 a5:1.5! g5:.5
+    f5:1! e5:.5 d5:1! c5:.5? b4 g#4 | a4:.5! . a5! .:2.5";
 /// Between the lines of the verse, four bars at a time.
 const NUDGE: &str = ".:5.5 a4:.25! a4? c5:.5! .:1.5 | .:6.5 f5:.25! f5? d5:.5! .:.5";
 const NUDGE_G: &str = ".:5.5 b4:.25! b4? d5:.5! .:1.5 | .:6.5 e5:.25! e5? d5:.5! .:.5";
 const NUDGE_F: &str = ".:5.5 c5:.25! c5? f5:.5! .:1.5 | .:8";
 const CHEER: &str = "
-    .:3.5 g5:.25! g5? | .:3.5 g5:.25! g5? | .:.5 a4 c5 e5! . e5:.5? d5 c5 | a4:1.5! c5:.5 f5:1! .:1
-    .:3.5 g5:.25! g5? | .:3.5 g5:.25! g5? | a4:.5! . c5 . f5:1! e5:.5 d5 | e5:.5! . e5 d5? c5:1! .:1";
+    .:3.5 g5:.25! g5? | .:3.5 g5:.25! g5? | c5:3? .:1 | .:2 a4:.5 c5 f5:.75! .:.25
+    .:3.5 g5:.25! g5? | .:3.5 g5:.25! g5? | c5:3? .:1 | .:1 c5:.5! e5 g5:1! .:1";
 
 const BONE_SOLO: &str = "
     .:.5 e4:.5 a4:1! a4:.5? g4 e4:1 | c4:.5 d4? e4:1.5! .:1.5
@@ -168,39 +173,59 @@ fn three(tune: Notes, chords: &[&str]) -> [Notes; 3] {
 /// Swing of the whole band, in parts of an eighth.
 const SWING: f64 = 0.14;
 
-/// Four steps to the bar: up the chord and down again when it stays, and a
-/// half step into the next one when it goes.
-fn walk(chords: &[&str], after: &str, seed: u64) -> Notes {
-    let root = |c: &str| nearest(chord(c).0, 36.0) as i32;
-    let mut out = Vec::new();
-    let mut second = false;
-    for (i, c) in chords.iter().enumerate() {
-        let next = chords.get(i + 1).copied().unwrap_or(after);
-        let (r, to) = (root(c), root(next));
-        let tones = chord(c).1;
-        let third = if tones.contains(&((r + 3) as u8 % 12)) { 3 } else { 4 };
-        let sixth = if third == 3 { 10 } else { 9 };
-        let stays = next == *c && !second;
-        let mut steps = match (stays, second) {
-            (true, _) => [r, r + third, r + 7, r + sixth],
-            (false, true) => [r + 12, r + sixth, r + 7, 0],
-            (false, false) if i % 2 == 0 => [r, r + third, r + 7, 0],
-            (false, false) => [r, r + 7, r + third, 0],
-        };
-        if steps[3] == 0 {
-            steps[3] = if steps[2] > to { to + 1 } else { to - 1 };
-        }
-        second = stays;
-        for (beat, k) in steps.into_iter().enumerate() {
-            let short = i % 4 == 3 && beat == 3;
-            let vel = if beat % 2 == 0 { 0.92 } else { 0.8 };
-            out.push(Note::new(4.0 * i as f64 + beat as f64, if short { 0.4 } else { 0.88 }, k as u8, vel));
-            if short {
-                out.push(Note::new(4.0 * i as f64 + 3.5, 0.36, k as u8, 0.6));
-            }
-        }
+/// The riff the song is made of. A step, a hop up the octave, back down the
+/// other foot; then a run back to where the next one starts.
+const ROAD: &str = "
+    a1:1! e2:.5 a2:1! g2:.5~ e2:1 | g2:.5! e2? d2 c2~? a1:1! c2:1
+    d2:1! a2:.5 d3:1! c3:.5~ a2:1 | g#2:.5! b2? g#2 f2? e2:1! g#1:1
+    a1:1! e2:.5 a2:1! g2:.5~ e2:1 | g2:.5! e2? d2 c2~? a1:1! c#2:1
+    e2:1! b2:.5 e3:1! d3:.5~ b2 g#2? | a2:.5! . a1! .:1 e2:.5? g2 g#2?";
+/// Under the singer it walks, but it is going somewhere.
+const STATION_1: &str = "
+    a1:1! c2 e2! a2 | g2:1! e2 a1! c#2
+    d2:1! f2 a2! d3 | c3:.5! a2:1 f2:.5? d2:1! f#2
+    g2:1! d2 b1! d2 | g2:.5! a2? b2:1 d3! b2
+    c3:1! g2 e2! c2 | e2:.5! e2? g#2:1 b2! g#2";
+/// The second time around the riff looks in.
+const FOX_1: &str = "
+    a1:1! e2:.5 a2:1! g2:.5~ e2:1 | g2:.5! e2? d2 c2~? a1:1! c#2
+    d2:1! a2:.5 d3:1! c3:.5~ a2:1 | c3:.5! a2? g2 f2? d2:1! f#2
+    g2:1! d2 b1! d2 | g2:.5! a2? b2:1 d3! b2
+    c3:1! g2 e2! c2 | e2:.5! e2? g#2:1 b2! g#2";
+const STATION_2: &str = "
+    a2:1! e2 c2! a1 | a1:1! b1 c2! c#2
+    d2:1! a2 f2! d2 | d2:1! c2 d2! e2
+    f2:1! a2 c3! a2 | f2:.5! c2? f2:1 a2! f#2
+    g2:1! b2 d3! b2 | g2:.5! f2? d2:1 b1:.75! .:1.25";
+/// The riff again, on the sunny side of the street.
+const FEET: &str = "
+    c2:1! g2:.5 c3:1! b2:.5~ g2:1 | g2:.5! d2? g2 b2 d3:1! g#2
+    a2:1! e2 a2! e2 | f2:.5! a2? c3:1 a2! b2
+    c3:1! g2:.5 c3:1! b2:.5~ g2:1 | b1:1! d2 g2! e2
+    f2:1! c2:.5 f2:1! a2:.5 g2:1 | c2:1! g2:.5 c3:1! g2:.5? e2? d2";
+const ALLEY: &str = "
+    f2:1! c3:.5 f3:1! e3:.5~? c3:1 | f2:1! a2 c3! f2
+    e2:1! b2:.5 e3:1! d3:.5~ b2:1 | g#2:.5! b2? g#2 f2? e2:.75! .:1.25";
+
+/// A bass line as fingers play it: quarters nearly touch, eighths are short.
+fn tread(line: &str, seed: u64) -> Notes {
+    let mut notes = mel(line);
+    for n in &mut notes {
+        n.vel = 0.62 + 0.33 * n.vel;
     }
-    out.swing(0.5, SWING).human(0.012, 0.06, seed)
+    let mut notes = notes.swing(0.5, SWING).human(0.01, 0.04, seed);
+    // A finger leaves the string just before the next note, unless that one
+    // is slid to.
+    for i in 0..notes.len() {
+        let to = notes.get(i + 1).filter(|n| n.start - notes[i].start <= beats(1.25)).map(|n| (n.start, n.slide));
+        let n = &mut notes[i];
+        n.len = match to {
+            Some((at, true)) => at - n.start,
+            Some((at, false)) => ((at - n.start) as f64 * 0.93) as Tick,
+            None => (n.len as f64 * 0.92) as Tick,
+        };
+    }
+    notes
 }
 
 /// Every “and” and nothing else.
@@ -309,8 +334,7 @@ fn build() -> Project {
     s.tweak(guitar, &[("strum", 0.012), ("palm mute", 0.12), ("release", 0.04), ("tone", 2.0), ("room", 0.05)]);
     let piano = s.synth("Pub piano", "grand", "corner saloon", 0.38);
     let organ = s.synth("Organ", "drawbar", "squabble", 0.42);
-    let bass = s.synth("Walking bass", "upright", "round-wound pop", 0.03);
-    s.tweak(bass, &[("bottom", 2.5), ("definition", 2.0), ("evenness", 0.6), ("release", 0.05), ("room", 0.04)]);
+    let bass = s.synth("Walking bass", "contrabass", "up on two fingers", 0.03);
     let kick = s.synth("Kick", "kit.tight", "", 0.0);
     let snare = s.synth("Snare and stick", "kit.tight", "", 0.02);
     s.tweak(snare, &[("snare tune", 2.5), ("punch", 0.35), ("room", 0.12)]);
@@ -336,22 +360,25 @@ fn build() -> Project {
     }
 
     // ---- bass, guitar, keys ----
+    let verse = [STATION_1, STATION_2].join("|");
+    let fox = [FOX_1, STATION_2].join("|");
+    let alley = [&FOX_1[..FOX_1.find("g2:1! d2 b1!").unwrap()], ALLEY].concat();
     let parts: [(f64, &[&str], &str, &str, i32); 11] = [
-        (RIFF_1, &RIFF, "Am", "Walking", HOME),
-        (VERSE_1, &VERSE, "C", "Station Road", HOME),
-        (CHORUS_1, &CHORUS, "Am", "Left foot, right foot", HOME),
-        (RIFF_2, &RIFF[..4], "Am", "Walking", HOME),
-        (VERSE_2, &VERSE, "C", "Station Road", HOME),
-        (CHORUS_2, &CHORUS, "Am", "Left foot, right foot", HOME),
-        (BONE, &BONE_CHORDS, "Am", "Past the brass shop", HOME),
-        (SAX, &SAX_CHORDS, "Am", "Down the back alley", HOME),
-        (CHORUS_3, &CHORUS, "C", "Faster", 0),
-        (CHORUS_3 + 8.0, &CHORUS, "Am", "Running", 0),
-        (RIFF_3, &RIFF, "Am", "Running", 0),
+        (RIFF_1, &RIFF, ROAD, "Walking", HOME),
+        (VERSE_1, &VERSE, &verse, "Station Road", HOME),
+        (CHORUS_1, &CHORUS, FEET, "Left foot, right foot", HOME),
+        (RIFF_2, &RIFF[..4], ROAD, "Walking", HOME),
+        (VERSE_2, &VERSE, &fox, "Station Road", HOME),
+        (CHORUS_2, &CHORUS, FEET, "Left foot, right foot", HOME),
+        (BONE, &BONE_CHORDS, FOX_1, "Past the brass shop", HOME),
+        (SAX, &SAX_CHORDS, &alley, "Down the back alley", HOME),
+        (CHORUS_3, &CHORUS, FEET, "Faster", 0),
+        (CHORUS_3 + 8.0, &CHORUS, FEET, "Running", 0),
+        (RIFF_3, &RIFF, ROAD, "Running", 0),
     ];
-    for (i, (at, chords, after, name, up)) in parts.into_iter().enumerate() {
+    for (i, (at, chords, line, name, up)) in parts.into_iter().enumerate() {
         let (n, seed) = (chords.len() as f64, 100 + 10 * i as u64);
-        s.clip(bass, at, n, name, n, walk(chords, after, seed).up(up));
+        s.clip(bass, at, n, name, n, tread(line, seed).cut(0.0, 4.0 * n).up(up));
         s.clip(guitar, at, n, name, n, skank(chords, 66, 0.2, seed + 1).up(up));
         s.clip(organ, at, n, name, n, bubble(chords, seed + 2).up(up));
         if ![VERSE_1, BONE].contains(&at) {
@@ -359,15 +386,15 @@ fn build() -> Project {
         }
     }
     // The bass alone, from the bus stop.
-    s.clip(bass, 4.0, 4.0, "Home it is, then", 4.0, walk(&["Am", "Am", "Dm", "E7"], "Am", 90).up(HOME));
+    s.clip(bass, 4.0, 4.0, "Home it is, then", 4.0, tread(ROAD, 90).cut(0.0, 16.0).up(HOME));
     s.clip(guitar, 6.0, 2.0, "Home it is, then", 2.0, skank(&["Dm", "E7"], 66, 0.2, 91).up(HOME));
     // Everybody is asleep.
     const TIPTOE_BASS: &str = "
-        a2:1.5! .:.5 e2:.5 g2 a2:.75 .:.25 | .:1 a2:.5! c3? a2:1 g2:.5 e2
-        f2:1.5! .:.5 c2:.5 e2 f2:.75 .:.25 | e2:1! g#2:.5 b2 e2:1 .:1
-        a2:1.5! .:.5 e2:.5 g2 a2:.75 .:.25 | .:1 a2:.5! c3? a2:1 g2:.5 e2
-        f2:1.5! .:.5 c2:.5 e2 f2:.75 .:.25 | g2:.5! .:3.5";
-    s.clip(bass, HUSH, 8.0, "On tiptoe", 8.0, mel(TIPTOE_BASS).swing(0.5, SWING).human(0.012, 0.05, 95).up(HOME));
+        a1:1! e2:.5 a2:1! .:1.5 | g2:.5! e2? d2 c2? a1:1! .:1
+        f2:1! a2:.5 c3:1! .:1.5 | g#2:.5! b2? g#2 f2? e2:1! .:1
+        a1:1! e2:.5 a2:1! .:1.5 | g2:.5! e2? d2 c2? a1:1! .:1
+        f2:1! a2:.5 c3:1! .:1.5 | g2:.5! .:3.5";
+    s.clip(bass, HUSH, 8.0, "On tiptoe", 8.0, tread(TIPTOE_BASS, 95).up(HOME));
     let slow = |center: u8| -> Notes {
         voice_lead(&HUSH_CHORDS[..7], center).iter().enumerate().flat_map(|(i, keys)| [1.0, 3.0].map(|b| keys.iter().map(move |k| Note::new(4.0 * i as f64 + b, 0.22, *k, 0.8)))).flatten().collect()
     };
@@ -382,8 +409,14 @@ fn build() -> Project {
         }
     };
     blow(&mut s, RIFF_1, 8.0, "The street laughs", mel(LAUGH), &RIFF, HOME);
-    blow(&mut s, RIFF_2, 4.0, "The street laughs", mel(LAUGH).cut(0.0, 16.0), &RIFF, HOME);
+    // Once they all walk along with the bass.
+    for (t, octaves) in [(trumpet, 24), (sax, 24), (bone, 12)] {
+        s.clip(t, RIFF_2, 4.0, "In step", 4.0, tread(&ROAD.replace('~', ""), 40 + t).cut(0.0, 16.0).up(HOME + octaves));
+    }
     blow(&mut s, RIFF_3, 8.0, "Last laugh", mel(LAUGH), &RIFF, 0);
+    if let Some(c) = s.track(bone).clips.pop() {
+        s.clip(bone, RIFF_3, 8.0, &c.name, 8.0, tread(&ROAD.replace('~', ""), 45).up(12));
+    }
     // They wait half a verse before they say anything.
     blow(&mut s, VERSE_1 + 8.0, 4.0, "Nudge", mel(NUDGE), &VERSE[8..12], HOME);
     blow(&mut s, VERSE_1 + 12.0, 4.0, "Nudge", mel(NUDGE_F), &VERSE[12..], HOME);
@@ -516,7 +549,7 @@ fn build() -> Project {
     let eq = s.fx(organ, "eq", "");
     s.set(eq, &[("low cut", 200.0), ("freq 4", 3000.0), ("gain 4", -2.0)]);
     let eq = s.fx(bass, "eq", "");
-    s.set(eq, &[("low cut", 34.0), ("freq 1", 85.0), ("gain 1", 5.0), ("freq 2", 320.0), ("gain 2", -3.0), ("freq 3", 1100.0), ("gain 3", -1.0)]);
+    s.set(eq, &[("low cut", 34.0), ("freq 1", 80.0), ("gain 1", 2.0), ("freq 2", 300.0), ("gain 2", -3.5)]);
     let eq = s.fx(bell, "eq", "");
     s.set(eq, &[("low cut", 500.0)]);
     s.fx(drums, "glue", "Drum room");
@@ -532,7 +565,7 @@ fn build() -> Project {
     }
     for (t, gain, pan, wet) in [
         (lead, 4.0, 0.0, -20.0), (friend, -3.0, 0.2, -15.0), (street, -4.0, 0.0, -13.0), (trumpet, 2.0, 0.25, -15.0), (sax, -5.0, -0.05, -15.0), (bone, -1.0, -0.3, -15.0),
-        (guitar, -9.0, -0.4, -20.0), (piano, -8.5, 0.45, -18.0), (organ, -7.5, 0.3, -18.0), (bass, -1.5, 0.0, -40.0), (kick, 2.5, 0.0, -30.0), (snare, 2.5, 0.05, -17.0),
+        (guitar, -9.0, -0.4, -20.0), (piano, -8.5, 0.45, -18.0), (organ, -7.5, 0.3, -18.0), (bass, -0.8, 0.0, -40.0), (kick, 2.5, 0.0, -30.0), (snare, 2.5, 0.05, -17.0),
         (hats, -5.0, 0.2, -24.0), (timbales, -4.0, -0.25, -16.0), (steps, -3.0, 0.0, -10.0), (bell, -13.0, 0.1, -10.0), (bus, -4.0, 0.0, -14.0),
     ] {
         s.mix(t, gain, pan);
@@ -563,10 +596,10 @@ fn build() -> Project {
     s.lane(sax, Target::Gain, &[(0.0, -5.0), (SAX - 0.02, -5.0), (SAX, -1.0), (HUSH - 0.1, -1.0), (HUSH, -5.0)]);
 
     let last = s.fx(MASTER, "master", "Pop, ready to go");
-    s.set(last, &[("ceiling", -1.2)]);
+    s.set(last, &[("ceiling", -1.2), ("shave", 0.35)]);
     s.automate(MASTER, last, "loudness", &[
-        (0.0, 5.0), (RIFF_1 - 0.1, 5.0), (RIFF_1, 8.0), (VERSE_1 - 0.1, 8.0), (VERSE_1, 6.5), (CHORUS_1 - 0.1, 6.5), (CHORUS_1, 8.0), (VERSE_2 - 0.1, 8.0), (VERSE_2, 6.5),
-        (CHORUS_2 - 0.1, 6.5), (CHORUS_2, 8.0), (HUSH - 0.1, 8.0), (HUSH, 2.5), (CHORUS_3 - 0.6, 2.5), (CHORUS_3 - 0.5, 8.5), (STOP + 0.4, 8.5), (STOP + 0.6, 5.0),
+        (0.0, 6.2), (RIFF_1 - 0.1, 6.2), (RIFF_1, 9.2), (VERSE_1 - 0.1, 9.2), (VERSE_1, 7.7), (CHORUS_1 - 0.1, 7.7), (CHORUS_1, 9.2), (VERSE_2 - 0.1, 9.2), (VERSE_2, 7.7),
+        (CHORUS_2 - 0.1, 7.7), (CHORUS_2, 9.2), (HUSH - 0.1, 9.2), (HUSH, 3.7), (CHORUS_3 - 0.6, 3.7), (CHORUS_3 - 0.5, 9.7), (STOP + 0.4, 9.7), (STOP + 0.6, 6.2),
     ]);
     s.finish()
 }

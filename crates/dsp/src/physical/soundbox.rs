@@ -15,10 +15,10 @@ pub const DEF: KernelDef = KernelDef {
     kind: "soundbox",
     title: "Soundbox",
     group: "physical",
-    doc: "The body strings are tied to, as 48 resonances: feed it strings (or knock on it) through `in`. `model`: 0 big flat-top guitar, 1 small old guitar, 2 banjo skin, 3 metal cone.",
+    doc: "The body strings are tied to, as 48 resonances: feed it strings (or knock on it) through `in`. `model`: 0 big flat-top guitar, 1 small old guitar, 2 banjo skin, 3 metal cone, 4 double bass.",
     inputs: &[
         port("in", 0.0, -1.0, 1.0, "what shakes the bridge"),
-        port("model", 0.0, 0.0, 3.0, "0 flat-top, 1 parlour, 2 banjo, 3 cone"),
+        port("model", 0.0, 0.0, 4.0, "0 flat-top, 1 parlour, 2 banjo, 3 cone, 4 double bass"),
         port("size", 1.0, 0.5, 2.0, "bigger is deeper"),
         port("ring", 1.0, 0.25, 4.0, "how long the body itself rings"),
         port("width", 0.5, 0.0, 1.0, "two microphones, further and further apart"),
@@ -42,7 +42,7 @@ struct Model {
     rough: f32,
 }
 
-const MODELS: [Model; 4] = [
+const MODELS: [Model; 5] = [
     // A dreadnought: air near 100 Hz, top near 200, back just above.
     Model {
         face: &[
@@ -86,6 +86,24 @@ const MODELS: [Model; 4] = [
         crowd: &[(1010.0, 2.0), (1500.0, 1.5), (2300.0, -1.5), (3400.0, -4.0), (5000.0, -8.0), (7500.0, -15.0), (10_000.0, -23.0)],
         q: [28.0, 10.0],
         rough: 3.5,
+    },
+    // A three-quarter double bass: air near 60 Hz, the top near 100, and thin
+    // plates as large as a door that have little to say above 1 kHz.
+    Model {
+        face: &[
+            // The loudest where both microphones hear nearly the same.
+            (98.0, 7.0, 2.5),
+            (187.0, -13.0, -2.0),
+            (283.0, -15.0, -5.0),
+            (61.0, 5.0, 1.0),
+            (121.0, -10.0, -1.0),
+            (346.0, 16.0, -4.5),
+            (154.0, 12.0, 0.5),
+            (229.0, 14.0, -2.5),
+        ],
+        crowd: &[(410.0, -7.0), (640.0, -9.0), (1000.0, -13.0), (1700.0, -19.0), (2800.0, -24.0), (5000.0, -33.0), (10_000.0, -50.0)],
+        q: [15.0, 7.0],
+        rough: 3.0,
     },
 ];
 
@@ -150,7 +168,7 @@ impl Soundbox {
 
 impl Kernel for Soundbox {
     fn process(&mut self, inp: &[&[f32]], out: &mut [&mut [f32]]) {
-        let to = [fin(inp[1][0], 0.0, 3.0).round(), fin(inp[2][0], 0.5, 2.0), fin(inp[3][0], 0.25, 4.0)];
+        let to = [fin(inp[1][0], 0.0, 4.0).round(), fin(inp[2][0], 0.5, 2.0), fin(inp[3][0], 0.25, 4.0)];
         if to.iter().zip(&self.built).any(|(a, b)| (a - b).abs() > 1e-4) {
             self.build(to);
         }
@@ -233,7 +251,7 @@ mod tests {
     #[test]
     fn models_differ_and_mono_loses_nothing() {
         let mut faces = Vec::new();
-        for model in 0..4 {
+        for model in 0..5 {
             let x = knock(&[("model", &[model as f32]), ("width", &[1.0])]);
             let m: Vec<f32> = x[0].iter().zip(&x[1]).map(|(a, b)| 0.5 * (a + b)).collect();
             let one = knock(&[("model", &[model as f32]), ("width", &[0.0])]).remove(0);

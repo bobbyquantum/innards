@@ -23,6 +23,7 @@ fn they_play_like_instruments() {
         Exam { id: "strum", keys: &[40, 52, 64, 76, 88], brighter: 1.3, dies: true, gone: 1.0 },
         Exam { id: "steel", keys: &[43, 52, 60, 69, 79], brighter: 1.3, dies: true, gone: 3.2 },
         Exam { id: "upright", keys: &[28, 36, 43, 55, 67], brighter: 1.3, dies: true, gone: 1.0 },
+        Exam { id: "contrabass", keys: &[28, 33, 38, 43, 50, 55], brighter: 1.3, dies: true, gone: 1.0 },
         Exam { id: "bowed", keys: &[36, 48, 60, 72, 84, 96], brighter: 1.15, dies: false, gone: 1.8 },
         Exam { id: "ensemble.strings", keys: &[36, 48, 60, 72, 84, 96], brighter: 1.5, dies: false, gone: 2.0 },
         Exam { id: "wind", keys: &[48, 60, 72, 84], brighter: 1.15, dies: false, gone: 1.0 },
@@ -145,5 +146,28 @@ fn the_mod_wheel_makes_players_lean_in() {
         };
         let (rest, lean) = (sound(0.0), sound(1.0));
         assert!(lean.0 > rest.0 + 0.5 || lean.1 > rest.1 * 1.05, "{id}: {rest:?} {lean:?}");
+    }
+}
+
+/// Partials of a bass early and late, how pitch and level move, note by note.
+#[test]
+#[ignore = "prints measurements"]
+fn how_a_bass_sounds() {
+    for (id, name) in [("upright", "round-wound pop"), ("contrabass", "corner of the stage"), ("contrabass", "up on two fingers")] {
+        let d = DEVICES.iter().find(|d| d.id == id).expect("listed");
+        let preset = (d.presets)().into_iter().find(|p| p.name == name).expect("a preset");
+        let p = Player::new(d).preset(preset).dry();
+        println!("== {name}");
+        for key in [31u8, 36, 41, 45, 50] {
+            let x = p.mono(&note(key, 0.85, 0.0, 3.0), 3.2);
+            let hz = 440.0 * ((key as f32 - 69.0) / 12.0).exp2();
+            let bar = |from: f32, to: f32| {
+                let l: Vec<f32> = (1..=12).map(|k| partial(at(&x, from, to), hz * k as f32)).collect();
+                l.iter().map(|v| format!("{v:>4.0}")).collect::<String>()
+            };
+            let level: Vec<String> = [0.02f32, 0.1, 0.25, 0.5, 1.0, 1.5, 2.0, 2.6].iter().map(|t| format!("{:.0}", dbs(rms(at(&x, *t, t + 0.08))))).collect();
+            let bent = cents_off(at(&x, 0.0, 0.2), hz) - cents_off(at(&x, 1.0, 1.8), hz);
+            println!("{key}  0-.12 s {}   .6-1 s {}   level {}   starts {bent:+.0} cents", bar(0.0, 0.12), bar(0.6, 1.0), level.join(" "));
+        }
     }
 }

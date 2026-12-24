@@ -253,7 +253,7 @@ impl Filter {
                     false if about.contains(w.as_str()) => 2,
                     false => 0,
                 };
-                match named.max(called).max(told) + if device && named > 0 { 2 } else { 0 } {
+                match named.max(called).max(told) + if device && named > 5 { 2 } else { 0 } {
                     0 => return None,
                     n => sum += n,
                 }

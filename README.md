@@ -76,7 +76,7 @@ sounds come from this program, including the samples and the singers.
   or recorded by turning the knob while the song runs.
 * **Notes**: piano roll, drum grid, step input, scales and chords, humanise,
   swing, bends and slides per note, and lyrics written on the notes.
-* **125 devices** (listed by `innards devices`): synths, electric pianos,
+* **126 devices** (listed by `innards devices`): synths, electric pianos,
   modelled strings, winds, brass and mallets, samplers, drum kits, singers, and
   effects from equaliser to spectral freeze. Each one is a patch you can open.
 * **Voices**: singers and a choir that sing the words on their notes. They plan

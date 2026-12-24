@@ -75,7 +75,8 @@ thickness. Set the place in the mix with `output` or the channel fader.
 **Feeding them.** Guitars: `strum` with its preset "ready for the amp" (dry, mono,
 straight from the pickup). The mod wheel lays the palm on the strings: about 0.7
 for a chug, 0 to let the chord ring; "chug" is the same as a fixed preset. Bass:
-`upright`, or `subline` and `laddermono` for a synth bass. Never feed an amplifier
+`upright` (or `contrabass` for a real double bass, which needs no amplifier), or
+`subline` and `laddermono` for a synth bass. Never feed an amplifier
 from a preset with room, chorus or width: it adds both sides up and distorts the
 reverb along with the note. Space belongs behind the amplifier.
 
