@@ -6,7 +6,7 @@ use innards_dsp::singer::{Idea, Sung};
 use innards_dsp::{Sample, math};
 use innards_engine::{Curve, Event, Hand, ParamSpec, Unit};
 
-use crate::model::{Content, Lane, Note, PPQ, Project, Target, Tick, Track};
+use crate::model::{Clip, Content, Lane, Note, PPQ, Project, Target, Tick, Track};
 use crate::tempo::TempoMap;
 
 pub struct Score {
@@ -133,31 +133,51 @@ impl Score {
     }
 }
 
-fn notes(t: &Track, tempo: &TempoMap, s: &mut TrackScore) {
-    let mut clips: Vec<_> = t.clips.iter().filter(|c| !c.muted).collect();
-    clips.sort_by_key(|c| c.start);
+/// A note as it sounds in the song.
+pub(crate) struct Struck {
+    pub on: Tick,
+    pub off: Tick,
+    pub key: u8,
+    /// Which clip of the track it is from, and which note there.
+    pub from: (usize, usize),
+}
+
+/// The notes of a track as they sound, by start and key: loops, offsets and
+/// clip edges are resolved, and nothing that is muted is among them.
+pub(crate) fn struck(t: &Track) -> Vec<Struck> {
+    let mut clips: Vec<_> = t.clips.iter().enumerate().filter(|(_, c)| !c.muted).collect();
+    clips.sort_by_key(|(_, c)| c.start);
     let mut all = Vec::new();
-    for c in clips {
+    for (n, c) in clips {
         let Some(notes) = c.notes() else { continue };
-        let syllable = syllables(notes, |at| tempo.seconds((at - c.offset + c.start) as f64));
         for (on, off, i) in c.sounding() {
-            let n = &notes[i];
-            let key = (n.key as i32 + c.transpose as i32).clamp(0, 127) as u8;
-            all.push((on, off.max(on + 1), key, n.vel, n.slide, syllable[i]));
+            let key = (notes[i].key as i32 + c.transpose as i32).clamp(0, 127) as u8;
+            all.push(Struck { on, off: off.max(on + 1), key, from: (n, i) });
         }
     }
-    all.sort_by_key(|n| (n.0, n.2));
+    all.sort_by_key(|n| (n.on, n.key));
     // The same key can't overlap itself: the later note cuts the earlier.
     let mut last = [usize::MAX; 128];
     for i in 0..all.len() {
-        let (on, key) = (all[i].0, all[i].2 as usize);
-        if last[key] != usize::MAX && all[last[key]].1 > on {
-            all[last[key]].1 = on;
+        let (on, key) = (all[i].on, all[i].key as usize);
+        if last[key] != usize::MAX && all[last[key]].off > on {
+            all[last[key]].off = on;
         }
         last[key] = i;
     }
-    all.retain(|n| n.1 > n.0);
-    for &(on, off, key, velocity, slide, syllable) in &all {
+    all.retain(|n| n.off > n.on);
+    all
+}
+
+fn notes(t: &Track, tempo: &TempoMap, s: &mut TrackScore) {
+    let words = |c: &Arc<Clip>| {
+        let notes = c.notes().filter(|_| !c.muted)?;
+        Some(syllables(notes, |at| tempo.seconds((at - c.offset + c.start) as f64)))
+    };
+    let words: Vec<_> = t.clips.iter().map(words).collect();
+    for Struck { on, off, key, from: (clip, i) } in struck(t) {
+        let (Some(notes), Some(syllables)) = (t.clips[clip].notes(), &words[clip]) else { continue };
+        let (velocity, slide, syllable) = (notes[i].vel, notes[i].slide, syllables[i]);
         let ev = Event::NoteOn { key, velocity: velocity.clamp(0.01, 1.0), syllable, slide };
         s.events.push((on, ev));
         s.events.push((off, Event::NoteOff { key }));
@@ -271,7 +291,7 @@ fn regions(t: &Track, p: &Project, tempo: &TempoMap, s: &mut TrackScore) {
     s.regions.sort_by(|a, b| a.start.total_cmp(&b.start));
 }
 
-fn curves(l: &Lane, slot: &SlotLookup) -> Option<Curves> {
+pub(crate) fn curves(l: &Lane, slot: &SlotLookup) -> Option<Curves> {
     if l.off || l.points.is_empty() {
         return None;
     }

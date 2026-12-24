@@ -18,6 +18,7 @@ mod pool;
 pub mod render;
 pub mod rig;
 pub mod score;
+pub mod smf;
 pub mod studio;
 pub mod tempo;
 mod trail;

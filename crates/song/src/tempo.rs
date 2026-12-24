@@ -72,6 +72,11 @@ impl TempoMap {
         t0 + (seconds - s0) * bpm * PPQ as f64 / 60.0
     }
 
+    /// Where the tempo jumps, and to how much; glides are small jumps.
+    pub fn steps(&self) -> impl Iterator<Item = (Tick, f64)> {
+        self.segs.iter().map(|s| (s.0.round() as Tick, s.2))
+    }
+
     pub fn bpm_at(&self, tick: f64) -> f64 {
         let i = self.segs.partition_point(|s| s.0 <= tick).max(1) - 1;
         self.segs[i].2
