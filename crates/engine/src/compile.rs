@@ -88,6 +88,8 @@ pub struct CompileInfo {
     pub folded: usize,
     pub loops: usize,
     pub latency: usize,
+    /// Seconds of silence after which nothing more comes by itself.
+    pub doze: f32,
 }
 
 /// Maps parameter names to stable slots in the device's
@@ -628,6 +630,7 @@ impl<'a> Emitter<'a> {
                 .count(),
             loops: self.loops,
             latency,
+            doze,
         };
         Ok(Compiled { program, info, running: self.running })
     }

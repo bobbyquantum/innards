@@ -7,7 +7,7 @@ use innards_dsp::words::{plain, plain_wav};
 use innards_host::fs::{self, File};
 use innards_host::time::Instant;
 
-use crate::model::{Project, Tick};
+use crate::model::{MASTER, Project, Tick};
 use crate::rig::AudioSide;
 use crate::studio::Studio;
 
@@ -170,6 +170,8 @@ pub struct Rendering {
     fade: usize,
     at: usize,
     quiet: usize,
+    /// So much silence is the end: more than between any two echoes.
+    pause: usize,
     stopped: bool,
     done: Outcome,
     started: Instant,
@@ -194,6 +196,8 @@ impl Rendering {
         let body = ((map.seconds(to as f64) - map.seconds(from as f64)).max(0.0) * sr).ceil() as usize;
         let tail = (o.tail.max(0.0) as f64 * sr) as usize;
         let skip = studio.latency();
+        let doze = p.all_tracks().flat_map(|t| t.devices()).filter_map(|d| studio.device(d.id)).map(|h| h.info().doze);
+        let pause = (doze.fold(0.5, f32::max).min(10.0) as f64 * sr) as usize;
         let total = body + tail + skip;
         let fade = (((o.tail * 0.5).min(MOST_FADE) * o.sample_rate) as usize).min(total - skip);
 
@@ -205,7 +209,7 @@ impl Rendering {
         studio.seek(from);
         studio.play();
         let done = Outcome { errors, ..Default::default() };
-        Self { studio, audio, lanes, sample_rate: sr, body, total, skip, fade, at: 0, quiet: 0, stopped: false, done, started }
+        Self { studio, audio, lanes, sample_rate: sr, body, total, skip, fade, at: 0, quiet: 0, pause, stopped: false, done, started }
     }
 
     /// Render the next piece. When there is none left, tells how it went.
@@ -217,9 +221,11 @@ impl Rendering {
         if self.at < self.total && self.piece(&mut progress, &mut sink)? {
             return Ok(None);
         }
-        self.done.frames = self.at.saturating_sub(self.skip);
+        self.done.frames = if self.done.stopped { self.at.saturating_sub(self.skip) } else { self.end() };
+        // Whatever had its end before needs none.
+        let fades = self.at >= self.total && (self.quiet as f64) < 0.05 * self.sample_rate;
         for lane in &mut self.lanes {
-            if self.at >= self.total {
+            if fades {
                 lane.fade(self.done.frames, self.fade);
             }
             lane.send(self.done.frames, &mut sink)?;
@@ -227,6 +233,13 @@ impl Rendering {
         progress(1.0);
         self.done.took = self.started.elapsed().as_secs_f32();
         Ok(Some(std::mem::take(&mut self.done)))
+    }
+
+    /// Where it ends if nothing more is heard.
+    fn end(&self) -> usize {
+        let made = self.at.saturating_sub(self.skip);
+        let heard = self.at.saturating_sub(self.quiet + self.skip);
+        (heard + (0.5 * self.sample_rate) as usize).max(self.body).min(made)
     }
 
     /// Returns false if it was the last one.
@@ -240,6 +253,13 @@ impl Rendering {
         let (mut l, mut r) = ([0.0f32; N], [0.0f32; N]);
         let n = if self.at < self.body { N.min(self.body - self.at) } else { N.min(self.total - self.at) };
         self.audio.process(&mut l[..n], &mut r[..n]);
+        // As it comes from the master, before what a sound card can't play is
+        // cut off: that is how anybody can tell that it is too loud.
+        if let Some(x) = self.audio.track_output(MASTER) {
+            for (to, from) in [&mut l, &mut r].into_iter().zip(x) {
+                to[..n].iter_mut().zip(from).for_each(|(y, x)| *y = if x.is_nan() { 0.0 } else { *x });
+            }
+        }
         self.at += n;
         let sure = self.total - self.skip - self.fade;
         for lane in &mut self.lanes {
@@ -247,11 +267,16 @@ impl Rendering {
                 Part::Mix => lane.push(Some([&l, &r]), n),
                 Part::Stem(id) => lane.push(self.audio.track_output(id), n),
             }
-            lane.send(self.at.saturating_sub(self.skip).min(sure), sink)?;
         }
         let loud = l[..n].iter().chain(&r[..n]).any(|x| x.abs() > 2e-5);
         self.quiet = if loud { 0 } else { self.quiet + n };
-        if self.at > self.body + self.skip && self.quiet as f64 > 0.5 * self.sample_rate {
+        // Silence at the end is held back: either an echo ends it, or nothing
+        // of it is wanted but a moment.
+        let to = self.at.saturating_sub(self.skip).min(sure).min(self.end());
+        for lane in &mut self.lanes {
+            lane.send(to, sink)?;
+        }
+        if self.at > self.body + self.skip && self.quiet > self.pause {
             return Ok(false);
         }
         if self.at.is_multiple_of(N * 64) && !progress(self.at as f32 / self.total as f32) {
@@ -286,37 +311,39 @@ impl Rendered {
         self.left.len() as f32 / self.sample_rate
     }
 
-    /// 24-bit stereo WAV.
+    /// 24-bit stereo WAV. Louder than 1 it is cut off there.
     pub fn save_wav(&self, path: &Path) -> Result<(), String> {
         crate::file::replace(path, |tmp| {
-            let mut w = Wav::create(tmp, self.sample_rate)?;
+            let mut w = Wav::create(tmp, self.sample_rate, false)?;
             w.write(&self.left, &self.right)?;
             w.finish()
         })
     }
 }
 
-/// A 24-bit stereo WAV file being written.
+/// A stereo WAV file being written, with 24 bits or in floating point.
 struct Wav(hound::WavWriter<BufWriter<File>>);
 
 impl Wav {
-    fn create(path: &Path, sample_rate: f32) -> Result<Self, String> {
+    fn create(path: &Path, sample_rate: f32, float: bool) -> Result<Self, String> {
         let spec = hound::WavSpec {
             channels: 2,
             sample_rate: sample_rate as u32,
-            bits_per_sample: 24,
-            sample_format: hound::SampleFormat::Int,
+            bits_per_sample: if float { 32 } else { 24 },
+            sample_format: if float { hound::SampleFormat::Float } else { hound::SampleFormat::Int },
         };
         let file = File::create(path).map_err(|e| plain(&e))?;
         hound::WavWriter::new(BufWriter::new(file), spec).map(Self).map_err(plain_wav)
     }
 
     fn write(&mut self, left: &[f32], right: &[f32]) -> Result<(), String> {
-        if (self.0.duration() as u64 + left.len() as u64) * 6 > innards_dsp::MOST_WAV {
+        let float = self.0.spec().sample_format == hound::SampleFormat::Float;
+        if (self.0.duration() as u64 + left.len() as u64) * if float { 8 } else { 6 } > innards_dsp::MOST_WAV {
             return Err("the song is too long for a WAV file, which can have 4 GB".into());
         }
         for x in left.iter().zip(right).flat_map(|(l, r)| [l, r]) {
-            self.0.write_sample((x.clamp(-1.0, 1.0) * 8_388_607.0) as i32).map_err(plain_wav)?;
+            let put = if float { self.0.write_sample(*x) } else { self.0.write_sample((x.clamp(-1.0, 1.0) * 8_388_607.0) as i32) };
+            put.map_err(plain_wav)?;
         }
         Ok(())
     }
@@ -339,7 +366,8 @@ pub struct Files {
 
 impl Files {
     /// The mix goes to the file `mix`, and one file per track to the folder
-    /// `stems`.
+    /// `stems`. Those are in floating point: a track may well be louder than
+    /// 1 while the master holds the mix down.
     pub fn create(p: &Project, sample_rate: f32, mix: &Path, stems: Option<&Path>) -> Result<Self, String> {
         let aside = |path: &Path| {
             let mut name = path.as_os_str().to_owned();
@@ -348,13 +376,13 @@ impl Files {
         };
         let both = |path: &Path| (aside(path), path.to_path_buf());
         let mut f = Self { parts: Vec::new(), mix: both(mix), stems: stems.map(both), peak: 0.0 };
-        f.parts.push((Part::Mix, Wav::create(&f.mix.0, sample_rate)?));
+        f.parts.push((Part::Mix, Wav::create(&f.mix.0, sample_rate, false)?));
         if let Some((dir, _)) = &f.stems {
             fs::create_dir_all(dir).map_err(|e| plain(&e))?;
             for (i, t) in p.tracks.iter().enumerate() {
                 let mut name = t.name.replace(['/', ':', '\0'], "-");
                 name.truncate(name.floor_char_boundary(100));
-                let wav = Wav::create(&dir.join(format!("{:02} {name}.wav", i + 1)), sample_rate)?;
+                let wav = Wav::create(&dir.join(format!("{:02} {name}.wav", i + 1)), sample_rate, true)?;
                 f.parts.push((Part::Stem(t.id), wav));
             }
         }
@@ -377,7 +405,7 @@ impl Files {
         for (_, wav) in self.parts.drain(..) {
             wav.finish()?;
         }
-        let put = |from: &Path, to: &Path| File::open(from)?.sync_all().and_then(|_| fs::rename(from, to));
+        let put = |from: &Path, to: &Path| fs::settle(&File::open(from)?).and_then(|_| fs::rename(from, to));
         let all = || {
             if let Some((from, to)) = &self.stems {
                 fs::create_dir_all(to)?;
@@ -485,5 +513,61 @@ mod tests {
         assert!(most <= 512, "{most} frames at once");
         // A full disk ends it.
         assert!(render_into(&p, &o, |_| true, |_, _, _| Err("full".into())).is_err());
+    }
+
+    /// A hit in the song's last moment, through an echo that repeats it
+    /// `every` so many seconds.
+    fn echoed(every: f32) -> Project {
+        let mut p = Project::new("t", 120.0);
+        let mut b = innards_engine::PatchBuilder::new("echo");
+        let [l, r] = ["left", "right"].map(|n| b.input(n));
+        let time = b.konst(every);
+        for (n, x) in [("left", l), ("right", r)] {
+            let y = b.kernel(n, "delay", Default::default(), &[("in", x), ("time", time)]).first();
+            let y = b.add(x, y);
+            b.output(n, y);
+        }
+        let echo = b.build();
+        p.samples.insert("hit", Arc::new(innards_dsp::Sample::mono("hit", 48_000.0, vec![0.5; 2400])));
+        for _ in 0..2 {
+            let t = p.add_track("a", TrackKind::Audio, 0.0);
+            p.add_insert(t, &echo);
+            let id = p.fresh_id();
+            let content = Content::Audio(AudioClip { sample: "hit".into(), ..Default::default() });
+            p.track_mut(t).unwrap().clips.push(Arc::new(Clip { id, start: 0, len: PPQ / 10, content, ..Default::default() }));
+        }
+        p
+    }
+
+    #[test]
+    fn slow_echoes_are_waited_for_and_silence_is_not_kept() {
+        let r = render(&echoed(2.0), &RenderOptions { tail: 30.0, stems: true, ..Default::default() }, |_| true);
+        assert!(r.left[2 * 48_000 + 1000] > 0.5, "the echo is there");
+        // Half a second more than the echo, for all parts.
+        assert!(r.left.len().abs_diff((2.55 * 48_000.0) as usize) < 1024, "{}", r.left.len());
+        assert!(r.stems.iter().all(|s| s.1.len() == r.left.len()));
+        // Nothing fades where the tail may last no longer.
+        let r = render(&echoed(2.0), &RenderOptions { tail: 2.2, ..Default::default() }, |_| true);
+        assert!(r.left[2 * 48_000 + 2000] > 0.9 * r.left[2000]);
+    }
+
+    #[test]
+    fn what_is_too_loud_is_told_and_whole_in_the_stems() {
+        let mut p = echoed(0.5);
+        for t in [p.tracks[0].id, p.tracks[1].id] {
+            p.track_mut(t).unwrap().strip.gain_db = 12.0;
+        }
+        let dir = std::env::temp_dir().join(format!("innards-loud-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (wav, stems) = (dir.join("x.wav"), dir.join("x.stems"));
+        let o = RenderOptions { stems: true, helpers: 0, ..Default::default() };
+        let mut f = Files::create(&p, o.sample_rate, &wav, Some(&stems)).unwrap();
+        render_into(&p, &o, |_| true, |part, l, r| f.add(part, l, r)).unwrap();
+        assert!((f.peak - 4.0).abs() < 0.1, "{}", f.peak);
+        f.finish().unwrap();
+        let most = |p: &Path| innards_dsp::Sample::load_wav(p).unwrap().left().iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        assert!((most(&stems.join("01 a.wav")) - 2.0).abs() < 0.05);
+        assert!(most(&wav) <= 1.0);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

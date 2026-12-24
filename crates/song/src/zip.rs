@@ -43,18 +43,26 @@ impl<W: Write> Writer<W> {
     }
 
     pub fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String> {
-        if data.len() as u64 >= LONG as u64 || self.count + 1 >= u16::MAX as usize {
-            return Err("there is too much in it for one file".into());
-        }
-        let (whole, sum) = (data.len() as u32, checksum(data));
+        let (whole, sum) = (data.len(), checksum(data));
         // Text gets a lot smaller.
         let packed = name.ends_with(".ron").then(|| miniz_oxide::deflate::compress_to_vec(data, 6)).filter(|p| p.len() < data.len());
         let packing = if packed.is_some() { 8 } else { 0 };
-        let data = packed.as_deref().unwrap_or(data);
+        self.write(name, packing, sum, whole, packed.as_deref().unwrap_or(data))
+    }
+
+    /// A file as it was in another zip file, whatever state it is in.
+    pub fn put_raw(&mut self, name: &str, raw: &Raw) -> Result<(), String> {
+        self.write(name, raw.packing, raw.sum, raw.size, &raw.data)
+    }
+
+    fn write(&mut self, name: &str, packing: u16, sum: u32, whole: usize, data: &[u8]) -> Result<(), String> {
+        if data.len().max(whole) as u64 >= LONG as u64 || self.count + 1 >= u16::MAX as usize {
+            return Err("there is too much in it for one file".into());
+        }
         let more = (data.len() + name.len() + 30) as u64;
         // Version, flags, packing, and the first of January 1980.
         let head = [20u16, UTF8, packing, 0, 0x21].map(u16::to_le_bytes).concat();
-        let sizes = [sum, data.len() as u32, whole].map(u32::to_le_bytes).concat();
+        let sizes = [sum, data.len() as u32, whole as u32].map(u32::to_le_bytes).concat();
         let names = [name.len() as u16, 0].map(u16::to_le_bytes).concat();
         for part in [&FILE.to_le_bytes()[..], &head, &sizes, &names, name.as_bytes(), data] {
             self.to.write_all(part).map_err(plain)?;
@@ -120,6 +128,30 @@ struct Entry {
     place: u64,
 }
 
+/// A file in a zip file the way it is written there: not unpacked, and not
+/// checked either.
+pub struct Raw {
+    packing: u16,
+    sum: u32,
+    size: usize,
+    data: Vec<u8>,
+}
+
+impl Raw {
+    pub fn new(data: Vec<u8>) -> Self {
+        Self { packing: 0, sum: checksum(&data), size: data.len(), data }
+    }
+
+    /// The contents, if they can be had. They may be damaged.
+    pub fn unpack(self) -> Option<Vec<u8>> {
+        match self.packing {
+            0 => Some(self.data),
+            8 => miniz_oxide::inflate::decompress_to_vec_with_limit(&self.data, self.size).ok(),
+            _ => None,
+        }
+    }
+}
+
 /// Looks into a zip file without reading all of it.
 pub struct Reader<R> {
     from: R,
@@ -176,7 +208,14 @@ impl<R: Read + Seek> Reader<R> {
 
     /// The contents of file `i`, unpacked.
     pub fn get(&mut self, i: usize) -> Result<Vec<u8>, String> {
-        let mut unpacked = || {
+        let raw = self.raw(i)?;
+        let (size, sum) = (raw.size, raw.sum);
+        raw.unpack().filter(|d| d.len() == size && checksum(d) == sum).ok_or(DAMAGED.into())
+    }
+
+    /// File `i`, to be written to another zip file.
+    pub fn raw(&mut self, i: usize) -> Result<Raw, String> {
+        let mut read = || {
             let e = self.entries.get(i)?;
             let mut head = [0; 30];
             self.from.seek(SeekFrom::Start(e.place)).ok()?;
@@ -185,14 +224,9 @@ impl<R: Read + Seek> Reader<R> {
             // Whatever the file claims, there can't be more than there is.
             let mut data = Vec::new();
             (&mut self.from).take(e.packed as u64).read_to_end(&mut data).ok()?;
-            let data = match e.packing {
-                0 => data,
-                8 => miniz_oxide::inflate::decompress_to_vec_with_limit(&data, e.size).ok()?,
-                _ => return None,
-            };
-            (data.len() == e.size && checksum(&data) == e.sum).then_some(data)
+            (data.len() == e.packed).then_some(Raw { packing: e.packing as u16, sum: e.sum, size: e.size, data })
         };
-        unpacked().ok_or(DAMAGED.into())
+        read().ok_or(DAMAGED.into())
     }
 }
 

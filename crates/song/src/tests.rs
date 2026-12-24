@@ -970,3 +970,296 @@ fn a_slide_goes_on_from_the_note_before_in_every_mode() {
         assert_eq!(strings(mode, below, 0.0, 2 * BEAT)[2..], [2.0, once], "{mode:?}");
     }
 }
+
+/// Passes sound on as it is, but late: `n` times 1023 samples.
+fn late_fx(n: usize) -> Arc<Patch> {
+    use innards_engine::dsp::Config;
+    let mut b = PatchBuilder::new("late");
+    let [mut l, mut r] = ["left", "right"].map(|n| b.input(n));
+    let none = b.konst(0.0);
+    for i in 0..n {
+        let wires = [("left", l), ("right", r), ("reduction", none)];
+        let k = b.kernel(&format!("late {i}"), "spectral.gate", Config::default(), &wires);
+        (l, r) = (k.out("left"), k.out("right"));
+    }
+    b.output("left", l);
+    b.output("right", r);
+    b.build()
+}
+
+/// A track that makes the whole mix late and is silent itself.
+fn latecomer(p: &mut Project) -> usize {
+    let t = p.add_track("late", TrackKind::Audio, 0.0);
+    p.add_insert(t, &late_fx(9));
+    9 * 1023
+}
+
+#[test]
+fn the_metronome_keeps_time_with_a_mix_that_is_late() {
+    let notes = (0..8).map(|i| Note::new(i as f64 + 0.5, 0.1, 60, 1.0)).collect();
+    let (mut p, t) = song(notes);
+    let late = latecomer(&mut p);
+    let (mut s, mut a) = Studio::new(SR, 0);
+    s.sync(&p);
+    assert_eq!(s.latency(), late);
+    s.metronome(true);
+    s.record(true);
+    s.play_after(PPQ * 4);
+    let mut x = play(&mut a, 5 * BEAT + late);
+    // Struck when the click of the second beat is heard.
+    s.live(t, Event::on(64, 1.0));
+    s.live(t, Event::off(64));
+    x.extend(play(&mut a, 4 * BEAT));
+    let r = s.recorded();
+    assert!((r[0].tick - PPQ as f64).abs() < 2.0, "{r:?}");
+    let at = clicks(&x);
+    let want = (0..4).map(|i| 2 * i).chain(8..17).map(|i| i * BEAT / 2 + late);
+    assert!(at.iter().copied().zip(want).all(|(a, b)| a.abs_diff(b) < 20), "{at:?}");
+    // No click comes after the music has been stopped, nor from the last
+    // time in the next.
+    s.stop();
+    assert!(clicks(&play(&mut a, BEAT)).len() < 2);
+    s.seek(PPQ / 2);
+    s.play();
+    let at = clicks(&play(&mut a, late + BEAT));
+    assert!(at[0].abs_diff(late) < 20 && at[1].abs_diff(late + BEAT / 2) < 20, "{at:?}");
+}
+
+#[test]
+fn the_metronome_counts_the_beats_of_the_bar() {
+    for (signature, beat, bar) in [((7, 8), BEAT / 2, 7), ((3, 2), 2 * BEAT, 3), ((4, 4), BEAT, 4)] {
+        let mut p = Project::new("t", 120.0);
+        p.signature = signature;
+        let (mut s, mut a) = Studio::new(SR, 0);
+        s.sync(&p);
+        s.metronome(true);
+        s.play_after(p.bar());
+        let x = play(&mut a, 2 * bar * beat + 1000);
+        let at = clicks(&x);
+        assert_eq!(at.len(), 2 * bar + 1, "{signature:?}: {at:?}");
+        assert!(at.iter().enumerate().all(|(i, c)| c.abs_diff(i * beat) < 20), "{at:?}");
+        // The first of a bar is higher.
+        let turns = |i: &usize| (at[*i]..at[*i] + 900).filter(|k| x[*k] <= 0.0 && x[k + 1] > 0.0).count();
+        let high: Vec<usize> = (0..at.len()).filter(|i| turns(i) > 27).collect();
+        assert_eq!(high, [0, bar, 2 * bar], "{signature:?}");
+    }
+}
+
+#[test]
+fn a_change_of_the_wiring_empties_no_delays() {
+    let (mut p, t) = song(vec![Note::new(0.0, 16.0, 60, 1.0)]);
+    latecomer(&mut p);
+    // This one is late by some odd number of samples, and heard in two ways.
+    let bus = p.add_track("bus", TrackKind::Bus, 0.0);
+    p.add_insert(bus, &late_fx(1));
+    p.track_mut(t).unwrap().sends.push(Send { to: bus, gain_db: 0.0, pre: false });
+    let c = p.add_track("c", TrackKind::Audio, 0.0);
+    let fx = p.add_insert(c, &gain_fx());
+    let (mut s, mut a) = Studio::new(SR, 0);
+    s.sync(&p);
+    s.play();
+    play(&mut a, BEAT);
+    for i in 0..6 {
+        p.device_mut(fx).unwrap().bypass = i % 2 == 0;
+        if i == 3 {
+            p.add_track("d", TrackKind::Bus, 0.0);
+        }
+        s.sync(&p);
+        let x = play(&mut a, 1000 + i);
+        assert!(x.iter().all(|v| near(*v, 0.5)), "edit {i}: {:?}", x.iter().find(|v| !near(**v, 0.5)));
+    }
+}
+
+/// Where what the side chain hears comes out, and where a note of the other
+/// track does that begins with it.
+fn side_and_main(key_late: usize, input_late: usize, on_bus: bool) -> (usize, usize) {
+    let mut p = Project::new("t", 120.0);
+    let note = || vec![Note::new(1.0, 1.0, 60, 1.0)];
+    let key = p.add_track("key", TrackKind::Instrument, 0.0);
+    p.set_instrument(key, &gate());
+    p.add_notes(key, 0, 4 * PPQ, "", note());
+    if key_late > 0 {
+        p.add_insert(key, &late_fx(key_late));
+    }
+    p.track_mut(key).unwrap().strip.gain_db = -100.0;
+    let main = p.add_track("main", TrackKind::Instrument, 0.0);
+    p.set_instrument(main, &gate());
+    p.add_notes(main, 0, 4 * PPQ, "", note());
+    let mut on = main;
+    if on_bus {
+        on = p.add_track("bus", TrackKind::Bus, 0.0);
+        p.track_mut(main).unwrap().output = Some(on);
+    }
+    if input_late > 0 {
+        p.add_insert(on, &late_fx(input_late));
+    }
+    let fx = p.add_insert(on, &side_fx());
+    let r = |p: &Project| onsets(&bounce(p).left)[0];
+    p.device_mut(fx).unwrap().sidechain = Some(key);
+    let side = r(&p);
+    p.device_mut(fx).unwrap().bypass = true;
+    (side, r(&p))
+}
+
+#[test]
+fn a_side_chain_hears_what_is_heard_at_the_same_time() {
+    for (key, input, on_bus) in [(0, 0, false), (3, 0, false), (0, 3, false), (3, 0, true), (0, 3, true), (1, 2, true)] {
+        let (side, main) = side_and_main(key, input, on_bus);
+        assert!(side.abs_diff(BEAT) < 60 && main.abs_diff(BEAT) < 60, "{key} {input} {on_bus}: {side} {main}");
+    }
+}
+
+#[test]
+fn live_notes_are_heard_at_once_though_the_mix_is_late() {
+    let (mut p, t) = song(vec![Note::new(1.0, 1.0, 60, 1.0)]);
+    let late = latecomer(&mut p);
+    let bus = p.add_track("bus", TrackKind::Bus, 0.0);
+    p.track_mut(t).unwrap().output = Some(bus);
+    let (mut s, mut a) = Studio::new(SR, 0);
+    s.sync(&p);
+    let soon = |x: &[f32]| onsets(x).first().is_some_and(|at| *at < 64);
+    s.live(t, Event::on(64, 1.0));
+    assert!(soon(&play(&mut a, 512)), "while stopped");
+    s.live(t, Event::off(64));
+    play(&mut a, 512);
+    s.play();
+    play(&mut a, 512);
+    s.live(t, Event::on(64, 1.0));
+    let x = play(&mut a, BEAT);
+    assert!(soon(&x), "while playing");
+    assert!(near(x[BEAT - 1], 0.25), "the start of the song, which comes to this track later, doesn't end it");
+    // The song's own note comes with the rest of the mix.
+    let x = play(&mut a, late);
+    assert!((onsets(&x.iter().map(|x| x - 0.25).collect::<Vec<_>>())[0]).abs_diff(late - 512) < 64);
+    s.live(t, Event::off(64));
+    let x = play(&mut a, BEAT / 2);
+    assert!(near(x[4000], 0.25), "the note of the song goes on");
+    s.stop();
+    let x = play(&mut a, BEAT);
+    assert!(near(x[late - 100], 0.25) && x[late + 100].abs() < 1e-3);
+}
+
+#[test]
+fn whoever_sings_through_a_bus_hears_it_soon_too() {
+    let mut p = Project::new("t", 120.0);
+    let t = p.add_track("a", TrackKind::Audio, 0.0);
+    let bus = p.add_track("bus", TrackKind::Bus, 0.0);
+    p.track_mut(t).unwrap().output = Some(bus);
+    assert!(latecomer(&mut p) > 9000);
+    let (mut s, mut a) = Studio::new(SR, 0);
+    s.sync(&p);
+    s.hear(t);
+    let x = sing(&s, &mut a, SR, 128, 2.0, |t| if t > 1.5 { 0.4 } else { 0.0 });
+    let at = x.iter().position(|v| *v > 0.05).unwrap() as f32 / SR - 1.5;
+    assert!(at.abs() < 0.015, "{at} s");
+}
+
+#[test]
+fn late_tracks_read_the_end_of_the_loop_after_it_started_over() {
+    let (mut p, t) = song(vec![Note::new(2.0, 2.0, 60, 1.0)]);
+    p.add_insert(t, &late_fx(9));
+    // Silent before the loop, open in it.
+    let lane = p.track_mut(t).unwrap().lane_mut(Target::Gain);
+    lane.insert(Point { hold: true, ..Point::new(0.0, -90.0) });
+    lane.insert(Point::new(2.0, 0.0));
+    (p.loop_on, p.loop_range) = (true, (2 * PPQ, 4 * PPQ));
+    let (mut s, mut a) = Studio::new(SR, 0);
+    s.sync(&p);
+    s.seek(2 * PPQ);
+    s.play();
+    let x = play(&mut a, 6 * BEAT);
+    let from = s.latency() + 2000;
+    assert!(x[from..from + 3 * BEAT / 2].iter().all(|v| near(*v, 0.25)));
+    // Only the note itself has a gap where the loop starts over.
+    let low = x[from..].iter().filter(|v| **v < 0.2).count();
+    assert!(low < 2 * 100, "{low}");
+}
+
+#[test]
+fn a_late_song_goes_on_after_edits_that_were_made_ahead_of_time() {
+    // A long note, and one that starts and ends in what is made anew.
+    let (mut p, t) = song(vec![Note::new(0.0, 16.0, 60, 1.0)]);
+    latecomer(&mut p);
+    let (mut s, side) = Studio::new(SR, 0);
+    let mut a = Ahead { side, made: Vec::new(), heard: 0 };
+    s.sync(&p);
+    s.play();
+    a.work();
+    a.hear(&mut s, 0.5);
+    let c = p.track(t).unwrap().clips[0].id;
+    let clip = Arc::make_mut(p.track_mut(t).unwrap().clips.iter_mut().find(|x| x.id == c).unwrap());
+    let Content::Notes(n) = &mut clip.content else { panic!() };
+    Arc::make_mut(n).push(Note::new(3.0, 0.5, 72, 1.0));
+    s.sync(&p);
+    a.hear(&mut s, 0.1);
+    a.hear(&mut s, 1.0);
+    let at = |beat: f64| (beat * BEAT as f64) as usize + s.latency();
+    assert!(a.made[at(0.1)..at(2.9)].iter().all(|v| near(*v, 0.25)));
+    assert!(near(a.made[at(3.02)], 0.5) && near(a.made[at(2.98)], 0.25) && near(a.made[at(3.48)], 0.5));
+    assert!(near(a.made[at(3.52)], 0.25));
+}
+
+/// A long recording of a low tone.
+fn recording(p: &mut Project) -> u64 {
+    let t = p.add_track("a", TrackKind::Audio, 0.0);
+    let tone = (0..8 * BEAT).map(|i| 0.5 * (i as f32 * 0.013).sin()).collect();
+    p.samples.insert("tone", Arc::new(Sample::mono("tone", SR, tone)));
+    let (id, content) = (p.fresh_id(), Content::Audio(AudioClip { sample: "tone".into(), ..Default::default() }));
+    p.track_mut(t).unwrap().clips.push(Arc::new(Clip { id, len: 8 * PPQ, content, ..Default::default() }));
+    t
+}
+
+fn steepest(x: &[f32]) -> f32 {
+    x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max)
+}
+
+#[test]
+fn recordings_are_cut_without_a_click() {
+    let mut p = Project::new("t", 120.0);
+    let t = recording(&mut p);
+    (p.loop_on, p.loop_range) = (true, (PPQ, 2 * PPQ + 137));
+    let (mut s, mut a) = Studio::new(SR, 0);
+    s.sync(&p);
+    s.play();
+    // Round and round, then to other places, then stopped.
+    let mut x = play(&mut a, 8 * BEAT);
+    for to in [333, 5000, 777] {
+        s.seek(to);
+        x.extend(play(&mut a, 5000));
+    }
+    s.stop();
+    x.extend(play(&mut a, 5000));
+    assert!(x[x.len() - 4000..].iter().all(|v| *v == 0.0));
+    s.seek(1234);
+    s.play();
+    x.extend(play(&mut a, 5000));
+    // And cut by an edit under the playhead.
+    p.track_mut(t).unwrap().clips.clear();
+    s.sync(&p);
+    x.extend(play(&mut a, 5000));
+    assert!(steepest(&x) < 0.02, "{}", steepest(&x));
+    // A part of a song ends like that in a file, too.
+    let mut p = Project::new("t", 120.0);
+    recording(&mut p);
+    let r = render(&p, &RenderOptions { range: Some((100, 1000)), tail: 1.0, ..Default::default() }, |_| true);
+    let x: Vec<f32> = [0.0].into_iter().chain(r.left).collect();
+    assert!(steepest(&x) < 0.02, "{}", steepest(&x));
+}
+
+#[test]
+fn a_take_goes_on_after_a_change_of_tempo() {
+    let (mut p, t) = song(vec![]);
+    let (mut s, mut a) = Studio::new(SR, 0);
+    s.sync(&p);
+    s.record(true);
+    s.seek(64 * PPQ);
+    s.play_after(4 * PPQ);
+    play(&mut a, 12 * BEAT);
+    p.tempo[0].bpm = 150.0;
+    s.sync(&p);
+    play(&mut a, 48_000 * 60 / 150);
+    s.live(t, Event::on(60, 1.0));
+    play(&mut a, 512);
+    let r = s.recorded();
+    assert!((r[0].tick - 73.0 * PPQ as f64).abs() < 30.0, "{r:?}");
+}

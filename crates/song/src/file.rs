@@ -172,6 +172,62 @@ impl Sounds {
             Self::Packed(p) => p.sound(file),
         }
     }
+
+    /// The file itself, whether it is a sound or damaged. `None`: there is none.
+    fn raw(&mut self, file: &str) -> Option<Result<zip::Raw, String>> {
+        match self {
+            Self::Folder(d) => match fs::read(d.join(file)) {
+                Ok(data) => Some(Ok(zip::Raw::new(data))),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => Some(Err(plain(&e))),
+            },
+            Self::Packed(p) => {
+                let i = p.find(&format!("{SAMPLES}/{file}"))?;
+                Some(p.zip.raw(i))
+            }
+        }
+    }
+}
+
+/// Files of the sounds that `p` lacks. They are still mentioned in it, so
+/// whatever is left of them has to stay.
+fn lacking(p: &Project) -> impl Iterator<Item = &str> {
+    p.missing.iter().filter(|d| p.samples.get(&d.name).is_none()).filter_map(SampleDef::plain_file)
+}
+
+/// Calls `keep` with every file that `p` lacks but that is still in the song at
+/// one of these places. `at` is about to be replaced, so nothing in it may be
+/// lost; `from`, where `p` comes from, stays as it is.
+fn rescue(p: &Project, at: &Path, from: Option<&Path>, mut keep: impl FnMut(&str, zip::Raw) -> Result<(), String>) -> Result<(), String> {
+    let files: std::collections::BTreeSet<&str> = lacking(p).collect();
+    if files.is_empty() {
+        return Ok(());
+    }
+    let lost = |what: &str| format!("{what} can't be read just now, and would be lost. Save the song under another name");
+    let mut old = Sounds::of(at);
+    if old.is_none() && fs::is_there(at) && from == Some(at) {
+        return Err(lost("a sound in the old file"));
+    }
+    let mut other = from.filter(|f| *f != at).and_then(Sounds::of);
+    for file in files {
+        let here = old.as_mut().and_then(|s| s.raw(file));
+        match here {
+            Some(Ok(raw)) => keep(file, raw)?,
+            _ => match other.as_mut().and_then(|s| s.raw(file)) {
+                Some(Ok(raw)) => keep(file, raw)?,
+                _ if here.is_some() => return Err(lost(&format!("“{file}” in the old file"))),
+                _ => {}
+            },
+        }
+    }
+    Ok(())
+}
+
+/// Look once more for the sounds that `p` lacks, in the song at `at`.
+pub fn find(p: &Project, at: &Path) -> Vec<Arc<Sample>> {
+    let lacking = || p.missing.iter().filter(|d| p.samples.get(&d.name).is_none());
+    let Some(mut place) = lacking().next().and_then(|_| Sounds::of(at)) else { return Vec::new() };
+    lacking().filter_map(|d| Some(Arc::new(d.dress(place.read(d.plain_file()?)?)))).collect()
 }
 
 #[derive(Serialize)]
@@ -398,27 +454,51 @@ pub enum Refused {
 /// before can still be opened. A file is replaced at once; in a folder, new
 /// samples go to files of their own, and `project.ron` is replaced last.
 pub fn save(p: &Project, at: &Path) -> Result<Stamp, String> {
-    write_either(p, at, || Ok(())).map_err(|r| match r {
+    save_as(p, at, None)
+}
+
+/// The same with a song that was opened from another place, `from`. Sounds
+/// that couldn't be read then are taken along if they are still there.
+pub fn save_as(p: &Project, at: &Path, from: Option<&Path>) -> Result<Stamp, String> {
+    write_either(p, at, from, || Ok(())).map_err(|r| match r {
         Refused::Failed(e) => e,
         Refused::Gone | Refused::Changed => "it has changed meanwhile".into(),
     })
 }
 
-fn write_either(p: &Project, at: &Path, ready: impl FnOnce() -> Result<(), Refused>) -> Result<Stamp, Refused> {
-    if is_one(at) { write_one(p, at, ready) } else { write(p, at, None, ready) }
+fn write_either(p: &Project, at: &Path, from: Option<&Path>, ready: impl FnOnce() -> Result<(), Refused>) -> Result<Stamp, Refused> {
+    if is_one(at) {
+        return write_one(p, at, from, ready);
+    }
+    write(p, at, None, || {
+        // What is in the folder stays there anyway.
+        let samples = at.join(SAMPLES);
+        let keep = |file: &str, raw: zip::Raw| match raw.unpack() {
+            Some(data) if !fs::is_there(&samples.join(file)) => {
+                replace(&samples.join(file), |tmp| fs::write(tmp, &data).map_err(|e| plain(&e)))
+            }
+            _ => Ok(()),
+        };
+        if from.is_some_and(|f| f != at) {
+            rescue(p, at, from, keep).map_err(Refused::Failed)?;
+        }
+        ready()
+    })
 }
 
 /// The song as one file, in memory.
 pub fn pack(p: &Project) -> Result<Vec<u8>, String> {
-    pack_into(&to_text(p)?, p, Vec::new())
+    pack_all(FILE, &to_text(p)?, &p.samples, Vec::new(), |_| Ok(()))
 }
 
-fn pack_into<W: std::io::Write>(text: &str, p: &Project, to: W) -> Result<W, String> {
-    pack_all(FILE, text, &p.samples, to)
-}
-
-/// A text and the sounds that go with it.
-pub(crate) fn pack_all<W: std::io::Write>(main: &str, text: &str, samples: &SamplePool, to: W) -> Result<W, String> {
+/// A text and the sounds that go with it, and what `more` puts in.
+pub(crate) fn pack_all<W: std::io::Write>(
+    main: &str,
+    text: &str,
+    samples: &SamplePool,
+    to: W,
+    more: impl FnOnce(&mut zip::Writer<W>) -> Result<(), String>,
+) -> Result<W, String> {
     let mut z = zip::Writer::new(to);
     z.put(main, text.as_bytes())?;
     // In order, so that the same song is the same file.
@@ -428,10 +508,11 @@ pub(crate) fn pack_all<W: std::io::Write>(main: &str, text: &str, samples: &Samp
         s.write_wav(&mut wav)?;
         z.put(&format!("{SAMPLES}/{}", file_name(name, s)), wav.get_ref())?;
     }
+    more(&mut z)?;
     z.finish()
 }
 
-fn write_one(p: &Project, at: &Path, ready: impl FnOnce() -> Result<(), Refused>) -> Result<Stamp, Refused> {
+fn write_one(p: &Project, at: &Path, from: Option<&Path>, ready: impl FnOnce() -> Result<(), Refused>) -> Result<Stamp, Refused> {
     let text = to_text(p).map_err(Refused::Failed)?;
     if let Some(dir) = at.parent().filter(|d| !d.as_os_str().is_empty()) {
         fs::create_dir_all(dir).map_err(|e| Refused::Failed(plain(&e)))?;
@@ -439,7 +520,9 @@ fn write_one(p: &Project, at: &Path, ready: impl FnOnce() -> Result<(), Refused>
     let mut refused = None;
     let done = replace(at, |tmp| {
         let file = fs::File::create(tmp).map_err(|e| plain(&e))?;
-        pack_into(&text, p, BufWriter::new(file))?;
+        pack_all(FILE, &text, &p.samples, BufWriter::new(file), |z| {
+            rescue(p, at, from, |name, raw| z.put_raw(&format!("{SAMPLES}/{name}"), &raw))
+        })?;
         ready().map_err(|r| {
             refused = Some(r);
             String::new()
@@ -463,7 +546,7 @@ pub fn save_again(p: &Project, dir: &Path, known: Option<Stamp>) -> Result<Stamp
     };
     look()?;
     // Long sounds take their time: look once more just before the end.
-    write_either(p, dir, look).map_err(|e| if fs::is_there(dir) { e } else { Refused::Gone })
+    write_either(p, dir, Some(dir), look).map_err(|e| if fs::is_there(dir) { e } else { Refused::Gone })
 }
 
 /// Save to the folder `dir`, but leave out samples that the song `other` has.
@@ -531,7 +614,7 @@ pub fn replace(path: &Path, write: impl FnOnce(&Path) -> Result<(), String>) -> 
     tmp.push(format!(".{}.tmp", innards_host::process_id()));
     let tmp = Path::new(&tmp);
     let done = write(tmp).and_then(|_| {
-        let put = || fs::File::open(tmp)?.sync_all().and_then(|_| fs::rename(tmp, path));
+        let put = || fs::settle(&fs::File::open(tmp)?).and_then(|_| fs::rename(tmp, path));
         put().map_err(|e: std::io::Error| plain(&e))
     });
     if done.is_err() {
@@ -688,7 +771,7 @@ mod tests {
             save(&song(0.3), &dir.0.join("x.innards")).unwrap();
             Err(Refused::Changed)
         };
-        assert_eq!(write_one(&song(0.1), &at, late), Err(Refused::Changed));
+        assert_eq!(write_one(&song(0.1), &at, None, late), Err(Refused::Changed));
         assert_eq!(level(&at), 0.75);
         // Something in the way.
         let tmp = dir.0.join(format!("Näh.innards.{}.tmp", std::process::id()));
@@ -828,6 +911,59 @@ mod tests {
         std::fs::remove_dir_all(&here).unwrap();
         std::fs::rename(&away, &here).unwrap();
         assert_eq!(level(&dir.0), 0.25);
+    }
+
+    #[test]
+    fn a_sound_that_cannot_be_read_stays_in_the_file() {
+        let (dir, at) = temp("one-missing");
+        let mut p = song(0.25);
+        let stamp = save(&p, &at).unwrap();
+        // The disk was away when the song was opened.
+        let away = dir.0.join("away.innards");
+        std::fs::rename(&at, &away).unwrap();
+        p = from_text(&to_text(&p).unwrap(), |_, _| None).unwrap();
+        assert_eq!(p.missing.len(), 1);
+        std::fs::rename(&away, &at).unwrap();
+        assert_eq!(find(&p, &at)[0].left()[500], 0.25);
+        // Saved over the old file, and more than once.
+        let stamp = save_again(&p, &at, Some(stamp)).unwrap();
+        let stamp = save_again(&p, &at, Some(stamp)).unwrap();
+        assert_eq!(level(&at), 0.25);
+        // Elsewhere, as one file and in a folder.
+        let other = dir.0.join("other.innards");
+        let folder = dir.0.join("folder");
+        for to in [&other, &folder] {
+            save_as(&p, to, Some(&at)).unwrap();
+            assert_eq!(level(to), 0.25);
+        }
+        std::fs::remove_file(&other).unwrap();
+        save_as(&p, &other, Some(&folder)).unwrap();
+        assert_eq!(level(&other), 0.25);
+
+        // One bit has flipped: nobody plays that, but nobody throws it away or
+        // calls it whole.
+        let mut bytes = std::fs::read(&at).unwrap();
+        let spot = bytes.windows(8).position(|w| w == [0, 0, 0x80, 0x3e, 0, 0, 0x80, 0x3e]).unwrap() + 100;
+        bytes[spot] ^= 1;
+        std::fs::write(&at, &bytes).unwrap();
+        let p = load(&at, |_| None).unwrap();
+        assert!(p.missing.len() == 1 && find(&p, &at).is_empty());
+        save_again(&p, &at, Some(stamp)).unwrap();
+        save_again(&p, &at, Some(stamp)).unwrap();
+        assert_eq!(load(&at, |_| None).unwrap().missing.len(), 1);
+        let again = std::fs::read(&at).unwrap();
+        let same = (0..again.len() - 2000).any(|i| again[i..i + 2000] == bytes[spot - 100..spot + 1900]);
+        assert!(same, "every other bit is as it was");
+
+        // Longer than the file, it can't be copied: then nothing is replaced,
+        // but there is another place.
+        let mut before = again;
+        let entry = before.windows(4).rposition(|w| w == b"PK\x01\x02").unwrap();
+        before[entry + 20..entry + 24].copy_from_slice(&0x7fff_ffffu32.to_le_bytes());
+        std::fs::write(&at, &before).unwrap();
+        assert!(matches!(save_again(&p, &at, None), Err(Refused::Failed(e)) if e.contains("another name")));
+        assert_eq!(std::fs::read(&at).unwrap(), before);
+        save_as(&p, &dir.0.join("new.innards"), Some(&at)).unwrap();
     }
 
     #[test]

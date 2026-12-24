@@ -141,13 +141,13 @@ impl Pack {
         }
         replace(at, |tmp| {
             let file = fs::File::create(tmp).map_err(|e| plain(&e))?;
-            pack_all(FILE, &text, &self.needed(), BufWriter::new(file)).map(|_| ())
+            pack_all(FILE, &text, &self.needed(), BufWriter::new(file), |_| Ok(())).map(|_| ())
         })
     }
 
     /// The whole file, in memory.
     pub fn bytes(&self) -> Result<Vec<u8>, String> {
-        pack_all(FILE, &self.text()?, &self.needed(), Cursor::new(Vec::new())).map(Cursor::into_inner)
+        pack_all(FILE, &self.text()?, &self.needed(), Cursor::new(Vec::new()), |_| Ok(())).map(Cursor::into_inner)
     }
 
     /// Only what something in it plays goes along.
