@@ -142,7 +142,7 @@ fn tell_size(dist: &Path) -> Result<()> {
 }
 
 /// What is asked for by its name, whatever the version.
-const FRONT: [&str; 5] = ["index.html", "_headers", "app.webmanifest", "icon.svg", "licences.txt"];
+const FRONT: [&str; 6] = ["index.html", "_headers", "app.webmanifest", "icon.svg", "icon-round.svg", "licences.txt"];
 
 /// While a new version goes online, some servers of a network still have the
 /// old one. So that nobody gets half of each, all parts of a program lie in a

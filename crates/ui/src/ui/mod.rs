@@ -99,6 +99,8 @@ pub(crate) struct Output {
     pub zoom_window: bool,
     /// Fill the screen, or no longer.
     pub full_screen: Option<bool>,
+    /// Offer to install the program.
+    pub install: bool,
     /// Somebody watches without touching anything.
     pub stay_awake: bool,
 }
@@ -178,6 +180,7 @@ pub struct Ui {
     waker: Waker,
     titlebar: Rect,
     full_screen: Option<bool>,
+    can_install: bool,
     pub(crate) out: Output,
 }
 
@@ -240,6 +243,7 @@ impl Ui {
             waker,
             titlebar: Rect::ZERO,
             full_screen: None,
+            can_install: false,
             out: Output::default(),
         })
     }
@@ -583,6 +587,19 @@ impl Ui {
     /// or a key.
     pub fn request_full_screen(&mut self, on: bool) {
         self.out.full_screen = Some(on);
+    }
+    /// Would the browser make a program of this page, with a window of its
+    /// own? Never where it is one already.
+    pub fn can_install(&self) -> bool {
+        self.can_install
+    }
+    pub(crate) fn set_can_install(&mut self, yes: bool) {
+        self.can_install = yes;
+    }
+    /// Let the browser ask whether to install it. Only right after a click or
+    /// a key.
+    pub fn request_install(&mut self) {
+        self.out.install = true;
     }
     /// The screen stays on until a frame doesn't ask for it.
     pub fn stay_awake(&mut self) {

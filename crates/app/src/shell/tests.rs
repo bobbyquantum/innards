@@ -853,6 +853,26 @@ fn a_tap_brings_the_controls_of_the_visualiser() {
 }
 
 #[test]
+fn the_start_page_offers_to_install_where_a_browser_does() {
+    let (mut shell, mut h) = home("install", 0);
+    for (w, tall) in [(1440, 900), (390, 800)] {
+        h.resize(w, tall);
+        h.can_install(false);
+        play(&mut shell, &mut h, 0.3);
+        assert!(h.find("Install").is_none() && h.find("Open…").is_some());
+        h.can_install(true);
+        play(&mut shell, &mut h, 0.3);
+        let card = at(&h, "Install");
+        assert!(card.x >= 0.0 && card.right() <= w as f32, "{card:?}");
+        assert!(!h.wants_install());
+        h.click(card.center()).frame(&mut shell);
+        assert!(h.wants_install());
+        h.frame(&mut shell);
+        assert!(!h.wants_install());
+    }
+}
+
+#[test]
 fn a_wish_for_the_full_screen_survives_a_quick_key() {
     struct Asks;
     impl App for Asks {

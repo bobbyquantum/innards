@@ -116,6 +116,12 @@ other's files.
 **Text** is drawn by the browser with the fonts that are installed. Apple's
 fonts can't be passed on, so other systems show their own.
 
+**Installing.** Chrome and Edge can make a program of the page, with a window
+and an icon of its own. When they offer that, the start page shows an
+**Install** card; the browser asks the rest. Where it is installed already, and
+in Safari and Firefox, which never offer it, there is no card (in Safari:
+*Share → Add to Dock* or *Add to Home Screen*).
+
 **Fingers** (`page/touch.js`) are passed on as they are; what they mean is
 decided in `crates/ui`, see [APP.md](APP.md#fingers). A screen counts as made for
 fingers if its main pointer is coarse. What the page does itself:

@@ -112,6 +112,8 @@ enum Item {
     Back,
     Start(usize),
     Open,
+    /// Make a program of this page.
+    Install,
     Recent(usize),
     Film(usize),
     /// The place after the last film.
@@ -132,7 +134,7 @@ struct Plan {
 const GAP: f32 = 16.0;
 
 impl Plan {
-    fn new(view: Vec2, starts: &[usize], back: bool, recent: usize, films: usize) -> Self {
+    fn new(view: Vec2, starts: &[usize], back: bool, install: bool, recent: usize, films: usize) -> Self {
         // Phones have room for one thing beside another at most.
         let slim = view.x < 560.0;
         let margin = if slim { 16.0 } else { (view.x * 0.045).clamp(28.0, 96.0) };
@@ -148,6 +150,7 @@ impl Plan {
         let mut row: Vec<Item> = back.then_some(Item::Back).into_iter().collect();
         row.extend(starts.iter().map(|i| Item::Start(*i)));
         row.push(Item::Open);
+        row.extend(install.then_some(Item::Install));
         let n = row.len() as f32;
         // In one row where there is room, else in as many as it takes.
         let columns = match view.x {
@@ -233,7 +236,7 @@ impl Home {
         let shelf = catalogue::ready();
         let possible = |i: &usize| shelf.is_none_or(|s| (STARTS[*i].possible)(s));
         let starts: Vec<usize> = (0..STARTS.len()).filter(possible).collect();
-        let plan = Plan::new(r.size(), &starts, desk.has_song(), self.recent.songs.len(), self.songs.len());
+        let plan = Plan::new(r.size(), &starts, desk.has_song(), ui.can_install(), self.recent.songs.len(), self.songs.len());
 
         if desk.has_song() && !ui.any_popup_open() && ui.key_pressed(Key::Escape) {
             ui.consume_key(Key::Escape);
@@ -386,7 +389,10 @@ impl Home {
                 ui.consume_key(Key::Enter);
                 ui.consume_key(Key::Space);
                 desk.dive_from = Some(ui.p.to_window().apply_rect(r));
-                self.choose(desk, *item);
+                match item {
+                    Item::Install => ui.request_install(),
+                    _ => self.choose(desk, *item),
+                }
             }
         }
         self.focus = ids.iter().copied().find(|i| ui.has_focus(*i));
@@ -420,12 +426,13 @@ impl Home {
             Item::Film(i) => self.songs[i].title,
             Item::Recent(i) => &self.recent.songs[i].name,
             Item::Start(i) => STARTS[i].name,
-            Item::Back | Item::Open | Item::Blank => "",
+            Item::Back | Item::Open | Item::Install | Item::Blank => "",
         }
     }
 
     fn choose(&mut self, desk: &mut Desk, item: Item) {
         match item {
+            Item::Install => {}
             Item::Back => desk.go([]),
             Item::Blank => desk.wishes.push(Wish::New(STARTS[0].name, STARTS[0].build)),
             Item::Start(i) => desk.wishes.push(Wish::New(STARTS[i].name, STARTS[i].build)),
@@ -440,6 +447,7 @@ impl Home {
         let (name, what, icon) = match item {
             Item::Start(i) => (STARTS[i].name, STARTS[i].what.to_string(), STARTS[i].icon),
             Item::Back => ("Keep going", format!("“{}” is still open.", desk.p.name), Icon::DiveIn),
+            Item::Install => ("Install", "A window of its own, like any other program.".to_string(), Icon::Install),
             _ => ("Open…", if innards_host::WEB { "A song you saved here, or a file." } else { "A song you saved." }.to_string(), Icon::Folder),
         };
         ui.name(name, r);

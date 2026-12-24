@@ -30,6 +30,7 @@ pub struct Studio {
     cursor: &'static str,
     typing: Option<[f32; 4]>,
     full: Option<bool>,
+    install: bool,
     awake: bool,
 }
 
@@ -218,7 +219,7 @@ impl Studio {
         let target = Target(Arc::new(move || wgpu::SurfaceTarget::Canvas(canvas.get())));
         let page = Page::open(Shell::new(Desk::live()), target, (w, h), scale).await;
         let page = page.map_err(|e| JsError::new(&format!("{e:#}")))?;
-        Ok(Studio { page, title: None, cursor: "default", typing: None, full: None, awake: false })
+        Ok(Studio { page, title: None, cursor: "default", typing: None, full: None, install: false, awake: false })
     }
 
     pub fn resize(&mut self, w: u32, h: u32, scale: f32) {
@@ -242,6 +243,7 @@ impl Studio {
         self.title = w.title.or(self.title.take());
         (self.cursor, self.typing, self.awake) = (w.cursor, w.typing, w.stay_awake);
         self.full = w.full_screen.or(self.full.take());
+        self.install |= w.install;
         w.next
     }
 
@@ -279,6 +281,16 @@ impl Studio {
     /// The wish to fill the screen or to stop that, once.
     pub fn full_screen(&mut self) -> Option<bool> {
         self.full.take()
+    }
+
+    /// Whether the browser offers to install the page.
+    pub fn can_install(&mut self, yes: bool) {
+        self.page.can_install(yes);
+    }
+
+    /// The wish to install it, once.
+    pub fn install(&mut self) -> bool {
+        std::mem::take(&mut self.install)
     }
 
     /// Somebody watches: the screen should stay on.

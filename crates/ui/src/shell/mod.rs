@@ -165,6 +165,7 @@ impl Driver {
         self.ticked = false;
         // What was asked last time is done or refused.
         (self.ui.out.zoom_window, self.ui.out.full_screen) = (false, None);
+        self.ui.out.install = false;
         loop {
             let events = self.next_events(now);
             // Requests of frames that aren't shown must not get lost.
@@ -188,6 +189,7 @@ impl Driver {
             self.ui.end();
             let out = &mut self.ui.out;
             out.quit |= before.quit;
+            out.install |= before.install;
             out.zoom_window |= before.zoom_window;
             out.full_screen = out.full_screen.or(before.full_screen);
             out.title = out.title.take().or(before.title);

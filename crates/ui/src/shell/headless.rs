@@ -323,6 +323,14 @@ impl Headless {
     pub fn wants_full_screen(&self) -> Option<bool> {
         self.driver.ui.out.full_screen
     }
+    /// As in a browser that offers to install the page.
+    pub fn can_install(&mut self, yes: bool) {
+        self.driver.ui.set_can_install(yes);
+    }
+    /// Did the last picture ask to install the program?
+    pub fn wants_install(&self) -> bool {
+        self.driver.ui.out.install
+    }
     /// Labels and places of all widgets of the last frame.
     pub fn names(&self) -> impl Iterator<Item = (&str, Rect)> {
         self.driver.ui.names().iter().map(|(n, r)| (n.as_str(), *r))

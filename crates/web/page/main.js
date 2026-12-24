@@ -23,6 +23,15 @@ const slow = Number(options.get('slow')) || 1;
 
 let innards; // the program, for one thread or for several
 
+// Browsers that can make a program of this page say so, early and once. The
+// start page asks at a better moment.
+let offer;
+addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  offer = e;
+});
+addEventListener('appinstalled', () => (offer = undefined));
+
 // ---- the cover ----
 
 function say(title, more, button, press) {
@@ -218,6 +227,7 @@ class Program {
     const start = performance.now();
     this.studio.resize(...this.size());
     if (document.fullscreenEnabled) this.studio.is_full_screen(!!document.fullscreenElement);
+    this.studio.can_install(!!offer);
     const wait = this.studio.frame(now, maker.now());
     burn(start, slow);
     this.shown = now;
@@ -241,6 +251,12 @@ class Program {
     // Refused when no click or key was just before it; then all stays as it is.
     if (full) document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
     else if (full === false && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    if (this.studio.install() && offer) {
+      // Each offer is good for one question; the browser makes a new one.
+      offer.prompt().catch(() => {});
+      offer = undefined;
+      this.soon();
+    }
     this.light(this.studio.stay_awake());
     const title = this.studio.title();
     if (title !== undefined) document.title = title === 'innards' ? title : `${title} – innards`;
@@ -382,6 +398,7 @@ class Program {
       s.focus_lost();
     });
     this.on(document, 'fullscreenchange', () => this.soon());
+    this.on(window, 'beforeinstallprompt appinstalled', () => this.soon());
     this.on(document, 'visibilitychange', () => {
       if (document.visibilityState === 'hidden') this.leave();
     });

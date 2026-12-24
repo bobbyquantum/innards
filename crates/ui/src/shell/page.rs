@@ -59,6 +59,8 @@ pub struct Wants {
     pub quit: bool,
     /// Fill the screen, or no longer.
     pub full_screen: Option<bool>,
+    /// Offer to install the program.
+    pub install: bool,
     /// Don't let the screen go dark.
     pub stay_awake: bool,
 }
@@ -105,6 +107,11 @@ impl<A: App> Page<A> {
         self.driver.ui.set_full_screen(on);
     }
 
+    /// Whether the browser offers to install the page.
+    pub fn can_install(&mut self, yes: bool) {
+        self.driver.ui.set_can_install(yes);
+    }
+
     /// Draw; `now` is in seconds.
     pub fn frame(&mut self, now: f64) -> Wants {
         self.woken.store(false, Ordering::Relaxed);
@@ -126,6 +133,7 @@ impl<A: App> Page<A> {
             typing: out.ime.map(|r| [r.x, r.y, r.w, r.h]),
             quit: out.quit,
             full_screen: out.full_screen,
+            install: out.install,
             stay_awake: out.stay_awake,
         }
     }
