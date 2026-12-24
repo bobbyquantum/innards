@@ -190,10 +190,13 @@ fn prototype([hz, bw]: [f32; 2], sr: f32) -> (f32, f32) {
     (g, 2.0 * (1.0 - r * r) / d / g)
 }
 
-/// Sections computed at once: five formants, nose, mouth and a spare.
+/// Sections computed at once: five formants, nose, mouth and ring.
 const SECTIONS: usize = 8;
 const NOSE: usize = FORMANTS;
 const MOUTH: usize = FORMANTS + 1;
+const RING: usize = FORMANTS + 2;
+/// Bandwidth of the ring in Hz.
+const RING_WIDE: f32 = 520.0;
 
 /// Resonances, each paired with an antiresonance, unity gain at DC. They
 /// glide by ramping their coefficients every sample: steps at control rate
@@ -243,7 +246,7 @@ impl Sections {
             s2[i] = 2.0 * v2 - s2[i];
             self.out[i] = high[i] * (input[i] - k[i] * v1 - v2) + band[i] * v1 + v2;
         }
-        self.out[MOUTH]
+        self.out[RING]
     }
     fn clear(&mut self) {
         (self.s, self.out) = ([[0.0; SECTIONS]; 2], [0.0; SECTIONS]);
@@ -261,8 +264,28 @@ pub struct Shape {
     pub nasal: f32,
     /// Antiresonance of the closed mouth: Hz and depth 0..1.
     pub zero: [f32; 2],
+    /// The little tube right above the cords, which makes a trained voice
+    /// carry: Hz and how many dB it lifts what is there.
+    pub ring: [f32; 2],
     pub noise: [[f32; 3]; 2],
     pub flat: f32,
+}
+
+/// How much more ring than its formants give a voice should have, in dB, for
+/// a `knob` from 0 to 1, an `effort` from 0 to 1 and the second formant of
+/// an average man's mouth. People keep their ring in "oh" and "oo", where a
+/// bare tube loses it, and "ee" has enough of its own (measured in VocalSet, see `docs/SINGING.md`).
+pub fn ring_db(knob: f32, effort: f32, f2: f32) -> f32 {
+    let part = |x: f32| x.clamp(0.0, 1.0).powi(2) * (3.0 - 2.0 * x.clamp(0.0, 1.0));
+    let back = part((1350.0 - f2) / 450.0);
+    let front = part((f2 - 1600.0) / 500.0);
+    (2.5 + 4.0 * knob + 7.0 * (effort - 0.5) + 6.0 * back - 5.0 * front).clamp(0.0, 14.0)
+}
+
+/// Squared gain of the ring at `x` Hz.
+pub fn ring_gain(x: f32, [hz, db]: [f32; 2]) -> f32 {
+    let far = (2.0 * (x - hz) / RING_WIDE).powi(2);
+    (far + 10f32.powf(0.1 * db)) / (far + 1.0)
 }
 
 pub struct Tract {
@@ -340,6 +363,9 @@ impl Tract {
         let w = 0.35 * s.zero[0] + 150.0;
         let zero = prototype([s.zero[0], w * (1.0 - 0.93 * s.zero[1])], sr);
         self.sections.glide(MOUTH, [s.zero[0], w], zero, sr, n);
+        let [hz, db] = s.ring;
+        let zero = prototype([hz, RING_WIDE * 10f32.powf(0.05 * db)], sr);
+        self.sections.glide(RING, [hz, RING_WIDE], zero, sr, n);
         for i in 0..2 {
             let [hz, bw, gain] = s.noise[i];
             self.noise[i].set(hz, bw, sr);
@@ -533,6 +559,7 @@ mod tests {
                     size,
                     nasal: 0.0,
                     zero: [1000.0, 0.0],
+                    ring: [2850.0, 0.0],
                     noise: [[2000.0, 500.0, 0.0]; 2],
                     flat: 0.0,
                 }, 1.0);

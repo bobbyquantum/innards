@@ -164,7 +164,7 @@ fn lead(s: &mut Composer, to: &Buses) -> u64 {
     s.set(phone, &[("mix", 0.0)]);
     s.automate(t, phone, "mix", &steps(&[(0.0, 0.0), (QUESTION_AT, 0.55), (ANSWER_AT - 0.5, 0.0)]));
     let eq = s.fx(t, "eq", "Vocal clarity");
-    s.set(eq, &[("low cut", 95.0), ("freq 2", 380.0), ("gain 2", -3.0), ("freq 3", 2800.0), ("gain 3", 3.0), ("q 3", 0.6), ("high gain", 1.5)]);
+    s.set(eq, &[("low cut", 95.0), ("freq 2", 380.0), ("gain 2", -3.0), ("freq 3", 2800.0), ("gain 3", 0.5), ("q 3", 0.6), ("high gain", 1.5)]);
     s.send(t, to.hall, -24.0);
     s.lane(t, Target::Send(0), &[
         (0.0, -24.0), (PRE_1_AT + 3.1, -24.0), (PRE_1_AT + 3.3, -15.0), (CHORUS_1_AT - 0.5, -19.0), (VERSE_2_AT - 0.5, -24.0), (PRE_2_AT + 3.0, -24.0),

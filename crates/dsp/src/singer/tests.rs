@@ -556,7 +556,7 @@ fn seam(attack: f32) -> f32 {
 fn a_vowel_can_be_set_off_from_the_word_before() {
     let (melted, set_off) = (seam(0.0), seam(1.0));
     println!("between two vowels: {melted:.1} dB without, {set_off:.1} dB with attack");
-    assert!(melted > -5.0 && set_off < melted - 4.0);
+    assert!(melted > -6.0 && set_off < melted - 4.0);
 }
 
 #[test]

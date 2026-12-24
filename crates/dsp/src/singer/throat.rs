@@ -6,7 +6,7 @@ use crate::math::{clean, db_to_gain, exp2, log2, note_to_hz, smooth_coef};
 
 use super::kernel::{MOST, Ramp};
 use super::mouth;
-use super::tract::{Rate, Shape, Tract};
+use super::tract::{Rate, Shape, Tract, ring_db};
 
 pub const DEF: KernelDef = KernelDef {
     kind: "throat",
@@ -184,6 +184,7 @@ impl Throat {
             size,
             nasal: nose,
             zero: [trap, 0.85 * deep],
+            ring: [center, ring_db(c[inp::RING].clamp(0.0, 1.0), 0.5, f2 / size)],
             noise: [[2000.0, 500.0, 0.0]; 2],
             flat: 0.0,
         }

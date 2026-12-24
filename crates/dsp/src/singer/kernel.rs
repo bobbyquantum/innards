@@ -18,7 +18,7 @@ use super::score::{Plan, Seg, Tracks, held, par::*};
 use super::table;
 use super::text::Syllable;
 use super::ways::{Acting, Spot, Way};
-use super::tract::{FORMANTS, Rate, Shape, Tract, tube_gain};
+use super::tract::{FORMANTS, Rate, Shape, Tract, ring_db, ring_gain, tube_gain};
 
 /// Seconds of latency in mode 1.
 pub const LOOK_AHEAD: f32 = 0.24;
@@ -887,11 +887,13 @@ impl Singer {
         self.vib_fade += smooth_coef(0.22, 1.0 / dt) * (open as u8 as f32 - self.vib_fade);
         self.vib_phase += c[inp::VIB_RATE] * moment.vibrato[1] * (1.0 + 0.08 * drift * hum[2]) * dt;
         self.vib_phase -= self.vib_phase.floor();
-        let vib = c[inp::VIB] * moment.vibrato[0] * self.vib_fade * sin2pi(self.vib_phase) * (1.0 + 0.25 * drift * hum[3]);
+        let vib = c[inp::VIB] * moment.vibrato[0] * self.vib_fade * sin2pi(self.vib_phase) * (1.0 + 0.35 * drift * hum[3]);
+        // The level goes with it.
+        let pulse = (1.9 * vib).clamp(-1.2, 1.2);
 
         // Constrictions load the glottis and pull the pitch down a little.
         let dip = -0.35 * t.get(SHUT) - 0.12 * (t.get(HISS) > 0.05) as u8 as f32;
-        let human = self.own(c, who::TUNING, 0.08) + drift * (0.16 * hum[0] + 0.05 * hum[1]);
+        let human = self.own(c, who::TUNING, 0.08) + drift * (0.24 * hum[0] + 0.05 * hum[1]);
         let creak = (t.get(CREAK) + gone * self.tired).clamp(0.0, 1.0);
         let fall = if self.ends { gone * c[inp::PHRASING] * scoop * 1.5 } else { 0.0 };
         self.sung = (self.pitch + vib + human + dip * (0.3 + 0.7 * scoop) - 3.0 * creak - fall).clamp(0.0, 125.0);
@@ -907,10 +909,13 @@ impl Singer {
 
         // Voice quality.
         let breath = c[inp::AIR];
-        let rd = 2.15 - 1.65 * self.effort + 0.75 * breath + t.get(RD) * 0.8 + 0.08 * drift * hum[1] + 0.9 * self.head + self.own(c, who::CORDS, 0.3);
+        // Women stay light when they get loud, men stay firm when they get soft.
+        let light = ((c[inp::GENDER] + 0.3) / 0.6).clamp(0.0, 1.0);
+        let firm = 1.35 + 0.75 * light - (0.90 + 0.20 * light) * self.effort;
+        let rd = firm + 0.75 * breath + t.get(RD) * 0.8 + 0.08 * drift * hum[1] + 0.9 * self.head + self.own(c, who::CORDS, 0.3);
         self.tone = Glottis::tone(rd, hz, self.sr);
-        self.jitter = 0.01 * drift + 0.035 * c[inp::GROWL] + 0.06 * creak;
-        self.shimmer = 0.05 * drift + 0.12 * c[inp::GROWL] + 0.15 * creak;
+        self.jitter = 0.003 * drift + 0.035 * c[inp::GROWL] + 0.06 * creak;
+        self.shimmer = 0.02 * drift + 0.12 * c[inp::GROWL] + 0.15 * creak;
         self.growl = c[inp::GROWL].max(creak);
 
         // Formants move slowly enough for every other step, but a voice that
@@ -935,7 +940,7 @@ impl Singer {
 
         let loud = 0.10 + 0.90 * self.vel.powf(1.4);
         let t = &self.tracks;
-        let gain = FULL * loud * self.swell * exp2(self.level) * db_to_gain(0.9 * drift * hum[3] + moment.db);
+        let gain = FULL * loud * self.swell * exp2(self.level) * db_to_gain(0.9 * drift * hum[3] + moment.db + pulse);
         // Pushing air costs a little voice.
         let voiced = 1.0 - 0.97 * act.whisper;
         let whisper = 0.32 * av * act.whisper;
@@ -959,8 +964,10 @@ impl Singer {
                 t.get(F3) + g * t.get(R3) + self.own(c, who::FORMANT + 2, 0.06),
             ],
         };
-        // Three more dB of highs than the plain model help words to be understood.
-        let bright = 3.0 + c[inp::BRIGHT] * 9.0 + 5.0 * (self.effort - 0.5) - 2.0 * self.head;
+        // More highs than the plain model help words to be understood; real
+        // voices have them, too, and more of them the harder they push.
+        let push = self.effort - 0.5;
+        let bright = 4.0 + c[inp::BRIGHT] * 9.0 + 6.5 * push + light * (1.5 + 3.0 * push) - 2.0 * self.head;
         self.shelf_gain.to(db_to_gain(bright) - 1.0, n);
         if self.tick % 64 == 0 {
             self.tract.check();
@@ -1002,6 +1009,7 @@ impl Singer {
             size,
             nasal: t.get(NASAL),
             zero: [t.get(ZERO), t.get(DEPTH)],
+            ring: [center, ring_db(c[inp::RING], self.effort, freq[1] / size) * t.get(VOICE).clamp(0.0, 1.0)],
             noise: [
                 [t.get(N1) * (1.0 + 0.13 * g), t.get(N1 + 1), t.get(N1 + 2)],
                 [t.get(N2) * (1.0 + 0.13 * g), t.get(N2 + 1), t.get(N2 + 2)],
@@ -1032,7 +1040,7 @@ impl Singer {
                 // Roughly how the ear weighs it.
                 let ear = x * x / (x * x + 2.2e4) * (1.0 + 1.2 * x * x / (x * x + 2.2e6));
                 let a = src[h - 1];
-                e += a * a * ear * tube_gain(x, &f, &bw, s.size);
+                e += a * a * ear * tube_gain(x, &f, &bw, s.size) * ring_gain(x, s.ring).sqrt();
             }
             // Not all the way: some difference between vowels is natural.
             let want = -0.5 * 0.88 * log2(e);

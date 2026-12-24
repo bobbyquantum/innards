@@ -238,7 +238,7 @@ fn build() -> Project {
     let person: &[(&str, f32)] = &[("phrasing", 0.0), ("breaths", 0.0), ("vibrato", 0.0), ("looseness", -0.6), ("room", 0.0), ("compress", 0.2), ("diction", -1.0)];
     let kick = s.synth("Buh", "anatomy", "taken apart, still singing", 0.03);
     s.tweak(kick, person);
-    s.tweak(kick, &[("voice", 3.0), ("size", 0.6), ("lips", -0.6), ("breath", 0.2), ("slide", -1.0)]);
+    s.tweak(kick, &[("voice", 3.0), ("size", 0.6), ("lips", -0.6), ("breath", 0.2), ("effort", -0.7), ("slide", -1.0)]);
     let snare = s.synth("Keh", "anatomy", "taken apart, still singing", 0.05);
     s.tweak(snare, person);
     s.tweak(snare, &[("voice", 1.0), ("breath", 1.0), ("effort", 0.6), ("air", 4.0)]);
@@ -371,7 +371,7 @@ fn build() -> Project {
     for (track, gain, pan, wet) in [
         (lead, 1.5, 0.0, -19.0), (friend, -6.0, 0.15, -14.0), (choir, -4.5, 0.0, -14.0), (wide, -9.0, 0.0, -14.0), (bass_, -2.0, 0.0, -30.0),
         (flute, -8.0, 0.0, -10.0), (engine, -7.0, -0.2, -18.0), (trumpet, -7.0, 0.3, -12.0), (machine, -3.0, -0.25, -12.0), (mouse, -5.0, 0.4, -8.0),
-        (cellar, -1.0, -0.1, -8.0), (kick, 0.0, 0.0, -30.0), (snare, -2.0, 0.05, -16.0), (hats, -3.0, -0.2, -20.0), (breath, -12.0, 0.0, -12.0),
+        (cellar, -1.0, -0.1, -8.0), (kick, 1.5, 0.0, -30.0), (snare, -2.0, 0.05, -16.0), (hats, -3.0, -0.2, -20.0), (breath, -12.0, 0.0, -12.0),
     ] {
         s.mix(track, gain, pan);
         s.send(track, room, wet);

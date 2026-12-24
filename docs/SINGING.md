@@ -229,13 +229,37 @@ against what the literature reports for trained singers:
 
 | | the singers | people |
 |---|---|---|
-| jitter, cycle to cycle | 0.2–0.9 % (Rook 1.1 %) | 0.2–1 % |
-| shimmer | 0.2–0.5 dB (Rook 2.4) | 0.15–0.4 dB |
+| jitter, cycle to cycle | 0.1–0.5 % (Rook 0.8 %) | 0.1–1 % |
+| shimmer | 0.1–0.35 dB (Rook 2.2) | 0.1–0.4 dB |
 | harmonics over breath | 17–29 dB (Rook 13) | 15–25 dB |
 | first against second harmonic, soft to loud | falls by 6–8 dB | falls by 3–8 dB |
 | slide from note to note, 10–90 % | 40–80 ms (Wren 25: tuned tight) | 60–100 ms |
-| vibrato | 5.5–5.7 Hz, ±0.2–0.45 semitones, after 0.7–1 s | 5–6.5 Hz, ±0.3–1 |
+| vibrato | 4.7–5.7 Hz, ±0.15–0.7 semitones, after 0.45–0.7 s | 5–6.5 Hz, ±0.3–1 |
 | voice after the burst, b d g / p t k (Milo) | 0–17 / 50–70 ms | 0–25 / 40–90 ms |
+
+### Next to real singers
+
+`cargo run --release -p innards-dsp --example voice_people -- ours` takes the
+same figures from the voices as it does from recordings of people, whose files
+are given instead of `ours`. The voices were tuned by those of the 20
+professionals in [VocalSet](https://doi.org/10.5281/zenodo.1193957) (see
+[CREDITS](CREDITS.md)); scales, vowel by vowel, the middle one of the singers:
+
+| | men | Milo | women | Ada, Juno |
+|---|---|---|---|---|
+| 2.3–3.8 kHz against all below 1 kHz, loud | −8 dB | −10 | −15 dB | −19, −15 |
+| first against second harmonic, soft | 0 dB | 3 | 10 dB | 11, 11 |
+| the same, loud | −6 dB | −5 | 8 dB | 3, 1 |
+| jitter, straight tone | 0.17 % | 0.12 | 0.12 % | 0.24, 0.16 |
+| slow drift, straight tone | 0.06 semitones | 0.04 | 0.06 | 0.04, 0.03 |
+| vibrato depth | ±0.5 semitones | 0.5 | ±0.8 | 0.5, 0.6 |
+| level swaying with the vibrato | 1.1 dB | 1.3 | 1.4 dB | 1.2, 1.7 |
+
+What was learned: real voices are smooth from cycle to cycle and wander slowly,
+not the other way round; "oh" and "oo" keep their ring; women get louder without
+pressing, men get softer without going airy; vibrato is heard in the level as
+much as in the pitch. Where the voices still differ on purpose: those people are
+trained for the stage and start their vibrato at once, ours sing pop.
 
 ## From a recording
 

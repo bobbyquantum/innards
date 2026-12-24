@@ -16,6 +16,11 @@ What does come from elsewhere is published science:
   J. Hillenbrand and others (1995). Consonants after D. H. Klatt (1980),
   K. N. Stevens (1998) and H. M. Sussman's locus equations. The voice source is
   the model of J. Liljencrants and G. Fant, with Fant's Rd (1995).
+* **How real singers sound**: ring, jitter, drift, vibrato and how hard the cords
+  close were measured in VocalSet by J. Wilkins, P. Seetharaman, A. Wahl and
+  B. Pardo (2018), https://doi.org/10.5281/zenodo.1193957, licensed CC BY 4.0
+  (https://creativecommons.org/licenses/by/4.0/). Only figures were taken; none
+  of its recordings is in innards, nor were they used to train anything.
 * **Valves** (`crates/circuit/src/device.rs`): the plate follows N. Koren's model
   with his published values, the grid the model and values of K. Dempwolf and
   U. Zölzer (2011).
