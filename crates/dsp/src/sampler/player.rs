@@ -133,8 +133,10 @@ struct Region {
     gain: [f32; 2],
     from: f64,
     to: f64,
-    /// Loop and the longest crossfade there is material for.
+    /// Loop, and the frames before it that a crossfade can use.
     looped: Option<(f64, f64, f64)>,
+    /// Loudest strength it plays at.
+    vel_hi: f32,
 }
 
 impl Region {
@@ -159,7 +161,7 @@ impl Region {
             if y - x < 2.0 {
                 (from, to, 0.0)
             } else {
-                (x, y, (x - from).min(0.5 * (y - x)))
+                (x, y, x - from)
             }
         });
         let pan = bi(zone.pan, 1.0);
@@ -170,6 +172,7 @@ impl Region {
             base: (s.sample_rate / sr).log2()
                 + (bi(zone.tune, 120.0) - bi(zone.root, 240.0)) / 12.0,
             s: s.clone(),
+            vel_hi: zone.vel_hi + SAME,
             zone,
             gain,
             from,
@@ -181,7 +184,26 @@ impl Region {
     fn matches(&self, note: f32, vel: f32) -> bool {
         let z = &self.zone;
         let key = note.round();
-        key >= z.lo as f32 && key <= z.hi as f32 && vel >= z.vel_lo - 1e-4 && vel <= z.vel_hi + 1e-4
+        key >= z.lo as f32 && key <= z.hi as f32 && vel >= z.vel_lo - SAME && vel <= self.vel_hi
+    }
+}
+
+/// Strengths this close are the same.
+const SAME: f32 = 1e-4;
+/// Layers this close touch: editors leave a thousandth between them.
+const TOUCH: f32 = 0.0015;
+
+/// Let layers that touch meet: a strength between them belongs to the softer
+/// one, or it would be silent.
+fn meet(regions: &mut [Region]) {
+    let mut starts: Vec<f32> = regions.iter().map(|r| r.zone.vel_lo).filter(|v| v.is_finite()).collect();
+    starts.sort_by(f32::total_cmp);
+    for r in regions {
+        let hi = r.zone.vel_hi;
+        let next = starts.get(starts.partition_point(|v| *v <= hi)).filter(|v| **v - hi < TOUCH);
+        if let Some(next) = next {
+            r.vel_hi = r.vel_hi.max((next - SAME).next_down());
+        }
     }
 }
 
@@ -291,10 +313,9 @@ impl Engine {
             fade_in: if cut_in { 0.0 } else { 1.0 },
             level: 1.0,
             fall: 0.0,
-            lp: r.looped.map(|(from, to, most)| Loop {
-                from,
-                to,
-                fade: (fin(s.loop_fade, 0.0, 10.0) as f64 * r.s.sample_rate as f64).min(most),
+            lp: r.looped.map(|(from, to, before)| {
+                let wanted = fin(s.loop_fade, 0.0, 10.0) as f64 * r.s.sample_rate as f64;
+                Loop::new(&r.s, r.zone.reverse, (from, to), before, wanted)
             }),
         };
     }
@@ -361,8 +382,9 @@ impl Engine {
                     newest[i] = (p.born, if g.zone.reverse { 1.0 - at } else { at });
                 }
                 p.pos += step as f64;
-                if let Some(lp) = p.lp.filter(|lp| p.pos >= lp.to) {
+                if let Some(lp) = p.lp.as_mut().filter(|lp| p.pos >= lp.to) {
                     p.pos = lp.from + (p.pos - lp.from) % (lp.to - lp.from);
+                    lp.wrapped = true;
                 }
                 if p.pos >= g.to || p.level <= 0.0 {
                     p.born = 0;
@@ -425,6 +447,7 @@ impl Sampler {
                 .and_then(|s| Region::new(s, z.clone(), c.sample_rate))
         };
         let mut regions: Vec<Region> = cfg.zones.iter().filter_map(zone).collect();
+        meet(&mut regions);
         let whole = cfg.sample.as_ref().filter(|_| cfg.zones.is_empty());
         if let Some((name, s)) = whole.and_then(|n| Some((n, c.samples.get(n)?))) {
             regions.extend(zone(&Zone {
@@ -759,6 +782,69 @@ mod tests {
                 assert!(max_step(x) < 0.06);
             }
         }
+    }
+
+    /// The first frames after a pass once lacked what came before them.
+    #[test]
+    fn a_loop_from_the_first_frame_has_no_tick() {
+        // One cycle that doesn't start at zero.
+        let wave: Vec<f32> = (0..100).map(|i| 0.5 * (i as f32 * std::f32::consts::TAU / 100.0).cos()).collect();
+        let mut s = Sample::mono("l", 44_100.0, wave);
+        s.loop_points = Some((0, 100));
+        let p = pool(vec![s]);
+        for reverse in [false, true] {
+            let cfg = Config { zones: vec![Zone { looped: true, reverse, ..zone("l") }], ..Default::default() };
+            let ins: [(&str, &[f32]); 3] = [("trig", &trig(&[0], 140_000)), ("note", &[67.0]), ("velocity", &[1.0])];
+            let o = play("sampler", &cfg, &p, &ins, 140_000);
+            let junk = alias_db(&o[0][5000..5000 + 131_072], 441.0 * (7.0f32 / 12.0).exp2(), SR);
+            println!("reverse {reverse}: junk {junk:.0} dB");
+            assert!(junk < -70.0, "{junk}");
+        }
+    }
+
+    /// Somebody's own recording, set to repeat, with nothing before its start
+    /// to fade over to.
+    #[test]
+    fn any_recording_repeats_without_a_click() {
+        let n = 60_000;
+        let wave = |cycles: f32| sine(480.0, 0.5, SR, (cycles * 100.0) as usize + 1);
+        // Ends at the top of the wave, and starts at zero.
+        let p = pool(vec![Sample::mono("l", SR, wave(120.25))]);
+        let bend = |fade: f32, reverse: bool| {
+            let cfg = Config { zones: vec![Zone { looped: true, reverse, ..zone("l") }], ..Default::default() };
+            let o = play("sampler", &cfg, &p, &[("trig", &trig(&[0], n)), ("velocity", &[1.0]), ("loop fade", &[fade])], n);
+            // Once round is still as long as the recording.
+            let again = (5000..20_000).map(|i| (o[0][i] - o[0][i + 12_026]).abs()).fold(0.0, f32::max);
+            assert!(again < 1e-3, "{again}");
+            max_step(&o[0][5000..])
+        };
+        for reverse in [false, true] {
+            let (hard, soft) = (bend(0.0, reverse), bend(0.02, reverse));
+            println!("largest step: spliced {hard:.3}, crossfaded {soft:.3}");
+            assert!(hard > 0.4 && soft < 0.05);
+        }
+    }
+
+    #[test]
+    fn touching_layers_leave_no_strength_silent() {
+        let p = pool(vec![Sample::mono("s", SR, vec![0.5; 4800])]);
+        // As the zone editor puts them.
+        for border in [0.07f32, 0.11, 0.33, 0.5, 0.74, 0.96] {
+            let layers = vec![Zone { vel_hi: border, ..zone("s") }, Zone { vel_lo: border + 0.001, ..zone("s") }];
+            let cfg = Config { zones: layers, ..Default::default() };
+            let mids = (0..=20).map(|k| border - 0.0005 + k as f32 * 1e-4);
+            for v in (0..128).map(|v| v as f32 / 127.0).chain(mids) {
+                let mut k = make("sampler", &cfg, SR, &p);
+                run("sampler", k.as_mut(), &[("trig", &[1.0]), ("velocity", &[v])], 64);
+                let playing = k.telemetry(&mut [0.0; 24]) / 3;
+                assert_eq!(playing, 1, "{v} at the border {border}");
+            }
+        }
+        // A real hole between layers stays one.
+        let layers = vec![Zone { vel_hi: 0.4, ..zone("s") }, Zone { vel_lo: 0.41, ..zone("s") }];
+        let mut k = make("sampler", &Config { zones: layers, ..Default::default() }, SR, &p);
+        run("sampler", k.as_mut(), &[("trig", &[1.0]), ("velocity", &[0.405])], 64);
+        assert_eq!(k.telemetry(&mut [0.0; 24]), 0);
     }
 
     /// A loop whose ends are half a cycle apart: the crossfade has to hide it.

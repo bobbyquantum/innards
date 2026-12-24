@@ -48,6 +48,40 @@ pub(crate) struct Loop {
     pub to: f64,
     /// Length of the crossfade before `to`, frames. 0 splices directly.
     pub fade: f64,
+    /// There is nothing before `from` to fade over to: the beginning turned
+    /// around stands in for it.
+    pub mirror: bool,
+    /// Went round already: what comes before `from` is the end of the loop.
+    pub wrapped: bool,
+}
+
+/// Seconds of crossfade that hide a splice well enough.
+const HIDES: f64 = 0.005;
+
+impl Loop {
+    /// Go round between two frames with a crossfade of `wanted` frames, where
+    /// `before` frames of sound lead up to `from`. The loop never gets longer
+    /// or shorter for it, or it would drift against the song.
+    pub fn new(s: &Sample, rev: bool, (from, to): (f64, f64), before: f64, wanted: f64) -> Self {
+        let real = wanted.min(before).min(0.5 * (to - from)).max(0.0);
+        // Loops that were made as loops go round as they are.
+        let made = s.loop_points.is_some() || s.bpm.is_some();
+        let mirror = !made && real < wanted.min(HIDES * s.sample_rate as f64) && !fits(s, rev, from, to);
+        let fade = if mirror { wanted.min(0.5 * (to - from)) } else { real };
+        Self { from, to, fade, mirror, wrapped: false }
+    }
+}
+
+/// Whether the wave goes on at `from` where it stops at `to`: the jump is no
+/// bigger than the steps around it.
+fn fits(s: &Sample, rev: bool, from: f64, to: f64) -> bool {
+    let (from, to, last) = (from as usize, to as usize, s.len().saturating_sub(1));
+    s.channels.iter().all(|c| {
+        let at = |i: usize| c.get(if rev { last.saturating_sub(i) } else { i }).copied().unwrap_or(0.0);
+        let step = |i: usize| (at(i + 1) - at(i)).abs();
+        let around = (0..8).flat_map(|i| [step(from + i), step((to + i).saturating_sub(10))]).fold(0.0, f32::max);
+        (at(from) - at(to.saturating_sub(1))).abs() <= 2.0 * around + 1e-4
+    })
 }
 
 /// Reads one sample. Copy it freely; the tables are shared.
@@ -82,10 +116,14 @@ impl Reader {
             Some(l) if l.fade >= 1.0 && pos > l.to - l.fade => {
                 let g = ((pos - (l.to - l.fade)) / l.fade).min(1.0) as f32;
                 let a = self.at(set, s, rev, pos, None);
-                let b = self.at(set, s, rev, pos - (l.to - l.from), None);
+                let b = if l.mirror {
+                    self.at(set, s, rev, l.from + (l.to - pos).abs(), Some(Loop { wrapped: true, ..l }))
+                } else {
+                    self.at(set, s, rev, pos - (l.to - l.from), None)
+                };
                 (a.0 + (b.0 - a.0) * g, a.1 + (b.1 - a.1) * g)
             }
-            Some(l) if l.fade < 1.0 => self.at(set, s, rev, pos, Some(l)),
+            Some(l) if l.fade < 1.0 || l.mirror => self.at(set, s, rev, pos, Some(l)),
             _ => self.at(set, s, rev, pos, None),
         }
     }
@@ -120,7 +158,10 @@ impl Reader {
             if let Some(l) = wrap {
                 let (from, size) = (l.from as i64, (l.to as i64 - l.from as i64).max(1));
                 // Before the loop is first reached, the attack is real.
-                if v >= l.to as i64 || (v < from && pos >= l.from + size as f64) {
+                let early = l.wrapped && v < from;
+                if early && l.mirror {
+                    v = 2 * from - v;
+                } else if early || v >= l.to as i64 {
                     v = from + (v - from).rem_euclid(size);
                 }
             }
