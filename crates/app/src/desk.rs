@@ -1576,6 +1576,15 @@ impl Desk {
         }
     }
 
+    /// This file is the open song, and nobody else has changed it since.
+    pub fn is_open(&self, file: &Path) -> bool {
+        let Some(own) = &self.path else { return false };
+        // The same place can be spelled in several ways.
+        let real = |p: &Path| std::fs::canonicalize(p).ok();
+        let same = own == file || real(own).is_some_and(|p| real(file) == Some(p));
+        same && self.opening().is_none() && self.stamp.is_some() && Stamp::of(file) == self.stamp
+    }
+
     /// Title of the project being opened.
     pub fn opening(&self) -> Option<&str> {
         self.jobs.iter().find_map(|j| match j {
@@ -1975,16 +1984,16 @@ pub fn id_of(x: &impl std::hash::Hash) -> u64 {
     h.finish()
 }
 
-#[cfg(test)]
-#[path = "torture.rs"]
-pub(crate) mod torture;
-
 /// Where a song from this file is saved again. There may be more in an archive
 /// that somebody packed: other songs, or words. It would be gone.
 fn home_of(file: &Path) -> Option<PathBuf> {
     let is_archive = file.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) && !fs::is_folder(file);
     (!is_archive).then(|| file.into())
 }
+
+#[cfg(test)]
+#[path = "torture.rs"]
+pub(crate) mod torture;
 
 #[cfg(test)]
 pub mod tests {

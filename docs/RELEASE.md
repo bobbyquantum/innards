@@ -74,6 +74,8 @@ browser that comes back throws away what it kept. Songs stay where they are.
     git push origin main v1.2.3
     gh release create v1.2.3 out/mac/innards-1.2.3.dmg --title "innards 1.2.3" --notes-file notes.md
 
-`notes.md` is the new part of `CHANGES.md`. If the image isn't signed by Apple's rules,
+`notes.md` is the new part of `CHANGES.md`. If `cargo mac` said that the app is only
+for Apple silicon, the notes have to say so, too: “For Macs with Apple silicon (M1 or
+later)”, or people with an Intel Mac download something that doesn't start. If the image isn't signed by Apple's rules,
 add how to open it (from the README), or people will think it is broken. Change the
 name of the image in the README.

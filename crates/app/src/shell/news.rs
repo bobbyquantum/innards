@@ -50,7 +50,7 @@ fn version(ui: &mut Ui, r: &mut Rect, c: &Changes, newest: bool) {
     for (short, long) in &c.points {
         for (text, st) in [(short, theme::strong()), (long, theme::body().color(theme::BONE_DIM))] {
             if !text.is_empty() {
-                let h = ui.p.paragraph(*r, Align::Left, text, &st);
+                let h = ui.p.paragraph(*r, Align::Left, &ui.hands(text), &st);
                 r.skip_top(h + 1.0);
             }
         }

@@ -334,6 +334,20 @@ fn a_song_from_the_finder_opens_over_another_but_asks_first() {
     h.click_on("Don't save").frame(&mut shell);
     arrive(&mut shell, &mut h);
     assert_eq!((shell.desk.p.name.as_str(), shell.desk.path.as_deref()), ("Other", Some(&*other)));
+    // Once more: it is there already, with all that was done to it since.
+    shell.desk.rename("Changed");
+    shell.desk.go([Place::Mixer]);
+    shell.files_opened(&[dir.join("../").join(dir.file_name().expect("name")).join("Other.innards")]);
+    h.wait(300).frame(&mut shell).wait(300).frame(&mut shell);
+    assert!(!h.ui().any_popup_open() && shell.desk.can_undo().is_some());
+    assert_eq!((shell.desk.p.name.as_str(), shell.desk.place()), ("Changed", &Place::Mixer));
+    // Another program has changed the file: that is news.
+    innards_song::file::save(&Project::new("Other, longer than before", 90.0), &other).expect("temp");
+    shell.files_opened(&[other.clone(), dir.join("a.wav"), dir.join("b.wav")]);
+    let left_out = |n: &crate::desk::Notice| n.text == "One song at a time: this is about Other, the other 2 files were left out";
+    assert!(shell.desk.notices.iter().any(left_out), "{:?}", shell.desk.notices);
+    h.wait(300).frame(&mut shell).wait(300).frame(&mut shell);
+    assert!(h.ui().any_popup_open(), "it asks");
     let _ = std::fs::remove_dir_all(dir);
 }
 

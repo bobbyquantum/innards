@@ -15,7 +15,8 @@ change. Double-click anything to go in, `esc` or **Back** to come out.
 Nothing to install, and after the first visit it also starts without a network.
 What it can't do there is in [docs/WEB.md](docs/WEB.md#what-is-different-from-the-mac).
 
-**On a Mac** with macOS 11 or later:
+**On a Mac** with Apple silicon (M1 or later) and macOS 11 or later. On an Intel
+Mac, use the page in a browser.
 
 1. Open `innards-0.9.0.dmg` and drag innards into Applications.
 2. Open innards. If the image wasn't signed with a paid Apple account, macOS says

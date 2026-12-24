@@ -12,7 +12,7 @@ pub mod sample;
 pub mod show;
 pub mod zones;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use innards_song::{Content, TrackKind};
 use innards_ui::widgets::Button;
@@ -124,14 +124,22 @@ impl Views {
         }
         let files = &here[..];
         let home = desk.depth().len() < 2;
-        let song = files.iter().find(|f| innards_song::file::is_song(f));
-        // Nobody drops a song on another one, except as a zip file on a page.
-        if let Some(f) = song.filter(|_| home || at.is_none() || innards_host::WEB) {
+        // Songs are single files, so somebody may well drop one on another.
+        if let Some(f) = files.iter().find(|f| innards_song::file::is_song(f)) {
+            leave_out(desk, f, files.len() - 1);
+            // Somebody wants to get back to it. It goes on as it is.
+            if at.is_none() && desk.is_open(f) {
+                if home {
+                    desk.go([]);
+                }
+                return;
+            }
             // Asks first if there is unsaved work.
             return desk.wishes.push(Wish::File(f.clone()));
         }
         // A song of its own, unless it is dropped on one.
         if let Some(f) = files.iter().find(|f| is_midi(f)).filter(|_| home || at.is_none()) {
+            leave_out(desk, f, files.len() - 1);
             return desk.wishes.push(Wish::File(f.clone()));
         }
         if home {
@@ -156,6 +164,15 @@ impl Views {
             }
         }
     }
+}
+
+fn leave_out(desk: &mut Desk, this: &Path, others: usize) {
+    let left = match others {
+        0 => return,
+        1 => "the other file was".to_string(),
+        n => format!("the other {n} files were"),
+    };
+    desk.notice(format!("One song at a time: this is about {}, {left} left out", crate::desk::title_of(this)));
 }
 
 /// What the clip tab is about: a selected clip, best on the selected track,
