@@ -956,7 +956,7 @@ mod tests {
     /// Like the one before, but a file that is replaced as a whole.
     #[test]
     fn what_cannot_be_read_stays_in_the_file() {
-        let (dir, at) = temp("one-missing");
+        let (dir, at) = temp("one-unread");
         let mut p = song(0.25);
         p.samples.insert("gone", tone(0.5));
         p.samples.insert("fine", tone(0.75));

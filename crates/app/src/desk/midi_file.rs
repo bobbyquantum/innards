@@ -252,7 +252,11 @@ mod tests {
                 let of = format!("{}, {}", s.id, part.name);
                 assert_eq!(t.held.len(), part.notes.len(), "{of}");
                 for ((on, off, ev), n) in t.held.iter().zip(&part.notes) {
-                    let Event::NoteOn { key, velocity, slide, .. } = *ev else { panic!("{ev:?}") };
+                    let Event::NoteOn { key, velocity, .. } = *ev else { panic!("{ev:?}") };
+                    // What is held is for starting in the middle, where nothing slides.
+                    let from = t.events.partition_point(|e| e.0 < *on);
+                    let mut now = t.events[from..].iter().take_while(|e| e.0 == *on);
+                    let slide = now.any(|(_, e)| matches!(e, Event::NoteOn { key: k, slide: true, .. } if *k == key));
                     assert_eq!((*on, *off, key, slide), (n.start, n.end(), n.key, n.slide), "{of}");
                     assert!((velocity - n.vel).abs() < 0.005, "{of}: {velocity} {}", n.vel);
                 }
