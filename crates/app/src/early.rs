@@ -102,7 +102,9 @@ mod tests {
         let text = r#"(sample: "factory/drums/dusty/kick", b: "factory/drums/dusty/kick", c: "factory/nothing", d: "mine")"#;
         std::fs::write(dir.join("project.ron"), text).unwrap();
         let _ = factory::get("factory/drums/dusty/snare");
-        assert_eq!(for_file(&dir), ["factory/drums/dusty/kick"]);
+        let needs = for_file(&dir);
+        // Another test may have made it meanwhile.
+        assert!(needs == ["factory/drums/dusty/kick"] || needs.is_empty() && factory::at_hand("factory/drums/dusty/kick").is_some(), "{needs:?}");
         assert!(for_file(Path::new("/nowhere")).is_empty() && for_sound("factory/drums/dusty/snare").is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }

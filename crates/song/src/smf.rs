@@ -35,6 +35,8 @@ pub struct Music {
     pub name: String,
     /// Who has the rights, or what else it begins with.
     pub about: String,
+    /// Words that fit the notes of no part, for the notes about the song.
+    pub words: String,
     /// Nothing if it doesn't say: then it is 120.
     pub tempo: Vec<TempoPoint>,
     pub signature: Option<(u8, u8)>,
