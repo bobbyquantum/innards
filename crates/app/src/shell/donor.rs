@@ -250,7 +250,7 @@ impl Shell {
     fn make(&mut self, ui: &mut Ui) {
         let mut open = self.donor.making.is_some();
         let w = ui.window().w;
-        let size = if w < WIDE + 80.0 { vec2(420.0, 880.0) } else { vec2(780.0, 560.0) };
+        let size = if w < WIDE + 80.0 { vec2(420.0, 844.0) } else { vec2(780.0, 560.0) };
         let mut making = self.donor.making.take();
         let done = ui.modal("Make a pack", size, &mut open, |ui, r| making.as_mut().map(|m| making_dialog(ui, m, r)));
         let (save, cancel) = done.flatten().unwrap_or_default();
@@ -319,7 +319,7 @@ fn making_dialog(ui: &mut Ui, m: &mut Making, mut r: Rect) -> (bool, bool) {
         r.take_left(24.0);
         (left, r)
     } else {
-        let top = r.take_top(440.0);
+        let top = r.take_top(404.0);
         (top, r)
     };
 
