@@ -442,7 +442,7 @@ impl Shell {
         let (mut sheet, mut again) = (false, false);
         // Nobody has letter keys on a phone.
         let letters = self.shape == super::small::Shape::Full;
-        ui.modal("Settings", vec2(560.0, if letters { 488.0 } else { 300.0 }), &mut open, |ui, mut r| {
+        ui.modal("Settings", vec2(560.0, if letters { 488.0 } else { 300.0 } + if innards_host::WEB { 28.0 } else { 0.0 }), &mut open, |ui, mut r| {
             again = ui.command(Command::new("Close settings").shortcut("cmd+,").hidden());
             heading(ui, &mut r, "Sound");
             let ms = |frames: usize| frames as f32 / desk.studio.sample_rate() * 1000.0;
@@ -462,6 +462,8 @@ impl Shell {
                 }
                 line(ui, &mut row, "MIDI inputs", if midi.is_empty() { "none connected" } else { &midi });
             }
+            #[cfg(target_family = "wasm")]
+            keyboards(ui, r.take_top(28.0), desk);
             r.take_top(14.0);
             if letters {
                 heading(ui, &mut r, "Letter keys");
@@ -559,6 +561,27 @@ fn short_path(p: &Path) -> String {
         Some(rest) => format!("~/{}", rest.display()),
         None => p.display().to_string(),
     }
+}
+
+/// MIDI keyboards, which a browser only gives to those who ask.
+#[cfg(target_family = "wasm")]
+fn keyboards(ui: &mut Ui, mut r: Rect, desk: &mut crate::Desk) {
+    use crate::midi::Access;
+    let names = desk.midi_names().join(", ");
+    let (text, button, on) = match desk.midi_access() {
+        Access::On => (if names.is_empty() { "none connected" } else { names.as_str() }, "Do without", false),
+        Access::Off => ("not used yet", "Use MIDI keyboards", true),
+        Access::Asking => ("the browser is asking you", "", false),
+        Access::Refused => ("the browser doesn’t allow it", "Try again", true),
+        Access::Missing => ("not in this browser", "", false),
+    };
+    if !button.is_empty() {
+        let w = ui.p.text_width(button, &theme::small()) + 28.0;
+        if Button::new(button).id("use keyboards").tip("Keyboards, pads and controllers", "The browser asks whether innards may use them.").show(ui, r.take_right(w)).clicked {
+            desk.use_midi(on);
+        }
+    }
+    line(ui, &mut r, "MIDI inputs", text);
 }
 
 fn heading(ui: &mut Ui, r: &mut Rect, text: &str) {

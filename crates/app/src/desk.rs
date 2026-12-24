@@ -6,6 +6,7 @@
 //! sync, so what you see is what plays.
 
 mod ears;
+pub mod links;
 pub mod midi_file;
 mod moves;
 
@@ -33,6 +34,7 @@ use crate::handover;
 use crate::parts::lanes::blocks::Held;
 use crate::history::History;
 use crate::library::Library;
+use crate::midi::Access;
 use crate::recovery::{Leftover, Recovery};
 use crate::saving::{Order, Saver};
 use crate::sung::{self, Recording, Wanted};
@@ -208,6 +210,8 @@ pub struct Desk {
     pub supply: Supply,
     sound: Sound,
     midi: Option<Midi>,
+    /// Knobs that controllers move.
+    links: links::Links,
 
     pub sel: Selection,
     pub dock: Dock,
@@ -296,7 +300,7 @@ impl Desk {
             }
         };
         let mut d = Self::with(studio, sound, Library::user());
-        d.midi = Some(Midi::open(d.studio.live_sender()));
+        d.midi = Some(Midi::open(d.studio.live_sender(), d.links.hub.clone()));
         d.notices.extend(notice.map(|text| Notice { text, bad: true }));
         d.leftovers = d.recovery.leftovers();
         d.count_in = d.library.read(COUNT_IN).trim().parse().map_or(1, |n: u8| n.min(2));
@@ -344,6 +348,7 @@ impl Desk {
             supply: Supply::default(),
             sound,
             midi: None,
+            links: links::Links::default(),
             sel: Selection::default(),
             dock: Dock::default(),
             grid: Grid { step: PPQ / 4, on: true },
@@ -409,6 +414,25 @@ impl Desk {
             _ => "No output",
         }
     }
+    /// Whether keyboards can be used.
+    pub fn midi_access(&self) -> Access {
+        self.midi.as_ref().map_or(Access::On, Midi::access)
+    }
+
+    /// Ask the browser for keyboards, or do without.
+    #[cfg(target_family = "wasm")]
+    pub fn use_midi(&mut self, on: bool) {
+        if let Some(m) = &mut self.midi {
+            m.want(on, &self.library);
+        }
+    }
+
+    /// For the page, which knows what is plugged in.
+    #[cfg(target_family = "wasm")]
+    pub fn midi(&mut self) -> Option<&mut Midi> {
+        self.midi.as_mut()
+    }
+
     pub fn midi_names(&self) -> &[String] {
         self.midi.as_ref().map_or(&[], |m| &m.names)
     }
@@ -432,6 +456,7 @@ impl Desk {
         self.listen();
         self.end_auditions(dt);
         self.follow_recording();
+        self.follow_controllers(dt);
         self.follow_moves(dt);
         self.follow_microphone();
         self.follow_ears(dt);

@@ -86,6 +86,11 @@ impl History {
         }
     }
 
+    /// The gesture that further edits would belong to.
+    pub fn open(&self) -> Option<u64> {
+        self.open
+    }
+
     /// The gesture is over.
     pub fn seal(&mut self) {
         self.open = None;

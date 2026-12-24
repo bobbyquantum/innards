@@ -890,3 +890,117 @@ fn a_wish_for_the_full_screen_survives_a_quick_key() {
     h.frame(&mut Asks);
     assert_eq!(h.wants_full_screen(), None);
 }
+
+#[test]
+fn a_controller_is_linked_from_a_knobs_menu() {
+    let mut desk = Desk::offline();
+    desk.open(crate::fixture::song(), None);
+    let (mut shell, mut h) = (Shell::new(desk), Headless::new(1440, 900, 1.0).expect("headless"));
+    h.settle(&mut shell, 800);
+    let go = |shell: &mut Shell, h: &mut Headless| {
+        shell.desk.run(1.0 / 60.0);
+        h.wait(16).frame(shell);
+    };
+    let turn = |shell: &mut Shell, h: &mut Headless, values: &[u8]| {
+        for v in values {
+            shell.desk.pretend_turn(21, *v);
+            go(shell, h);
+        }
+    };
+    let ask = |shell: &mut Shell, h: &mut Headless| {
+        let knob = at(h, "cutoff").center();
+        h.right_click(knob);
+        h.settle(shell, 300);
+        h.click_on("Move it with a controller…");
+        h.settle(shell, 300);
+        assert!(shell.desk.learning().is_some());
+    };
+    let place = shell.desk.place().clone();
+    let links = |shell: &Shell| shell.desk.p.all_tracks().map(|t| t.all_links().count()).sum::<usize>();
+    // Esc is for the question, and for nothing else.
+    ask(&mut shell, &mut h);
+    h.key("escape");
+    h.settle(&mut shell, 300);
+    assert!(shell.desk.learning().is_none() && *shell.desk.place() == place && links(&shell) == 0);
+    ask(&mut shell, &mut h);
+    h.click_on("Cancel");
+    h.settle(&mut shell, 300);
+    assert!(shell.desk.learning().is_none());
+    ask(&mut shell, &mut h);
+    turn(&mut shell, &mut h, &[10, 11, 12, 13]);
+    (0..40).for_each(|_| go(&mut shell, &mut h));
+    assert_eq!((shell.desk.learning().is_none(), links(&shell)), (true, 1));
+    let mark = at(&h, "controller of cutoff");
+    assert!(mark.center().distance(at(&h, "cutoff").center()) < 60.0);
+    turn(&mut shell, &mut h, &[60, 1, 127]);
+    let track = shell.desk.sel.track.expect("the one in the dock");
+    let cutoff = |shell: &Shell| shell.desk.p.track(track).unwrap().devices().find_map(|d| d.params.get("cutoff").copied());
+    assert_eq!(cutoff(&shell), Some(16_000.0));
+    let knob = at(&h, "cutoff").center();
+    h.right_click(knob);
+    h.settle(&mut shell, 300);
+    h.click_on("Forget the controller (CC 21)");
+    h.settle(&mut shell, 300);
+    assert_eq!(links(&shell), 0);
+    assert!(h.find("controller of cutoff").is_none());
+    turn(&mut shell, &mut h, &[50, 40]);
+    assert_eq!(cutoff(&shell), Some(16_000.0));
+    // Faders have it, too.
+    shell.desk.dock = Dock::Mixer;
+    h.settle(&mut shell, 400);
+    let name = shell.desk.p.tracks[0].name.clone();
+    let fader = at(&h, &format!("{name} volume")).center();
+    h.right_click(fader);
+    h.settle(&mut shell, 300);
+    h.click_on("Move it with a controller…");
+    h.settle(&mut shell, 300);
+    turn(&mut shell, &mut h, &[10, 11, 12, 13]);
+    (0..40).for_each(|_| go(&mut shell, &mut h));
+    assert!(shell.desk.p.tracks[0].link(&innards_song::Target::Gain).is_some());
+}
+
+#[test]
+fn midi_files_go_out_and_come_back_by_command() {
+    let mut desk = Desk::offline();
+    desk.library = library("midi", 0);
+    desk.open(crate::fixture::song(), None);
+    let (mut shell, mut h) = (Shell::new(desk), Headless::new(1300, 800, 1.0).expect("headless"));
+    h.settle(&mut shell, 800);
+    let file = std::env::temp_dir().join(format!("innards-by-command-{}.mid", std::process::id()));
+    let command = |shell: &mut Shell, h: &mut Headless, name: &str| {
+        shell.answer(file.clone());
+        h.key("cmd+k");
+        h.settle(shell, 300);
+        h.type_text(name);
+        h.settle(shell, 300);
+        h.key("enter");
+        h.settle(shell, 600);
+    };
+    command(&mut shell, &mut h, "Export MIDI file");
+    assert!(std::fs::read(&file).unwrap().starts_with(b"MThd"));
+    let was = shell.desk.p.clone();
+    let top = shell.desk.can_undo().map(str::to_string);
+    let bar = was.bar();
+    shell.desk.locate(bar * 4);
+    command(&mut shell, &mut h, "Import MIDI file");
+    let p = &shell.desk.p;
+    assert!(p.tracks.len() > was.tracks.len());
+    assert_eq!(p.tempo, was.tempo);
+    let new = p.tracks.iter().filter(|t| was.track(t.id).is_none());
+    assert!(new.flat_map(|t| &t.clips).all(|c| c.start >= bar * 4));
+    shell.desk.undo();
+    assert_eq!(shell.desk.p.tracks.len(), was.tracks.len());
+    assert_eq!(shell.desk.can_undo().map(str::to_string), top);
+    // From the start screen it is a song of its own.
+    let (mut shell, mut h) = home("midi2", 0);
+    command(&mut shell, &mut h, "Import MIDI file");
+    arrive(&mut shell, &mut h);
+    assert_eq!(shell.desk.place(), &Place::Song);
+    assert!(!shell.desk.p.tracks.is_empty());
+    std::fs::write(&file, b"MThd nonsense").unwrap();
+    let was = shell.desk.p.tracks.len();
+    let top = shell.desk.can_undo().map(str::to_string);
+    command(&mut shell, &mut h, "Import MIDI file");
+    assert_eq!((shell.desk.p.tracks.len(), shell.desk.can_undo().map(str::to_string)), (was, top));
+    std::fs::remove_file(&file).unwrap();
+}

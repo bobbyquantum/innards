@@ -13,7 +13,7 @@ use crate::parts::lanes;
 use crate::take;
 
 /// Seconds without news after which a wheel counts as let go: nobody says so.
-const WHEEL_REST: f32 = 0.8;
+pub(super) const WHEEL_REST: f32 = 0.8;
 /// Seconds without a button or news after which a hand must have gone: scrolled,
 /// and the view was left before it could say that it is over.
 const GONE: f32 = 1.0;
@@ -166,6 +166,40 @@ impl Desk {
             self.hold(track, target, was, is, None);
         }
         r
+    }
+
+    /// Controls that a controller has moved. That is by hand, too, but as with
+    /// wheels nobody says when it lets go.
+    pub(super) fn by_controller(&mut self, name: &str, key: u64, to: &[(u64, Target, f32)]) {
+        let before = self.p.clone();
+        let mut told = Vec::new();
+        for (track, target, value) in to {
+            let spec = self.p.track(*track).and_then(|t| Some((t, lanes::spec(t, target)?)));
+            let Some(was) = spec.map(|(t, s)| lanes::resting(t, target, &s)) else { continue };
+            if was != *value
+                && let Some(t) = self.p.track_mut(*track)
+            {
+                set(t, target, *value);
+                if let Target::Param { device, name } = target
+                    && name == "sidechain"
+                {
+                    crate::parts::listen(&mut self.p, *device);
+                }
+            }
+            told.push((*track, target.clone(), was, *value));
+        }
+        if told.is_empty() {
+            return;
+        }
+        if self.is_writing() {
+            self.take_step(&before);
+        } else if told.iter().any(|t| t.2 != t.3) {
+            self.history.record(name, Some(key), &before);
+        }
+        for (track, target, was, is) in told {
+            self.hold(track, target, was, is, Some(WHEEL_REST));
+        }
+        self.sync();
     }
 
     /// All moves of a recording are one undo step, as long as nothing else

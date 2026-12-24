@@ -7,6 +7,7 @@ use innards_ui::{Cursor, Icon, Id, Response, Sense, Tip, Ui, Vec2, rect, theme};
 
 use super::{position, resting, spec, target_name};
 use crate::desk::{Desk, Place};
+use crate::parts::links;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KnobAct {
@@ -117,11 +118,15 @@ pub fn mark(ui: &mut Ui, desk: &mut Desk, track: u64, target: &Target, id: Id, a
 /// The menu of a fader that has no other.
 pub fn offer(ui: &mut Ui, desk: &mut Desk, resp: &Response, track: u64, target: &Target) {
     let Some(t) = desk.p.track(track) else { return };
-    let mut act = None;
+    let (mut act, mut link) = (None, None);
     ui.context_menu(resp, |m| {
         m.heading(&target_name(&desk.p, t, target).0);
         act = knob_rows(m, t.lane(target));
+        link = links::rows(m, t.link(target));
     });
+    if let Some(act) = link {
+        links::act(desk, track, target, act);
+    }
     if let Some(act) = act {
         knob_act(desk, track, target, act);
     }

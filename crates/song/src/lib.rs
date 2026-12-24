@@ -13,6 +13,7 @@
 
 mod ear;
 pub mod file;
+pub mod links;
 pub mod model;
 mod pool;
 pub mod render;
@@ -29,6 +30,7 @@ pub use model::{
     Strip, Target, Tick, Track, TrackKind, beats,
 };
 pub use ear::EarSender;
+pub use links::{Control, Sends};
 pub use render::{Files, Outcome, Part, RenderOptions, Rendered, Rendering, render, render_into};
 #[cfg(target_family = "wasm")]
 pub use pool::help;

@@ -12,6 +12,7 @@ use innards_dsp::SamplePool;
 use innards_engine::{NodeKind, ParamSpec, Patch, Prim, VoiceMode};
 use serde::{Deserialize, Serialize};
 
+use crate::links::Control;
 use crate::tempo::{TempoMap, TempoPoint};
 
 pub type Tick = i64;
@@ -177,6 +178,9 @@ pub struct Track {
     /// cost nothing.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub resting: bool,
+    /// Volume, pan and sends that a controller moves; see [`crate::links`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<(Target, Control)>,
 }
 
 impl Track {
@@ -233,6 +237,9 @@ pub struct Device {
     pub sidechain: Option<u64>,
     #[serde(default)]
     pub preset: Option<String>,
+    /// Knobs that a controller moves, by name; see [`crate::links`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub links: BTreeMap<String, Control>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -373,7 +380,7 @@ impl Default for AudioClip {
 }
 
 /// What an automation lane moves.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Target {
     /// Fader, in dB.
     Gain,
@@ -689,6 +696,7 @@ impl Track {
             d.params.retain(|_, v| v.is_finite());
         }
         self.clips.iter_mut().for_each(|c| Arc::make_mut(c).repair());
+        self.repair_links();
     }
 
     /// Remove a send, and with it its automation. Lanes of the sends after
@@ -698,6 +706,7 @@ impl Track {
             return;
         }
         self.sends.remove(i);
+        self.unlink_send(i);
         self.automation.retain(|l| l.target != Target::Send(i));
         for l in &mut self.automation {
             if let Target::Send(k) = &mut l.target
@@ -831,6 +840,7 @@ impl Device {
             bypass: false,
             sidechain: None,
             preset: None,
+            links: BTreeMap::new(),
         }
     }
 

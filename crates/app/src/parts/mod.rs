@@ -9,6 +9,7 @@ pub mod bust;
 pub mod head;
 pub mod jobs;
 pub mod lanes;
+pub mod links;
 pub mod looks;
 pub mod miniature;
 pub mod nodeface;

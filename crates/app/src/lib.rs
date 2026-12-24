@@ -13,6 +13,7 @@ pub mod gm;
 mod handover;
 pub mod history;
 pub mod library;
+pub mod midi;
 pub mod notes;
 pub mod parts;
 pub mod recovery;

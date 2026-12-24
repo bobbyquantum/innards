@@ -815,6 +815,9 @@ pub(super) fn change_knob(p: &mut innards_song::Project, device: u64, name: &str
         if let Some(v) = d.params.remove(name) {
             d.params.insert(new.name.clone(), v.clamp(new.min, new.max));
         }
+        if let Some(c) = d.links.remove(name) {
+            d.links.insert(new.name.clone(), c);
+        }
     }
     if name == new.name {
         return;
