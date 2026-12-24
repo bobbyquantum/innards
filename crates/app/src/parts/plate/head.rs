@@ -8,9 +8,10 @@ use innards_ui::{Align, Edit, Icon, Id, Key, Placement, Rect, Sense, Tip, Ui, re
 use super::anatomy::Anatomy;
 use super::controls::clear;
 use super::{Act, Cx, Plate};
-use crate::desk::{Clipboard, Desk, id_of, name_after_sound};
+use crate::desk::{Clipboard, Desk, Place, id_of, name_after_sound};
 use crate::library::Saved;
 use crate::parts::zones::Sampler;
+use crate::shell::pins::pin_text;
 
 const PICKER: innards_ui::Vec2 = innards_ui::Vec2 { x: 288.0, y: 372.0 };
 
@@ -229,6 +230,8 @@ pub fn device_menu(m: &mut Menu, desk: &Desk, id: u64) -> Option<Act> {
     item(m, Icon::Loop, "Replace…", "", Act::Replace);
     m.separator();
     item(m, Icon::Organ, "Share it as a file…", "", Act::Give);
+    let pinned = desk.is_pinned(&Place::Patch { device: id, path: vec![] });
+    item(m, Icon::Pin, pin_text(pinned), "", Act::Pin);
     let mut from = Vec::new();
     if let Some((_, d)) = desk.p.device(id) {
         crate::packs::origins(&d.patch, &mut from);

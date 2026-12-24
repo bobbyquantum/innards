@@ -369,6 +369,7 @@ impl Rack {
                 }
             }
             Act::Open => dive(ui, desk, Place::Patch { device: id, path: vec![] }, view),
+            Act::Pin => desk.toggle_pin(&Place::Patch { device: id, path: vec![] }),
             Act::Duplicate => chain::duplicate(desk, id),
             Act::Copy => chain::copy(desk, id),
             Act::Paste => chain::paste(desk, track, Some(id)),

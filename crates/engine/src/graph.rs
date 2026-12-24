@@ -15,7 +15,7 @@ use crate::voices::VoiceMode;
 /// Stability matters: compiled state (oscillator phase, filter memory) is
 /// keyed by the *path* of IDs from the root, so editing a patch and
 /// recompiling keeps the state of every node that still exists.
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct NodeId(pub u64);
 
 #[derive(Clone, Debug)]

@@ -15,7 +15,9 @@ circuit. Double-click or pinch/⌘-scroll on anything to dive into it; Esc or
 pinch out to surface. The dive is one continuous zoom from the thing's
 rectangle to the full stage (~320 ms, ease-out-expo). A **depth rail** down the
 left edge of the window always shows where you are, as a stack of thumbnails you
-can click to surface. Users never "switch window"; they change depth.
+can click to surface. Users never "switch window"; they change depth. Places they
+come back to all the time can be pinned to the bottom of the rail: the top is
+the way in, the bottom goes straight there.
 
 ## Colour
 

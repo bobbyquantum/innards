@@ -26,6 +26,7 @@ use innards_host::time::Instant;
 use innards_host::work::{self, Next};
 use innards_engine::{Event, Fragment, NodeId, Patch, Port, Signal, listen_at, node_key, patch_at, patch_at_mut};
 use innards_song::file::{Refused, Stamp};
+use innards_song::pins::{MOST_PINS, Pin};
 use innards_song::*;
 use innards_ui::{Rect, Vec2};
 
@@ -39,6 +40,7 @@ use crate::midi::Access;
 use crate::packs::{self, Packs};
 use crate::recovery::{Leftover, Recovery};
 use crate::saving::{Order, Saver};
+use crate::shell::pins::{pin_to, place_of};
 use crate::sung::{self, Recording, Wanted};
 use crate::take::{self, Growing, Run, Take};
 use crate::tape::{Heard, Spot};
@@ -942,6 +944,67 @@ impl Desk {
             self.depth = d;
             self.moves += 1;
         }
+    }
+
+    /// Go to a place from wherever one is. The places it is in are on the way,
+    /// so that one can go up from it as if one had come through them.
+    pub fn go_straight(&mut self, to: &Place) {
+        if let Some(i) = self.depth.iter().position(|p| p == to) {
+            return self.surface_to(i);
+        }
+        let mut way = Vec::new();
+        let mut wirings = |device: u64, path: &[NodeId]| {
+            way.extend((0..=path.len()).map(|n| Place::Patch { device, path: path[..n].to_vec() }));
+        };
+        match to {
+            Place::Patch { device, path } => wirings(*device, path),
+            // The keys of a sampler are opened from outside its wiring, too.
+            Place::Circuit { device, path, .. } | Place::Zones { device, path, .. } => {
+                wirings(*device, path);
+                way.push(to.clone());
+            }
+            _ => way.push(to.clone()),
+        }
+        self.go(way);
+    }
+
+    /// Places that are kept at hand. Those that lead nowhere at the moment are
+    /// left out: undoing may bring back what they lead to.
+    pub fn pins(&self) -> impl Iterator<Item = &Pin> {
+        self.p.pins.iter().filter(|p| self.exists(&place_of(p)))
+    }
+
+    pub fn is_pinned(&self, place: &Place) -> bool {
+        pin_to(place).is_some_and(|p| self.p.pins.contains(&p))
+    }
+
+    /// Pin a place, or let go of it.
+    pub fn toggle_pin(&mut self, place: &Place) {
+        let Some(pin) = pin_to(place) else { return };
+        if self.p.pins.contains(&pin) {
+            self.edit("Unpin", |p| p.pins.retain(|p| *p != pin));
+            return;
+        }
+        let dead: Vec<Pin> = self.p.pins.iter().filter(|p| !self.p.leads_somewhere(p)).cloned().collect();
+        if self.p.pins.len() - dead.len() >= MOST_PINS {
+            self.notices.push(Notice { text: format!("There is room for {MOST_PINS} pins."), bad: true });
+            return;
+        }
+        self.edit("Pin", |p| {
+            p.pins.retain(|p| !dead.contains(p));
+            p.pins.push(pin);
+        });
+    }
+
+    /// Put a pin in place `to` of those that are shown, as part of a drag.
+    pub fn move_pin(&mut self, pin: &Pin, to: usize) {
+        let Some(other) = self.pins().nth(to).cloned() else { return };
+        let at = |p: &Pin| self.p.pins.iter().position(|q| q == p);
+        let (Some(from), Some(to)) = (at(pin), at(&other)) else { return };
+        self.drag("Move pin", id_of(&"move pin"), |p| {
+            let pin = p.pins.remove(from);
+            p.pins.insert(to, pin);
+        });
     }
 
     fn exists(&self, place: &Place) -> bool {

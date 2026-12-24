@@ -53,6 +53,8 @@ pub enum Act {
     Inside,
     /// Into a file for others.
     Give,
+    /// To the side bar, or away from it.
+    Pin,
     Remove,
 }
 

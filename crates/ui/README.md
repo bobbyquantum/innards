@@ -421,7 +421,7 @@ fn stage(&mut self, ui: &mut Ui, stage: Rect) {
 ```
 
 `depth_rail` shows the levels at the left edge (`RAIL_W` wide), `breadcrumbs`
-as text; both return the clicked level; go there with `diver.jump(depth)` or
+as text; both tell the clicked level; go there with `diver.jump(depth)` or
 by surfacing. `beneath(ui, r, 0.4, |ui| …)` draws a device's wiring faintly
 under its faceplate.
 

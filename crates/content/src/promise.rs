@@ -13,6 +13,7 @@ use innards_engine::graph::{Edge, Meta, Origin, Port, Section};
 use innards_engine::{Curve, NodeId, NodeKind, ParamSpec, Patch, Prim, Unit, View, VoiceMode};
 use innards_song::model::{Lane, SCALES, Strip};
 use innards_song::pack::{Card, Organ, Pack};
+use innards_song::pins::Pin;
 use innards_song::{
     AudioClip, Clip, Content, Control, Device, Key, Marker, Note, Point, Project, RenderOptions, Send, Sends, Target, TempoPoint, TrackKind,
     render,
@@ -159,6 +160,13 @@ pub fn song() -> Project {
     let t = p.track_mut(voice).expect("a track");
     t.clips.push(Arc::new(Clip { id, start: 1920, len: 960, name: "Take".into(), content: Content::Audio(take), ..Default::default() }));
     Arc::make_mut(&mut p.master).strip = strip(-1.5);
+    let inside = p.device(of_synth).and_then(|d| d.1.patch.nodes.first()).map_or(NodeId(0), |n| n.id);
+    p.pins = vec![
+        Pin::Mixer, Pin::Track(lead), Pin::Clip(notes), Pin::Sample("take".into()),
+        Pin::Wiring { device: of_synth, path: vec![] },
+        Pin::Circuit { device: of_synth, path: vec![], node: inside },
+        Pin::Keys { device: of_synth, path: vec![], node: inside },
+    ];
     p
 }
 
