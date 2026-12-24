@@ -87,8 +87,14 @@ fn level(volume: f32, expression: f32) -> f32 {
     if x <= 0.0 { SILENCE } else { (40.0 * x.log10()).clamp(SILENCE, 12.0) }
 }
 
-fn volume(db: f32) -> u8 {
-    if db <= SILENCE { 0 } else { (USUAL_VOLUME * 10f32.powf(db / 40.0)).round().clamp(0.0, 127.0) as u8 }
+/// The same backwards, `less` dB quieter.
+fn volume(db: f32, less: f32) -> u8 {
+    if db <= SILENCE { 0 } else { (USUAL_VOLUME * 10f32.powf((db - less) / 40.0)).round().clamp(0.0, 127.0) as u8 }
+}
+
+/// What the highest volume of 127 stands for, in dB.
+fn loudest() -> f32 {
+    40.0 * (127.0 / USUAL_VOLUME).log10()
 }
 
 /// 64 is the middle, although it isn't.
