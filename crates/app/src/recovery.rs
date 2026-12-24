@@ -6,7 +6,10 @@
 //! library, with a locked file in it. A folder that isn't locked was left
 //! behind by a program that is gone.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use innards_content::factory;
@@ -38,17 +41,23 @@ enum Order {
     Tell(Sender<()>),
 }
 
+const BUG: &str = "innards ran into a bug while writing it";
+
 pub struct Recovery {
     root: PathBuf,
     /// The thread starts with the first copy.
     worker: Option<Worker<Order>>,
     trouble: (Sender<String>, Receiver<String>),
     complained: bool,
+    /// Whether the last copy went well.
+    well: Arc<AtomicBool>,
+    /// The same at the last look.
+    was_well: bool,
 }
 
 impl Recovery {
     pub fn new(library: &Path) -> Self {
-        Self { root: library.join("recovery"), worker: None, trouble: channel(), complained: false }
+        Self { root: library.join("recovery"), worker: None, trouble: channel(), complained: false, well: Arc::new(AtomicBool::new(true)), was_well: true }
     }
 
     /// Replace the copy. A take that is still `recording` stays beside it.
@@ -67,15 +76,28 @@ impl Recovery {
     }
 
     fn order(&mut self, o: Order) {
-        let (root, trouble) = (self.root.clone(), self.trouble.0.clone());
+        let (root, trouble, well) = (self.root.clone(), self.trouble.0.clone(), self.well.clone());
         let orders = self.worker.get_or_insert_with(|| {
             let mut mine = None;
             Worker::new(move |o| {
-                obey(&root, &mut mine, o, &trouble);
+                let is_copy = matches!(o, Order::Keep(..));
+                // After a mistake of ours the next copy may work, and the
+                // folder and its lock are still good.
+                let done = catch_unwind(AssertUnwindSafe(|| obey(&root, &mut mine, o))).unwrap_or_else(|_| Err(BUG.into()));
+                if is_copy {
+                    well.store(done.is_ok(), Ordering::Relaxed);
+                }
+                if let Err(e) = done {
+                    let _ = trouble.send(e);
+                }
                 true
             })
         });
-        orders.send(o);
+        if !orders.send(o) {
+            // A new one next time.
+            self.worker = None;
+            let _ = self.trouble.0.send(BUG.into());
+        }
     }
 
     /// The work is safe or not wanted any more.
@@ -85,20 +107,24 @@ impl Recovery {
         }
     }
 
-    /// Wait until everything ordered so far is done.
-    pub fn finish(&self) {
+    /// Wait until everything ordered so far is done. False if the last copy
+    /// failed.
+    pub fn finish(&self) -> bool {
         let (tx, done) = channel();
-        if let Some(orders) = &self.worker
-            && orders.send(Order::Tell(tx))
-        {
-            let _ = work::wait(&done);
-        }
+        let Some(orders) = &self.worker else { return true };
+        orders.send(Order::Tell(tx)) && work::wait(&done).is_ok() && self.well.load(Ordering::Relaxed)
     }
 
-    /// Why no copy can be made; told once, and once more for every take.
+    /// Why no copy can be made; told once until it works again, and once more
+    /// for every take.
     pub fn trouble(&mut self) -> Option<String> {
-        let e = self.trouble.1.try_iter().last()?;
-        (!std::mem::replace(&mut self.complained, true)).then_some(e)
+        let e = self.trouble.1.try_iter().last();
+        let known = self.complained;
+        let well = self.well.load(Ordering::Relaxed);
+        let was = std::mem::replace(&mut self.was_well, well);
+        let again = well && !was;
+        self.complained = !again && (known || e.is_some());
+        e.filter(|_| !known)
     }
 
     /// What other programs left behind, oldest first.
@@ -110,7 +136,8 @@ impl Recovery {
     }
 }
 
-fn obey(root: &Path, mine: &mut Option<(PathBuf, File)>, order: Order, trouble: &Sender<String>) {
+/// Only a copy can fail.
+fn obey(root: &Path, mine: &mut Option<(PathBuf, File)>, order: Order) -> Result<(), String> {
     match order {
         Order::Keep(p, origin, stamp, recording) => {
             let mut done = keep(root, mine, &p, origin.as_deref(), stamp);
@@ -123,9 +150,7 @@ fn obey(root: &Path, mine: &mut Option<(PathBuf, File)>, order: Order, trouble: 
                     done = keep(root, mine, &p, origin.as_deref(), stamp);
                 }
             }
-            if let Err(e) = done {
-                let _ = trouble.send(e);
-            }
+            return done;
         }
         Order::Folder(tell) => {
             if let Some((dir, _)) = &mine {
@@ -141,9 +166,12 @@ fn obey(root: &Path, mine: &mut Option<(PathBuf, File)>, order: Order, trouble: 
             let _ = done.send(());
         }
     }
+    Ok(())
 }
 
 fn keep(root: &Path, mine: &mut Option<(PathBuf, File)>, p: &Project, origin: Option<&Path>, stamp: Option<Stamp>) -> Result<(), String> {
+    #[cfg(test)]
+    assert!(p.name != "breaks the writer", "this one was ordered by a test");
     let text = |e: std::io::Error| plain(&e);
     // Somebody may have tidied up; another program that starts right now also
     // removes a folder that isn't locked yet.

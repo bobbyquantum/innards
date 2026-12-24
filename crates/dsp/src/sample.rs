@@ -92,6 +92,16 @@ impl Sample {
         Ok(s)
     }
 
+    /// A recording that is to go into a song, unless the song couldn't be
+    /// saved with it.
+    pub fn import_wav(path: &Path) -> Result<Sample, String> {
+        let r = hound::WavReader::new(BufReader::new(File::open(path).map_err(|e| plain(&e))?)).map_err(plain_wav)?;
+        if r.duration() as u64 * r.spec().channels.min(2) as u64 * 4 > MOST_WAV {
+            return Err("it is too long for a song, which can hold about three hours in stereo at 48 kHz in one piece. Cut it in two".into());
+        }
+        Self::load_wav(path)
+    }
+
     /// The same from anywhere; it has no name yet.
     pub fn read_wav(from: impl Read) -> Result<Sample, String> {
         let mut r = hound::WavReader::new(from).map_err(plain_wav)?;

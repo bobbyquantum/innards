@@ -2,10 +2,9 @@
 //! `page/services.js`.
 
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 
-use innards_host::fs;
 use innards_host::web::{Glyph, Kind, Page, set_page};
 use js_sys::Uint8Array;
 use wasm_bindgen::prelude::*;
@@ -14,7 +13,9 @@ use wasm_bindgen::prelude::*;
 extern "C" {
     pub type Services;
     #[wasm_bindgen(method)]
-    fn download(this: &Services, name: &str, data: Uint8Array);
+    fn part(this: &Services, data: Uint8Array);
+    #[wasm_bindgen(method)]
+    fn hand_over(this: &Services, name: Option<&str>);
     /// Answers with `chosen`.
     #[wasm_bindgen(method)]
     fn choose(this: &Services, song: bool);
@@ -62,12 +63,13 @@ pub fn answer(path: Option<PathBuf>) {
 struct Served(Services);
 
 impl Page for Served {
-    fn download(&self, file: &Path) {
-        let name = file.file_name().unwrap_or_default().to_string_lossy();
-        if let Ok(data) = fs::read(file) {
-            // A copy: browsers make no files of memory that threads share.
-            self.0.download(&name, Uint8Array::from(&data[..]));
-        }
+    fn part(&self, data: &[u8]) {
+        // A copy: browsers make no files of memory that threads share.
+        self.0.part(Uint8Array::from(data));
+    }
+
+    fn hand_over(&self, name: Option<&str>) {
+        self.0.hand_over(name);
     }
 
     fn choose(&self, kind: Kind, tell: Sender<Option<PathBuf>>) {

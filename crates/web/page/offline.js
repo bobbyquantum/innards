@@ -41,11 +41,16 @@ addEventListener('fetch', (e) => {
 async function page(at) {
   const asked = fetch(at, { cache: 'no-cache', redirect: 'manual' });
   asked.catch(() => {});
-  const kept = await keptPage().catch(() => undefined);
-  if (!kept) return asked;
+  // A good answer doesn't wait for the cache, which may take its time, too.
+  const kept = keptPage().catch(() => undefined);
   const answer = await Promise.race([asked, pause(PATIENCE)]).catch(() => undefined);
-  return answer && (answer.ok || answer.type === 'opaqueredirect') ? answer : kept;
+  if (answer && (answer.ok || answer.type === 'opaqueredirect' || isQuestion(answer))) return answer;
+  return (await kept) ?? asked;
 }
+
+// Cloudflare wants to know whether somebody is human. Only they can answer
+// that, and until then they would stay with the old version.
+const isQuestion = (answer) => answer.headers.get('cf-mitigated') === 'challenge';
 
 async function keptPage() {
   const now = await caches.match(new URL('now', HOME), { cacheName: 'innards' });
@@ -62,7 +67,9 @@ async function keptPage() {
 // Files in the folder of a version never change.
 async function file(request, version) {
   const about = { cacheName: `innards-${version}`, ignoreVary: true };
-  return (await caches.match(request.url, about).catch(() => undefined)) ?? fetch(request);
+  const kept = caches.match(request.url, about).catch(() => undefined);
+  const first = await Promise.race([kept, pause(PATIENCE)]);
+  return first ?? fetch(request).catch(async (e) => (await kept) ?? Promise.reject(e));
 }
 
 // Without a network there is no answer, which means nothing.

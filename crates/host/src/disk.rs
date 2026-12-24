@@ -48,6 +48,9 @@ fn look(f: &Shared) -> MutexGuard<'_, Node> {
     f.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+fn is_passing(p: &Path) -> bool {
+    PASSING.iter().any(|t| p.starts_with(t))
+}
 
 #[derive(Default)]
 struct Disk {
@@ -152,8 +155,13 @@ impl Node {
     fn bytes(&mut self) -> Result<&mut Vec<u8>> {
         match &mut self.data {
             Data::Here(d) => Ok(d),
-            Data::Away(_) => no(ErrorKind::WouldBlock),
+            Data::Away(_) => Err(Error::other("the browser doesn't hand it out at the moment. Try again, or start innards again")),
         }
+    }
+
+    /// When it was written, in milliseconds since 1970.
+    fn time(&self) -> f64 {
+        self.modified.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64() * 1000.0
     }
 }
 
@@ -394,47 +402,56 @@ pub enum Change {
     Remove(PathBuf),
 }
 
-/// What has changed since the last call.
+/// What has changed since the last call. Every one of them ends with
+/// [`stored`] or [`unstored`].
 pub fn changes() -> Vec<Change> {
     with(|d| {
-        let all = std::mem::take(&mut d.changed);
-        d.unsafe_yet.extend(all.iter().cloned());
-        let stays = |p: &PathBuf| !PASSING.iter().any(|t| p.starts_with(t));
+        // What was removed may be the last copy of something that is still on
+        // its way, like the rescue copy of a song.
+        let busy = !d.unsafe_yet.is_empty();
+        let (later, now): (BTreeSet<_>, BTreeSet<_>) =
+            std::mem::take(&mut d.changed).into_iter().filter(|p| !is_passing(p)).partition(|p| busy && !d.files.contains_key(p));
+        d.changed = later;
         let change = |p: PathBuf| {
             let Some(f) = d.files.get(&p) else { return Some(Change::Remove(p)) };
             let f = look(f);
-            let at = f.modified.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64() * 1000.0;
             match &f.data {
-                Data::Here(x) => Some(Change::Put(p, x.clone(), at)),
+                Data::Here(x) => Some(Change::Put(p, x.clone(), f.time())),
                 // It was only renamed, and nobody has read it. Never happens
                 // to files of songs, whose folders keep their names.
                 Data::Away(_) => None,
             }
         };
-        all.into_iter().filter(stays).filter_map(change).collect()
+        let all: Vec<_> = now.into_iter().filter_map(change).collect();
+        d.unsafe_yet.extend(all.iter().map(|c| match c {
+            Change::Put(p, ..) | Change::Remove(p) => p.clone(),
+        }));
+        all
     })
 }
 
-/// A file is in storage now as it was at `modified`: its contents may go if
-/// they are big and it hasn't changed since.
+/// A file is in storage now as it was at `modified`, or isn't there any more
+/// as it was removed. The contents of big ones go when nobody needs them any
+/// longer: [`let_go`].
 pub fn stored(p: &Path, modified: f64) {
     with(|d| {
-        if d.changed.contains(p) {
-            return;
-        }
-        d.unsafe_yet.remove(p);
-        let Some(f) = d.files.get(p) else { return };
-        // Somebody is reading or writing it.
-        if Arc::strong_count(f) > 1 {
-            return;
-        }
-        let mut f = look(f);
-        let at = f.modified.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64() * 1000.0;
-        let n = f.len();
-        if may_leave(p, n) && at == modified {
-            f.data = Data::Away(n);
+        if d.files.get(p).is_none_or(|f| look(f).time() == modified) {
+            d.unsafe_yet.remove(p);
         }
     });
+}
+
+/// That went wrong: it is among the next changes again.
+pub fn unstored(p: &Path) {
+    with(|d| {
+        d.unsafe_yet.remove(p);
+        d.changed.insert(p.into());
+    });
+}
+
+/// Something below `p` isn't in the storage as it is here.
+pub fn is_unsafe(p: &Path) -> bool {
+    with(|d| d.changed.iter().chain(&d.unsafe_yet).any(|f| f.starts_with(p) && !is_passing(f)))
 }
 
 /// A file that was in storage when the page began; without `data` only its
@@ -470,6 +487,12 @@ pub fn asked() -> Vec<PathBuf> {
     with(|d| std::mem::take(&mut d.asked))
 }
 
+/// One of them can't be read at the moment. It stays in the list, so that
+/// nothing takes its place, and can be asked for again.
+pub fn is_stuck(p: &Path) {
+    with(|d| _ = d.waiting.remove(p));
+}
+
 /// Here is one. Without `data` it is lost.
 pub fn arrived(p: &Path, data: Option<Vec<u8>>) {
     with(|d| {
@@ -492,7 +515,7 @@ pub fn is_waiting() -> bool {
 /// Whoever wanted files has read them: what the storage has, too, may go.
 pub fn let_go() {
     with(|d| {
-        let kept = |p: &Path| d.changed.contains(p) || d.unsafe_yet.contains(p) || PASSING.iter().any(|t| p.starts_with(t));
+        let kept = |p: &Path| d.changed.contains(p) || d.unsafe_yet.contains(p) || is_passing(p);
         for (p, f) in &d.files {
             let n = look(f).len();
             if may_leave(p, n) && Arc::strong_count(f) == 1 && !kept(p) {
@@ -575,10 +598,14 @@ mod tests {
         assert_eq!(what, [("/s/big.wav", SMALL as usize + 1), ("/s/small", 1), ("/s/small.tmp", 0)]);
         assert!(changes().is_empty());
         for c in &first {
-            if let Change::Put(p, _, at) = c {
-                stored(p, *at);
+            match c {
+                Change::Put(p, _, at) => stored(p, *at),
+                Change::Remove(p) => stored(p, 0.0),
             }
         }
+        // Whoever began to write a song with it may be about to read it.
+        assert!(read(big).is_ok());
+        let_go();
         // Only its size is left, until it is wanted.
         assert_eq!(metadata(big).unwrap().len(), SMALL + 1);
         assert!(read(big).is_err() && read(small).is_ok());
@@ -595,6 +622,64 @@ mod tests {
         assert!(read(big).is_err() && read(small).is_ok());
         remove_dir_all("/s").unwrap();
         assert_eq!(changes().len(), 2);
+    }
+
+    #[test]
+    fn what_could_not_be_stored_is_tried_again() {
+        create_dir_all("/songs/a").unwrap();
+        create_dir_all("/library/recovery").unwrap();
+        create_dir_all("/in").unwrap();
+        let (song, copy) = (Path::new("/songs/a/big.wav"), Path::new("/library/recovery/x"));
+        write(copy, "x").unwrap();
+        let first = changes();
+        assert!(is_unsafe(copy) && !is_unsafe(Path::new("/songs")));
+        // What is passing through is nobody's worry.
+        write("/in/file", "x").unwrap();
+        assert!(!is_unsafe(Path::new("/in")));
+        let Change::Put(_, _, at) = first[0] else { panic!() };
+        stored(copy, at);
+        assert!(!is_unsafe(Path::new("/")));
+
+        write(song, vec![7; SMALL as usize + 1]).unwrap();
+        assert_eq!(changes().len(), 1);
+        // The song isn't safe yet, so its rescue copy stays in the storage.
+        remove_file(copy).unwrap();
+        assert!(changes().is_empty() && is_unsafe(copy));
+        unstored(song);
+        let_go();
+        assert!(read(song).is_ok());
+        assert!(is_unsafe(Path::new("/songs")));
+        let again = changes();
+        assert!(matches!(&again[..], [Change::Remove(r), Change::Put(p, d, _)] if r == copy && p == song && d.len() as u64 == SMALL + 1));
+
+        // It was written once more while the last one was on its way.
+        std::thread::sleep(Duration::from_millis(2));
+        write(song, "new").unwrap();
+        assert_eq!(changes().len(), 1);
+        let Change::Put(_, _, old) = again[1] else { panic!() };
+        stored(copy, 0.0);
+        stored(song, old);
+        assert!(is_unsafe(song) && !is_unsafe(copy));
+        remove_dir_all("/songs").unwrap();
+        stored(song, 0.0);
+        remove_dir_all("/library").unwrap();
+        changes();
+    }
+
+    #[test]
+    fn a_file_that_can_not_be_read_now_keeps_its_place() {
+        let p = Path::new("/kept/a");
+        restore(p, 3, 1000.0, None);
+        fetch(p);
+        is_stuck(p);
+        assert!(!is_waiting() && metadata(p).unwrap().len() == 3 && read(p).is_err());
+        assert_eq!(asked(), [p]);
+        fetch(p);
+        assert_eq!(asked(), [p]);
+        arrived(p, Some(b"abc".to_vec()));
+        assert_eq!(read(p).unwrap(), b"abc");
+        remove_dir_all("/kept").unwrap();
+        changes();
     }
 
     #[test]

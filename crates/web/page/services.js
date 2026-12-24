@@ -13,12 +13,21 @@ export class Services {
     this.helpers = [];
     this.wanted = [];
     this.incoming = 0;
+    this.parts = []; // of a file for the user
   }
 
   // ---- files ----
 
-  download(name, data) {
-    const url = URL.createObjectURL(new Blob([data]));
+  // Each part leaves the memory of the page: browsers keep large blobs on
+  // their disk.
+  part(data) {
+    this.parts.push(new Blob([data]));
+  }
+
+  hand_over(name) {
+    const parts = this.parts.splice(0);
+    if (name === undefined) return;
+    const url = URL.createObjectURL(new Blob(parts));
     const a = document.createElement('a');
     a.href = url;
     a.download = name;

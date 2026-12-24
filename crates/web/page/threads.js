@@ -22,24 +22,52 @@ export function share() {
 // A thread that makes the sound, and helpers for it. The page and the
 // browser's own threads want a core each, too.
 export async function hire(module, memory) {
-  if (!memory) return { helpers: 0 };
-  const helpers = Math.min(HELPERS, Math.max(0, (navigator.hardwareConcurrency || 4) - 3));
-  const start = (lead) => {
-    const w = new Worker(new URL('crew.js', import.meta.url), { type: 'module' });
-    w.postMessage({ module, memory, lead });
-    return w;
-  };
-  const lead = start(true);
+  const crew = new Crew();
+  if (!memory) return crew;
+  const lead = crew.start(module, memory, true);
   const ready = await new Promise((ok) => {
     lead.onmessage = () => ok(true);
-    lead.onerror = () => ok(false);
+    lead.addEventListener('error', () => ok(false));
     setTimeout(() => ok(false), PATIENCE);
   });
   if (!ready) {
     // The page can do it all, too.
-    lead.terminate();
-    return { helpers: 0 };
+    crew.leave();
+    return new Crew();
   }
-  for (let i = 0; i < helpers; i++) start(false);
-  return { lead, helpers };
+  crew.lead = lead;
+  crew.helpers = Math.min(HELPERS, Math.max(0, (navigator.hardwareConcurrency || 4) - 3));
+  for (let i = 0; i < crew.helpers; i++) crew.start(module, memory, false);
+  return crew;
+}
+
+class Crew {
+  lead = undefined;
+  helpers = 0;
+  all = [];
+  broken = false; // one of them has stopped in the middle of its work
+  onbroken = () => {};
+
+  start(module, memory, lead) {
+    const w = new Worker(new URL('crew.js', import.meta.url), { type: 'module' });
+    // Whoever never began is no loss: the others do its work. But who stops
+    // later leaves something undone that they wait for.
+    let began = false;
+    w.addEventListener('message', () => (began = true), { once: true });
+    const failed = (e) => {
+      console.error(e.message ?? e);
+      if (!began) return w.terminate();
+      this.broken = true;
+      this.onbroken();
+    };
+    w.addEventListener('error', failed);
+    w.addEventListener('messageerror', failed);
+    w.postMessage({ module, memory, lead });
+    this.all.push(w);
+    return w;
+  }
+
+  leave() {
+    this.all.forEach((w) => w.terminate());
+  }
 }

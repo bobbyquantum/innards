@@ -27,7 +27,9 @@ fn stem(file: &Path) -> String {
 }
 
 pub fn read(file: &Path) -> Result<Music, String> {
-    smf::read(&fs::read(file).map_err(|e| plain(&e))?)
+    let data = fs::read(file);
+    handover::done_with(file);
+    smf::read(&data.map_err(|e| plain(&e))?)
 }
 
 /// A song that is nothing but what the file says.
@@ -199,11 +201,10 @@ impl Desk {
     pub fn export_midi(&mut self, to: &Path) {
         let done = smf::write(&self.p, gm::voice).and_then(|w| {
             fs::write(to, &w.bytes).map_err(|e| plain(&e))?;
-            Ok(w.remarks)
+            handover::deliver(to).map(|()| w.remarks)
         });
         match done {
             Ok(remarks) => {
-                handover::deliver(to);
                 let said = [&[format!("Exported {}.", shown(to))], &remarks[..]].concat();
                 self.notice(said.join(" "));
             }

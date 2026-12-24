@@ -15,7 +15,7 @@ import { Pace } from './pace.js';
 import { Store } from './store.js';
 import { Fingers } from './touch.js';
 import { Keyboards } from './midi.js';
-import { Versions } from './versions.js';
+import { Versions, isFull } from './versions.js';
 
 const $ = (id) => document.getElementById(id);
 const [film, typed, cover] = [$('film'), $('typed'), $('cover')];
@@ -23,6 +23,7 @@ const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 const seconds = () => performance.now() / 1000;
 const options = new URLSearchParams(location.search);
 const slow = Number(options.get('slow')) || 1;
+const [MAY_GO, STAYS, NOTHING] = [0, 1, 2]; // `Storage` in crates/host/src/lib.rs
 
 let innards; // the program, for one thread or for several
 
@@ -113,12 +114,18 @@ class Program {
   async open(program, crew, demos) {
     this.sound = new Sound(innards, { silent: options.has('silent'), slow, lead: crew.lead });
     this.services = new Services(innards, program, () => this.soon());
+    this.crew = crew;
     this.store = await Store.open(innards);
+    this.store.onstay = (yes) => innards.storage_is(yes ? STAYS : MAY_GO);
+    const stays = await navigator.storage?.persisted?.().catch(() => false);
+    innards.storage_is(this.store.shut ? NOTHING : stays ? STAYS : MAY_GO);
     progress(0.95);
     this.sound.choose(innards.quality());
     this.studio = await innards.Studio.open(
       film, this.services, ...this.size(), this.sound.rate, crew.helpers, mac, demos,
     );
+    crew.onbroken = () => this.collapse();
+    if (crew.broken) throw new Error('A thread has stopped.');
     await this.sound.open();
     this.sound.onneed = () => this.turn();
     setInterval(() => this.turn(), 50);
@@ -134,7 +141,20 @@ class Program {
     this.listen();
     setInterval(() => this.keep(), 1000);
     setInterval(() => this.sound.tell(), 250);
+    this.warn();
     this.soon();
+  }
+
+  // The storage isn't as it should be.
+  warn() {
+    const { shut, unread } = this.store;
+    if (shut === 'missing') {
+      this.studio.complain('This browser keeps nothing here. Download your song before you leave');
+    } else if (shut === 'locked') {
+      this.studio.complain('The browser can’t read your songs now. They are still there: load the page again. Until then nothing is kept');
+    } else if (unread) {
+      this.studio.complain('The browser can’t read some of your files now. They are still there: load the page again');
+    }
   }
 
   size() {
@@ -179,6 +199,8 @@ class Program {
       const later = full < 0.5 && performance.now() - this.worked < 100;
       const busy = later || this.work(full > 0.9 ? 8 : 3, full > 0.9);
       this.store.fetch().then((some) => some && this.go());
+      // A song that was just saved is only safe in the storage.
+      if (innards.is_unsafe('/songs')) this.keep();
       if (this.studio.is_woken()) this.soon();
       if (more || (busy && full >= 0.5)) this.go();
     });
@@ -215,6 +237,12 @@ class Program {
     await this.sound.open();
     this.sound.start();
     this.reopening = false;
+    // Safari starts each new one only when somebody touches the page.
+    setTimeout(() => {
+      if (this.sound.context.state === 'running') return;
+      this.studio.notice('Click or tap to go on with the sound');
+      this.soon();
+    }, 700);
     this.soon();
   }
 
@@ -295,19 +323,40 @@ class Program {
     t.slowest = Math.max(t.slowest, ms);
   }
 
+  // Copy what has changed to the storage. What fails is tried again, with
+  // pauses, and told once.
   async keep() {
-    const trouble = await this.store.save();
-    if (trouble) {
-      const full = trouble.name === 'QuotaExceededError';
-      this.studio.complain(full ? 'This browser has no more room for your files' : `The browser can’t keep your files: ${trouble.message}`);
-      this.soon();
+    const { store } = this;
+    if (store.busy || performance.now() < store.again) return;
+    const before = store.failed;
+    let trouble = await store.save();
+    for (const all of [false, true]) {
+      if (!trouble || !isFull(trouble) || !(await this.versions?.giveWay(all))) continue;
+      trouble = await store.save();
+      if (all && !trouble) this.studio.notice('Your files took the room that innards needs to start without a network');
     }
+    if (trouble && !before) {
+      const why = isFull(trouble) ? 'This browser has no more room for your files. Delete songs you don’t need' : `The browser can’t keep your files (${trouble.message})`;
+      this.studio.complain(`${why}, and download this one before you leave`);
+    } else if (!trouble && before) this.studio.notice('Your files are safe in the browser again');
+    if (trouble || before) this.soon();
   }
 
   // The browser has taken the graphics away, as after trouble with a driver.
   dark() {
     this.studio.keep();
     this.end('The picture is gone', 'This computer’s graphics were restarted. Your work is safe: it will be offered when innards starts again.');
+  }
+
+  // A thread has stopped in the middle of its work, and the others wait for
+  // it for ever. This one is well, and so is the song.
+  collapse() {
+    if (this.broken) return;
+    this.crew.leave();
+    this.guard(() => {
+      this.studio.keep();
+      this.end('Something went wrong', 'The sound has stopped. Your work is safe: it will be offered when innards starts again.');
+    });
   }
 
   end(title, more) {
@@ -409,7 +458,7 @@ class Program {
     });
     this.on(window, 'pagehide', () => this.leave());
     window.addEventListener('beforeunload', (e) => {
-      if (!this.broken && s.is_dirty()) e.preventDefault();
+      if (this.store.waits || (!this.broken && s.is_dirty())) e.preventDefault();
     });
   }
 

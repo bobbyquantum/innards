@@ -5,6 +5,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 
+use innards_song::file::EXTENSION;
+
 use crate::desk::Desk;
 
 type Tell = Sender<Option<PathBuf>>;
@@ -22,12 +24,37 @@ pub fn come_in(file: &Path) -> Result<PathBuf, String> {
     return Ok(innards_song::file::whole(file.into()));
 }
 
+/// The place in `dir` for a song of this name, or of this name with a number
+/// if others have it.
+pub fn free(dir: &Path, name: &str) -> PathBuf {
+    let all = std::iter::once(name.to_string()).chain((2..).map(|i| format!("{name} {i}")));
+    let all = all.map(|n| dir.join(format!("{n}.{EXTENSION}")));
+    all.into_iter().find(|p| !innards_host::fs::is_there(p)).unwrap_or_default()
+}
+
 /// A file for the user is finished, perhaps with a folder of stems beside it.
-pub fn deliver(file: &Path) {
+pub fn deliver(file: &Path) -> Result<(), String> {
     #[cfg(target_family = "wasm")]
-    web::deliver(file);
+    return web::deliver(file);
     #[cfg(not(target_family = "wasm"))]
-    let _ = file;
+    {
+        let _ = file;
+        Ok(())
+    }
+}
+
+/// A file was read, or couldn't be: what was brought into the page only for
+/// that would lie in its memory until the end.
+pub fn done_with(file: &Path) {
+    if innards_host::WEB && file.starts_with("/in") {
+        let _ = innards_host::fs::remove_file(file);
+    }
+}
+
+/// Is there room for files of so many bytes until they are handed over?
+pub fn fits(bytes: u64) -> bool {
+    // On a computer they go to a disk, which says so itself.
+    !innards_host::WEB || usize::try_from(bytes).is_ok_and(|n| Vec::<u8>::new().try_reserve_exact(n).is_ok())
 }
 
 /// Where to write a file that the user gets.
@@ -73,10 +100,12 @@ pub fn download_song(desk: &mut Desk) {
 
 #[cfg(target_family = "wasm")]
 mod web {
+    use std::io::{BufWriter, Read};
     use std::path::{Path, PathBuf};
 
     use innards_dsp::words::plain;
-    use innards_host::{fs, web};
+    use innards_host::fs;
+    use innards_host::web::Download;
     use innards_song::Project;
     use innards_song::file::{self, EXTENSION};
     use innards_song::zip;
@@ -84,12 +113,8 @@ mod web {
     use crate::library::Library;
     use crate::desk::title_of;
 
-    /// A place among the songs that is still free.
     fn free(name: &str) -> PathBuf {
-        let dir = Library::songs_folder();
-        let all = (2..).map(|i| format!("{name} {i}"));
-        let all = std::iter::once(name.to_string()).chain(all).map(|n| dir.join(format!("{n}.{EXTENSION}")));
-        all.into_iter().find(|p| !fs::is_there(p)).unwrap_or_default()
+        super::free(&Library::songs_folder(), name)
     }
 
     pub fn come_in(file: &Path) -> Result<PathBuf, String> {
@@ -121,45 +146,45 @@ mod web {
         Ok(to)
     }
 
-    pub fn deliver(file: &Path) {
+    /// Songs with stems are hundreds of megabytes: everything goes to the page
+    /// bit by bit, and leaves our memory at once.
+    pub fn deliver(file: &Path) -> Result<(), String> {
         let stems = file.with_extension("stems");
-        if !fs::is_folder(&stems) {
-            web::download(file);
-            let _ = fs::remove_file(file);
-            return;
-        }
-        let packed = file.with_extension("zip");
-        let done = pack(&[&stems, file], &packed);
+        let done = if fs::is_folder(&stems) { pack(&stems, file) } else { download(file) };
         let _ = fs::remove_dir_all(&stems);
         let _ = fs::remove_file(file);
-        if done.is_ok() {
-            web::download(&packed);
-        }
-        let _ = fs::remove_file(&packed);
+        done
     }
 
-    /// Files and folders into one file.
-    fn pack(what: &[&Path], to: &Path) -> Result<(), String> {
-        let mut all = Vec::new();
-        for w in what {
-            let from = w.parent().unwrap_or(w);
-            let files = if fs::is_folder(w) { fs::all_below(w) } else { vec![w.to_path_buf()] };
-            for f in files {
-                let name = f.strip_prefix(from).unwrap_or(&f).to_string_lossy().to_string();
-                all.push((name, fs::read(&f).map_err(|e| plain(&e))?));
-            }
+    fn download(file: &Path) -> Result<(), String> {
+        let mut to = BufWriter::with_capacity(1 << 20, Download::default());
+        fs::File::open(file).and_then(|mut from| std::io::copy(&mut from, &mut to)).map_err(|e| plain(&e))?;
+        hand_over(to, &file.file_name().unwrap_or_default().to_string_lossy())
+    }
+
+    /// The mix and its stems in one file.
+    fn pack(stems: &Path, mix: &Path) -> Result<(), String> {
+        let mut z = zip::Writer::new(BufWriter::new(Download::default()));
+        let above = mix.parent().unwrap_or(mix);
+        let mut data = Vec::new();
+        for f in fs::all_below(stems).iter().map(PathBuf::as_path).chain([mix]) {
+            data.clear();
+            // The same room for all of them: they are of one length.
+            let read = fs::File::open(f).and_then(|mut from| from.read_to_end(&mut data));
+            read.map_err(|e| plain(&e))?;
+            let _ = fs::remove_file(f);
+            z.put(&f.strip_prefix(above).unwrap_or(f).to_string_lossy(), &data)?;
         }
-        fs::write(to, zip::write(&all)?).map_err(|e| plain(&e))
+        hand_over(z.finish()?, &mix.with_extension("zip").file_name().unwrap_or_default().to_string_lossy())
+    }
+
+    fn hand_over(to: BufWriter<Download>, name: &str) -> Result<(), String> {
+        to.into_inner().map_err(|e| plain(e.error()))?.finish(name);
+        Ok(())
     }
 
     pub fn download_song(p: &Project) -> Result<(), String> {
         let name = p.name.replace(['/', ':', '\\'], "-");
-        let packed = super::way_out(&format!("{name}.{EXTENSION}"));
-        let done = fs::write(&packed, file::pack(p)?).map_err(|e| plain(&e));
-        if done.is_ok() {
-            web::download(&packed);
-        }
-        let _ = fs::remove_file(&packed);
-        done
+        hand_over(file::pack_to(p, BufWriter::new(Download::default()))?, &format!("{name}.{EXTENSION}"))
     }
 }

@@ -106,6 +106,27 @@ wants them (`fs::want`), and leave the memory again. That goes for `.wav` files
 only: packs (`docs/FORMAT.md`) stay in memory as they are, so a shelf full of
 large ones costs a phone what it weighs.
 
+What can go wrong there, and what the page does:
+
+* **A change can't be written**, as when there is no room. Then all of it stays to be
+  done and is tried again, after two seconds at first and half a minute at most, and
+  one line says so. Until it has worked, the browser asks before the page is closed.
+  Songs that are deleted go first, so that they make room.
+* **There is no room.** Then innards gives up what it has [put
+  aside](#without-a-network) of itself, older versions first, and puts nothing aside
+  for a week. The program can be fetched again, a song can't.
+* **There is no storage**, as in some private windows, or what is in it can't be read
+  now. Then nothing is written either, the page says which of the two it is, and
+  the dialog for saving offers the song as a download.
+* **The browser may clear it.** A page that nobody has kept asks for storage that
+  stays, once the first song is saved. Safari removes what a page has stored after
+  seven days of use without a visit to it, unless it was added to the Dock or the
+  Home Screen. The dialog for saving says what applies.
+
+Downloads are handed over in parts of a few megabytes (`Download` in
+`crates/host/src/web.rs`), and copied out of the memory that threads share,
+from which browsers make no files.
+
 | on that disk | |
 |---|---|
 | `/library` | settings, devices, recent songs, recovery: as in the user's library on a Mac |
@@ -151,6 +172,8 @@ out.
 
 * **The page itself** is always asked of the server first. The one that was put
   aside only comes if there is no answer, a bad one, or none within four seconds.
+  A question by Cloudflare whether somebody is human (`cf-mitigated: challenge`) is
+  no bad answer: only they can answer it.
   So a new version is found at the next start, whatever lies in the caches.
 * **Files of a version** never change, as their folder is named after what is in
   them. They come from the cache if they are there, or else from the server.
@@ -160,7 +183,9 @@ out.
   have (`files.txt`, which `cargo web` makes). Half a download changes nothing and
   goes on the next time. Files of a server that has moved on fail to load, and
   the page says so, as without all this.
-* **Versions that nobody uses** are removed when another one is complete. A page
+* **Versions that nobody uses** are removed when another one is complete, or
+  before, if there is no room for two. If there is none for one either, innards needs
+  a network until there is. A page
   that is open holds a lock with the name of its version, so nothing is taken from
   under it.
 * **News**: twenty seconds after the start, then once an hour and when somebody
@@ -226,9 +251,9 @@ build stops if the home folder is named anywhere in `dist/`.
 * Finding the melody in a recording can't be done in pieces: the picture stops
   meanwhile, and without threads the sound does, too.
 * After a mistake of the program the page starts again, with a copy of the work;
-  WebAssembly can't get up after a panic.
+  WebAssembly can't get up after a panic. That goes for its other threads, too.
 * Some shortcuts belong to the browser and never reach a page in a tab: ⌘N, ⌘T,
-  ⌘W, ⌘Q. What they do is also in the palette, ⌘K. Installed as an app (Chrome:
+  ⌘W, ⌘Q, ⇧⌘T. What they do is also in the palette, ⌘K. Installed as an app (Chrome:
   “Install innards”, Safari: “Add to Dock”) the page has a window of its own, and
   ⌘N and ⌘T work.
 * Somebody who clears the browser's data clears their songs. Browsers may also do

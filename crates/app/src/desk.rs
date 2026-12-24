@@ -1199,7 +1199,9 @@ impl Desk {
     /// Read a WAV file, with a name for it that is free in the pool and not
     /// one of `taken`. Complains if that doesn't work.
     pub fn read_sound(&mut self, file: &Path, taken: &[&str]) -> Option<(String, Arc<Sample>)> {
-        let s = match Sample::load_wav(file) {
+        let sound = Sample::import_wav(file);
+        handover::done_with(file);
+        let s = match sound {
             Ok(s) => s,
             Err(e) => {
                 self.complain(format!("Can't read {}: {e}", shown(file)));
@@ -1532,9 +1534,11 @@ impl Desk {
         let d = dir.to_path_buf();
         fs::want(dir);
         let title = title_of(dir);
-        self.open_later(title, Some(d.clone()), false, || early::for_file(dir), move || {
+        let place = home_of(dir);
+        let is_home = place.is_some();
+        self.open_later(title, place, false, || early::for_file(dir), move || {
             // First, so that whatever is written from now on is noticed.
-            let stamp = Stamp::of(&d);
+            let stamp = if is_home { Stamp::of(&d) } else { None };
             Ok((file::load(&d, factory::get)?, stamp))
         });
     }
@@ -1561,7 +1565,9 @@ impl Desk {
     pub fn recover(&mut self, l: Leftover) {
         let from = l.clone();
         from.want();
-        self.open_later("the unsaved song".into(), l.origin.clone(), false, || l.sounds(), move || Ok((from.load()?, from.stamp)));
+        let place = l.origin.as_deref().and_then(home_of);
+        let stamp = from.stamp.filter(|_| place.is_some());
+        self.open_later("the unsaved song".into(), place, false, || l.sounds(), move || Ok((from.load()?, stamp)));
         if let Some(Job::Open(o)) = self.jobs.last_mut() {
             o.leftover = Some(l);
         }
@@ -1597,17 +1603,14 @@ impl Desk {
                 },
                 Job::Export { to, result, progress, cancel } => match result.try_recv() {
                     Err(std::sync::mpsc::TryRecvError::Empty) => self.jobs.push(Job::Export { to, result, progress, cancel }),
-                    Ok(Ok(Some(over))) if over > 0.05 => {
-                        handover::deliver(&to);
-                        self.complain(format!(
+                    Ok(Ok(Some(over))) => match handover::deliver(&to) {
+                        Err(e) => self.complain(format!("Export failed: {e}")),
+                        Ok(()) if over > 0.05 => self.complain(format!(
                             "Exported {}, but it is up to {over:.1} dB too loud and distorts there: turn the master down",
                             shown(&to)
-                        ));
-                    }
-                    Ok(Ok(Some(_))) => {
-                        handover::deliver(&to);
-                        self.notice(format!("Exported {}", shown(&to)));
-                    }
+                        )),
+                        Ok(()) => self.notice(format!("Exported {}", shown(&to))),
+                    },
                     Ok(Ok(None)) => self.notice("Export cancelled"),
                     Ok(Err(e)) => self.complain(format!("Export failed: {e}")),
                     Err(_) => self.complain("Export failed"),
@@ -1648,8 +1651,8 @@ impl Desk {
             // Not saved yet: the old copy goes when there is a new one.
             self.saved = u64::MAX;
             self.autosave_now();
-            self.recovery.finish();
-            if self.recovery_trouble().is_none() {
+            // Otherwise the next look at it says so.
+            if self.recovery.finish() {
                 l.throw_away();
             }
         }
@@ -1790,6 +1793,14 @@ impl Desk {
     pub fn export(&mut self, to: PathBuf, range: Option<(Tick, Tick)>, stems: bool) {
         let mut p = self.p.clone();
         let sample_rate = self.export_rate();
+        let ((from, end), map) = (range.unwrap_or((0, p.end())), p.tempo_map());
+        let frames = (map.seconds(end as f64) - map.seconds(from as f64)) * sample_rate as f64;
+        let files = if stems { 1 + p.tracks.len() } else { 1 };
+        // Rather now than after minutes of work. Six bytes a frame.
+        if !handover::fits((frames * 6.0) as u64 * files as u64) {
+            let less = if stems { "Leave out the files of the tracks, or export" } else { "Export" };
+            return self.complain(format!("That is more than fits into the memory of this browser. {less} a part of the song at a time"));
+        }
         let (tx, result) = channel();
         let progress = Arc::new(AtomicU32::new(0));
         let cancel = Arc::new(AtomicBool::new(false));
@@ -1964,6 +1975,13 @@ pub fn id_of(x: &impl std::hash::Hash) -> u64 {
 #[cfg(test)]
 #[path = "torture.rs"]
 pub(crate) mod torture;
+
+/// Where a song from this file is saved again. There may be more in an archive
+/// that somebody packed: other songs, or words. It would be gone.
+fn home_of(file: &Path) -> Option<PathBuf> {
+    let is_archive = file.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) && !fs::is_folder(file);
+    (!is_archive).then(|| file.into())
+}
 
 #[cfg(test)]
 pub mod tests {
@@ -2321,6 +2339,124 @@ pub mod tests {
             d.tick(0.01);
         }
         assert_eq!(d.notices.iter().filter(|n| n.bad).count(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_recording_too_long_for_a_song_is_not_taken() {
+        let dir = folder("endless");
+        std::fs::create_dir_all(&dir).unwrap();
+        // Only its head: two channels, 8 bits, eleven hours.
+        let bytes: u32 = 4_000_000_000;
+        let mut head = b"RIFF".to_vec();
+        head.extend((bytes + 36).to_le_bytes());
+        head.extend(b"WAVEfmt ");
+        head.extend(16u32.to_le_bytes());
+        [1u16, 2].iter().for_each(|v| head.extend(v.to_le_bytes()));
+        [48_000u32, 96_000].iter().for_each(|v| head.extend(v.to_le_bytes()));
+        [2u16, 8].iter().for_each(|v| head.extend(v.to_le_bytes()));
+        head.extend(b"data");
+        head.extend(bytes.to_le_bytes());
+        let wav = dir.join("Night.wav");
+        std::fs::write(&wav, head).unwrap();
+        let mut d = Desk::offline_at(Library::at(&dir.join("library")));
+        assert_eq!(d.import(&wav, None, 0), None);
+        let said = &d.notices.last().expect("it says so").text;
+        assert!(said.contains("too long for a song"), "{said}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_archive_of_somebody_is_not_written_to() {
+        let dir = folder("album");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut song = crate::fixture::song();
+        song.name = "First".into();
+        song.samples.insert("bell", take::named(Sample::mono("x", 48_000.0, vec![0.25; 480]), "bell"));
+        file::save(&song, &dir.join("First")).unwrap();
+        let mut all = vec![
+            ("First/project.ron".to_string(), std::fs::read(dir.join("First/project.ron")).unwrap()),
+            ("First and last/words.txt".into(), b"la la".to_vec()),
+        ];
+        for wav in std::fs::read_dir(dir.join("First/samples")).unwrap().flatten() {
+            all.push((format!("First/samples/{}", wav.file_name().to_string_lossy()), std::fs::read(wav.path()).unwrap()));
+        }
+        let zip = dir.join("Album.zip");
+        std::fs::write(&zip, innards_song::zip::write(&all).unwrap()).unwrap();
+        let was = std::fs::read(&zip).unwrap();
+
+        let library = dir.join("library");
+        let mut d = Desk::offline_at(Library::at(&library));
+        d.open_file(&zip);
+        d.finish_jobs();
+        assert_eq!((d.p.name.as_str(), d.has_place(), d.p.missing.len()), ("First", false, 0));
+        d.rename("Mine");
+        d.save_again();
+        d.finish_jobs();
+        assert!(d.is_dirty() && std::fs::read(&zip).unwrap() == was);
+
+        // An older version made a rescue copy that belongs to the archive.
+        d.recovery.keep(&d.p, Some(&zip), Stamp::of(&zip), false);
+        assert!(d.recovery.finish());
+        drop(d);
+        let mut d = restart(&library);
+        let l = d.leftovers.pop().unwrap();
+        d.recover(l);
+        d.finish_jobs();
+        assert!(!d.has_place() && d.p.missing.is_empty() && d.p.name == "Mine");
+        d.farewell();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_rescue_copy_stays_until_there_is_a_new_one() {
+        let dir = folder("rescue");
+        let mut d = Desk::offline_at(Library::at(&dir));
+        d.open(crate::fixture::song(), None);
+        d.rename("breaks nothing");
+        d.autosave_now();
+        assert!(d.recovery.finish());
+        drop(d);
+        let root = dir.join("recovery");
+        let copies = || std::fs::read_dir(&root).unwrap().flatten().filter(|d| d.path().join("project.ron").exists()).count();
+
+        // Nothing can be written there now. An earlier failure was told already.
+        let mut d = restart(&dir);
+        d.open(crate::fixture::song(), None);
+        let l = d.leftovers.pop().unwrap();
+        let locked = |on: bool| {
+            let mut may = std::fs::metadata(&root).unwrap().permissions();
+            std::os::unix::fs::PermissionsExt::set_mode(&mut may, if on { 0o555 } else { 0o755 });
+            std::fs::set_permissions(&root, may).unwrap();
+        };
+        locked(true);
+        d.rename("x");
+        d.autosave_now();
+        assert!(!d.recovery.finish());
+        d.tick(0.01);
+        let told = |d: &Desk| d.notices.iter().filter(|n| n.bad && n.text.contains("copy of unsaved work")).count();
+        assert_eq!(told(&d), 1);
+        d.recover(l);
+        d.finish_jobs();
+        assert_eq!((d.p.name.as_str(), copies()), ("breaks nothing", 1), "the only copy is still there");
+
+        // It works again, and the next failure is news.
+        locked(false);
+        d.autosave_now();
+        assert!(d.recovery.finish());
+        d.tick(0.01);
+        assert_eq!((told(&d), copies()), (1, 2));
+        // A mistake of ours costs one copy, and no more.
+        d.rename("breaks the writer");
+        d.autosave_now();
+        assert!(!d.recovery.finish());
+        d.tick(0.01);
+        assert_eq!(told(&d), 2);
+        d.rename("breaks nothing");
+        d.autosave_now();
+        assert!(d.recovery.finish());
+        d.farewell();
+        assert_eq!(copies(), 1);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -2803,7 +2939,7 @@ pub mod tests {
         };
         step("stop", &mut |d| d.stop_recording());
         step("one frame", &mut |d| d.tick(0.01));
-        step("copy", &mut |d| d.recovery.finish());
+        step("copy", &mut |d| _ = d.recovery.finish());
         for what in ["save", "save again"] {
             step(what, &mut |d| d.save(&dir.join("Song")));
             step("until it is done", &mut |d| d.finish_jobs());

@@ -33,6 +33,25 @@ pub fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
 }
 
+/// How well the songs are kept that the program saves by itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Storage {
+    /// Until the browser wants the room, or nobody has come for a while.
+    #[default]
+    MayGo,
+    /// Until the user removes them.
+    Stays,
+    /// Only as long as the page is open.
+    Nothing,
+}
+
+pub fn storage() -> Storage {
+    #[cfg(target_family = "wasm")]
+    return web::storage();
+    #[cfg(not(target_family = "wasm"))]
+    return Storage::Stays;
+}
+
 /// Tells programs apart that run at the same time.
 pub fn process_id() -> u32 {
     // Only one page at a time can have the disk.

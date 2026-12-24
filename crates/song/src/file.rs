@@ -410,7 +410,12 @@ fn write_either(p: &Project, at: &Path, ready: impl FnOnce() -> Result<(), Refus
 
 /// The song as one file, in memory.
 pub fn pack(p: &Project) -> Result<Vec<u8>, String> {
-    pack_into(&to_text(p)?, p, Vec::new())
+    pack_to(p, Vec::new())
+}
+
+/// The song as one file, wherever it goes.
+pub fn pack_to<W: std::io::Write>(p: &Project, to: W) -> Result<W, String> {
+    pack_into(&to_text(p)?, p, to)
 }
 
 fn pack_into<W: std::io::Write>(text: &str, p: &Project, to: W) -> Result<W, String> {
@@ -425,7 +430,7 @@ pub(crate) fn pack_all<W: std::io::Write>(main: &str, text: &str, samples: &Samp
     for name in samples.names().iter().filter(|n| !n.starts_with(FACTORY)) {
         let Some(s) = samples.get(name) else { continue };
         let mut wav = Cursor::new(Vec::with_capacity(s.len() * s.channels.len() * 4 + 100));
-        s.write_wav(&mut wav)?;
+        s.write_wav(&mut wav).map_err(|e| format!("“{name}”: {e}"))?;
         z.put(&format!("{SAMPLES}/{}", file_name(name, s)), wav.get_ref())?;
     }
     z.finish()
@@ -512,7 +517,7 @@ fn write_samples(p: &Project, dir: &Path, other: Option<&Path>) -> Result<(), St
         let whole = |len: Option<u64>| len.is_some_and(|l| l >= bytes && l < bytes + 256);
         let path = samples.join(&file);
         if !whole(fs::metadata(&path).ok().map(|m| m.len())) && !whole(other.as_ref().and_then(|o| o.size(&file))) {
-            replace(&path, |tmp| s.save_wav(tmp))?;
+            replace(&path, |tmp| s.save_wav(tmp)).map_err(|e| format!("“{name}”: {e}"))?;
         }
     }
     Ok(())

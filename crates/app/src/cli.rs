@@ -7,6 +7,8 @@ use anyhow::{Context, Result, anyhow, bail};
 use innards_content::{factory, report, songs};
 use innards_engine::{NodeKind, Patch, Prim};
 use crate::desk::midi_file::{self, is_midi};
+use innards_song::file::EXTENSION;
+use innards_song::pack::{ORGAN, TRANSPLANT};
 use innards_song::{Files, Project, RenderOptions, Rendered, render_into};
 
 pub const HELP: &str = "\
@@ -19,17 +21,39 @@ innards — music studio with guts
       --show                       in the visualiser
   innards demos                    list the demo songs
   innards devices [ID]             list devices, or one device's knobs, presets and wiring
-  innards render SONG OUT.wav      bounce a project folder or demo song
+  innards render SONG OUT.wav      write a song to a file: a song file (.innards) or
+                                   the ID of a demo
       --stems DIR                  one file per track as well
       --picture OUT.png            spectrogram
       --report                     loudness, balance, levels per section
-      --bars FROM TO               only part of it
+      --bars FROM TO               only from one bar to the beginning of another,
+                                   counted from 1 as in the ruler
   innards midi SONG OUT.mid        write its notes as a MIDI file
   innards rehearse SONG            play through the sound card without a sound and
                                    tell how close it comes to dropouts
-      --bars FROM TO               only part of it
+      --bars FROM TO               as above
   innards shot PLACE OUT.png       picture of the interface (see innards shot --help)
 ";
+
+/// What to say to arguments that make no sense.
+pub fn unknown(args: &[String]) -> String {
+    let endings = [EXTENSION, "zip", "mid", "midi", "wav", ORGAN, TRANSPLANT];
+    let is_file = |a: &Path| a.components().count() > 1 || a.extension().is_some_and(|e| endings.iter().any(|x| e.eq_ignore_ascii_case(x)));
+    let missing = args.iter().map(Path::new).find(|a| is_file(a) && !a.exists());
+    missing.map_or("unknown command; try `innards help`".into(), |a| format!("there is no file {}", a.display()))
+}
+
+/// The part of a song from one bar to the beginning of another. Bars are
+/// counted from 1, as everywhere in the program.
+fn bars(p: &Project, from: &str, to: &str) -> Result<(i64, i64)> {
+    let number = |x: &str| x.parse::<f64>().ok().filter(|x| x.is_finite()).with_context(|| format!("`{x}` is no bar number"));
+    let (from, to) = (number(from)?, number(to)?);
+    if from < 1.0 || to <= from {
+        bail!("--bars needs the first bar, counted from 1, and a later one that it stops before: --bars 1 9 is the first eight");
+    }
+    let at = |x: f64| ((x - 1.0) * p.bar() as f64) as i64;
+    Ok((at(from), at(to)))
+}
 
 pub fn load_song(what: &str) -> Result<Project> {
     if let Some(s) = songs::find(what) {
@@ -62,10 +86,9 @@ pub fn midi(args: &[String]) -> Result<()> {
 pub fn rehearse(args: &[String]) -> Result<()> {
     let [song, rest @ ..] = args else { bail!("usage: innards rehearse SONG [--bars FROM TO]") };
     let p = load_song(song)?;
-    let bar = p.bar() as f64;
     let (from, to) = match rest {
         [] => (0, p.end()),
-        [a, x, y] if a == "--bars" => ((x.parse::<f64>()? * bar) as i64, (y.parse::<f64>()? * bar) as i64),
+        [a, x, y] if a == "--bars" => bars(&p, x, y)?,
         _ => bail!("usage: innards rehearse SONG [--bars FROM TO]"),
     };
     let (mut studio, _speakers, took) = crate::audio::Speakers::silent()?;
@@ -161,12 +184,7 @@ pub fn render_command(args: &[String]) -> Result<()> {
             "--stems" => stems = Some(PathBuf::from(next("a folder")?)),
             "--picture" => picture = Some(PathBuf::from(next("a file")?)),
             "--report" => full = true,
-            "--bars" => {
-                let bar = p.bar() as f64;
-                let from: f64 = next("two bar numbers")?.parse()?;
-                let to: f64 = next("two bar numbers")?.parse()?;
-                range = Some(((from * bar) as i64, (to * bar) as i64));
-            }
+            "--bars" => range = Some(bars(&p, next("two bar numbers")?, next("two bar numbers")?)?),
             _ => bail!("unknown option {a}"),
         }
     }
@@ -192,4 +210,28 @@ pub fn render_command(args: &[String]) -> Result<()> {
         report::spectrogram(&p, &r, &f).map_err(|e| anyhow!(e))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bars_are_counted_as_in_the_ruler() {
+        let p = crate::fixture::song();
+        let bar = p.bar();
+        assert_eq!(bars(&p, "1", "9").unwrap(), (0, 8 * bar));
+        assert_eq!(bars(&p, "17", "17.5").unwrap(), (16 * bar, 16 * bar + bar / 2));
+        for (from, to) in [("0", "4"), ("5", "5"), ("25", "17"), ("1", "x"), ("nan", "3"), ("1", "inf")] {
+            assert!(bars(&p, from, to).is_err(), "{from} {to}");
+        }
+    }
+
+    #[test]
+    fn a_wrong_name_of_a_file_is_no_command() {
+        let say = |a: &[&str]| unknown(&a.iter().map(|x| x.to_string()).collect::<Vec<_>>());
+        assert_eq!(say(&["/nowhere/Sogn.innards"]), "there is no file /nowhere/Sogn.innards");
+        assert_eq!(say(&["Sogn.innards"]), "there is no file Sogn.innards");
+        assert!(say(&["rendre", "x", "y"]).starts_with("unknown command"));
+    }
 }

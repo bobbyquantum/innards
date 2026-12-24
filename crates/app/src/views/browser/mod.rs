@@ -692,7 +692,7 @@ impl Browser {
             }
             Thing::Own { path, .. } => ui.start_drag(UserDevicePayload(path.clone()), label, hue),
             Thing::Sample(name) => ui.start_drag(SamplePayload(name.clone()), label, hue),
-            Thing::File(path) => match Sample::load_wav(path) {
+            Thing::File(path) => match Sample::import_wav(path) {
                 Ok(s) => {
                     let name = if desk.p.samples.get(label).is_some() { desk.fresh_sample_name(label) } else { label.into() };
                     // Whoever it is dropped on finds it in the pool.

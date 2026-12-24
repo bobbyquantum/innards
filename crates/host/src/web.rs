@@ -5,6 +5,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 
+use crate::Storage;
+
 /// Which files the user may choose.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
@@ -18,8 +20,12 @@ pub enum Kind {
 
 /// The services of the page.
 pub trait Page {
-    /// Hand a file to the user, the way downloads arrive in this browser.
-    fn download(&self, file: &Path);
+    /// The next part of a file for the user. The page has room for it that
+    /// the program doesn't have.
+    fn part(&self, data: &[u8]);
+    /// That was all of it, or with no name: it isn't wanted any more. It goes
+    /// to the user the way downloads arrive in this browser.
+    fn hand_over(&self, name: Option<&str>);
     /// Let the user choose a file of their computer. The answer is a copy of
     /// it, or nothing. Only works shortly after a click or a key.
     fn choose(&self, kind: Kind, answer: Sender<Option<PathBuf>>);
@@ -49,6 +55,7 @@ pub struct Glyph {
 thread_local! {
     static PAGE: RefCell<Option<Box<dyn Page>>> = const { RefCell::new(None) };
     static COMMAND_KEY: Cell<bool> = const { Cell::new(false) };
+    static STORAGE: Cell<Storage> = const { Cell::new(Storage::MayGo) };
 }
 
 pub fn set_page(p: impl Page + 'static, command_key: bool) {
@@ -60,8 +67,45 @@ pub fn has_command_key() -> bool {
     COMMAND_KEY.get()
 }
 
-pub fn download(file: &Path) {
-    ask(|p| p.download(file));
+pub fn set_storage(s: Storage) {
+    STORAGE.set(s);
+}
+
+pub fn storage() -> Storage {
+    STORAGE.get()
+}
+
+/// A file on its way to the user, written bit by bit. Nothing arrives unless
+/// it is finished.
+#[derive(Default)]
+pub struct Download {
+    done: bool,
+}
+
+impl Download {
+    pub fn finish(mut self, name: &str) {
+        self.done = true;
+        ask(|p| p.hand_over(Some(name)));
+    }
+}
+
+impl std::io::Write for Download {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        ask(|p| p.part(data));
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Drop for Download {
+    fn drop(&mut self) {
+        if !self.done {
+            ask(|p| p.hand_over(None));
+        }
+    }
 }
 
 pub fn choose(kind: Kind, answer: Sender<Option<PathBuf>>) {

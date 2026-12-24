@@ -19,7 +19,7 @@ innards shot PLACE OUT.png [options]
           fx:TRACK/N[/SUB…]          wiring of its Nth effect (from 1)
           zones[:TRACK]              sounds on the keys of a track's sampler
           circuit[:TRACK/…/NODE]     a circuit; without a path the first one found
-  --demo ID or --song DIR            what to open (default: first demo)
+  --demo ID or --song FILE           what to open (default: a small test song)
   --size WxH                         default 1440x900, drawn at double resolution
   --at BAR                           where to play from (default 1)
   --seconds S                        how long to play before the picture (default 1.5)

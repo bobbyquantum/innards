@@ -14,7 +14,7 @@ use innards::midi::Access;
 use innards::{Desk, Shell, audio, early};
 use innards_host::fs::{self, disk};
 use innards_host::time::{Duration, Instant};
-use innards_host::{web, work};
+use innards_host::{Storage, web, work};
 use innards_ui::shell::page::{Page, Target};
 use innards_ui::{Mods, Touch, vec2};
 use js_sys::{Float32Array, Uint8Array};
@@ -87,6 +87,25 @@ pub fn stored(path: &str, modified: f64) {
     disk::stored(Path::new(path), modified);
 }
 
+/// A change couldn't be stored; it is still to be done.
+#[wasm_bindgen]
+pub fn unstored(path: &str) {
+    disk::unstored(Path::new(path));
+}
+
+/// Something in this folder isn't in the storage as it is here.
+#[wasm_bindgen]
+pub fn is_unsafe(folder: &str) -> bool {
+    disk::is_unsafe(Path::new(folder))
+}
+
+/// How well the browser keeps files: they may be cleared away some day (0),
+/// they stay (1), or nothing is kept (2).
+#[wasm_bindgen]
+pub fn storage_is(what: u8) {
+    web::set_storage([Storage::MayGo, Storage::Stays, Storage::Nothing][what.min(2) as usize]);
+}
+
 /// Files that have to come from the storage now.
 #[wasm_bindgen]
 pub fn asked() -> Vec<String> {
@@ -96,6 +115,12 @@ pub fn asked() -> Vec<String> {
 #[wasm_bindgen]
 pub fn arrived(path: &str, data: Option<Vec<u8>>) {
     disk::arrived(Path::new(path), data);
+}
+
+/// It can't be read at the moment.
+#[wasm_bindgen]
+pub fn is_stuck(path: &str) {
+    disk::is_stuck(Path::new(path));
 }
 
 /// Put a file of the user where the program can open it.

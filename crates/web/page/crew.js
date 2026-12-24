@@ -9,11 +9,16 @@ const TURN = 10; // ms at the longest until something is looked after
 const TELL = 50; // ms between words to the page
 
 onmessage = async ({ data: { module, memory, lead } }) => {
-  await init({ module_or_path: module, memory });
-  // Never comes back: it waits for work until the page is closed.
-  if (!lead) innards.help();
-  onmessage = ({ data }) => sound(data);
-  postMessage('ready');
+  try {
+    await init({ module_or_path: module, memory });
+    onmessage = ({ data }) => sound(data);
+    postMessage('ready');
+    // Never comes back: it waits for work until the page is closed.
+    if (!lead) innards.help();
+  } catch (e) {
+    // The page only hears of what nobody could have caught.
+    setTimeout(() => { throw e; });
+  }
 };
 
 // Make the sound from now on, for this player.

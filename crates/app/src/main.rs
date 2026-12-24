@@ -32,8 +32,11 @@ fn start() -> Result<()> {
         ["midi", ..] => cli::midi(&args[1..]),
         ["rehearse", ..] => cli::rehearse(&args[1..]),
         ["shot", ..] => shot::command(&args[1..]),
-        [_, ..] if args.iter().all(|a| Path::new(a).exists()) => window(&args.iter().map(PathBuf::from).collect::<Vec<_>>()),
-        _ => bail!("unknown command; try `innards help`"),
+        [_, ..] if args.iter().all(|a| Path::new(a).exists()) => {
+            // They are remembered, and the next start may be from elsewhere.
+            window(&args.iter().map(std::path::absolute).collect::<Result<Vec<_>, _>>()?)
+        }
+        _ => bail!(cli::unknown(&args)),
     }
 }
 
