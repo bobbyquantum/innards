@@ -134,6 +134,8 @@ pub(super) struct Fingers {
     shift: Vec2,
     /// Middle and distance of two fingers, as last passed on.
     pair: (Vec2, f32),
+    /// They were one above the other when they came down.
+    upright: bool,
     /// Where it was when it took hold of something by resting.
     ring: Option<(Vec2, f64)>,
     /// Movement of the last moments with its times, for the speed when the
@@ -209,10 +211,7 @@ impl Ui {
     }
     /// Two fingers zoom, one above the other: they mean the height.
     pub fn is_pinch_upright(&self) -> bool {
-        match (self.fingers.doing, &self.fingers.down[..]) {
-            (Doing::Two { .. }, [a, b, ..]) => (a.from.y - b.from.y).abs() > 1.5 * (a.from.x - b.from.x).abs(),
-            _ => false,
-        }
+        self.fingers.on && self.fingers.upright
     }
     /// The height of a row in a list or menu: enough for a finger, if one is
     /// used.
@@ -312,6 +311,8 @@ impl Ui {
                     d.from = d.at;
                 }
                 f.pair = (middle, f.span());
+                let apart = f.down[0].at - f.down[1].at;
+                f.upright = apart.y.abs() > 1.5 * apart.x.abs();
                 self.hold_scroll(middle, Vec2::ZERO);
                 vec![Event::PointerMoved(middle)]
             }

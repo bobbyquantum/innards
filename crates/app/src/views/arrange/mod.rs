@@ -342,7 +342,7 @@ impl Arrange {
 
     fn navigate(&mut self, ui: &mut Ui, desk: &Desk, lay: &Layout) {
         // A finger that scrolls points at nothing.
-        let at = ui.pointer().unwrap_or(lay.lanes.center());
+        let at = ui.scroll_point(lay.lanes);
         let ids = [ui.id("stage"), ui.id("heads"), ui.id("bars"), ui.id("marks"), ui.id("overview"), ui.id("tempo")];
         let (mut d, mut pinch) = (Vec2::ZERO, 1.0);
         for id in ids {

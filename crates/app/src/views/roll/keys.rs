@@ -19,7 +19,7 @@ impl Roll {
         let id = ui.id("keys");
         let resp = ui.interact(id, r, Sense::CLICK | Sense::DRAG_NOW | Sense::SCROLL);
         ui.name("keys", r);
-        self.keys_scroll(ui, id, &resp, geo, place);
+        self.keys_scroll(ui, id, geo, place);
         self.play_keys(ui, desk, s, geo, &resp, r);
         if resp.double_clicked
             && let Some(k) = geo.key_at(resp.pointer.y)
@@ -87,7 +87,7 @@ impl Roll {
     }
 
     /// On the keys, ⌘-scroll and pinch change the height of the rows.
-    fn keys_scroll(&mut self, ui: &mut Ui, id: Id, resp: &Response, geo: &Geo, place: Id) {
+    fn keys_scroll(&mut self, ui: &mut Ui, id: Id, geo: &Geo, place: Id) {
         let (d, pinch) = (ui.scroll_on(id), ui.pinch_on(id));
         if d.y == 0.0 && pinch == 1.0 {
             return;
@@ -95,7 +95,7 @@ impl Roll {
         let which = geo.rows.drums() as usize;
         let Some(look) = self.looks.get_mut(&place) else { return };
         look.goal = None;
-        let y = geo.grid.bottom() - resp.pointer.y;
+        let y = geo.grid.bottom() - ui.scroll_point(geo.grid).y;
         let zoom = ui.mods().cmd || ui.mods().alt;
         look.y[which].zoom_at(y, pinch * if zoom { (d.y * 0.006).exp() } else { 1.0 });
         if !zoom {

@@ -363,7 +363,7 @@ impl Canvas {
         let resp = ui.interact(id, r, Sense::CLICK | Sense::DRAG | Sense::SCROLL);
         let scroll = ui.scroll_on(id);
         let pinch = ui.pinch_on(id);
-        let at = resp.pointer;
+        let at = ui.scroll_point(r);
         if pinch != 1.0 {
             self.zoom_at(r, at, pinch);
         }

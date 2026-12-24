@@ -47,12 +47,21 @@ export class Sound {
       outputChannelCount: [2],
       processorOptions: { silent: this.silent },
     });
-    context.onstatechange = () => maker.tell(context.state === 'running', context.outputLatency);
-    context.onstatechange();
+    context.onstatechange = () => this.tell();
+    this.tell();
     const { port1, port2 } = new MessageChannel();
     this.node.port.postMessage(port1, [port1]);
     maker.connect(port2, () => this.onneed());
     this.node.connect(context.destination);
+  }
+
+  // Whether it plays, and how long the sound takes from here to the ear. That
+  // is only known once it plays, and changes with the headphones.
+  tell() {
+    const { context, maker } = this;
+    const delay = Math.min(1, (context.baseLatency || 0) + (context.outputLatency || 0));
+    const running = context.state === 'running';
+    if (running !== maker.running || Math.abs(delay - (maker.delay ?? -1)) > 0.004) maker.tell(running, delay);
   }
 
   // This device can't do more than the light quality for now.

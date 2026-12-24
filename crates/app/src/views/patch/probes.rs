@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 
 use innards_engine::{Host, PROBE_LEN, PROBES, Signal, WATCHES};
+use innards_song::Studio;
 use innards_ui::widgets::trigger;
 
 /// Node key and output port.
@@ -94,7 +95,7 @@ impl Probes {
 
     /// Once per frame, before anything asks: hand out what was asked for in
     /// the last one, and read. During a dive two levels ask together.
-    pub fn update(&mut self, time: f64, device: u64, host: Option<&mut Host>) {
+    pub fn update(&mut self, time: f64, device: u64, studio: &mut Studio) {
         if self.time == time && self.device == device {
             return;
         }
@@ -102,9 +103,10 @@ impl Probes {
             *self = Self { device, ..Self::default() };
         }
         self.time = time;
-        let Some(host) = host else { return };
+        let shown = studio.shown();
+        let Some(host) = studio.device_mut(device) else { return };
         self.assign(host);
-        self.read(host);
+        self.read(host, shown);
         self.frame += 1;
         let now = self.frame;
         self.traces.retain(|_, t| now - t.seen < 120);
@@ -167,7 +169,7 @@ impl Probes {
         }
     }
 
-    fn read(&mut self, host: &Host) {
+    fn read(&mut self, host: &Host, shown: Option<u32>) {
         let mut buf = [0.0f32; PROBE_LEN];
         let head = host.probe_head();
         let new = (head + PROBE_LEN - self.head) % PROBE_LEN;
@@ -188,7 +190,10 @@ impl Probes {
         }
         let mut buf = [0.0f32; 256];
         for (i, chip) in self.watched.iter().enumerate() {
-            let n = host.read_watch(i, &mut buf);
+            let n = match shown {
+                Some(n) => host.read_watch_at(i, n, &mut buf),
+                None => host.read_watch(i, &mut buf),
+            };
             let v = self.telemetry.entry(*chip).or_default();
             v.clear();
             v.extend_from_slice(&buf[..n]);

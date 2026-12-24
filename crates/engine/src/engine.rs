@@ -6,8 +6,8 @@
 //!   frees: new programs arrive through a lock-free queue, and replaced ones
 //!   go back through another queue to be dropped by the host.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use crossbeam_queue::ArrayQueue;
 use innards_dsp::{BLOCK, SamplePool};
@@ -100,6 +100,10 @@ pub const PROBE_LEN: usize = 2048;
 /// Chips whose telemetry can be watched at the same time.
 pub const WATCHES: usize = 12;
 pub const WATCH_LEN: usize = 1024;
+/// Buffers whose telemetry is remembered for players that work ahead.
+pub const PAST: usize = 256;
+/// Longer telemetry isn't: curves and circuits.
+const PAST_LEN: usize = 64;
 
 struct Probe {
     /// generation << 32 | register << 1 | poly; `u64::MAX` = off
@@ -112,6 +116,16 @@ struct Watch {
     target: AtomicU64,
     len: AtomicU32,
     values: Box<[AtomicU32]>,
+    /// What it was after each of the last buffers: whose, how much, and the
+    /// values. Only there once somebody asks.
+    past: OnceLock<Box<[AtomicU32]>>,
+}
+
+const STEP: usize = PAST_LEN + 2;
+
+/// Tells chips, and versions of a patch, apart.
+fn tag(target: u64) -> u32 {
+    (target as u32) ^ (target >> 32) as u32
 }
 
 fn atomics(n: usize) -> Box<[AtomicU32]> {
@@ -198,6 +212,7 @@ impl Host {
                     target: AtomicU64::new(u64::MAX),
                     len: AtomicU32::new(0),
                     values: atomics(WATCH_LEN),
+                    past: OnceLock::new(),
                 })
                 .collect(),
             looked: AtomicBool::new(false),
@@ -451,6 +466,24 @@ impl Host {
             *o = f32::from_bits(v.load(Ordering::Relaxed));
         }
         n
+    }
+
+    /// The same as it was after buffer number `n`, see [`Engine::remember`];
+    /// the latest if that isn't known.
+    pub fn read_watch_at(&self, i: usize, n: u32, out: &mut [f32]) -> usize {
+        let Some(w) = self.shared.watches.get(i) else {
+            return 0;
+        };
+        let past = w.past.get_or_init(|| atomics(PAST * STEP));
+        let step = &past[n as usize % PAST * STEP..][..STEP];
+        let len = step[1].load(Ordering::Acquire) as usize;
+        if len == 0 || step[0].load(Ordering::Relaxed) != tag(w.target.load(Ordering::Relaxed)) {
+            return self.read_watch(i, out);
+        }
+        for (o, v) in out.iter_mut().zip(&step[2..2 + len]) {
+            *o = f32::from_bits(v.load(Ordering::Relaxed));
+        }
+        len.min(out.len())
     }
 
     /// Drop programs the audio thread has finished with.
@@ -893,6 +926,24 @@ impl Engine {
         self.shared
             .probe_head
             .store(((head + n) % PROBE_LEN) as u32, Ordering::Release);
+    }
+
+    /// Keep the telemetry as it is now under the number `n`, for a picture
+    /// that is shown later: when this is heard.
+    pub fn remember(&self, n: u32) {
+        for w in &self.shared.watches {
+            let target = w.target.load(Ordering::Relaxed);
+            let Some(past) = w.past.get().filter(|_| target != u64::MAX) else {
+                continue;
+            };
+            let step = &past[n as usize % PAST * STEP..][..STEP];
+            let len = w.len.load(Ordering::Relaxed) as usize;
+            step[0].store(tag(target), Ordering::Relaxed);
+            for (d, v) in step[2..].iter().zip(&w.values) {
+                d.store(v.load(Ordering::Relaxed), Ordering::Relaxed);
+            }
+            step[1].store(if len > PAST_LEN { 0 } else { len as u32 }, Ordering::Release);
+        }
     }
 
     fn telemetry(&self) {

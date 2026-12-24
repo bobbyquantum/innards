@@ -28,7 +28,7 @@ impl Roll {
         let id = ui.id("lane");
         let resp = ui.interact(id, r, Sense::CLICK | Sense::DRAG_NOW | Sense::SCROLL);
         ui.name("lane", r);
-        self.pan(ui, id, &resp, geo, place, false);
+        self.pan(ui, id, geo, place, false);
         let at = resp.pointer;
         if resp.pressed {
             match self.head_at(&s, geo, r, at) {

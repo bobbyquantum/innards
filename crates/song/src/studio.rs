@@ -470,6 +470,10 @@ impl Studio {
         let now = self.playing().then(|| self.link.trail.at(time)).flatten();
         self.looks = now.map(|n| (last.filter(|l| *l < n).map_or(n, |l| l + 1), n));
     }
+    /// The number of the buffer that is shown, for [`Host::read_watch_at`].
+    pub fn shown(&self) -> Option<u32> {
+        self.looks.map(|l| l.1)
+    }
     /// Song position in ticks.
     pub fn position(&self) -> f64 {
         if let Some((_, n)) = self.looks.filter(|_| self.playing()) {
@@ -566,6 +570,18 @@ impl Studio {
     pub fn focus_scope(&self, left: &mut [f32], right: &mut [f32]) {
         let head = self.looks.map(|(_, n)| self.link.trail.moment(n).focus);
         read_tap(&self.link.focus, head, left, right);
+    }
+
+    /// Telemetry of watched chip `i` of a device, as it belongs to what is
+    /// heard, see [`Studio::look_at`]; returns how many values there are.
+    pub fn read_watch(&self, device: u64, i: usize, out: &mut [f32]) -> usize {
+        let Some(h) = self.device(device) else {
+            return 0;
+        };
+        match self.shown() {
+            Some(n) => h.read_watch_at(i, n, out),
+            None => h.read_watch(i, out),
+        }
     }
 
     /// The running device: probes, telemetry, compile info.

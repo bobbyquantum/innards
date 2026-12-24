@@ -809,6 +809,7 @@ fn strip(t: &mut TrackRt, score: &TrackScore, r: &Round) {
         sh.peak[c].fetch_max(peak.to_bits(), Ordering::Relaxed); // ordered like the floats, since ≥ 0
     }
     sh.past.put(r.number, [peak[0], peak[1], load(&sh.rms[0]), load(&sh.rms[1]), load(&sh.gain_now), load(&sh.pan_now)]);
+    t.slots.iter().filter_map(|d| d.engine.as_ref()).for_each(|e| e.remember(r.number));
 }
 
 fn fader(db: f32) -> f32 {

@@ -90,7 +90,7 @@ impl SampleView {
         ui.name("wave", geo.wave);
         ui.name("slices", geo.slices());
         ui.name(if s.clip.is_some() { "clip bar" } else { "loop bar" }, geo.bar());
-        self.pan(ui, id, &resp, s, geo, small);
+        self.pan(ui, id, s, geo, small);
 
         let origin = if resp.drag_started { resp.drag_origin() } else { resp.pointer };
         let zone = self.zone(s, geo, origin);
@@ -402,7 +402,7 @@ impl SampleView {
 
     // ---- moving the view ----------------------------------------------------------------
 
-    fn pan(&mut self, ui: &mut Ui, id: Id, resp: &Response, s: &Subject, geo: &Geo, small: bool) {
+    fn pan(&mut self, ui: &mut Ui, id: Id, s: &Subject, geo: &Geo, small: bool) {
         let d = ui.scroll_on(id) + ui.middle_drag(id);
         let pinch = ui.pinch_on(id);
         if d == Vec2::ZERO && pinch == 1.0 {
@@ -414,7 +414,7 @@ impl SampleView {
         if mods.alt {
             look.tall = (look.tall * turn).clamp(1.0, 40.0);
         } else {
-            let x = resp.pointer.x - geo.wave.x;
+            let x = ui.scroll_point(geo.wave).x - geo.wave.x;
             (look.goal, look.whole) = (None, false);
             if pinch != 1.0 {
                 look.x.zoom_at(x, pinch);

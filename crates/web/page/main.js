@@ -120,6 +120,7 @@ class Program {
     };
     this.listen();
     setInterval(() => this.keep(), 1000);
+    setInterval(() => this.sound.tell(), 250);
     this.soon();
   }
 

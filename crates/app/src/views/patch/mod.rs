@@ -190,7 +190,7 @@ impl PatchView {
         let here = Here { device, path, level: level_key(path), hue: place_hue(desk, &place), root };
         let address = (device, path.to_vec());
         let mut l = self.levels.remove(&address).unwrap_or_default();
-        self.probes.update(ui.time(), device, desk.studio.device_mut(device));
+        self.probes.update(ui.time(), device, &mut desk.studio);
         // Signals move all the time.
         ui.request_redraw();
         if !l.find_places(&here) {

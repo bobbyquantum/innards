@@ -93,10 +93,7 @@ impl Looks {
 
     pub(crate) fn watch(&mut self, s: &Studio, device: u64, chip: u64, out: &mut [f32]) -> usize {
         let place = self.devices.entry(device).or_default().watches.want(chip, self.now, WATCHES);
-        match (place, s.device(device)) {
-            (Some(i), Some(h)) => h.read_watch(i, out),
-            _ => 0,
-        }
+        place.map_or(0, |i| s.read_watch(device, i, out))
     }
 
     /// Pass the wishes on; once per frame.

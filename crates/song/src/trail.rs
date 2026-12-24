@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use crate::rig::{load, store};
 
 /// Buffers that are remembered: 2.7 seconds in pieces of 512 frames.
-const LENGTH: usize = 256;
+const LENGTH: usize = innards_engine::PAST;
 
 /// Where the song was.
 #[derive(Clone, Copy, Debug, PartialEq)]

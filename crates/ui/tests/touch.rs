@@ -1,6 +1,6 @@
 //! Fingers: what they do on scrolling ground, on things, on controls.
 
-use innards_ui::widgets::{Button, KeyPlay, Knob, Piano, ScrollArea, ValueRange};
+use innards_ui::widgets::{Button, Canvas, KeyPlay, Knob, Piano, ScrollArea, ValueRange};
 use innards_ui::*;
 
 /// A page that scrolls, with a thing to drag, a knob, a button and a line of
@@ -222,4 +222,53 @@ fn high_menus_scroll() {
     h.tap(at).frame(&mut app);
     h.frame(&mut app);
     assert_eq!(picked, 12);
+}
+
+/// An endless canvas with one thing on it.
+#[derive(Default)]
+struct Endless {
+    canvas: Canvas,
+    thing: Rect,
+}
+
+impl App for Endless {
+    fn frame(&mut self, ui: &mut Ui) {
+        self.canvas.show(ui, "endless", VIEW, |ui, _| {
+            self.thing = ui.p.to_window().apply_rect(rect(-20.0, -20.0, 40.0, 40.0));
+        });
+    }
+}
+
+#[test]
+fn what_two_fingers_zoom_stays_when_they_are_lifted() {
+    let mut h = Headless::new(400, 600, 1.0).unwrap();
+    let mut p = Endless::default();
+    h.frame(&mut p);
+    let c = VIEW.center();
+    let at = |d: f32| [c - vec2(d, 0.0), c + vec2(d, 0.0)];
+    for (i, a) in at(40.0).into_iter().enumerate() {
+        h.finger(i as u64, Touch::Down, a);
+    }
+    h.wait(16).frame(&mut p);
+    for k in 1..=8 {
+        for (i, a) in at(40.0 + 5.0 * k as f32).into_iter().enumerate() {
+            h.finger(i as u64, Touch::Moved, a);
+        }
+        h.wait(16).frame(&mut p);
+    }
+    // Real fingers still move while they are lifted, all in one picture.
+    for (i, a) in at(84.0).into_iter().enumerate() {
+        h.finger(i as u64, Touch::Moved, a);
+    }
+    for (i, a) in at(84.0).into_iter().enumerate() {
+        h.finger(i as u64, Touch::Up, a);
+    }
+    h.wait(600).frame(&mut p);
+    assert!((1.9..2.2).contains(&p.canvas.zoom), "{}", p.canvas.zoom);
+    assert!(p.thing.center().distance(c) < 12.0, "{:?}", p.thing);
+
+    // The switch for several things is ⌘, which zooms: also with one finger.
+    h.ui().hold_mods(Mods { cmd: true, ..Mods::NONE });
+    h.swipe((200.0, 300.0), (200.0, 340.0), false).wait(900).frame(&mut p);
+    assert!(p.thing.center().distance(c) < 200.0, "{:?}", p.thing);
 }

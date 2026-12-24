@@ -180,7 +180,7 @@ impl Roll {
         let held = matches!(self.curves.hover, Some(Grab::Point(_) | Grab::Edge { .. })) && self.curves.has_chosen();
         let resp = ui.interact(id, r, Sense::CLICK | if held { Sense::GRIP } else { Sense::DRAG } | Sense::SCROLL);
         ui.name("lane", r);
-        self.pan(ui, id, &resp, geo, place, false);
+        self.pan(ui, id, geo, place, false);
         let mut p = desk.p.clone();
         let Some(lane) = ensure(&mut p, s.track.id, target) else { return };
         let seat = Seat { track: s.track.id, lane, r, time: time_of(&s, geo), grid: desk.grid };

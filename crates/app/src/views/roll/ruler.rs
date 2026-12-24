@@ -17,7 +17,7 @@ impl Roll {
         let id = ui.id("ruler");
         let resp = ui.interact(id, r, Sense::CLICK | Sense::DRAG_NOW | Sense::SCROLL);
         ui.name("ruler", r);
-        self.pan(ui, id, &resp, geo, place, false);
+        self.pan(ui, id, geo, place, false);
         let (a, b) = s.window();
         let near = |t: Tick| (geo.px(t) - resp.pointer.x).abs() < GRIP + geo.slack;
         let top = resp.pointer.y < r.y + r.h * 0.42;

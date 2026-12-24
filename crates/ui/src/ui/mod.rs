@@ -121,6 +121,8 @@ pub struct Ui {
     pub p: Painter,
     // input
     pointer: Vec2,
+    /// Where it was last, if it has left.
+    pointer_last: Vec2,
     pointer_moved: bool,
     mods: Mods,
     /// Held by a switch on the screen.
@@ -186,6 +188,7 @@ impl Ui {
         Ok(Self {
             p: Painter::new()?,
             pointer: NOWHERE,
+            pointer_last: NOWHERE,
             pointer_moved: false,
             mods: Mods::NONE,
             held_mods: Mods::NONE,
@@ -292,6 +295,7 @@ impl Ui {
             Event::PointerMoved(p) => {
                 let d = p - self.pointer;
                 self.pointer = p;
+                self.pointer_last = p;
                 self.pointer_moved = true;
                 if let Some(a) = &mut self.active {
                     a.delta += d;
@@ -744,6 +748,15 @@ impl Ui {
     /// Pointer in local coordinates, `None` when outside the window.
     pub fn pointer(&self) -> Option<Vec2> {
         (self.pointer != NOWHERE).then(|| self.p.to_window().invert().apply(self.pointer))
+    }
+    /// Where scrolling and zooming happen, in local coordinates: under the
+    /// pointer. Fingers point at nothing while they scroll and once they are
+    /// lifted, but what they did last still belongs to where they were.
+    /// `area` is what scrolls.
+    pub fn scroll_point(&self, area: Rect) -> Vec2 {
+        let p = if self.pointer != NOWHERE { self.pointer } else { self.pointer_last };
+        let local = self.p.to_window().invert().apply(p);
+        if p != NOWHERE { local } else { area.center() }
     }
     /// The primary button is down, wherever it went down.
     pub fn pointer_down(&self) -> bool {

@@ -710,6 +710,38 @@ fn what_was_made_ahead_is_made_anew_after_an_edit() {
     assert!((s.position() / PPQ as f64 - 9.1).abs() < 0.15, "{}", s.position() / PPQ as f64);
 }
 
+/// Lips would move long before they are heard.
+#[test]
+fn telemetry_is_that_of_what_is_heard() {
+    let mut b = PatchBuilder::new("slow");
+    let hz = b.konst(0.1);
+    let k = b.kernel("lfo", "lfo", innards_dsp::Config::default(), &[("hz", hz)]);
+    b.output("left", k.first());
+    let key = innards_engine::node_key(0, k.first().node);
+    let (mut p, t) = song(vec![Note::new(0.0, 16.0, 60, 1.0)]);
+    let d = p.add_insert(t, &b.build());
+    let (mut s, side) = Studio::new(SR, 0);
+    let mut a = Ahead { side, made: Vec::new(), heard: 0 };
+    s.sync(&p);
+    s.device_mut(d).unwrap().watch(&[key]);
+    s.play();
+    a.work();
+    a.hear(&mut s, 0.1);
+    let mut v = [0.0; 2];
+    s.read_watch(d, 0, &mut v); // from now on it is remembered
+    a.hear(&mut s, 1.2);
+    let (mut then, mut now) = ([0.0; 2], [0.0; 2]);
+    assert!(s.read_watch(d, 0, &mut then) > 0);
+    s.device(d).unwrap().read_watch(0, &mut now);
+    a.hear(&mut s, 0.3);
+    let mut later = [0.0; 2];
+    s.read_watch(d, 0, &mut later);
+    // A tenth of a turn a second: the song is a second ahead.
+    let turn = |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]).rem_euclid(1.0);
+    assert!((turn(then, now) - 0.1).abs() < 0.01, "{then:?} {now:?}");
+    assert!((turn(then, later) - 0.03).abs() < 0.005, "{then:?} {later:?}");
+}
+
 /// Sings `x(t)` in pieces of a microphone while a song plays in other pieces.
 /// Gives what came out.
 fn sing(s: &Studio, a: &mut AudioSide, rate: f32, piece: usize, seconds: f32, x: impl Fn(f64) -> f32) -> Vec<f32> {

@@ -162,7 +162,7 @@ impl Roll {
         let end = ui.pointer().filter(|_| ui.is_touch()).and_then(|at| geo.hit(&s, self.pick(), at)).is_some_and(|h| h.part != Part::Body);
         let resp = ui.interact(id, geo.grid, Sense::CLICK | if end { Sense::GRIP } else { Sense::DRAG } | Sense::SCROLL);
         ui.name("grid", geo.grid);
-        self.pan(ui, id, &resp, geo, place, true);
+        self.pan(ui, id, geo, place, true);
         let stamping = self.tools.stamping();
         if resp.pressed {
             self.curves.let_go();
@@ -493,7 +493,7 @@ impl Roll {
     // ---- moving the view --------------------------------------------------------------------
 
     /// Scroll, ⌘-scroll and pinch (time), ⌥-scroll (rows).
-    pub(super) fn pan(&mut self, ui: &mut Ui, id: Id, resp: &Response, geo: &Geo, place: Id, both: bool) {
+    pub(super) fn pan(&mut self, ui: &mut Ui, id: Id, geo: &Geo, place: Id, both: bool) {
         let mut d = ui.scroll_on(id) + ui.middle_drag(id);
         let pinch = ui.pinch_on(id);
         let mods = ui.mods();
@@ -504,8 +504,8 @@ impl Roll {
         let Some(look) = self.looks.get_mut(&place) else { return };
         look.goal = None;
         look.away = true;
-        let x = resp.pointer.x - geo.grid.x;
-        let y = geo.grid.bottom() - resp.pointer.y;
+        let at = ui.scroll_point(geo.grid);
+        let (x, y) = (at.x - geo.grid.x, geo.grid.bottom() - at.y);
         let turn = (if d.y != 0.0 { d.y } else { d.x } * 0.006).exp();
         if pinch != 1.0 && ui.is_pinch_upright() {
             look.y[which].zoom_at(y, pinch);
