@@ -1,6 +1,6 @@
 //! Recorded or generated audio, immutable once shared.
 
-use std::io::{BufReader, BufWriter};
+use std::io::{BufReader, BufWriter, Read, Seek, Write};
 use std::path::Path;
 
 use innards_host::fs::File;
@@ -87,7 +87,14 @@ impl Sample {
     }
 
     pub fn load_wav(path: &Path) -> Result<Sample, String> {
-        let mut r = hound::WavReader::new(BufReader::new(File::open(path).map_err(|e| plain(&e))?)).map_err(plain_wav)?;
+        let mut s = Self::read_wav(BufReader::new(File::open(path).map_err(|e| plain(&e))?))?;
+        s.name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        Ok(s)
+    }
+
+    /// The same from anywhere; it has no name yet.
+    pub fn read_wav(from: impl Read) -> Result<Sample, String> {
+        let mut r = hound::WavReader::new(from).map_err(plain_wav)?;
         let spec = r.spec();
         let data: Vec<f32> = match spec.sample_format {
             hound::SampleFormat::Float => r
@@ -112,12 +119,7 @@ impl Sample {
         let channels = (0..ch.min(2))
             .map(|c| data[c.min(data.len())..].iter().step_by(ch).take(frames).map(|x| if x.is_finite() { *x } else { 0.0 }).collect())
             .collect::<Vec<Vec<f32>>>();
-        let name = path
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
         Ok(Sample {
-            name,
             sample_rate: spec.sample_rate as f32,
             channels,
             root: 60.0,
@@ -127,6 +129,10 @@ impl Sample {
 
     /// 32-bit float WAV.
     pub fn save_wav(&self, path: &Path) -> Result<(), String> {
+        self.write_wav(BufWriter::new(File::create(path).map_err(|e| plain(&e))?))
+    }
+
+    pub fn write_wav(&self, to: impl Write + Seek) -> Result<(), String> {
         if self.len() as u64 * self.channels.len() as u64 * 4 > MOST_WAV {
             return Err("it is too long for a WAV file, which can have 4 GB".into());
         }
@@ -136,7 +142,7 @@ impl Sample {
             bits_per_sample: 32,
             sample_format: hound::SampleFormat::Float,
         };
-        let mut w = hound::WavWriter::new(BufWriter::new(File::create(path).map_err(|e| plain(&e))?), spec).map_err(plain_wav)?;
+        let mut w = hound::WavWriter::new(to, spec).map_err(plain_wav)?;
         for i in 0..self.len() {
             for c in &self.channels {
                 w.write_sample(c[i]).map_err(plain_wav)?;

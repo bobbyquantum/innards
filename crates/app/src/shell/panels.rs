@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::mpsc::Sender;
 
+use innards_song::file::EXTENSION;
 use innards_ui::Waker;
 
 /// What a file panel is for.
@@ -19,9 +20,11 @@ type Answer = Pin<Box<dyn Future<Output = Option<rfd::FileHandle>> + Send>>;
 /// Panels must be created on the main thread but may be awaited anywhere.
 pub fn open(panel: Panel, tell: Sender<Option<PathBuf>>, waker: Waker) {
     let new = rfd::AsyncFileDialog::new;
+    // The first songs were folders, and are opened by what is in them.
+    let song = || new().add_filter("Songs", &[EXTENSION, "zip", "ron"]);
     let answer: Answer = match panel {
-        Panel::OpenSong { dir } => Box::pin(new().set_title("Open song").set_directory(dir).pick_folder()),
-        Panel::SaveSong { dir, name } => Box::pin(new().set_title("Save song").set_directory(dir).set_file_name(name).save_file()),
+        Panel::OpenSong { dir } => Box::pin(song().set_title("Open song").set_directory(dir).pick_file()),
+        Panel::SaveSong { dir, name } => Box::pin(new().add_filter("Songs", &[EXTENSION]).set_title("Save song").set_directory(dir).set_file_name(name).save_file()),
         Panel::OpenAudio => Box::pin(new().set_title("Import audio").add_filter("WAV audio", &["wav"]).pick_file()),
         Panel::SaveAudio { name } => {
             Box::pin(new().set_title("Export audio").add_filter("WAV audio", &["wav"]).set_file_name(name).save_file())

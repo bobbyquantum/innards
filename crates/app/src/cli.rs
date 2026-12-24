@@ -31,11 +31,11 @@ pub fn load_song(what: &str) -> Result<Project> {
     if let Some(s) = songs::find(what) {
         return Ok((s.build)());
     }
-    let dir = Path::new(what);
-    if !dir.join("project.ron").exists() {
-        bail!("`{what}` is neither a demo song nor a project folder; `innards demos` lists the demos");
+    let song = Path::new(what);
+    if !innards_song::file::is_song(song) {
+        bail!("`{what}` is neither a demo song nor a saved one; `innards demos` lists the demos");
     }
-    innards_song::file::load(dir, factory::get).map_err(|e| anyhow!(e))
+    innards_song::file::load(song, factory::get).map_err(|e| anyhow!(e))
 }
 
 /// Play for real, but silently, and count what came too late.

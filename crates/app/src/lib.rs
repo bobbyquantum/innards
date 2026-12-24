@@ -26,8 +26,6 @@ mod take;
 pub mod tape;
 pub mod versions;
 pub mod views;
-#[cfg(any(test, target_family = "wasm"))]
-mod zip;
 
 pub use desk::{Desk, Dock, Place};
 pub use shell::Shell;

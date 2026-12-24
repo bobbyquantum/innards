@@ -1509,7 +1509,7 @@ impl Desk {
         let missing: Vec<&str> = self.p.missing.iter().map(|d| d.name.as_str()).collect();
         if let [first, rest @ ..] = &missing[..] {
             let more = if rest.is_empty() { String::new() } else { format!(" and {} more", rest.len()) };
-            self.complain(format!("Can't find the sound “{first}”{more}: silent until its file is back in the song's folder"));
+            self.complain(format!("Can't find the sound “{first}”{more}: silent until its file is back in the song"));
         }
     }
 
@@ -1771,9 +1771,9 @@ pub fn shown(p: &Path) -> String {
     if innards_host::WEB { title_of(p) } else { p.display().to_string() }
 }
 
-/// What a project folder is called. Points in its name are part of it.
+/// What a song is called, going by its file. Points in its name are part of it.
 pub fn title_of(dir: &Path) -> String {
-    let own = dir.extension().is_some_and(|e| e == file::EXTENSION);
+    let own = dir.extension().is_some_and(|e| e == file::EXTENSION || e == "zip");
     let name = if own { dir.file_stem() } else { dir.file_name() };
     name.map_or(String::new(), |s| s.to_string_lossy().to_string())
 }

@@ -102,7 +102,7 @@ wants them (`fs::want`), and leave the memory again.
 | on that disk | |
 |---|---|
 | `/library` | settings, devices, recent songs, recovery: as in the user's library on a Mac |
-| `/songs` | songs, in the usual project folders |
+| `/songs` | songs, as folders: saving again stores only what is new |
 | `/in`, `/out` | on their way from and to the user's computer; not stored |
 
 Only one tab runs innards at a time (Web Locks): two would write over each
@@ -145,9 +145,9 @@ build stops if the home folder is named anywhere in `dist/`.
 
 ## What is different from the Mac
 
-* “Save” keeps a song in the browser. “Download song” makes a zip file of its
-  project folder, which innards on a Mac opens once it is unpacked. “Open song” takes such a
-  zip, and so does dropping it, or the folder, on the page.
+* “Save” keeps a song in the browser. “Download this one” makes the one file
+  that innards on a Mac saves, too. “Open song” takes such a file, also in a
+  zip file, and so does dropping it, or a folder with a song, on the page.
 * Exported audio is a download, with stems in one zip.
 * No microphone and no MIDI keyboards.
 * Finding the melody in a recording can't be done in pieces: the picture stops

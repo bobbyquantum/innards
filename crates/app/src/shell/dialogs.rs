@@ -172,7 +172,7 @@ impl Dialogs {
                 Err(e) => desk.complain(format!("Can't open {}: {e}", title_of(&path))),
             },
             Purpose::SaveAs => {
-                let path = song_folder(path);
+                let path = song_file(path);
                 desk.rename(&title_of(&path));
                 desk.save(&path);
             }
@@ -186,9 +186,9 @@ impl Dialogs {
     }
 }
 
-/// Songs are folders called `Name.innards`. The ending is only added if that
+/// Songs are called `Name.innards`. The ending is only added if that
 /// can't hit another song, which nobody was asked about.
-fn song_folder(chosen: PathBuf) -> PathBuf {
+fn song_file(chosen: PathBuf) -> PathBuf {
     if chosen.extension().is_some_and(|e| e == EXTENSION) {
         return chosen;
     }
@@ -315,10 +315,10 @@ impl Shell {
         let gone = why == Refused::Gone;
         let (title, text) = if gone {
             let old = self.desk.path.as_deref().unwrap_or(Path::new(""));
-            let folder = old.file_name().map_or(String::new(), |n| n.to_string_lossy().to_string());
+            let file = old.file_name().map_or(String::new(), |n| n.to_string_lossy().to_string());
             let above = old.parent().map_or(String::new(), short_path);
             let text = format!(
-                "The song's folder “{folder}” isn't in {above} any more. It may have been renamed, moved or deleted, \
+                "The song “{file}” isn't in {above} any more. It may have been renamed, moved or deleted, \
                  or its disk isn't connected. Nothing has been saved yet: choose where “{name}” should go now."
             );
             ("Where should it go?", text)
@@ -463,11 +463,11 @@ impl Shell {
             let mut row = r.take_top(28.0);
             let songs = desk.library.songs_dir();
             if innards_host::WEB {
-                let b = Button::new("Download this one").enabled(desk.has_song()).tip("As a zip file", "Innards on a computer can open it, too.");
+                let b = Button::new("Download this one").enabled(desk.has_song()).tip("One file with everything in it", "Innards on a computer can open it, too.");
                 if b.show(ui, row.take_right(142.0)).clicked {
                     handover::download_song(desk);
                 }
-                line(ui, &mut row, "Songs", "Kept by this browser only");
+                line(ui, &mut row, "Songs", "In this browser");
             } else {
                 if Button::new("Show").tip("Show in Finder", "").show(ui, row.take_right(96.0)).clicked {
                     // If that fails there is nothing useful to say.
@@ -570,7 +570,9 @@ fn quality(ui: &mut Ui, mut row: Rect, library: &crate::library::Library) {
     let now = Quality::wanted(library);
     let mut which = Quality::ALL.iter().position(|q| q.0 == now).unwrap_or(0);
     Segmented::new("quality").show(ui, row.take_left(270.0), &mut which, &Quality::ALL.map(|q| q.1));
-    ui.p.text_in(row.inset_xy(12.0, 0.0), Align::Left, "Light is less work", &theme::small().color(theme::BONE_DIM));
+    if row.w > 130.0 {
+        ui.p.text_in(row.inset_xy(12.0, 0.0), Align::Left, "Light is less work", &theme::small().color(theme::BONE_DIM));
+    }
     if Quality::ALL[which].0 != now {
         Quality::ALL[which].0.want(library);
     }
@@ -602,10 +604,10 @@ mod tests {
     fn songs_get_their_ending_unless_it_is_taken() {
         let dir = std::env::temp_dir().join(format!("innards-ending-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(song_folder(dir.join("Night v1.2")), dir.join("Night v1.2.innards"));
-        assert_eq!(song_folder(dir.join("Night.innards")), dir.join("Night.innards"));
+        assert_eq!(song_file(dir.join("Night v1.2")), dir.join("Night v1.2.innards"));
+        assert_eq!(song_file(dir.join("Night.innards")), dir.join("Night.innards"));
         std::fs::create_dir_all(dir.join("Day.innards")).expect("folder");
-        assert_eq!(song_folder(dir.join("Day")), dir.join("Day"));
+        assert_eq!(song_file(dir.join("Day")), dir.join("Day"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

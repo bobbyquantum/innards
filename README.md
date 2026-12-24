@@ -108,7 +108,9 @@ sounds come from this program, including the samples and the singers.
 
 ## Where things are kept
 
-Projects are folders in `Music/innards`, one readable text file plus the sounds.
+A song is one file in `Music/innards` with everything in it: the notes, the wiring
+of every device and your own sounds. It is a zip file with one readable text file
+plus WAV files, so it can be looked into without innards, too.
 Your own devices and unsaved work live in `Library/Application Support/innards`.
 Unsaved work is copied every 15 seconds and offered again after a crash.
 

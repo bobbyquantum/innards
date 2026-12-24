@@ -113,7 +113,7 @@ impl Views {
         }
         let files = &here[..];
         let home = desk.depth().len() < 2;
-        let song = files.iter().find(|f| innards_host::fs::is_there(&f.join("project.ron")));
+        let song = files.iter().find(|f| innards_song::file::is_song(f));
         // Nobody drops a song on another one, except as a zip file on a page.
         if let Some(f) = song.filter(|_| home || innards_host::WEB) {
             // Asks first if there is unsaved work.

@@ -19,7 +19,7 @@ pub fn come_in(file: &Path) -> Result<PathBuf, String> {
     #[cfg(target_family = "wasm")]
     return web::come_in(file);
     #[cfg(not(target_family = "wasm"))]
-    return Ok(file.into());
+    return Ok(innards_song::file::whole(file.into()));
 }
 
 /// A file for the user is finished, perhaps with a folder of stems beside it.
@@ -54,8 +54,7 @@ pub fn choose_song(tell: Tell) {
     let _ = tell.send(None);
 }
 
-/// The open song as one file: a zip with the folder that innards on a
-/// computer opens.
+/// The open song as one file, as innards on a computer saves it.
 pub fn download_song(desk: &mut Desk) {
     #[cfg(target_family = "wasm")]
     if let Err(e) = web::download_song(&desk.p) {
@@ -73,9 +72,10 @@ mod web {
     use innards_host::{fs, web};
     use innards_song::Project;
     use innards_song::file::{self, EXTENSION};
+    use innards_song::zip;
 
     use crate::library::Library;
-    use crate::{desk::title_of, zip};
+    use crate::desk::title_of;
 
     /// A place among the songs that is still free.
     fn free(name: &str) -> PathBuf {
@@ -95,7 +95,8 @@ mod web {
             fs::rename(file, &to).map_err(|e| plain(&e))?;
             return Ok(to);
         }
-        if !file.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
+        let named = |n: &str| file.extension().is_some_and(|e| e.eq_ignore_ascii_case(n));
+        if !named("zip") && !named(EXTENSION) {
             return Ok(file.into());
         }
         let all = zip::read(&fs::read(file).map_err(|e| plain(&e))?)?;
@@ -146,10 +147,8 @@ mod web {
 
     pub fn download_song(p: &Project) -> Result<(), String> {
         let name = p.name.replace(['/', ':', '\\'], "-");
-        let dir = super::way_out(&format!("{name}.{EXTENSION}"));
-        let packed = super::way_out(&format!("{name}.zip"));
-        let done = file::save(p, &dir).and_then(|_| pack(&[&dir], &packed));
-        let _ = fs::remove_dir_all(&dir);
+        let packed = super::way_out(&format!("{name}.{EXTENSION}"));
+        let done = fs::write(&packed, file::pack(p)?).map_err(|e| plain(&e));
         if done.is_ok() {
             web::download(&packed);
         }

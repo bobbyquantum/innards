@@ -144,7 +144,7 @@ impl Library {
     /// Recently opened projects that still exist, latest first.
     pub fn recent(&self) -> Vec<PathBuf> {
         let text = fs::read_to_string(self.root.join("recent.txt")).unwrap_or_default();
-        text.lines().map(PathBuf::from).filter(|p| fs::is_there(&p.join("project.ron"))).take(RECENT).collect()
+        text.lines().map(PathBuf::from).filter(|p| innards_song::file::is_song(p)).take(RECENT).collect()
     }
 
     pub fn remember(&self, project: &Path) {

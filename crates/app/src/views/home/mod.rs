@@ -89,7 +89,7 @@ impl Recent {
         self.looked = Some(now);
         let known = |path: PathBuf| Known {
             name: path.file_stem().map_or(String::new(), |s| s.to_string_lossy().into()),
-            stamp: modified(&path.join("project.ron")),
+            stamp: innards_song::file::saved(&path).map_or(0, seconds),
             path,
         };
         self.songs = desk.library.recent().into_iter().map(known).collect();
@@ -98,7 +98,11 @@ impl Recent {
 
 fn modified(p: &Path) -> u64 {
     let time = innards_host::fs::metadata(p).and_then(|m| m.modified()).ok();
-    time.and_then(|t| t.duration_since(innards_host::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs())
+    time.map_or(0, seconds)
+}
+
+fn seconds(t: innards_host::time::SystemTime) -> u64 {
+    t.duration_since(innards_host::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// Something that can be chosen.
@@ -436,7 +440,7 @@ impl Home {
         let (name, what, icon) = match item {
             Item::Start(i) => (STARTS[i].name, STARTS[i].what.to_string(), STARTS[i].icon),
             Item::Back => ("Keep going", format!("“{}” is still open.", desk.p.name), Icon::DiveIn),
-            _ => ("Open…", if innards_host::WEB { "A song you saved here, or a file." } else { "A song from a folder." }.to_string(), Icon::Folder),
+            _ => ("Open…", if innards_host::WEB { "A song you saved here, or a file." } else { "A song you saved." }.to_string(), Icon::Folder),
         };
         ui.name(name, r);
         let key = match item {

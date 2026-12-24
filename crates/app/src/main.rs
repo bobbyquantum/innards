@@ -35,9 +35,9 @@ fn run() -> Result<()> {
         ["render", ..] => cli::render_command(&args[1..]),
         ["rehearse", ..] => cli::rehearse(&args[1..]),
         ["shot", ..] => shot::command(&args[1..]),
-        [dir] if Path::new(dir).join("project.ron").exists() => {
+        [song] if innards_song::file::is_song(Path::new(song)) => {
             let mut desk = Desk::live();
-            desk.open_file(Path::new(dir));
+            desk.open_file(Path::new(song));
             window(desk)
         }
         _ => bail!("unknown command; try `innards help`"),

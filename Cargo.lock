@@ -1302,7 +1302,6 @@ dependencies = [
  "innards-song",
  "innards-ui",
  "midir",
- "miniz_oxide 0.8.9",
  "pollster 1.0.3",
  "rfd",
  "ron",
@@ -1385,6 +1384,7 @@ dependencies = [
  "innards-dsp",
  "innards-engine",
  "innards-host",
+ "miniz_oxide 0.8.9",
  "ron",
  "serde",
 ]

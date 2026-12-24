@@ -141,9 +141,9 @@ fn a_failed_save_does_not_quit_later() {
     let (mut shell, mut h) = song("failed");
     let dir = std::env::temp_dir().join(format!("innards-failed-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("temp");
-    // A file is in the way of the song's folder.
-    std::fs::write(dir.join("song"), "").expect("temp");
+    // Something is in the way of the new project file.
+    let way = dir.join(format!("song/project.ron.{}.tmp", std::process::id()));
+    std::fs::create_dir_all(&way).expect("temp");
     shell.desk.path = Some(dir.join("song"));
     shell.desk.rename("Mine");
     assert!(!shell.close_requested());
@@ -151,8 +151,7 @@ fn a_failed_save_does_not_quit_later() {
     h.click_on("Save").frame(&mut shell);
     saved(&mut shell, &mut h);
     assert!(shell.desk.is_dirty() && !h.quit_requested());
-    std::fs::remove_file(dir.join("song")).expect("temp");
-    std::fs::create_dir(dir.join("song")).expect("temp");
+    std::fs::remove_dir(&way).expect("temp");
     h.key("cmd+s").frame(&mut shell);
     saved(&mut shell, &mut h);
     assert!(!shell.desk.is_dirty() && !h.quit_requested());

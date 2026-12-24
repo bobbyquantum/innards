@@ -29,7 +29,8 @@ export class Services {
   choose(song) {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = song ? '.zip' : '.wav,audio/wav';
+    // Phones don't know the ending of songs, and would let nobody choose one.
+    if (!song) input.accept = '.wav,audio/wav';
     const tell = async () => {
       const file = input.files[0];
       this.api.chosen(file && (await this.bring(file)));

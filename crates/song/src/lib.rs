@@ -9,7 +9,7 @@
 //! * [`studio`] — the host side. [`Studio::sync`] makes the rig match a
 //!   project, whatever changed.
 //! * [`render`](mod@render) — offline bounce through the same rig.
-//! * [`file`] — project folders.
+//! * [`file`] — songs on disk, each in one file or in a folder.
 
 mod ear;
 pub mod file;
@@ -21,6 +21,7 @@ pub mod score;
 pub mod studio;
 pub mod tempo;
 mod trail;
+pub mod zip;
 
 pub use model::{
     AudioClip, Clip, Content, Device, Key, Lane, Marker, Note, PPQ, Point, Project, SCALES, Send,

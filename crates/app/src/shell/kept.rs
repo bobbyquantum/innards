@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 
 use innards_host::fs;
-use innards_song::file::EXTENSION;
+use innards_song::file::{self, EXTENSION};
 use innards_ui::theme;
 use innards_ui::widgets::{Button, ListRow, ScrollArea, TextField, TextStatus};
 use innards_ui::{Align, Icon, Key, Rect, Ui, vec2};
@@ -63,14 +63,11 @@ fn clean(name: &str) -> String {
 }
 
 fn songs_in(dir: &Path) -> Vec<Song> {
-    let is_song = |p: &PathBuf| fs::is_there(&p.join("project.ron"));
-    let mut all: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(is_song).collect();
-    let saved = |p: &Path| fs::metadata(p.join("project.ron")).and_then(|m| m.modified()).ok();
-    all.sort_by_key(|p| std::cmp::Reverse(saved(p)));
+    let mut all: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| file::is_song(p)).collect();
+    all.sort_by_key(|p| std::cmp::Reverse(file::saved(p)));
     let song = |path: PathBuf| {
-        let sounds = fs::read_dir(path.join("samples")).into_iter().flatten().flatten().filter_map(|f| f.metadata().ok());
-        let size = sounds.map(|m| m.len()).sum::<u64>() as f32 / 1e6;
-        let when = saved(&path).and_then(|t| t.elapsed().ok()).map_or(String::new(), ago);
+        let size = file::size(&path) as f32 / 1e6;
+        let when = file::saved(&path).and_then(|t| t.elapsed().ok()).map_or(String::new(), ago);
         let detail = if size < 0.1 { when } else { format!("{when}, {size:.1} MB") };
         Song { name: title_of(&path), path, detail }
     };
@@ -134,8 +131,8 @@ fn choose_song(ui: &mut Ui, mut songs: Vec<Song>, mut chosen: usize, mut leaving
             }
         }
         if songs.is_empty() {
-            let text = "No songs are saved in this browser yet. A song you downloaded before, or made with innards on a Mac \
-                        and packed as a zip file, can come from your computer.";
+            let text = "No songs are saved in this browser yet. A song you downloaded before, or made with innards on a Mac, \
+                        can come from your computer.";
             ui.p.paragraph(r, Align::Left, text, &theme::body().color(theme::BONE_DIM));
         }
         let height = ROW * songs.len() as f32;

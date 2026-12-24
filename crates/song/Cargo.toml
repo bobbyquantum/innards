@@ -12,3 +12,5 @@ crossbeam-queue.workspace = true
 ron.workspace = true
 serde.workspace = true
 hound.workspace = true
+# Songs are zip files.
+miniz_oxide = "0.8.9"
