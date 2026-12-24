@@ -5,9 +5,12 @@
 //! would see with no device current, find the device currents by Newton's
 //! method, then read capacitor voltages and outputs. Turning a pot is a
 //! rank-one correction of the matrix per track segment, cheap enough to do
-//! on every sample.
+//! on every sample. Photoresistors are slow against the sound, so for the
+//! length of a frame they are taken for the resistance they had at its start,
+//! and then moved like a pot.
 
-use crate::mna::{Key, Shaft, System, Term};
+use crate::device::Photocell;
+use crate::mna::{self, Key, Shaft, System, Term};
 use crate::model::{Circuit, PartKind};
 use crate::net::{self, Netlist};
 use crate::oversample::Halfband;
@@ -29,6 +32,12 @@ const POT_SECONDS: f64 = 0.4e-3;
 /// part: a sixth of a hundredth of a decibel. Slow sweeps need one only every
 /// few samples.
 const POT_STEP: f64 = 2e-4;
+/// The same for a photoresistor: what this leaves out is 80 dB below the
+/// sound (five times as much would be 67 dB below).
+const CELL_STEP: f64 = 2e-4;
+/// A photoresistor is at rest when its conductance moves by less than a
+/// hundredth of itself, or of these siemens, while everything else is still.
+const GLIMMER: f64 = 1e-8;
 /// Frames between updates of the voltages and currents shown in the UI.
 const PROBE_FRAMES: usize = 64;
 /// Corner of the DC blocker on `ac` outputs, hertz.
@@ -101,6 +110,21 @@ struct Pot {
     at: f64,
 }
 
+/// A photoresistor on its way.
+#[derive(Clone, Debug)]
+struct Cell {
+    made: mna::Cell,
+    /// See [`Photocell`].
+    at: f64,
+    /// Light since the frame began, summed over its steps.
+    light: f64,
+    /// `at` in the resting state, and when the circuit was last seen healthy.
+    dc: f64,
+    good: f64,
+    /// Conductance at the start of a calm.
+    since: f64,
+}
+
 #[derive(Clone, Debug)]
 struct Out {
     part: u32,
@@ -122,6 +146,9 @@ pub struct CircuitSim {
     core: Core,
     netlist: Netlist,
     pots: Vec<Pot>,
+    cells: Vec<Cell>,
+    /// Seconds per frame.
+    frame_seconds: f64,
 
     oversample: usize,
     /// Per audio input.
@@ -134,6 +161,8 @@ pub struct CircuitSim {
     pot_coef: f64,
     /// [`POT_STEP`], or 0 to follow every movement.
     pot_step: f64,
+    /// [`CELL_STEP`], likewise.
+    cell_step: f64,
     ac_coef: f64,
     /// Pots jump to their port's value on the first frame.
     primed: bool,
@@ -221,20 +250,16 @@ impl CircuitSim {
             })
             .collect();
 
-        let segments = |at: &dyn Fn(&Pot) -> f64| {
-            let mut g = vec![0.0; sys.seg_count()];
-            for p in &pots {
-                for (seg, k) in p.shaft.segs.iter().zip(p.shaft.conductances(at(p))) {
-                    if let Some(seg) = seg {
-                        g[*seg] = k;
-                    }
+        let mut seg_set = vec![0.0; sys.seg_count()];
+        for p in &pots {
+            for (seg, k) in p.shaft.segs.iter().zip(p.shaft.conductances(p.at)) {
+                if let Some(seg) = seg {
+                    seg_set[*seg] = k;
                 }
             }
-            g
-        };
-        let seg_set = segments(&|p| p.at);
+        }
         let mut core = Core::new(&sys);
-        settle(&mut core, &sys, &seg_set)?;
+        let resting = settle_with_cells(&mut core, &sys, &mut seg_set)?;
 
         // The running matrix is corrected from mid-travel settings.
         let mut seg_ref = seg_set.clone();
@@ -242,6 +267,10 @@ impl CircuitSim {
             for seg in p.shaft.segs.into_iter().flatten() {
                 seg_ref[seg] = 4.0 / p.shaft.ohms;
             }
+        }
+        for c in &sys.cells {
+            // In the middle between dark and lit, as resistances go.
+            seg_ref[c.seg] = (c.law.conductance(0.0) * c.law.conductance(1.0)).sqrt();
         }
         let reduced = sys.reduce(h, BETA, &seg_ref)?;
         core.load(&sys, &reduced, h, BETA, &seg_ref);
@@ -282,6 +311,8 @@ impl CircuitSim {
             latency: delay.round() as usize,
             noise: 1,
             pot_step: POT_STEP,
+            cell_step: CELL_STEP,
+            frame_seconds: 1.0 / sample_rate as f64,
             pot_coef: 1.0 - (-1.0 / (POT_SECONDS * sample_rate as f64)).exp(),
             ac_coef: 1.0 - (-2.0 * std::f64::consts::PI * AC_HZ / sample_rate as f64).exp(),
             primed: false,
@@ -309,10 +340,17 @@ impl CircuitSim {
             part_terminal,
             terms: sys.terms,
             pots,
+            cells: sys
+                .cells
+                .iter()
+                .zip(resting)
+                .map(|(c, at)| Cell { made: *c, at, light: 0.0, dc: at, good: at, since: 0.0 })
+                .collect(),
             core,
             netlist,
         };
         sim.sync_pots();
+        sim.sync_cells();
         sim.rest_filters();
         sim.probe();
         Ok(sim)
@@ -322,6 +360,8 @@ impl CircuitSim {
     pub fn reset(&mut self) {
         self.core.restore(&self.dc);
         self.core.save(&mut self.last_good);
+        self.cells.iter_mut().for_each(|c| (c.at, c.good) = (c.dc, c.dc));
+        self.sync_cells();
         self.core.stats = NewtonStats::default();
         self.recent_recoveries = 0;
         self.noise = 1;
@@ -444,12 +484,21 @@ impl CircuitSim {
         let volts = &core.y[core.np..][..core.ns];
         let rest = &mut self.rest;
         let still = !rest.stirred && volts.iter().zip(&rest.since).all(|(v, s)| (v - s).abs() < STILL);
+        // A photoresistor that is still climbing shows nowhere else, but the
+        // next sound would meet it.
+        let mut moved = false;
+        for c in &self.cells {
+            let g = c.made.law.conductance(c.at);
+            moved |= (g - c.since).abs() > 0.01 * (c.since + GLIMMER);
+        }
+        let still = still && !moved;
         rest.stirred = false;
         if still {
             rest.calm += 1;
         } else {
             rest.calm = 0;
             rest.since.copy_from_slice(volts);
+            self.cells.iter_mut().for_each(|c| c.since = c.made.law.conductance(c.at));
         }
     }
 
@@ -481,12 +530,38 @@ impl CircuitSim {
                 *w = u[os];
             }
             self.core.step();
+            for c in &mut self.cells {
+                c.light += Photocell::light(self.core.port_amps(c.made.led));
+            }
             for (buf, v) in self.down_buf.iter_mut().zip(self.core.outputs()) {
                 buf[os] = *v;
             }
         }
         if !self.core.healthy() {
             self.recover();
+        } else if !self.cells.is_empty() {
+            self.follow_light();
+        }
+    }
+
+    /// Let the photoresistors see the light of the frame just over, and
+    /// correct the matrix.
+    fn follow_light(&mut self) {
+        for c in &mut self.cells {
+            let light = c.light / self.oversample as f64;
+            c.light = 0.0;
+            c.at = c.made.law.step(c.at, light, self.frame_seconds);
+            let (g, seg) = (c.made.law.conductance(c.at), c.made.seg);
+            if (g - self.core.seg_now[seg]).abs() > self.cell_step * g {
+                self.core.set_segment(seg, g);
+            }
+        }
+    }
+
+    fn sync_cells(&mut self) {
+        for c in &mut self.cells {
+            c.light = 0.0;
+            self.core.set_segment(c.made.seg, c.made.law.conductance(c.at));
         }
     }
 
@@ -568,9 +643,12 @@ impl CircuitSim {
             self.recent_recoveries = 0;
             self.core.restore(&self.dc);
             self.core.save(&mut self.last_good);
+            self.cells.iter_mut().for_each(|c| (c.at, c.good) = (c.dc, c.dc));
         } else {
             self.core.restore(&self.last_good);
+            self.cells.iter_mut().for_each(|c| c.at = c.good);
         }
+        self.sync_cells();
         let core = &self.core;
         for (buf, v) in self.down_buf.iter_mut().zip(core.outputs()) {
             *buf = [*v; 4];
@@ -586,6 +664,7 @@ impl CircuitSim {
             }
         }
         self.core.save(&mut self.last_good);
+        self.cells.iter_mut().for_each(|c| c.good = c.at);
         self.recent_recoveries = 0;
     }
 
@@ -657,8 +736,9 @@ impl CircuitSim {
     }
 
     /// Take over the electrical state of `old`, an earlier edit of the same
-    /// circuit: capacitor voltages, inductor currents and pot positions carry
-    /// over by part id, everything new starts at its operating point.
+    /// circuit: capacitor voltages, inductor currents, pot positions and what
+    /// photoresistors still have of the light carry over by part id,
+    /// everything new starts at its operating point.
     /// Real-time safe.
     pub fn copy_state_from(&mut self, old: &CircuitSim) {
         for k in 0..self.pots.len() {
@@ -668,6 +748,12 @@ impl CircuitSim {
                 self.sync_pot(k, 0.0);
             }
         }
+        for c in &mut self.cells {
+            if let Some(o) = old.cells.iter().find(|o| o.made.part == c.made.part) {
+                (c.at, c.good) = (o.at, o.at);
+            }
+        }
+        self.sync_cells();
         let (core, was) = (&mut self.core, &old.core);
         for (k, key) in self.keys.iter().enumerate() {
             let from = old.keys.iter().position(|o| o == key);
@@ -733,6 +819,33 @@ fn settle(core: &mut Core, sys: &System, segs: &[f64]) -> Result<(), String> {
     Ok(())
 }
 
+/// The same for a circuit with photoresistors, whose resistance depends on
+/// the operating point and the other way round: take turns until both agree.
+/// Leaves their conductances in `segs` and returns their states.
+fn settle_with_cells(core: &mut Core, sys: &System, segs: &mut [f64]) -> Result<Vec<f64>, String> {
+    /// Circuits that go to and fro for ever (a light that puts itself out)
+    /// start from wherever they are then.
+    const TURNS: usize = 24;
+    let mut at = vec![0.0; sys.cells.len()];
+    for turn in 0..TURNS {
+        for (c, m) in sys.cells.iter().zip(&at) {
+            segs[c.seg] = c.law.conductance(*m);
+        }
+        settle(core, sys, segs)?;
+        let mut off = 0.0f64;
+        for (c, m) in sys.cells.iter().zip(&mut at) {
+            let to = Photocell::settled(Photocell::light(core.port_amps(c.led)));
+            off = off.max((to - *m).abs());
+            // Straight there at first, then half way, which calms most quarrels.
+            *m = if turn == 0 { to } else { 0.5 * (*m + to) };
+        }
+        if off < 1e-4 {
+            break;
+        }
+    }
+    Ok(at)
+}
+
 /// The terminal whose current speaks for each part, and its sign.
 fn main_terminals(circuit: &Circuit, nets: &Netlist) -> Vec<Option<(usize, f32)>> {
     use crate::model::PartKind::*;
@@ -784,5 +897,33 @@ mod tests {
         let error = rms(&mut exact.iter().zip(&lazy).map(|(a, b)| a - b));
         assert!(level > 1e-3 && error > 0.0, "{level} {error}");
         assert!(20.0 * (error / level).log10() < -70.0, "{} dB", 20.0 * (error / level).log10());
+    }
+
+    /// The same for photoresistors: a struck note and a light that sings
+    /// along, with and without the small changes left out.
+    #[test]
+    fn lazy_photoresistors_sound_the_same() {
+        let circuit = stock::by_key("low-pass-gate").expect("factory circuit").circuit;
+        let n = 48_000;
+        let tone = |i: usize, hz: f32| (i as f32 * hz / 48_000.0).fract() * 0.6 - 0.3;
+        let struck: Vec<f32> = (0..n).map(|i| if i % 24_000 < 200 { 1.0 } else { 0.0 }).collect();
+        let sung: Vec<f32> = (0..n).map(|i| 0.4 + tone(i, 190.0)).collect();
+        for (what, control) in [("struck", struck), ("sung", sung)] {
+            let run = |step: f64| {
+                let mut sim = CircuitSim::new(&circuit, 48_000.0, 2).expect("it runs");
+                sim.cell_step = step;
+                let saw: Vec<f32> = (0..n).map(|i| tone(i, 98.0)).collect();
+                let mut out = vec![0.0; n];
+                sim.process(&[&saw, &control], &mut [&mut out]);
+                out
+            };
+            let (exact, lazy) = (run(0.0), run(CELL_STEP));
+            for (a, b) in exact.chunks(480).zip(lazy.chunks(480)) {
+                let level = a.iter().map(|x| (x * x) as f64).sum::<f64>().sqrt();
+                let error = a.iter().zip(b).map(|(a, b)| ((a - b) * (a - b)) as f64).sum::<f64>().sqrt();
+                let off = 20.0 * (error / level.max(1e-3)).log10();
+                assert!(off < -80.0, "{what}: off by {off:.1} dB");
+            }
+        }
     }
 }

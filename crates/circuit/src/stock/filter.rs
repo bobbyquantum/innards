@@ -11,6 +11,7 @@ pub const LIST: &[Entry] = &[
     ("ota-filter", "OTA Two-Pole", ota_filter),
     ("state-variable", "State-Variable Filter", state_variable),
     ("wah", "Inductor Wah", wah),
+    ("low-pass-gate", "Low-Pass Gate", low_pass_gate),
 ];
 
 /// What the two ladders have in common: the differential driver on row `y`
@@ -366,5 +367,60 @@ fn wah() -> Circuit {
     d.wire(&[[71, 9], [77, 9], [77, 24]]);
     d.c("C5", 10e-9, [77, 24], [16, 24]);
     d.wire(&[[16, 24], [16, 0]]);
+    d.done()
+}
+
+fn low_pass_gate() -> Circuit {
+    let mut d = Draw::new(
+        "Two photoresistors and two capacitors make a filter; what shines on them is the control \
+         signal. A short pulse opens it at once, but the photoresistors take their time to forget \
+         the light, so every sound rings down like something struck: quieter and darker together. \
+         Gate chooses between a pure filter, both, and a pure volume control.",
+    );
+    // Dark long after the light is a hundred times weaker than with it.
+    let cell = PartKind::Opto { dark: 10e6, lit: 1e3, fall: 0.2 };
+    d.input("In", 1.0, 100.0, [4, 4]);
+    d.wire(&[[4, 4], [18, 4]]);
+    d.put("LD1", cell.clone(), [20, 6], 3, false);
+    d.wire(&[[22, 4], [32, 4]]);
+    d.put("LD2", cell, [34, 6], 3, false);
+    d.wire(&[[36, 4], [56, 4]]);
+    // The first capacitor hangs on the output, which keeps the corner sharp.
+    d.c("C1", 22e-9, [27, 4], [27, -2]);
+    d.wire(&[[27, -10], [66, -10], [66, 5]]);
+    d.c("C2", 4.7e-9, [42, 4], [42, 10]);
+    // Turned up, both are lifted out of the way while a load is added that
+    // the photoresistors divide the signal with.
+    let lift = PartKind::Rheostat { ohms: 47e3, taper: Taper::Log, set: 0.5 };
+    d.between("Gate", lift.clone(), [27, -2], [27, -10]);
+    d.between("Gate", lift, [42, 10], [42, 18]);
+    d.ground([42, 18]);
+    d.r("R1", 10e3, [50, 4], [50, 10]);
+    d.falling("Gate", 1e6, 0.5, [50, 10], [50, 18], RIGHT);
+    d.ground([50, 18]);
+    d.upended("U1", PartKind::OpAmp { rail: 12.0 }, [59, 5]);
+    d.wire(&[[56, 6], [56, 10], [62, 10], [62, 5]]);
+    d.wire(&[[62, 5], [70, 5]]);
+    d.output("Out", 1.0, [70, 5]);
+
+    // The current through both lights follows the control voltage.
+    d.input("Control", 10.0, 1e3, [4, 14]);
+    d.r("R2", 100e3, [4, 14], [14, 14]);
+    d.rail(12.0, [6, 18]);
+    d.pot("Open", 10e3, Taper::Log, 0.2, [6, 18], [6, 26], RIGHT);
+    d.ground([6, 26]);
+    d.r("R3", 100e3, [8, 22], [14, 22]);
+    d.wire(&[[14, 22], [14, 14]]);
+    d.wire(&[[14, 14], [20, 14]]);
+    // A little pull the other way, so that no control means no light at all.
+    d.r("R4", 22e6, [17, 14], [17, 24]);
+    d.rail_below(-12.0, [17, 24]);
+    d.upended("U2", PartKind::OpAmp { rail: 12.0 }, [23, 15]);
+    d.wire(&[[26, 15], [26, 12], [16, 12], [16, 8], [18, 8]]);
+    d.wire(&[[22, 8], [32, 8]]);
+    d.wire(&[[36, 8], [36, 20]]);
+    d.wire(&[[20, 16], [20, 20], [36, 20]]);
+    d.r("R5", 470.0, [36, 20], [36, 26]);
+    d.ground([36, 26]);
     d.done()
 }

@@ -450,6 +450,77 @@ pub fn triode(kind: TriodeKind) -> (Law, Law) {
     (grid, Law::Plate(koren))
 }
 
+/// A photoresistor facing a light-emitting diode.
+///
+/// Its state is one number m between 0 (dark) and 1 (settled at 10 mA). The
+/// conductance grows with m³. Light works against a loss that grows with the
+/// square of what is there,
+///
+/// `dm/dt = (√x − m²) / T`, x being the current through the diode in units of
+/// 10 mA,
+///
+/// which has all that makes the sound of such parts: settled, the conductance
+/// follows the light by a power law with exponent ¾; more light works faster;
+/// and in the dark m falls like 1 / (1 + t / T), so that the resistance climbs
+/// at once and then takes ever longer, without a time constant of its own.
+/// Carriers caught in traps make the way down far slower than the way up, so
+/// T differs between the two.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Photocell {
+    /// Siemens without light, and what 10 mA add to that.
+    dark: f64,
+    lit: f64,
+    /// 1 / T on the way up and down.
+    rise: f64,
+    fall: f64,
+}
+
+impl Photocell {
+    /// T on the way up: nine tenths of the way in 3 ms at 10 mA, in 5 ms at
+    /// 1 mA.
+    const RISE_SECONDS: f64 = 1.5e-3;
+    /// The current that everything is measured by, amperes.
+    const FULL: f64 = 0.01;
+    /// More than this many times as much makes no more difference: a real
+    /// light would have burnt out.
+    const BLINDING: f64 = 10.0;
+
+    pub fn new(dark: f64, lit: f64, fall: f64) -> Photocell {
+        let sane = |v: f64, lo: f64, hi: f64, not: f64| if v.is_finite() { v.abs().clamp(lo, hi) } else { not };
+        let lit = 1.0 / sane(lit, 1.0, 1e9, 1e3);
+        let dark = (1.0 / sane(dark, 1.0, 1e12, 1e7)).min(lit);
+        // A hundredth of the conductance is where m³ is a hundredth.
+        let down = sane(fall, 1e-3, 100.0, 0.2) / (100f64.cbrt() - 1.0);
+        Photocell { dark, lit: lit - dark, rise: 1.0 / down.min(Self::RISE_SECONDS), fall: 1.0 / down }
+    }
+
+    /// How bright `amps` through the diode are.
+    #[inline(always)]
+    pub fn light(amps: f64) -> f64 {
+        if amps > 0.0 { (amps / Self::FULL).min(Self::BLINDING) } else { 0.0 }
+    }
+
+    /// The state after `h` seconds of that light. In the dark this is the
+    /// exact solution; in the light it is near enough to it, and shortened
+    /// where a long step would overshoot.
+    #[inline(always)]
+    pub fn step(&self, m: f64, light: f64, h: f64) -> f64 {
+        let to = light.sqrt();
+        let k = (h * if to > m * m { self.rise } else { self.fall }).min(0.5);
+        (m + k * to) / (1.0 + k * m)
+    }
+
+    /// Where the state ends up in steady light.
+    pub fn settled(light: f64) -> f64 {
+        light.sqrt().sqrt()
+    }
+
+    #[inline(always)]
+    pub fn conductance(&self, m: f64) -> f64 {
+        self.dark + self.lit * m * m * m
+    }
+}
+
 /// The op-amp macro model: a transconductance into a compensation capacitor,
 /// whose voltage is held within the rails and buffered to the output.
 pub mod opamp {
@@ -498,6 +569,53 @@ mod tests {
         // What `ln_1p` leaves to it.
         for x in [1e-5f64, 3.3e-4, 0.02, 0.7] {
             assert!((ln(1.0 + x) / x.ln_1p() - 1.0).abs() < 1e-10, "{x}");
+        }
+    }
+
+    /// The promises made where the part is described, whatever the step.
+    #[test]
+    fn a_photocell_keeps_its_times_at_every_rate() {
+        let cell = Photocell::new(1e7, 1e3, 0.2);
+        let ohms = |m: f64| 1.0 / cell.conductance(m);
+        assert!((ohms(0.0) / 1e7 - 1.0).abs() < 1e-9 && (ohms(1.0) / 1e3 - 1.0).abs() < 1e-9);
+        // Settled light follows the power law.
+        for x in [0.01, 0.1, 1.0, 5.0f64] {
+            let g = cell.conductance(Photocell::settled(x)) - 1e-7;
+            assert!((g / (9.999e-4 * x.powf(0.75)) - 1.0).abs() < 1e-3, "{x}: {g}");
+        }
+        for rate in [22_050.0, 44_100.0, 48_000.0, 192_000.0] {
+            let h = 1.0 / rate;
+            let until = |mut m: f64, light: f64, there: &dyn Fn(f64) -> bool| {
+                let mut steps = 0;
+                while !there(m) {
+                    m = cell.step(m, light, h);
+                    steps += 1;
+                    assert!(steps < 100_000_000);
+                }
+                (steps as f64 * h, m)
+            };
+            let fall = until(1.0, 0.0, &|m| cell.conductance(m) - 1e-7 <= 1e-5).0;
+            assert!((fall - 0.2).abs() < 0.0005, "falls in {fall} s at {rate}");
+            // Fast first, then ever slower: each tenfold takes longer.
+            let to = |r: f64| until(1.0, 0.0, &|m| ohms(m) >= r).0;
+            let (a, b, c) = (to(1e4), to(1e5), to(1e6));
+            assert!(a > 0.05 && b - a > 1.8 * a && c - b > 1.8 * (b - a), "{a} {b} {c}");
+            let rise = |x: f64| until(0.0, x, &|m| cell.conductance(m) >= 0.9 * cell.conductance(Photocell::settled(x))).0;
+            assert!((rise(1.0) - 0.003).abs() < 0.0002, "rises in {} s at {rate}", rise(1.0));
+            assert!((rise(0.1) - 0.0054).abs() < 0.0003, "rises in {} s at {rate}", rise(0.1));
+            let (m, x) = (Photocell::settled(0.3), 0.3);
+            assert!((cell.step(m, x, h) - m).abs() < 1e-12, "stays where it is settled");
+        }
+        // Absurd values and endless steps stay in range.
+        for v in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::MIN_POSITIVE, f64::MAX] {
+            for c in [Photocell::new(v, 1e3, 0.2), Photocell::new(1e7, v, 0.2), Photocell::new(1e7, 1e3, v), Photocell::new(v, v, v)] {
+                let mut m = 0.0;
+                for (amps, h) in [(1e9, 1.0), (f64::NAN, 1e9), (-5.0, 1e-9), (0.02, 1e-5), (f64::INFINITY, 1e6)] {
+                    m = c.step(m, Photocell::light(amps), h);
+                    let g = c.conductance(m);
+                    assert!((0.0..2.0).contains(&m) && (1e-12..10.0).contains(&g), "{c:?}: {m} {g}");
+                }
+            }
         }
     }
 
