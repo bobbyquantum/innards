@@ -68,8 +68,14 @@ impl VoiceMode {
 struct Voice {
     key: u8,
     gate: bool,
-    /// Released just now, at this very frame.
-    let_go: bool,
+    /// The [`VoiceAllocator::moment`] when it was let go last, and when it was
+    /// struck, slid or taken over last; the key it slid from, if it slid.
+    let_go: u64,
+    begun: u64,
+    from: Option<u8>,
+    /// Pitch and trigger as they were before it was let go: a slide that
+    /// begins at the same moment goes on from there.
+    before: (f32, bool),
     velocity: f32,
     trigger: bool,
     /// Sounding (computed) at all.
@@ -110,6 +116,9 @@ pub struct VoiceAllocator {
     mode: VoiceMode,
     sr: f32,
     clock: u64,
+    /// Goes up with every frame that something is played for: all events of
+    /// one moment happen at once.
+    moment: u64,
     held: [u8; HELD],
     held_len: usize,
     last_pitch: Option<f32>,
@@ -130,6 +139,7 @@ impl VoiceAllocator {
             mode,
             sr,
             clock: 0,
+            moment: 1,
             held: [0; HELD],
             held_len: 0,
             last_pitch: None,
@@ -227,7 +237,6 @@ impl VoiceAllocator {
             }
         }
         let mono = self.mode.voices <= 1;
-        let overlapping = self.voices[0].gate;
         self.hold(key);
         let glide = if self.mode.glide > 0.0 {
             self.mode.glide
@@ -239,21 +248,21 @@ impl VoiceAllocator {
         let from = if glide > 0.0 { self.last_pitch } else { None };
         self.last_pitch = Some(key as f32);
 
-        // Where strings go on from note to note, a slide belongs to the one
-        // whose note ends here.
-        if slide && !mono && self.mode.legato && self.take_over(key, vel, syllable, glide) {
-            return;
-        }
-
-        // A slide bends the voice that is already sounding.
-        if overlapping && ((mono && self.mode.legato) || slide) {
-            let latest = self.latest_gated();
-            for v in self.voices.iter_mut().filter(|v| v.gate && v.stamp == latest) {
-                v.key = key;
-                v.syllable = syllable as f32;
-                v.carried = true;
-                glide_to(v, key as f32, glide, self.sr);
+        if mono {
+            // The note before may have ended this very moment, and a slide
+            // still goes on from it.
+            let on = self.voices[0].gate || (slide && self.voices[0].let_go == self.moment);
+            if on && (self.mode.legato || slide) {
+                for v in self.voices.iter_mut().filter(|v| v.gate || v.let_go == self.moment) {
+                    if slide && v.let_go == self.moment {
+                        (v.pitch, v.trigger) = v.before;
+                    }
+                    v.bend(key, syllable);
+                    glide_to(v, key as f32, glide, self.sr);
+                }
+                return;
             }
+        } else if slide && self.slide(key, vel, syllable, glide) {
             return;
         }
 
@@ -270,7 +279,10 @@ impl VoiceAllocator {
             let mut v = Voice {
                 key,
                 gate: true,
-                let_go: false,
+                let_go: 0,
+                begun: self.moment,
+                from: None,
+                before: (key as f32, true),
                 velocity: vel,
                 trigger: true,
                 active: true,
@@ -304,9 +316,69 @@ impl VoiceAllocator {
         }
     }
 
+    /// Bend sounding voices to `key`: those of the nearest key that was let go
+    /// just now, or else the latest ones. Not those that this moment has bent
+    /// or struck already, or the notes of a chord would end up on one string.
+    /// Returns whether there were any.
+    fn slide(&mut self, key: u8, vel: f32, syllable: u32, glide: f32) -> bool {
+        let now = self.moment;
+        let ends = |v: &Voice| v.let_go == now && !v.gate && v.active && !v.fading;
+        let sounds = |v: &Voice| v.gate && v.begun != now && !v.fading;
+        // Where notes have ended now, those that go on belong to others.
+        let chord = self.voices.iter().any(|v| v.let_go == now);
+        let nearest = self.voices.iter().filter(|v| ends(v)).min_by_key(|v| v.key.abs_diff(key)).map(|v| v.key);
+        let latest = self.voices.iter().filter(|v| sounds(v) && !chord).max_by_key(|v| v.stamp).map(|v| v.stamp);
+        if nearest.is_none() && latest.is_none() {
+            return false;
+        }
+        let legato = self.mode.legato;
+        for (i, v) in self.voices.iter_mut().enumerate() {
+            let mine = match nearest {
+                Some(old) => ends(v) && v.key == old,
+                None => sounds(v) && Some(v.stamp) == latest,
+            };
+            if mine {
+                v.from = Some(v.key);
+                v.bend(key, syllable);
+                if legato && nearest.is_some() {
+                    (v.velocity, v.trigger) = (vel, true);
+                }
+                (v.begun, v.stamp, v.silent) = (now, self.clock, 0);
+                glide_to(v, key as f32, glide, self.sr);
+                self.focus = i;
+            }
+        }
+        self.uncross(glide);
+        true
+    }
+
+    /// Of two strings that slide at the same time, the higher one stays the
+    /// higher one, although the nearest key may have been the other's.
+    fn uncross(&mut self, glide: f32) {
+        while let Some((i, j)) = self.crossed() {
+            let (a, b) = (self.voices[i], self.voices[j]);
+            for (at, to) in [(i, b), (j, a)] {
+                let v = &mut self.voices[at];
+                (v.key, v.velocity, v.syllable, v.stamp) = (to.key, to.velocity, to.syllable, to.stamp);
+                glide_to(v, to.key as f32, glide, self.sr);
+            }
+        }
+    }
+
+    /// The lower and the higher one of two strings that change places now.
+    fn crossed(&self) -> Option<(usize, usize)> {
+        let slid = |i: &usize| self.voices[*i].begun == self.moment && self.voices[*i].gate;
+        (0..MAX_VOICES).filter(slid).find_map(|i| {
+            let a = &self.voices[i];
+            let above = |b: &Voice| a.from.zip(b.from).is_some_and(|(x, y)| x < y) && a.key > b.key;
+            (0..MAX_VOICES).filter(slid).find(|j| above(&self.voices[*j])).map(|j| (i, j))
+        })
+    }
+
     /// Go on with the voices of the nearest key that was let go just now.
     fn take_over(&mut self, key: u8, vel: f32, syllable: u32, glide: f32) -> bool {
-        let free = |v: &&Voice| v.let_go && !v.gate && v.active && !v.fading;
+        let now = self.moment;
+        let free = |v: &&Voice| v.let_go == now && !v.gate && v.active && !v.fading;
         let Some(old) = self.voices.iter().filter(free).min_by_key(|v| v.key.abs_diff(key)).map(|v| v.key) else {
             return false;
         };
@@ -315,7 +387,8 @@ impl VoiceAllocator {
                 *v = Voice {
                     key,
                     gate: true,
-                    let_go: false,
+                    begun: now,
+                    from: None,
                     velocity: vel,
                     trigger: true,
                     syllable: syllable as f32,
@@ -329,10 +402,6 @@ impl VoiceAllocator {
             }
         }
         true
-    }
-
-    fn latest_gated(&self) -> u64 {
-        self.voices.iter().filter(|v| v.gate).map(|v| v.stamp).max().unwrap_or(0)
     }
 
     /// Sleeping voice, else the one released longest ago, else the oldest.
@@ -378,8 +447,11 @@ impl VoiceAllocator {
             if self.voices[0].gate && self.voices[0].key == key {
                 self.last_pitch = Some(prev as f32);
                 for v in self.voices.iter_mut().filter(|v| v.gate) {
+                    v.remember(self.moment);
                     v.key = prev;
-                    v.trigger = !self.mode.legato;
+                    // A singer moves on to the lower note, and doesn't sing
+                    // the word of the upper one again.
+                    v.trigger |= !self.mode.legato && v.syllable == 0.0;
                     glide_to(v, prev as f32, self.mode.glide, self.sr);
                 }
             }
@@ -387,8 +459,8 @@ impl VoiceAllocator {
         }
         for v in self.voices.iter_mut().chain(self.waiting.iter_mut().flatten()) {
             if v.gate && v.key == key {
+                v.remember(self.moment);
                 v.gate = false;
-                v.let_go = true;
                 v.stamp = self.clock;
             }
         }
@@ -400,6 +472,7 @@ impl VoiceAllocator {
         if from >= to {
             return;
         }
+        self.moment += 1;
         let lanes = self.mode.lanes().min(p.voices);
         let r = p.voice_regs;
         let bend_step = (self.hand(Hand::Bend) - self.bend) * ((to - from) as f32 / (0.01 * self.sr)).min(1.0)
@@ -477,7 +550,6 @@ impl VoiceAllocator {
                 p.lanes.count += 1;
             }
             v.trigger = false;
-            v.let_go = false;
         }
         self.bend += bend_step * (to - from) as f32;
     }
@@ -523,6 +595,20 @@ impl VoiceAllocator {
                 v.active = v.silent < limit;
             }
         }
+    }
+}
+
+impl Voice {
+    /// Its note ends now. Of several that do, the first was the one heard.
+    fn remember(&mut self, now: u64) {
+        if self.let_go != now {
+            (self.let_go, self.before) = (now, (self.pitch, self.trigger));
+        }
+    }
+
+    /// Go on as another note, without being struck.
+    fn bend(&mut self, key: u8, syllable: u32) {
+        (self.key, self.gate, self.syllable, self.carried) = (key, true, syllable as f32, true);
     }
 }
 

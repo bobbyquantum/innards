@@ -849,3 +849,85 @@ fn whoever_sings_hears_it_soon() {
     let at = x.iter().position(|v| *v > 0.05).unwrap() as f32 / SR - 1.5;
     assert!(at.abs() < 0.012, "{at} s");
 }
+
+/// What the voices of an instrument do, from the notes of a clip: how many
+/// are held, the sum of the notes they are going to, how far they slide in
+/// all, and how many were struck so far.
+fn strings(mode: VoiceMode, notes: Vec<Note>, from: f64, frame: usize) -> [f32; 4] {
+    let mut p = Project::new("t", 120.0);
+    for what in 0..4 {
+        let mut b = PatchBuilder::new("strings");
+        let (gate, note, slide) = (b.voice_gate(), b.voice_note(), b.voice_slide());
+        let x = match what {
+            0 => gate,
+            1 => {
+                let goal = b.add(note, slide);
+                b.mul(goal, gate)
+            }
+            2 => {
+                let far = b.abs(slide);
+                b.mul(far, gate)
+            }
+            _ => b.voice_trigger(),
+        };
+        let x = b.voice_sum(x);
+        let by = b.konst(0.001);
+        let y = b.mul(x, by);
+        b.output("left", y);
+        b.output("right", y);
+        b.voice_mode(mode);
+        let t = p.add_track("a", TrackKind::Instrument, 0.0);
+        p.set_instrument(t, &b.build());
+        p.add_notes(t, 0, 16 * PPQ, "c", notes.clone());
+    }
+    let range = ((from * PPQ as f64) as Tick, 16 * PPQ);
+    let opt = RenderOptions { tail: 0.0, range: Some(range), stems: true, ..Default::default() };
+    let r = render(&p, &opt, |_| true);
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    let of = |i: usize| &r.stems[i].1;
+    let struck = of(3)[..=frame].iter().sum::<f32>();
+    [of(0)[frame], of(1)[frame], of(2)[frame], struck].map(|x| (x * 1000.0 * 10.0).round() / 10.0)
+}
+
+#[test]
+fn the_notes_of_a_slid_chord_stay_on_their_strings() {
+    let n = |at, len, key| Note::new(at, len, key, 1.0);
+    let steel = VoiceMode { legato: true, ..VoiceMode::poly(8) };
+    let two = |a: [u8; 3], b: [u8; 3]| -> Vec<Note> {
+        a.map(|k| n(0.0, 2.0, k)).into_iter().chain(b.map(|k| n(2.0, 2.0, k).slide())).collect()
+    };
+    let chord = two([59, 67, 71], [60, 67, 72]);
+    // Its strings are plucked again at each change, others are not.
+    assert_eq!(strings(steel, chord.clone(), 0.0, 2 * BEAT), [3.0, 199.0, 2.0, 6.0]);
+    assert_eq!(strings(VoiceMode::poly(8), chord.clone(), 0.0, 2 * BEAT), [3.0, 199.0, 2.0, 3.0]);
+    assert_eq!(strings(steel, chord.clone(), 0.0, 3 * BEAT), [3.0, 199.0, 0.0, 6.0]);
+    // The key next to a string may be the goal of another one: nobody
+    // reaches across.
+    let up = two([60, 64, 67], [65, 69, 72]);
+    assert_eq!(strings(VoiceMode::poly(8), up, 0.0, 2 * BEAT), [3.0, 206.0, 15.0, 3.0]);
+    // Starting in the middle there is nothing to slide from.
+    for mode in [steel, VoiceMode::poly(8)] {
+        assert_eq!(strings(mode, chord.clone(), 3.0, 100), [3.0, 199.0, 0.0, 3.0]);
+    }
+    // More notes than strings that were let go: the bass isn't touched.
+    let more = vec![n(0.0, 4.0, 40), n(0.0, 2.0, 60), n(2.0, 2.0, 62).slide(), n(2.0, 2.0, 65).slide()];
+    assert_eq!(strings(VoiceMode::poly(8), more, 0.0, 3 * BEAT), [3.0, 167.0, 0.0, 3.0]);
+}
+
+#[test]
+fn a_slide_goes_on_from_the_note_before_in_every_mode() {
+    let line = |last: u8| vec![Note::new(0.0, 1.0, 60, 1.0), Note::new(1.0, 1.0, 62, 1.0), Note::new(2.0, 1.0, last, 1.0).slide()];
+    for (mode, struck) in [(VoiceMode::poly(8), 2.0), (VoiceMode::mono(0.0, false), 2.0), (VoiceMode::mono(0.0, true), 2.0)] {
+        assert_eq!(strings(mode, line(64), 0.0, 2 * BEAT), [1.0, 64.0, 2.0, struck], "{mode:?}");
+        // The same key again, as when a slid note was cut in two.
+        assert_eq!(strings(mode, line(62), 0.0, 5 * BEAT / 2), [1.0, 62.0, 0.0, struck], "{mode:?}");
+        // Overlapping, and with another key held below.
+        let mut held = line(64);
+        held[1].len = PPQ * 3 / 2;
+        assert_eq!(strings(mode, held, 0.0, 2 * BEAT + 1000)[3], struck, "{mode:?}");
+        let mut below = line(64);
+        below[0].len = 4 * PPQ;
+        let once = if mode.legato { 1.0 } else { 2.0 };
+        assert_eq!(strings(mode, below, 0.0, 2 * BEAT)[2..], [2.0, once], "{mode:?}");
+    }
+}
