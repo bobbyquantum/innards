@@ -81,6 +81,11 @@ impl Entry {
         };
         let also = match self {
             Entry::Device { id, category, preset: None, .. } => format!("{} {category}", super::synonyms::of(id)),
+            Entry::Demo(id) => {
+                let style = songs::find(id).map_or("", |s| s.style);
+                let short = if style.contains("drum & bass") || style.contains("jungle") || style.contains("neuro") { " dnb d&b" } else { "" };
+                format!("{style}{short} {id}")
+            }
             _ => String::new(),
         };
         PaletteItem { name, category, icon: Some(icon), also }
@@ -121,4 +126,21 @@ pub fn entries(desk: &Desk) -> Vec<Entry> {
 /// Whether a device can sit on this kind of track as its instrument.
 pub fn wants_instrument(kind: TrackKind) -> bool {
     kind == TrackKind::Instrument
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use innards_ui::widgets::by_another_name;
+
+    #[test]
+    fn demos_are_found_by_their_style() {
+        let found = |q: &str| -> Vec<&str> {
+            songs::SONGS.iter().filter(|s| by_another_name(q, &Entry::Demo(s.id).item().also).is_some()).map(|s| s.id).collect()
+        };
+        assert_eq!(found("drum"), ["anthem"]);
+        assert_eq!(found("dnb"), ["jungle", "anthem", "neuro"]);
+        assert_eq!(found("jungle"), ["jungle"]);
+        assert!(found("reggae").contains(&"dub") && found("techno").contains(&"techno"));
+    }
 }
