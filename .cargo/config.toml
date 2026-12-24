@@ -3,6 +3,7 @@ jobs = 3
 
 [alias]
 web = "run -p innards-pack --"
+mac = "run -p innards-pack -- mac"
 
 [target.wasm32-unknown-unknown]
 # Sound needs vectors: without them everything takes twice as long.
