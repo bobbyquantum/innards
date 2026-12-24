@@ -205,3 +205,40 @@ fn damaged_packs_do_no_harm() {
         true
     });
 }
+
+/// The text of a pack with these sounds, all of them in the file `zeros.ron`,
+/// which is packed because of its name.
+fn pack_of(sounds: usize, listed: usize) -> String {
+    let empty = zip::read(&Pack::default().bytes().expect("packed")).expect("a zip file");
+    let text = String::from_utf8(empty[0].1.clone()).expect("text");
+    let defs: String = (0..sounds).map(|i| format!("(name: \"s{i}\", file: Some(\"zeros.ron\"), root: 60.0),")).collect();
+    let names: String = (0..listed).map(|i| format!("\"n{i}\",")).collect();
+    let text = text.replace("samples: []", &format!("samples: [{defs}]")).replace("sounds: []", &format!("sounds: [{names}]"));
+    assert!(text.contains("samples: [") && text.contains("sounds: ["));
+    text
+}
+
+#[test]
+fn small_packs_do_not_become_huge_ones() {
+    let mut wav = std::io::Cursor::new(Vec::new());
+    innards_dsp::Sample::mono("", 48_000.0, vec![0.0; 4 << 20]).write_wav(&mut wav).expect("a sound");
+    let zeros = ("samples/zeros.ron".to_string(), wav.into_inner());
+    let at = place("zeros.transplant");
+    let open = |text: String| {
+        let bytes = zip::write(&[("pack.ron".into(), text.into_bytes()), zeros.clone()]).expect("packed");
+        assert!(bytes.len() < 4 << 20, "{}", bytes.len());
+        std::fs::write(&at, bytes).expect("written");
+        let begun = Instant::now();
+        let o = Opened::at(&at);
+        assert!(begun.elapsed() < Duration::from_secs(10), "{:?}", begun.elapsed());
+        o
+    };
+    // 16 MB of silence are fine, but not a hundred times.
+    let mut o = open(pack_of(2, 2)).unwrap_or_else(|e| panic!("{e}"));
+    assert!(o.size() > 32 << 20 && o.sound("s1").is_some_and(|s| s.len() == 4 << 20));
+    assert!(open(pack_of(100, 0)).is_err_and(|e| e.contains("far more sound")));
+    // Lists without end.
+    assert!(open(pack_of(100_000, 100_000)).is_err_and(|e| e.contains("too many sounds")));
+    assert!(open(pack_of(2, 400_000)).is_ok());
+    std::fs::remove_file(&at).expect("gone");
+}

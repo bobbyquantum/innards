@@ -24,6 +24,17 @@ The text of a song or pack begins with
   a newer innards saved a song,
 * `wiring`: how the devices in it are laid out (the version of `.device`).
 
+## What saving never destroys
+
+* A song in one file is replaced as a whole. Sounds in it that couldn't be read go
+  into the new file as they are, damaged or not: they may be rescued, or were only
+  out of reach. If one can't be taken along, the file isn't replaced.
+* Only a folder or a file called `.innards` is a song's own place. A song that came
+  in another zip file has none until it is saved: there may be more in that file.
+* What is written is on the disk before it takes the place of the old file, as far
+  as the disk can tell. Some, such as servers, can't: there it has at least been
+  handed over without an error.
+
 ## What may change without a new version
 
 * A new field with a default. Older innards pass over it and lose it when they
@@ -35,8 +46,9 @@ The text of a song or pack begins with
 
 ## What may never change
 
-* Names: of kernels, scales, factory sounds, enum variants. Rename what people
-  see, not what is written.
+* Names: of fields, kernels, scales, factory sounds, enum variants. Rename what
+  people see, not what is written. A field by another name would be read as its
+  default, without a word.
 * The place of an input or output of a kernel. Cables are saved by number.
 * What a factory sound's name stands for. Better make a new one.
 * What a kernel does with the settings it was saved with. A better algorithm
@@ -45,7 +57,18 @@ The text of a song or pack begins with
 `crates/content/tests/old.rs` watches over all of this. It opens what version
 0.2 wrote (`tests/old/0.2`: every demo song, every stock device, one device
 with every part there is), compares names and places, and measures loudness and
-spectrum at three places of every song.
+spectrum at three places of every song. Version 0.9.0 kept a song and two packs in
+which every field has a value that isn't its default, and they are compared value
+by value.
+
+## What needs a new version
+
+* Anything that an older innards would read wrongly or not at all.
+* **A new variant of an enum** that is written to files (`View`, `Unit`, `Prim`,
+  `Target`, `Sends`, a part of a circuit …), with a step that does nothing. Older
+  versions then say that the file is newer, and not that it is damaged. From 0.9.0
+  on they also say so if `made_with` is newer than they are, but that is only the
+  safety net.
 
 ## Changing a format all the same
 
@@ -58,8 +81,11 @@ spectrum at three places of every song.
 3. Keep what the version *before* your change writes, from a checkout without it:
    `cargo run --release -p innards-content --example keep crates/content/tests/old/VERSION`.
    It refuses to overwrite. Those folders are never made again: they stand for
-   files on other people's disks.
-4. Add the folder to `tests/old.rs`.
+   files on other people's disks. The tests find them by themselves.
+
+If a version only writes something *more*, such as a new field, add it to a new song
+or pack beside those in `content/src/promise.rs`, and keep that from the released
+commit: with `small` behind the folder, `keep` leaves out the demo songs.
 
 Files that are too new are refused with a sentence that says so.
 
@@ -69,10 +95,16 @@ Songs and packs come from the internet. Reading one must never crash, hang,
 fill the memory or write anywhere else than where it was told to:
 
 * a text that claims to unfold into more than 256 MB is refused,
+* no more sound is read than 1 GB (256 MB on a page) and four times the size of the
+  file, however often it names one: a pack with more is refused, and in a song the
+  rest counts as missing,
+* a pack with more than 20,000 sounds is refused, and what it calls `factory/…` is
+  left out: only innards itself makes those,
 * wiring nested deeper than 64 levels, or of more than 200,000 parts, is refused,
 * names from a zip file are never used as places to write to (the page unpacks
   songs, and only below their own folder),
-* texts of a pack are cut to a sensible length and lose control characters.
+* texts of a pack that are shown are cut to a sensible length and lose control
+  characters. Names of sounds stay as they are, since the wiring goes by them.
 
 ## Packs
 

@@ -193,6 +193,12 @@ impl Patch {
                 _ => {}
             }
         }
+        // Whose work was in it is in this one now.
+        for o in &inner.meta.from {
+            if !self.meta.from.contains(o) {
+                self.meta.from.push(o.clone());
+            }
+        }
         self.remove_node(id);
         // A sub-patch wired to itself leaves cables from the removed node.
         add.retain(|e| self.node(e.from.node).is_some() && self.node(e.to.node).is_some());
