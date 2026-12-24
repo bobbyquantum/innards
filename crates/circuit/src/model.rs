@@ -205,7 +205,35 @@ impl Circuit {
         self.parts.iter_mut().find(|p| p.id == id)
     }
     pub fn fresh_id(&self) -> u32 {
-        self.parts.iter().map(|p| p.id + 1).max().unwrap_or(1)
+        let top = self.parts.iter().map(|p| p.id).max().unwrap_or(0);
+        // Files may hold any number; then a gap will do.
+        top.checked_add(1).or_else(|| (1..).find(|id| self.part(*id).is_none())).unwrap_or(1)
+    }
+
+    /// The same circuit with other ids than any in `old`, for putting it in
+    /// the place of that one: what is kept by id, like charges and cables,
+    /// must not go to a part that has nothing to do with it.
+    pub fn renumbered_after(&self, old: &Circuit) -> Circuit {
+        let mut new = self.clone();
+        let ids: Vec<u32> = new.parts.iter().map(|p| p.id).collect();
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        let first = old.fresh_id();
+        // Ports are in the order of the ids, so that stays.
+        for (p, id) in new.parts.iter_mut().zip(ids) {
+            p.id = first.saturating_add(sorted.partition_point(|x| *x < id) as u32);
+        }
+        new
+    }
+
+    /// Why this is more than anybody draws, if it is. Quick, whatever the
+    /// size: ask before doing anything that looks at every pair of parts.
+    pub fn too_large(&self) -> Option<String> {
+        const MOST_PARTS: usize = 1500;
+        const MOST_POINTS: usize = 8000;
+        let points: usize = self.wires.iter().map(|w| w.points.len()).sum();
+        (self.parts.len() > MOST_PARTS || points > MOST_POINTS)
+            .then(|| format!("circuit is too large ({} parts, wires with {points} corners)", self.parts.len()))
     }
 
     /// Input ports of the circuit node: audio `Input`s first, then pots and

@@ -8,7 +8,7 @@
 //! on every sample.
 
 use crate::mna::{Key, Shaft, System, Term};
-use crate::model::Circuit;
+use crate::model::{Circuit, PartKind};
 use crate::net::{self, Netlist};
 use crate::oversample::Halfband;
 
@@ -165,19 +165,28 @@ pub struct CircuitSim {
 /// Largest circuits accepted.
 const MAX_NODES: usize = 400;
 const MAX_PORTS: usize = 96;
+/// Capacitors, coils and the tracks of pots together.
+const MAX_MEMORIES: usize = 800;
 
 impl CircuitSim {
     /// Build a simulator for `circuit`, resting at its DC operating point
     /// with every pot at its `set`. `oversample` is 1, 2 or 4. Host thread.
     pub fn new(circuit: &Circuit, sample_rate: f32, oversample: u32) -> Result<Self, String> {
+        // Every step here takes far more memory than the one before, so each
+        // is preceded by its own question: files come from strangers.
+        if let Some(why) = circuit.too_large() {
+            return Err(why);
+        }
         let netlist = net::nets(circuit);
+        let extra = circuit.parts.iter().filter(|p| matches!(p.kind, PartKind::OpAmp { .. } | PartKind::Transformer { .. }));
+        let nodes = netlist.count + extra.count();
+        if nodes > MAX_NODES {
+            return Err(format!("circuit is too large ({nodes} nets)"));
+        }
         let sys = System::new(circuit, &netlist);
-        if sys.nodes > MAX_NODES || sys.ports.len() > MAX_PORTS {
-            return Err(format!(
-                "circuit is too large ({} nets, {} junctions)",
-                sys.nodes,
-                sys.ports.len()
-            ));
+        let memories = sys.states.len() + sys.seg_count();
+        if sys.ports.len() > MAX_PORTS || memories > MAX_MEMORIES {
+            return Err(format!("circuit is too large ({} junctions, {memories} capacitors, coils and pots)", sys.ports.len()));
         }
         let oversample = match oversample {
             0 | 1 => 1,
