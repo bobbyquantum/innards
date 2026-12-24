@@ -661,11 +661,15 @@ impl PatchView {
         let curves = [Curve::Linear, Curve::Log, Curve::Steps, Curve::Switch];
         let mut i = curves.iter().position(|x| *x == s.curve).unwrap_or(0);
         if Segmented::new("curve").hue(here.hue).show(ui, c.row(26.0), &mut i, &["Even", "Ratio", "Steps", "Switch"]).edit.changed {
-            new.curve = curves[i];
-            if new.curve == Curve::Switch {
-                (new.min, new.max) = (0.0, 1.0);
+            if curves[i] == Curve::Log && s.max <= 0.0 {
+                desk.notice("Ratio is for numbers above 0: raise “Highest” first");
+            } else {
+                new.curve = curves[i];
+                if new.curve == Curve::Switch {
+                    (new.min, new.max) = (0.0, 1.0);
+                }
+                edit = Edit::ONCE;
             }
-            edit = Edit::ONCE;
         }
         c.gap(8.0);
         let units = [
@@ -718,11 +722,11 @@ impl PatchView {
             });
         }
         if edit.changed {
-            if new.max <= new.min {
-                new.max = new.min + 1e-3;
-            }
             if new.curve == Curve::Log && new.min < 0.0 {
                 new.min = 0.0;
+            }
+            if new.max <= new.min {
+                new.max = new.min + 1e-3;
             }
             new.default = new.default.clamp(new.min, new.max);
             if new.curve != Curve::Steps {

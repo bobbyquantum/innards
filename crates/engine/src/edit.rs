@@ -13,6 +13,8 @@ use crate::prim::Prim;
 pub struct Fragment {
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
+    /// Whose work it is, for whoever takes it to another device.
+    pub from: Vec<crate::graph::Origin>,
 }
 
 fn port(node: NodeId, port: usize) -> Port {
@@ -56,6 +58,7 @@ impl Patch {
                 .filter(|e| set.contains(&e.from.node) && set.contains(&e.to.node))
                 .copied()
                 .collect(),
+            from: Vec::new(),
         }
     }
 

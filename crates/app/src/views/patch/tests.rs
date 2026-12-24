@@ -989,3 +989,168 @@ fn the_front_is_ordered_and_named() {
     h.shell.desk.undo();
     assert_eq!(front(&h).last().unwrap().title, "Mine");
 }
+
+/// The first groups of all songs were just called "group".
+#[test]
+fn only_copies_are_made_alike() {
+    let mut h = Hands::new(false);
+    let group = |h: &mut Hands, part: &str, other: &str| {
+        let (a, b) = (h.head(part), h.head(other));
+        h.view.click(a).mods(shift()).click(b).mods(NONE);
+        h.go();
+        h.view.key("cmd+g");
+        h.wait(300);
+        h.state().one().expect("the group is selected")
+    };
+    let id = group(&mut h, "ladder", "amp envelope");
+    let first = h.patch().node(id).unwrap().clone();
+    let NodeKind::Sub(s) = &first.kind else { panic!() };
+    let s = s.clone();
+    assert_eq!(edits::group_name(&h.raw(), h.patch(), "group"), "group 2");
+    // Another part by the same name, with other sockets, and a true copy.
+    let other = Patch { name: s.name.clone(), ..Patch::default() };
+    let mut copy = (*s).clone();
+    copy.nodes[0].off = true;
+    let mut root = (*h.raw()).clone();
+    let stranger = root.add_node("stranger".into(), NodeKind::Sub(Arc::new(other.clone())), [0.0, 900.0]);
+    let twin = root.add_node("twin".into(), NodeKind::Sub(Arc::new(copy)), [300.0, 900.0]);
+    assert_eq!(edits::unlike(&root, &[id], &s), 1);
+    let mut root = Arc::new(root);
+    assert_eq!(edits::make_alike(&mut root, &[id], &s), 1);
+    let inside = |n: NodeId| if let NodeKind::Sub(s) = &root.node(n).unwrap().kind { s.clone() } else { panic!() };
+    assert!(same(&inside(twin), &s) && same(&inside(stranger), &other));
+    assert_eq!(edits::unlike(&root, &[id], &s), 0);
+}
+
+#[test]
+fn a_new_knob_has_nothing_of_an_old_one() {
+    let mut h = Hands::new(false);
+    let device = h.device;
+    let target = innards_song::Target::Param { device, name: "drive".into() };
+    let t = h.shell.desk.p.tracks[0].id;
+    h.shell.desk.edit("Before", |p| {
+        p.device_mut(device).unwrap().params.insert("drive".into(), 0.77);
+        p.track_mut(t).unwrap().automation.push(innards_song::Lane::new(target.clone()));
+    });
+    h.wait(100);
+    let left = |h: &Hands| {
+        let p = &h.shell.desk.p;
+        let lanes = p.track(t).unwrap().automation.iter().filter(|a| a.target == target).count();
+        (p.device(device).unwrap().1.params.get("drive").copied(), lanes)
+    };
+    h.view.right_click(h.at("ladder.drive")).wait(200);
+    h.go();
+    h.view.click_on("Make a knob on the front");
+    h.wait(300);
+    assert_eq!(left(&h), (None, 0));
+    h.view.key("cmd+z");
+    h.go();
+    assert_eq!(left(&h), (Some(0.77), 1), "one step");
+}
+
+#[test]
+fn pictures_follow_their_part() {
+    let mut h = Hands::new(false);
+    let device = h.device;
+    h.shell.desk.edit("A picture", |p| {
+        let q = Arc::make_mut(&mut p.device_mut(device).unwrap().patch);
+        q.meta.sections[0].source = Some("ladder".into());
+    });
+    h.wait(200);
+    let source = |h: &Hands| h.raw().meta.sections[0].source.clone().unwrap();
+    // The same chip as before, whatever it is called and wherever it is.
+    let shown = |h: &Hands| {
+        let s = crate::parts::plate::anatomy::source(&h.raw(), &source(h)).expect("found");
+        patch_at(&h.raw(), &s.path).unwrap().node(s.node).unwrap().label.clone()
+    };
+    h.view.click(h.head("ladder")).key("f2").wait(100).key("cmd+a").type_text("steps").key("enter");
+    h.wait(200);
+    assert_eq!((source(&h).as_str(), shown(&h).as_str()), ("steps", "steps"));
+    let (a, b) = (h.head("steps"), h.head("amp envelope"));
+    h.view.click(a).mods(shift()).click(b).mods(NONE);
+    h.go();
+    h.view.key("cmd+g");
+    h.wait(300);
+    assert_eq!((source(&h).as_str(), shown(&h).as_str()), ("group/steps", "steps"));
+    h.view.key("cmd+shift+g");
+    h.wait(300);
+    assert_eq!((source(&h).as_str(), shown(&h).as_str()), ("steps", "steps"));
+}
+
+/// The name of whoever made something goes along with every piece of it.
+#[test]
+fn copied_wiring_and_kept_parts_say_whose_they_are() {
+    let mut h = Hands::new(false);
+    let dir = std::env::temp_dir().join(format!("innards-parts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    h.shell.desk.library = crate::library::Library::at(&dir);
+    let device = h.device;
+    let kim = innards_engine::graph::Origin { work: "“House” by Kim".into(), ..Default::default() };
+    h.shell.desk.edit("Theirs", |p| {
+        let q = Arc::make_mut(&mut p.device_mut(device).unwrap().patch);
+        q.meta.from.push(kim.clone());
+    });
+    h.wait(200);
+    let origins = |p: &Patch| {
+        let mut all = Vec::new();
+        crate::packs::origins(p, &mut all);
+        all
+    };
+    let (a, b) = (h.head("ladder"), h.head("amp envelope"));
+    h.view.click(a).mods(shift()).click(b).mods(NONE);
+    h.go();
+    h.view.key("cmd+g");
+    h.wait(300);
+    h.view.key("cmd+c");
+    h.go();
+    h.view.right_click(h.head("group")).wait(200);
+    h.go();
+    h.view.click_on("Keep as my own part");
+    h.wait(200);
+    let part = h.shell.desk.library.parts().pop().expect("kept");
+    let part = h.shell.desk.library.load_device(&part).expect("opens");
+    assert_eq!(origins(&part), std::slice::from_ref(&kim));
+    let fx = h.shell.desk.p.tracks[0].inserts[0].id;
+    h.shell.desk.go([Place::Patch { device: fx, path: vec![] }]);
+    h.device = fx;
+    h.wait(900);
+    assert!(origins(&h.raw()).is_empty());
+    for _ in 0..2 {
+        h.view.move_to(vec2(700.0, 860.0)).key("cmd+v");
+        h.wait(200);
+        assert_eq!(origins(&h.raw()), std::slice::from_ref(&kim), "once is enough");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_knob_below_zero_has_no_ratio() {
+    let mut h = Hands::new(false);
+    h.view.right_click(h.at("ladder.drive")).wait(200);
+    h.go();
+    h.view.click_on("Make a knob on the front");
+    h.wait(300);
+    let device = h.device;
+    let spec = |h: &Hands| {
+        let d = h.shell.desk.p.device(device).expect("device").1.param_specs();
+        d.into_iter().find(|s| s.name == "drive").expect("the knob")
+    };
+    let below = |min: f32, max: f32, h: &Hands| innards_engine::ParamSpec { min, max, default: min, curve: innards_engine::Curve::Linear, ..spec(h) };
+    if h.view.find("knob help").is_none() {
+        h.view.key("i");
+        h.wait(400);
+    }
+    let new = below(-60.0, 0.0, &h);
+    h.shell.desk.edit("Below", |p| actions::change_knob(p, device, "drive", &new));
+    h.wait(200);
+    h.view.click_on("Ratio");
+    h.wait(200);
+    assert_eq!(spec(&h), new);
+    let new = below(-1.0, 0.0005, &h);
+    h.shell.desk.edit("Nearly", |p| actions::change_knob(p, device, "drive", &new));
+    h.wait(200);
+    h.view.click_on("Ratio");
+    h.wait(200);
+    let s = spec(&h);
+    assert!(s.curve == innards_engine::Curve::Log && s.min >= 0.0 && s.max > s.min, "{s:?}");
+}

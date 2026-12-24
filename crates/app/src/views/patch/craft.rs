@@ -350,9 +350,9 @@ fn a_part_of_ones_own() {
     j.add("noise");
     j.whole();
     j.h.shot("own-1-inside");
-    assert_eq!(edits::unlike(&j.h.raw(), j.h.patch()), 1);
+    assert_eq!(edits::unlike(&j.h.raw(), &j.h.path, j.h.patch()), 1);
     j.click("Change the other copy too");
-    assert_eq!(edits::unlike(&j.h.raw(), j.h.patch()), 0);
+    assert_eq!(edits::unlike(&j.h.raw(), &j.h.path, j.h.patch()), 0);
     // In another device it is among the parts.
     j.key("a");
     j.h.view.type_text("wobble");

@@ -210,7 +210,8 @@ impl PatchView {
                 l.sel.clear();
             }
             Do::Copy | Do::Cut_ => {
-                desk.clipboard = Clipboard::Nodes(fragment(p, l, &chosen));
+                let f = innards_engine::Fragment { from: edits::owed(&here.root, here.path), ..fragment(p, l, &chosen) };
+                desk.clipboard = Clipboard::Nodes(f);
                 self.copied = desk.p.device(here.device).map(|d| (here.device, d.1.params.clone()));
                 if matches!(d, Do::Cut_) {
                     here.edit(desk, l, "Cut", |p| p.remove_healing(&chosen));
@@ -222,16 +223,26 @@ impl PatchView {
                 let c = edits::corner(&f);
                 let at = if ui.pointer().is_some_and(|q| stage.contains(q)) { l.pointer } else { l.canvas.center };
                 let by = [(at.x - c[0]).round(), (at.y - c[1]).round()];
-                let (f, knobs) = welcome(&here.root, f);
+                let (mut f, knobs) = welcome(&here.root, f);
                 let section = here.root.meta.sections.last().map_or("Knobs".to_string(), |s| s.title.clone());
-                let ids = here.edit(desk, l, "Paste", |p| p.paste(&f, by));
+                let mut known = Vec::new();
+                crate::packs::origins(&here.root, &mut known);
+                f.from.retain(|o| !known.contains(o));
+                let ids = here.edit(desk, l, "Paste", |p| {
+                    p.meta.from.append(&mut f.from);
+                    p.paste(&f, by)
+                });
                 l.expect = ids.map(|v| v.into_iter().collect());
                 // Knobs that are new here come with their settings, and to
                 // the front.
                 let set = self.copied.as_ref().filter(|c| c.0 != here.device).map(|c| c.1.clone()).unwrap_or_default();
                 let device = here.device;
+                let stayed = self.copied.as_ref().is_some_and(|c| c.0 == device);
                 if !knobs.is_empty() {
                     desk.extend(|p| {
+                        // One that was cut out here finds its settings again.
+                        let new = knobs.iter().filter(|(old, new)| !stayed || old != new);
+                        forget_knobs(p, device, &new.map(|k| k.1.clone()).collect());
                         let Some(d) = p.device_mut(device) else { return };
                         for (old, new) in &knobs {
                             edits::show_on_front(Arc::make_mut(&mut d.patch), new, &section);
@@ -255,6 +266,7 @@ impl PatchView {
                 }
                 let names: Vec<&str> = p.nodes.iter().filter(|n| l.sel.contains(&n.id)).map(|n| n.label.as_str()).collect();
                 let name = if names.len() == 1 { format!("{} group", names[0]) } else { "group".to_string() };
+                let name = edits::group_name(&here.root, p, &name);
                 let id = here.edit(desk, l, "Group", |p| {
                     let id = p.group(&chosen, &name)?;
                     if let Some(NodeKind::Sub(s)) = p.node_mut(id).map(|n| &mut n.kind) {
@@ -265,6 +277,10 @@ impl PatchView {
                 });
                 let id = id.flatten();
                 if let Some(id) = id {
+                    here.follow(desk, |path| {
+                        let mine = path.strip_prefix(here.path)?;
+                        Some(if chosen.contains(mine.first()?) { [here.path, &[id], mine].concat() } else { path.to_vec() })
+                    });
                     l.expect = Some([id].into());
                     l.rename = None;
                 }
@@ -281,6 +297,12 @@ impl PatchView {
                         edits::settle(Arc::make_mut(s), &places);
                     }
                     p.dissolve(id)
+                });
+                let was = inner.nodes.iter().map(|n| n.id).filter(|n| !inner.is_boundary(*n));
+                let now: std::collections::HashMap<NodeId, NodeId> = was.zip(ids.iter().flatten().copied()).collect();
+                here.follow(desk, |path| match path.strip_prefix(here.path)? {
+                    [group, part, rest @ ..] if *group == id => Some([here.path, &[*now.get(part)?], rest].concat()),
+                    _ => Some(path.to_vec()),
                 });
                 l.expect = ids.map(|v| v.into_iter().collect());
             }
@@ -389,7 +411,10 @@ impl PatchView {
             Do::Keep(id) => {
                 let Some(n) = p.node(id) else { return };
                 let NodeKind::Sub(s) = &n.kind else { return };
-                match desk.library.save_part(s, &n.label) {
+                let mut s = (**s).clone();
+                let known = s.meta.from.clone();
+                s.meta.from.extend(edits::owed(&here.root, here.path).into_iter().filter(|o| !known.contains(o)));
+                match desk.library.save_part(&s, &n.label) {
                     Ok(name) => desk.notice(format!("“{name}” is among the parts now, for every device")),
                     Err(e) => desk.complain(format!("Couldn't keep it: {e}")),
                 }
@@ -398,7 +423,7 @@ impl PatchView {
                 let Some(this) = patch_at(&here.root, here.path).cloned() else { return };
                 let (this, device) = (Arc::new(this), here.device);
                 let n = desk.edit("Change all copies", |project| {
-                    project.device_mut(device).map_or(0, |d| edits::make_alike(&mut d.patch, &this))
+                    project.device_mut(device).map_or(0, |d| edits::make_alike(&mut d.patch, here.path, &this))
                 });
                 let copies = if n == 1 { "The other copy is".to_string() } else { format!("The {n} other copies are") };
                 desk.notice(format!("{copies} the same as this one now"));
@@ -559,6 +584,7 @@ impl PatchView {
                         n.label = name;
                     }
                 });
+                here.follow(desk, |path| Some(path.to_vec()));
             }
         }
     }
@@ -599,6 +625,7 @@ impl PatchView {
         let (device, path) = (here.device, here.path);
         let section = here.root.meta.sections.last().map_or("Knobs".to_string(), |s| s.title.clone());
         let id = desk.edit("Make a knob", |project| {
+            forget_knobs(project, device, &[name.clone()].into());
             let d = project.device_mut(device)?;
             let p = innards_engine::patch_at_mut(&mut d.patch, path)?;
             edits::settle(p, &places);
@@ -656,6 +683,12 @@ impl PatchView {
         };
         let (label, kind) = fresh(kind, &label);
         let knob = matches!(kind, NodeKind::Prim(Prim::Param(_))).then(|| label.clone());
+        let mut new_knobs = HashSet::new();
+        match &kind {
+            NodeKind::Prim(Prim::Param(s)) => _ = new_knobs.insert(s.name.clone()),
+            NodeKind::Sub(s) => edits::knob_names(s, &mut new_knobs),
+            _ => {}
+        }
         let mut told = None;
         let id = match purpose {
             Purpose::Place => here.edit(desk, l, &format!("Add {label}"), |p| {
@@ -709,6 +742,9 @@ impl PatchView {
             }),
         };
         let Some(id) = id else { return };
+        if !new_knobs.is_empty() {
+            desk.extend(|p| forget_knobs(p, here.device, &new_knobs));
+        }
         if let Some(text) = told {
             desk.notice(text);
         }
@@ -764,7 +800,7 @@ fn welcome(root: &Patch, f: innards_engine::Fragment) -> (innards_engine::Fragme
             None => new.push((name.clone(), name)),
         }
     }
-    (innards_engine::Fragment { nodes: p.nodes, edges: p.edges }, new)
+    (innards_engine::Fragment { nodes: p.nodes, edges: p.edges, from: f.from }, new)
 }
 
 /// Give a new part what the keys and the song have for it.
@@ -831,6 +867,22 @@ pub(super) fn change_knob(p: &mut innards_song::Project, device: u64, name: &str
             for a in t.automation.iter_mut().filter(|a| mine(&a.target)) {
                 a.target = Target::Param { device, name: new.name.clone() };
             }
+        }
+    }
+}
+
+/// These knobs are new, though there may have been others with their names:
+/// neither settings nor automation of those are meant for them.
+pub(super) fn forget_knobs(p: &mut innards_song::Project, device: u64, names: &HashSet<String>) {
+    if let Some(d) = p.device_mut(device) {
+        d.params.retain(|n, _| !names.contains(n));
+        d.links.retain(|n, _| !names.contains(n));
+    }
+    let old = |t: &Target| matches!(t, Target::Param { device: d, name } if *d == device && names.contains(name));
+    let ids: Vec<u64> = p.all_tracks().filter(|t| t.automation.iter().any(|a| old(&a.target))).map(|t| t.id).collect();
+    for id in ids {
+        if let Some(t) = p.track_mut(id) {
+            t.automation.retain(|a| !old(&a.target));
         }
     }
 }

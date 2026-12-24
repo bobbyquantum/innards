@@ -714,6 +714,10 @@ fn go_in(p: &mut Project, id: u64, places: Option<&Places>) -> Outcome {
         s.params.insert(i, amount.clone());
     }
 
+    // Its knobs and what opens it are new to the synth.
+    let mut new = HashSet::new();
+    edits::knob_names(&root, &mut new);
+    actions::forget_knobs(p, synth.id, &new.difference(&taken).cloned().collect());
     let Some(track) = p.track_mut(t) else { return gone() };
     if let Some(d) = &mut track.instrument {
         d.patch = root;

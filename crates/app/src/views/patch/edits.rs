@@ -4,9 +4,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use innards_devices::blocks;
-use innards_engine::{Edge, Fragment, NodeId, NodeKind, ParamSpec, Patch, Port, Prim, Section, View};
+use innards_engine::graph::Origin;
+use innards_engine::{Edge, Fragment, NodeId, NodeKind, ParamSpec, Patch, Port, Prim, Section, View, patch_at};
 
 use crate::parts::nodeface::docks;
+use crate::parts::plate::anatomy;
 
 /// Write down where nodes are drawn, so that automatic places stay put once
 /// something is edited. Docked constants stay without a place.
@@ -213,36 +215,99 @@ pub fn respec(p: &mut Patch, name: &str, new: &ParamSpec) {
     }
 }
 
-/// Sub-patches called like `this` that differ from it.
-pub fn unlike(p: &Patch, this: &Patch) -> usize {
-    let mut n = 0;
-    for x in &p.nodes {
-        if let NodeKind::Sub(s) = &x.kind {
-            if s.name == this.name {
-                n += !same(s, this) as usize;
-            } else {
-                n += unlike(s, this);
+/// `s` was once the same as `this`. For a long time all groups had the same
+/// name, so that alone says little; and cables from outside need the same
+/// sockets.
+fn is_copy(s: &Patch, this: &Patch) -> bool {
+    s.name == this.name && s.inputs == this.inputs && s.outputs == this.outputs
+}
+
+/// Where a part inside `p` is on the way to the patch at `path`, if it is:
+/// what is left of the way behind it.
+fn on_the_way(id: NodeId, path: &[NodeId]) -> Option<&[NodeId]> {
+    path.split_first().filter(|(first, _)| **first == id).map(|(_, rest)| rest)
+}
+
+/// Copies of `this`, which is at `path`, that differ from it. What it is in
+/// itself isn't one of them.
+pub fn unlike(p: &Patch, path: &[NodeId], this: &Patch) -> usize {
+    let count = |x: &innards_engine::Node| match (&x.kind, on_the_way(x.id, path)) {
+        (NodeKind::Sub(_), Some([])) => 0,
+        (NodeKind::Sub(s), Some(rest)) => unlike(s, rest, this),
+        (NodeKind::Sub(s), None) if is_copy(s, this) => !same(s, this) as usize,
+        (NodeKind::Sub(s), None) => unlike(s, &[], this),
+        _ => 0,
+    };
+    p.nodes.iter().map(count).sum()
+}
+
+/// Make all of them the same as `this`; tells how many weren't.
+pub fn make_alike(p: &mut Arc<Patch>, path: &[NodeId], this: &Arc<Patch>) -> usize {
+    let n = unlike(p, path, this);
+    if n > 0 {
+        for x in &mut Arc::make_mut(p).nodes {
+            let NodeKind::Sub(s) = &mut x.kind else { continue };
+            match on_the_way(x.id, path) {
+                Some([]) => {}
+                Some(rest) => _ = make_alike(s, rest, this),
+                None if is_copy(s, this) => *s = this.clone(),
+                None => _ = make_alike(s, &[], this),
             }
         }
     }
     n
 }
 
-/// Make all of them the same as `this`; tells how many weren't.
-pub fn make_alike(p: &mut Arc<Patch>, this: &Arc<Patch>) -> usize {
-    let n = unlike(p, this);
-    if n > 0 {
-        for x in &mut Arc::make_mut(p).nodes {
-            match &mut x.kind {
-                NodeKind::Sub(s) if s.name == this.name => *s = this.clone(),
-                NodeKind::Sub(s) => {
-                    make_alike(s, this);
-                }
-                _ => {}
+/// A name for a new group in `p` that no other patch of the device has, so
+/// that only its copies are called like it.
+pub fn group_name(root: &Patch, p: &Patch, base: &str) -> String {
+    fn names(p: &Patch, into: &mut HashSet<String>) {
+        for n in &p.nodes {
+            if let NodeKind::Sub(s) = &n.kind {
+                into.insert(s.name.clone());
+                names(s, into);
             }
         }
     }
-    n
+    let mut taken: HashSet<String> = p.nodes.iter().map(|n| n.label.clone()).collect();
+    names(root, &mut taken);
+    let numbered = (2..).map(|i| format!("{base} {i}"));
+    std::iter::once(base.to_string()).chain(numbered).find(|n| !taken.contains(n)).unwrap_or_default()
+}
+
+/// Whose work the patch at `path` is part of: what is in it says so itself.
+pub fn owed(root: &Patch, path: &[NodeId]) -> Vec<Origin> {
+    let mut all: Vec<Origin> = Vec::new();
+    for p in (0..=path.len()).filter_map(|i| patch_at(root, &path[..i])) {
+        for o in &p.meta.from {
+            if !all.contains(o) {
+                all.push(o.clone());
+            }
+        }
+    }
+    all
+}
+
+/// Pictures on the front find their part by its names, from the outside in.
+/// Where an edit has changed the names on that way or moved the part, they
+/// follow it: `moved` tells where the part at a path is now, if it is.
+pub fn follow(before: &Patch, after: &mut Patch, moved: impl Fn(&[NodeId]) -> Option<Vec<NodeId>>) {
+    let mut new = Vec::new();
+    for (i, text) in before.meta.sections.iter().enumerate().filter_map(|(i, s)| Some((i, s.source.as_ref()?))) {
+        let Some(was) = anatomy::source(before, text) else { continue };
+        let Some(now) = moved(&[was.path, vec![was.node]].concat()) else { continue };
+        let leads_there = |text: &str| anatomy::source(after, text).is_some_and(|s| now.split_last() == Some((&s.node, &s.path[..])));
+        let labels = (0..now.len()).filter_map(|i| Some(patch_at(after, &now[..i])?.node(now[i])?.label.as_str()));
+        let names = labels.collect::<Vec<_>>().join("/");
+        if !leads_there(text) && leads_there(&names) {
+            new.push((i, names));
+        }
+    }
+    for (i, names) in new {
+        if let Some(s) = after.meta.sections.get_mut(i) {
+            s.source = Some(names);
+        }
+    }
 }
 
 /// The same wiring; where things stand doesn't matter.

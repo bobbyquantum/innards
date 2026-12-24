@@ -157,6 +157,17 @@ impl Here<'_> {
         let spec = || d.param_specs().into_iter().find(|s| s.name == name);
         lane.and_then(|l| parts::plate::automated(l, &spec()?, desk.now(), desk.playing())).unwrap_or(set)
     }
+    /// After an edit of this patch: pictures on the front go on looking at
+    /// the same parts. See [`edits::follow`].
+    fn follow(&self, desk: &mut Desk, moved: impl Fn(&[NodeId]) -> Option<Vec<NodeId>>) {
+        if self.root.meta.sections.iter().any(|s| s.source.is_some()) {
+            desk.extend(|p| {
+                if let Some(d) = p.device_mut(self.device) {
+                    edits::follow(&self.root, Arc::make_mut(&mut d.patch), moved);
+                }
+            });
+        }
+    }
     fn site(&self) -> connect::Site {
         connect::Site { root: self.path.is_empty(), instrument: self.root.inputs.is_empty() }
     }
@@ -473,7 +484,7 @@ impl Level {
             let p = here.patch();
             self.scene = Scene::new(p, &mut self.auto);
             self.root = Some(here.root.clone());
-            self.unlike = if here.path.is_empty() { 0 } else { edits::unlike(&here.root, p) };
+            self.unlike = if here.path.is_empty() { 0 } else { edits::unlike(&here.root, here.path, p) };
             if let Some(e) = self.expect.take() {
                 self.sel = e;
             }

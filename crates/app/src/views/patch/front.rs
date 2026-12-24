@@ -35,11 +35,29 @@ const PICTURES: [(View, &str); 17] = [
 const ROW: f32 = 26.0;
 const KNOB: f32 = 22.0;
 
-/// A line on its way to another place.
+/// The place of a line.
 #[derive(Clone, Copy)]
 struct Carried {
     section: usize,
     knob: Option<usize>,
+}
+
+/// A line on its way to another place, by the title of its section and the
+/// name of its knob: the list may change meanwhile, for instance by undo.
+struct InHand {
+    title: String,
+    knob: Option<String>,
+}
+
+impl InHand {
+    fn place(&self, all: &[Section]) -> Option<Carried> {
+        let section = all.iter().position(|s| s.title == self.title)?;
+        let knob = match &self.knob {
+            Some(k) => Some(all[section].params.iter().position(|p| p == k)?),
+            None => None,
+        };
+        Some(Carried { section, knob })
+    }
 }
 
 enum Change {
@@ -165,15 +183,15 @@ impl PatchView {
                 change = Some(Change::Drop(Carried { section: i, knob: None }));
             }
             // A knob dropped on a section goes to its end, a section before it.
-            self.landing(ui, r, Carried { section: i, knob: None }, &mut change);
+            self.landing(ui, r, all, Carried { section: i, knob: None }, &mut change);
             if open == Some(i) {
                 fields(ui, c, here, &root, i, s, &knobs, &mut change);
                 for (k, name) in s.params.iter().enumerate() {
                     let r = c.row(KNOB);
-                    if knob_row(ui, r, i, k, name, here) {
+                    if knob_row(ui, r, i, k, (&s.title, name), here) {
                         change = Some(Change::Drop(Carried { section: i, knob: Some(k) }));
                     }
-                    self.landing(ui, r, Carried { section: i, knob: Some(k) }, &mut change);
+                    self.landing(ui, r, all, Carried { section: i, knob: Some(k) }, &mut change);
                 }
                 c.gap(10.0);
             }
@@ -181,7 +199,7 @@ impl PatchView {
         // Behind the last one.
         let r = c.row(6.0);
         if !all.is_empty() {
-            self.landing(ui, r, Carried { section: all.len(), knob: None }, &mut change);
+            self.landing(ui, r, all, Carried { section: all.len(), knob: None }, &mut change);
         }
         let stray: Vec<&str> = knobs.iter().filter(|k| !all.iter().any(|s| s.params.contains(k))).map(String::as_str).collect();
         if !stray.is_empty() && !all.is_empty() {
@@ -236,16 +254,16 @@ impl PatchView {
             ui.p.text_in(rect(text.x + 14.0, text.y, text.w - 22.0 - w, text.h), Align::Left, &s.title, &theme::body().size(12.5).color(c.mix(theme::BONE, 0.5)));
         }
         if resp.drag_started {
-            ui.start_drag(Carried { section: i, knob: None }, s.title.clone(), theme::NEUTRAL);
+            ui.start_drag(InHand { title: s.title.clone(), knob: None }, s.title.clone(), theme::NEUTRAL);
         }
         ui.tooltip(&resp, || Tip::new(s.title.clone()).value(s.params.join(", ")).text("Click for its name, picture and knobs. Drag to change the order."));
         (resp.clicked, gone)
     }
 
     /// Where something being carried would go: before this line.
-    fn landing(&mut self, ui: &mut Ui, r: Rect, to: Carried, change: &mut Option<Change>) {
-        let drop = ui.drop_target::<Carried>(("front", to.section, to.knob), r);
-        let fits = |c: &Carried| match (c.knob, to.knob) {
+    fn landing(&mut self, ui: &mut Ui, r: Rect, all: &[Section], to: Carried, change: &mut Option<Change>) {
+        let drop = ui.drop_target::<InHand>(("front", to.section, to.knob), r);
+        let fits = |c: &InHand| match (&c.knob, to.knob) {
             (None, None) => true,
             (Some(_), _) => r.h > 10.0,
             _ => false,
@@ -258,8 +276,8 @@ impl PatchView {
             });
             ui.set_cursor(Cursor::Grabbing);
         }
-        if let Some(c) = drop.dropped.as_deref().copied().filter(fits) {
-            *change = Some(Change::Move(c, to));
+        if let Some(from) = drop.dropped.as_deref().filter(|c| fits(c)).and_then(|c| c.place(all)) {
+            *change = Some(Change::Move(from, to));
         }
     }
 }
@@ -317,7 +335,7 @@ fn fields(ui: &mut Ui, c: &mut Column, here: &Here, root: &Patch, i: usize, s: &
 }
 
 /// A knob of the open section; `true` when it goes.
-fn knob_row(ui: &mut Ui, r: Rect, i: usize, k: usize, name: &str, here: &Here) -> bool {
+fn knob_row(ui: &mut Ui, r: Rect, i: usize, k: usize, (title, name): (&str, &str), here: &Here) -> bool {
     let mut x = rect(r.x + 20.0, r.y, r.w - 20.0, r.h);
     let q = x.take_right(24.0);
     let resp = ui.interact(ui.id(("front knob", i, k)), x, Sense::DRAG);
@@ -330,7 +348,7 @@ fn knob_row(ui: &mut Ui, r: Rect, i: usize, k: usize, name: &str, here: &Here) -
     ui.p.icon(Icon::Grip, rect(x.x, x.y, 18.0, x.h).center(), 10.0, c);
     ui.p.text_in(rect(x.x + 20.0, x.y, x.w - 20.0, x.h), Align::Left, name, &theme::small().color(theme::BONE));
     if resp.drag_started {
-        ui.start_drag(Carried { section: i, knob: Some(k) }, name.to_string(), here.hue);
+        ui.start_drag(InHand { title: title.into(), knob: Some(name.into()) }, name.to_string(), here.hue);
     }
     ui.tooltip(&resp, || Tip::new(name.to_string()).text("Drag it to another place or section."));
     let tip = "It stays a knob, under \u{201c}More\u{201d}.";
@@ -349,6 +367,18 @@ mod tests {
                 assert!(PICTURES.iter().any(|x| x.0 == s.view), "{:?}", s.view);
             }
         }
+    }
+
+    /// Undo can take away the line that is on its way.
+    #[test]
+    fn what_is_in_hand_is_found_by_its_name() {
+        let sec = |t: &str, p: &[&str]| Section { title: t.into(), params: p.iter().map(|s| s.to_string()).collect(), ..Default::default() };
+        let hand = InHand { title: "b".into(), knob: Some("4".into()) };
+        let place = |all: &[Section]| hand.place(all).map(|c| (c.section, c.knob));
+        assert_eq!(place(&[sec("a", &["1"]), sec("b", &["3", "4"])]), Some((1, Some(1))));
+        assert_eq!(place(&[sec("b", &["4"])]), Some((0, Some(0))));
+        assert_eq!(place(&[sec("b", &["3"])]), None);
+        assert_eq!(place(&[sec("a", &["4"])]), None);
     }
 
     #[test]
