@@ -33,9 +33,12 @@ pub struct Done {
     pub found: Vec<Arc<Sample>>,
 }
 
+/// How it went, and [`Done::found`].
+type Answer = (Result<Stamp, Refused>, Vec<Arc<Sample>>);
+
 struct Running {
     order: Order,
-    result: Receiver<(Result<Stamp, Refused>, Vec<Arc<Sample>>)>,
+    result: Receiver<Answer>,
     since: Instant,
 }
 

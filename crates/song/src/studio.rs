@@ -423,7 +423,9 @@ impl Studio {
             let shared = self.strips.entry(t.id).or_insert_with(|| Arc::new(StripShared::new())).clone();
             let sends = t.sends.iter().take(MAX_SENDS).map(|s| s.pre).collect();
             let wait = (arrive[i] / BLOCK * BLOCK).min(MOST_WAIT);
-            rts.push(TrackRt::new(t.id, shared, t.instrument.is_some(), slots, sources, sends, late[i], wait));
+            let mut rt = TrackRt::new(t.id, shared, t.instrument.is_some(), slots, sources, sends, late[i]);
+            rt.wait = wait;
+            rts.push(rt);
             deps.push(dep);
         }
         self.late = tracks.iter().zip(&late).map(|(t, l)| (t.id, *l)).collect();

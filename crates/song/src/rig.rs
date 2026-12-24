@@ -328,7 +328,6 @@ impl TrackRt {
         sources: Vec<Source>,
         sends: Vec<bool>,
         late: usize,
-        wait: usize,
     ) -> Self {
         Self {
             id,
@@ -337,7 +336,7 @@ impl TrackRt {
             slots,
             sources,
             late,
-            wait,
+            wait: 0,
             next: None,
             score: usize::MAX,
             cur: stereo(),
