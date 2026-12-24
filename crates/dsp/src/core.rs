@@ -233,11 +233,12 @@ mod tests {
 
     #[test]
     fn noise_is_as_loud_at_every_sample_rate() {
-        // (kernel, inputs, output)
+        // Kernel, inputs, output.
+        type Case<'a> = (&'a str, &'a [(&'a str, &'a [f32])], usize);
         let half: &[f32] = &[0.5];
         let one: &[f32] = &[1.0];
         let zero: &[f32] = &[0.0];
-        let all: [(&str, &[(&str, &[f32])], usize); 4] = [
+        let all: [Case; 4] = [
             ("noise", &[], 0),
             ("noise", &[], 1),
             ("tape", &[("hiss", one), ("age", half), ("mix", one)], 0),

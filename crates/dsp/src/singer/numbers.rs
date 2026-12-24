@@ -33,7 +33,7 @@ fn cardinal(n: u64) -> Words {
         if n >= size {
             let mut w = cardinal(n / size);
             w.push(name);
-            if n % size > 0 {
+            if !n.is_multiple_of(size) {
                 w.extend(cardinal(n % size));
             }
             return w;
