@@ -323,8 +323,8 @@ mod tests {
         let mut old = Reader::new(std::io::Cursor::new(&z)).unwrap();
         assert!(old.get(0).is_ok() && old.get(1).is_err());
         let mut w = Writer::new(Vec::new());
-        for i in 0..2 {
-            w.put_raw(&all[i].0, &old.raw(i).unwrap()).unwrap();
+        for (i, (name, _)) in all.iter().enumerate() {
+            w.put_raw(name, &old.raw(i).unwrap()).unwrap();
         }
         assert!(w.has("a.ron") && !w.has("c"));
         assert_eq!(w.finish().unwrap(), z);
