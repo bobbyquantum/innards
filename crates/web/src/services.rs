@@ -7,13 +7,14 @@ use std::sync::mpsc::Sender;
 
 use innards_host::fs;
 use innards_host::web::{Glyph, Kind, Page, set_page};
+use js_sys::Uint8Array;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
 extern "C" {
     pub type Services;
     #[wasm_bindgen(method)]
-    fn download(this: &Services, name: &str, data: &[u8]);
+    fn download(this: &Services, name: &str, data: Uint8Array);
     /// Answers with `chosen`.
     #[wasm_bindgen(method)]
     fn choose(this: &Services, song: bool);
@@ -64,7 +65,8 @@ impl Page for Served {
     fn download(&self, file: &Path) {
         let name = file.file_name().unwrap_or_default().to_string_lossy();
         if let Ok(data) = fs::read(file) {
-            self.0.download(&name, &data);
+            // A copy: browsers make no files of memory that threads share.
+            self.0.download(&name, Uint8Array::from(&data[..]));
         }
     }
 
