@@ -11,6 +11,8 @@ pub enum Panel {
     SaveSong { dir: PathBuf, name: String },
     OpenAudio,
     SaveAudio { name: String },
+    OpenPack,
+    SavePack { name: String },
 }
 
 pub fn open(_: Panel, tell: Sender<Option<PathBuf>>, _: Waker) {

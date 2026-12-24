@@ -212,6 +212,9 @@ impl Opened {
         organs.retain(|o| !o.chain.is_empty());
         organs.truncate(MOST);
         for o in &mut organs {
+            // Only the first may play without being played to.
+            let mut first = true;
+            o.chain.retain(|d| std::mem::take(&mut first) || !d.patch.inputs.is_empty());
             tame(&mut o.name, NAME);
             tame(&mut o.words, WORDS);
             for d in &mut o.chain {

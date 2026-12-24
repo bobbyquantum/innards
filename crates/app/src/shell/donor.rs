@@ -1,0 +1,578 @@
+//! Packs coming and going: the dialog that makes one, and the card that
+//! comes with everybody's.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use innards_engine::Patch;
+use innards_host::fs;
+use innards_song::file::FACTORY;
+use innards_song::pack::{self, Card, DONATED, LICENCE, Opened, Organ, Pack, USUAL_TERMS};
+use innards_song::{Device, Project, TrackKind};
+use innards_ui::theme::{self, Hue};
+use innards_ui::widgets::{Button, HuePicker, ScrollArea, Switch, TextArea, TextField};
+use innards_ui::{Align, Icon, Paint, Rect, Sense, Ui, rect, vec2};
+
+use super::Shell;
+use crate::desk::{Desk, Giving, Room, title_of};
+use crate::library::Saved;
+use crate::packs;
+use crate::parts::{sample_name, thumb, title};
+
+const ROW: f32 = 27.0;
+/// Two columns need this much.
+const WIDE: f32 = 640.0;
+
+#[derive(Default)]
+pub struct Donor {
+    making: Option<Making>,
+    shown: Option<Shown>,
+}
+
+struct Making {
+    card: Card,
+    items: Vec<Item>,
+    /// Instruments go along with the effects behind them.
+    effects: bool,
+}
+
+enum What {
+    /// An instrument of the song, with the effects of its track.
+    Track(u64),
+    Effect(u64),
+    Own(Saved),
+    Sound(String),
+}
+
+struct Item {
+    what: What,
+    name: String,
+    detail: String,
+    icon: Icon,
+    hue: Hue,
+    on: bool,
+    /// Whose it is, if not only the user's; the second one with the effects.
+    from: [Vec<String>; 2],
+}
+
+struct Shown {
+    path: PathBuf,
+    card: Card,
+    organs: Vec<Organ>,
+    sounds: Vec<String>,
+    size: u64,
+    /// In the library already.
+    kept: bool,
+    /// Another would make way for it.
+    replaces: bool,
+    /// Asked once whether it may go.
+    leaving: bool,
+}
+
+/// The devices that go into a pack for an item, first the one to play.
+fn chain(desk: &Desk, what: &What, effects: bool) -> Vec<Device> {
+    let mut chain = match what {
+        What::Track(id) => {
+            let Some((t, d)) = desk.p.device(*id) else { return Vec::new() };
+            let behind = t.inserts.iter().filter(|_| effects);
+            std::iter::once(d).chain(behind).cloned().collect()
+        }
+        What::Effect(id) => desk.p.device(*id).map(|d| d.1.clone()).into_iter().collect(),
+        What::Own(s) => desk.library.load_device(s).ok().map(|p| Device::new(1, p)).into_iter().collect(),
+        What::Sound(_) => Vec::new(),
+    };
+    for d in &mut chain {
+        // In another song they follow that one's key.
+        let key = |s: &&innards_engine::ParamSpec| crate::parts::asks_for_key(s);
+        for s in d.param_specs().iter().filter(key) {
+            let ours = if s.name == "key" { desk.p.key.root } else { desk.p.key.scale };
+            if d.params.get(&s.name) == Some(&(ours as f32)) {
+                d.params.remove(&s.name);
+            }
+        }
+    }
+    chain
+}
+
+impl Making {
+    fn new(desk: &mut Desk, giving: Giving) -> Self {
+        desk.packs.look(&desk.library);
+        let desk = &*desk;
+        let theirs = desk.packs.not_ours(&desk.library);
+        let mut items = Vec::new();
+        let kind = |p: &Patch| crate::parts::category_icon(&p.meta.category);
+        for t in desk.p.all_tracks() {
+            if let Some(d) = t.instrument.as_ref().filter(|_| t.kind == TrackKind::Instrument) {
+                let detail = match t.inserts.len() {
+                    0 => title(&d.name),
+                    1 => format!("{}, 1 effect", title(&d.name)),
+                    n => format!("{}, {n} effects", title(&d.name)),
+                };
+                items.push((What::Track(d.id), t.name.clone(), detail, kind(&d.patch), d.patch.meta.hue));
+            }
+        }
+        for t in desk.p.all_tracks() {
+            for d in &t.inserts {
+                items.push((What::Effect(d.id), title(&d.name), format!("on {}", t.name), kind(&d.patch), d.patch.meta.hue));
+            }
+        }
+        for s in desk.library.devices() {
+            let Ok(p) = desk.library.load_device(&s) else { continue };
+            items.push((What::Own(s.clone()), s.name, "saved device".into(), kind(&p), p.meta.hue));
+        }
+        for n in desk.p.samples.names().into_iter().filter(|n| !n.starts_with(FACTORY)) {
+            let Some(s) = desk.p.samples.get(&n) else { continue };
+            let detail = format!("sound, {:.1} s", s.seconds());
+            items.push((What::Sound(n.clone()), sample_name(&n), detail, Icon::Waveform, 0.0));
+        }
+        let item = |(what, name, detail, icon, hue): (What, String, String, Icon, f32)| {
+            let on = match (giving, &what) {
+                (Giving::One(id), What::Track(d) | What::Effect(d)) => *d == id,
+                _ => false,
+            };
+            let hue = if matches!(what, What::Sound(_)) { theme::NEUTRAL } else { theme::hue(hue) };
+            let from = [false, true].map(|effects| origins(desk, &theirs, &what, effects));
+            Item { what, name, detail, icon, hue, on, from }
+        };
+        let items: Vec<Item> = items.into_iter().map(item).collect();
+        let mut card = Card { maker: packs::maker(&desk.library), terms: USUAL_TERMS.into(), hue: 0.08, ..Default::default() };
+        if let Some(i) = items.iter().find(|i| i.on) {
+            let first = chain(desk, &i.what, false).into_iter().next();
+            (card.name, card.words, card.hue) = first.map_or(Default::default(), |d| (i.name.clone(), d.patch.meta.blurb.clone(), d.patch.meta.hue));
+        } else {
+            card.name = desk.p.name.clone();
+        }
+        Self { card, items, effects: true }
+    }
+
+    /// Whose work is in it, besides the user's.
+    fn from(&self) -> Vec<&String> {
+        let mut all: Vec<&String> = self.items.iter().filter(|i| i.on).flat_map(|i| &i.from[self.effects as usize]).collect();
+        all.sort();
+        all.dedup();
+        all
+    }
+
+    fn pack(&self, desk: &Desk) -> Pack {
+        // As into a song: sounds of the same name get along there.
+        let mut home = Project::default();
+        let mut organs = Vec::new();
+        let mut sounds = Vec::new();
+        for i in self.items.iter().filter(|i| i.on) {
+            if let What::Sound(n) = &i.what {
+                if let Some(s) = desk.p.samples.get(n) {
+                    sounds.push(pack::take_sound(&mut home, n, s.clone()));
+                }
+                continue;
+            }
+            let organ = Organ { name: i.name.clone(), words: String::new(), chain: chain(desk, &i.what, self.effects) };
+            let own = match &i.what {
+                What::Own(s) => desk.library.sounds_of(s),
+                _ => desk.p.samples.clone(),
+            };
+            let chain = pack::take_in(&mut home, &organ, |n| own.get(n).cloned());
+            if !chain.is_empty() {
+                organs.push(Organ { chain, ..organ });
+            }
+        }
+        let mut card = self.card.clone();
+        card.donor &= self.from().is_empty();
+        if card.donor {
+            card.terms.clear();
+        }
+        card.name = card.name.trim().to_string();
+        card.maker = card.maker.trim().to_string();
+        if let ([one], true) = (&mut organs[..], sounds.is_empty()) {
+            (one.name, one.words) = (card.name.clone(), card.words.clone());
+        }
+        Pack { card, organs, sounds, samples: home.samples }
+    }
+}
+
+fn origins(desk: &Desk, theirs: &[(String, Opened)], what: &What, effects: bool) -> Vec<String> {
+    let chain = chain(desk, what, effects);
+    let mut from = Vec::new();
+    chain.iter().for_each(|d| packs::origins(&d.patch, &mut from));
+    if theirs.is_empty() {
+        return from;
+    }
+    let mut names = Vec::new();
+    chain.iter().for_each(|d| pack::mentioned(&d.patch, &mut names));
+    let own = if let What::Own(s) = what { desk.library.sounds_of(s) } else { desk.p.samples.clone() };
+    if let What::Sound(n) = what {
+        names.push(n.clone());
+    }
+    names.sort();
+    names.dedup();
+    for s in names.iter().filter(|n| !n.starts_with(FACTORY)).filter_map(|n| own.get(n)) {
+        for (who, _) in theirs.iter().filter(|(_, pack)| pack.has(s)) {
+            if !from.contains(who) {
+                from.push(who.clone());
+            }
+        }
+    }
+    from
+}
+
+impl Shell {
+    pub(super) fn donor(&mut self, ui: &mut Ui) {
+        if let Some(g) = self.desk.giving.take() {
+            self.donor.making = Some(Making::new(&mut self.desk, g));
+        }
+        if std::mem::take(&mut self.desk.wants_pack) {
+            self.dialogs.open_pack(&self.desk, ui.waker());
+        }
+        if self.donor.shown.is_none()
+            && let Some(path) = self.desk.arrived.pop_front()
+        {
+            self.donor.shown = self.look_into(path);
+        }
+        self.make(ui);
+        self.show_card(ui);
+    }
+
+    fn look_into(&mut self, path: PathBuf) -> Option<Shown> {
+        let o = match Opened::at(&path) {
+            Ok(o) => o,
+            Err(e) => {
+                self.desk.complain(format!("Can't open {}: {e}", title_of(&path)));
+                return None;
+            }
+        };
+        self.desk.packs.look(&self.desk.library);
+        let kept = self.desk.packs.at(&path).is_some();
+        let replaces = !kept && self.desk.packs.earlier(&o.card).is_some();
+        Some(Shown { size: o.size(), card: o.card, organs: o.organs, sounds: o.sounds, path, kept, replaces, leaving: false })
+    }
+
+    // ---- making one ---------------------------------------------------------------------
+
+    fn make(&mut self, ui: &mut Ui) {
+        let mut open = self.donor.making.is_some();
+        let w = ui.window().w;
+        let size = if w < WIDE + 80.0 { vec2(420.0, 880.0) } else { vec2(780.0, 560.0) };
+        let mut making = self.donor.making.take();
+        let done = ui.modal("Make a pack", size, &mut open, |ui, r| making.as_mut().map(|m| making_dialog(ui, m, r)));
+        let (save, cancel) = done.flatten().unwrap_or_default();
+        if let Some(m) = making.as_ref().filter(|_| save) {
+            packs::sign_as(&self.desk.library, &m.card.maker);
+            let pack = m.pack(&self.desk);
+            self.dialogs.save_pack(&self.desk, ui.waker(), pack);
+            return ui.request_redraw();
+        }
+        self.donor.making = making.filter(|_| open && !cancel);
+    }
+
+    // ---- looking at one -----------------------------------------------------------------
+
+    fn show_card(&mut self, ui: &mut Ui) {
+        let mut open = self.donor.shown.is_some();
+        let Some(mut s) = self.donor.shown.take() else {
+            ui.modal("A pack", vec2(0.0, 0.0), &mut open, |_, _| ());
+            return;
+        };
+        let song = self.desk.has_song();
+        let act = ui.modal("A pack", vec2(520.0, 540.0), &mut open, |ui, r| card_dialog(ui, &mut s, r, song)).flatten();
+        let Some(act) = act else {
+            self.donor.shown = open.then_some(s);
+            return;
+        };
+        ui.request_redraw();
+        match act {
+            Do::Away => {}
+            Do::Add => self.desk.put_organ(&s.path, 0, Room::Free),
+            Do::Keep => match self.desk.packs.keep(&self.desk.library, &s.path) {
+                Ok(_) => {
+                    if song {
+                        self.browser_open = true;
+                        self.views.browser.show_packs();
+                        self.desk.notice(format!("Kept {}. It is in the browser, under Packs", packs::whose(&s.card)));
+                    } else {
+                        self.desk.notice(format!("Kept {}. Every song has it in the browser, under Packs", packs::whose(&s.card)));
+                    }
+                }
+                Err(e) => self.desk.complain(format!("Can't keep it: {e}")),
+            },
+            Do::Remove => match self.desk.packs.remove(&self.desk.library, &s.path) {
+                Ok(()) => self.desk.notice(format!("{} is gone. Songs that use it keep what they have", packs::whose(&s.card))),
+                Err(e) => self.desk.complain(format!("Can't remove it: {e}")),
+            },
+        }
+        if innards_host::WEB && !s.kept {
+            let _ = fs::remove_file(&s.path);
+        }
+    }
+
+    pub(super) fn is_pack(path: &Path) -> bool {
+        pack::is_pack(path)
+    }
+}
+
+/// Whether to save it, and whether to leave.
+fn making_dialog(ui: &mut Ui, m: &mut Making, mut r: Rect) -> (bool, bool) {
+    let small = theme::small().color(theme::BONE_DIM);
+    let mut buttons = r.take_bottom(30.0);
+    r.take_bottom(14.0);
+    let wide = r.w >= WIDE;
+    let (mut left, mut right) = if wide {
+        let left = r.take_left((r.w - 24.0) * 0.46);
+        r.take_left(24.0);
+        (left, r)
+    } else {
+        let top = r.take_top(440.0);
+        (top, r)
+    };
+
+    let field = |ui: &mut Ui, r: &mut Rect, what: &str, hint: &str, text: &mut String| {
+        let mut row = r.take_top(28.0);
+        ui.p.text_in(row.take_left(52.0), Align::Left, what, &small);
+        ui.name(&format!("pack {}", what.to_lowercase()), row);
+        TextField::new(("pack", what)).placeholder(hint).show(ui, row, text);
+        r.take_top(8.0);
+    };
+    field(ui, &mut left, "Name", "What is it called?", &mut m.card.name);
+    field(ui, &mut left, "By", "Your name, or none", &mut m.card.maker);
+    ui.name("pack words", Rect { h: 64.0, ..left });
+    TextArea::new("pack words").placeholder("What is it good for? What should people try first?").show(ui, left.take_top(64.0), &mut m.card.words);
+    left.take_top(8.0);
+    HuePicker::new("pack colour").show(ui, left.take_top(22.0), &mut m.card.hue);
+    left.take_top(12.0);
+
+    let from: Vec<String> = m.from().into_iter().cloned().collect();
+    let hue = theme::hue(m.card.hue);
+    let mut donor = m.card.donor && from.is_empty();
+    let row = left.take_top(28.0);
+    ui.disabled(!from.is_empty(), |ui| {
+        Switch::new("I'm an organ donor.").show(ui, row, &mut donor);
+    });
+    if from.is_empty() {
+        m.card.donor = donor;
+    }
+    left.take_top(6.0);
+    if donor {
+        let text = "Everybody may use it, change it and pass it on, also in music they sell, and nobody has to ask you or name you. \
+                    You can't take that back later. Only give away what you made yourself.";
+        let h = ui.p.paragraph(left, Align::Left, text, &theme::small());
+        left.take_top(h + 8.0);
+        let mut row = left.take_top(18.0);
+        ui.p.icon(Icon::Organ, vec2(row.x + 8.0, row.center().y), 15.0, hue.bright);
+        row.take_left(24.0);
+        ui.p.text_in(row, Align::Left, &format!("In the words of lawyers: {}", LICENCE.split(" (").next().unwrap_or(LICENCE)), &small);
+    } else {
+        if !from.is_empty() {
+            let text = format!("Not this one: {} has a say in it. Ask before you share it, or leave it out.", from.join(" and "));
+            let h = ui.p.paragraph(left, Align::Left, &text, &theme::small().color(theme::WARN));
+            left.take_top(h + 8.0);
+        }
+        ui.p.text_in(left.take_top(20.0), Align::Left, "What may others do with it?", &small);
+        ui.name("pack terms", Rect { h: 64.0f32.min(left.h), ..left });
+        let h = 64.0f32.min(left.h);
+        TextArea::new("pack terms").placeholder("In your own words").show(ui, left.take_top(h), &mut m.card.terms);
+    }
+
+    let mut head = right.take_top(28.0);
+    Switch::new("With their effects").tip("Instruments bring the effects behind them on their tracks.").show(ui, head.take_right(156.0), &mut m.effects);
+    ui.p.text_in(head, Align::Left, "What goes in it", &theme::strong());
+    right.take_top(6.0);
+    ui.p.plate(right, theme::R_CONTROL, theme::FILM.alpha(0.6), ui.p.hair(), theme::EDGE);
+    let inner = right.inset(4.0);
+    if m.items.is_empty() {
+        ui.p.paragraph(inner.inset(8.0), Align::Left, "This song has no instruments, effects or sounds of its own yet.", &small);
+    }
+    let height = ROW * m.items.len() as f32;
+    ScrollArea::new("pack items").show(ui, inner, |ui, at| {
+        for (i, item) in m.items.iter_mut().enumerate() {
+            tick(ui, Rect { y: at.y + ROW * i as f32, h: ROW, ..at }, i, item);
+        }
+        vec2(at.w, height)
+    });
+
+    let on = m.items.iter().filter(|i| i.on);
+    let (sounds, organs): (Vec<&Item>, Vec<&Item>) = on.partition(|i| matches!(i.what, What::Sound(_)));
+    let ok = !(sounds.is_empty() && organs.is_empty()) && !m.card.name.trim().is_empty();
+    let save = Button::new("Save it…").primary().enabled(ok).show(ui, buttons.take_right(96.0)).clicked;
+    buttons.take_right(8.0);
+    let cancel = Button::new("Cancel").show(ui, buttons.take_right(88.0)).clicked;
+    let single = organs.len() == 1 && sounds.is_empty();
+    let text = match (organs.len() + sounds.len(), single) {
+        (0, _) => "Nothing is ticked yet.".to_string(),
+        (_, true) => format!("One organ: {}.{}", packs::file_name(&m.card.name), pack::ORGAN),
+        (n, _) => format!("{n} things: {}.{}", packs::file_name(&m.card.name), pack::TRANSPLANT),
+    };
+    let text = ui.p.ellipsize(&text, &small, buttons.w - 8.0);
+    ui.p.text_in(buttons, Align::Left, &text, &small);
+    (save, cancel)
+}
+
+/// A line of the list, with a box to tick.
+fn tick(ui: &mut Ui, r: Rect, i: usize, item: &mut Item) {
+    let resp = ui.interact(ui.id(("item", i)), r, Sense::CLICK | Sense::TAB);
+    ui.name(&format!("pack item {}", item.name), r);
+    if resp.clicked || resp.focused && ui.key_pressed(innards_ui::Key::Space) {
+        item.on = !item.on;
+    }
+    let hover = ui.animate_bool(resp.id.with("hover"), resp.hovered);
+    ui.p.fill(r, theme::R_CONTROL, theme::BONE.alpha(0.05 * hover));
+    ui.focus_ring(&resp, r, theme::R_CONTROL);
+    let mut x = r.inset_xy(8.0, 0.0);
+    let slot = x.take_left(16.0).centered(16.0, 16.0);
+    ui.p.fill(slot, 4.0, if item.on { item.hue.base } else { theme::FILM });
+    let hair = ui.p.hair();
+    ui.p.stroke(slot, 4.0, hair, if item.on { item.hue.bright } else { theme::BONE_FAINT });
+    if item.on {
+        ui.p.icon(Icon::Check, slot.center(), 12.0, theme::FILM);
+    }
+    x.take_left(8.0);
+    ui.p.icon(item.icon, vec2(x.x + 8.0, x.center().y), 14.0, item.hue.base);
+    x.take_left(24.0);
+    let st = theme::body().color(if item.on { theme::BONE } else { theme::BONE_DIM });
+    let name = ui.p.ellipsize(&item.name, &st, x.w * 0.6);
+    let w = ui.p.text_in(x, Align::Left, &name, &st);
+    x.take_left(w + 10.0);
+    let st = theme::small().color(theme::BONE_FAINT);
+    let detail = ui.p.ellipsize(&item.detail, &st, x.w);
+    ui.p.text_in(x, Align::Right, &detail, &st);
+}
+
+enum Do {
+    Keep,
+    Add,
+    Remove,
+    Away,
+}
+
+fn card_dialog(ui: &mut Ui, s: &mut Shown, mut r: Rect, song: bool) -> Option<Do> {
+    let mut act = None;
+    let mut buttons = r.take_bottom(30.0);
+    r.take_bottom(14.0);
+    face(ui, r.take_top(148.0), &s.card, &s.organs);
+    r.take_top(12.0);
+    let small = theme::small().color(theme::BONE_DIM);
+    let hue = theme::hue(s.card.hue);
+    let text = if s.card.donor { DONATED } else { s.card.may() };
+    let lines = ui.p.wrap(text, &theme::small(), r.w - 26.0);
+    let h = (lines.len().min(4) as f32 * 17.0).max(18.0);
+    let mut row = r.take_top(h);
+    let icon = if s.card.donor { Icon::Organ } else { Icon::Info };
+    ui.p.icon(icon, vec2(row.x + 8.0, row.y + 9.0), 15.0, if s.card.donor { hue.bright } else { theme::BONE_DIM });
+    row.take_left(26.0);
+    for l in lines.iter().take(4) {
+        ui.p.text_in(row.take_top(17.0), Align::Left, l, &theme::small());
+    }
+    r.take_top(12.0);
+    if s.replaces {
+        let row = r.take_bottom(20.0);
+        ui.p.text_in(row, Align::Left, "You have an earlier one of this name. This one takes its place.", &theme::small().color(theme::WARN));
+    }
+
+    // What is in it.
+    ui.p.plate(r, theme::R_CONTROL, theme::FILM.alpha(0.6), ui.p.hair(), theme::EDGE);
+    let words = ui.p.wrap(&s.card.words, &small, r.w - 32.0);
+    let tall = |l: &String| if l.is_empty() { 8.0 } else { 17.0 };
+    let above = if s.card.words.is_empty() { 0.0 } else { words.iter().map(tall).sum::<f32>() + 10.0 };
+    let height = above + ROW * (s.organs.len() + s.sounds.len()) as f32;
+    ScrollArea::new("pack contents").show(ui, r.inset(6.0), |ui, at| {
+        let mut x = Rect { h: height, ..at }.inset_xy(8.0, 0.0);
+        for l in &words {
+            let row = x.take_top(tall(l));
+            ui.p.text_in(row, Align::Left, l, &small);
+        }
+        if above > 0.0 {
+            x.take_top(10.0);
+        }
+        let organ = |o: &Organ| {
+            let meta = o.chain.first().map(|d| &d.patch.meta);
+            let kind = meta.map_or("", |m| m.category.as_str());
+            let detail = match o.chain.len() {
+                0 | 1 => kind.to_string(),
+                2 => format!("{kind}, with an effect"),
+                n => format!("{kind}, with {} effects", n - 1),
+            };
+            (o.name.clone(), detail, crate::parts::category_icon(kind), theme::hue(meta.map_or(0.0, |m| m.hue)))
+        };
+        let sound = |n: &String| (sample_name(n), "sound".to_string(), Icon::Waveform, theme::NEUTRAL);
+        for (name, detail, icon, hue) in s.organs.iter().map(organ).chain(s.sounds.iter().map(sound)) {
+            let mut row = x.take_top(ROW);
+            ui.p.icon(icon, vec2(row.x + 8.0, row.center().y), 14.0, hue.base);
+            row.take_left(26.0);
+            let name = ui.p.ellipsize(&name, &theme::body(), row.w * 0.6);
+            ui.p.text_in(row, Align::Left, &name, &theme::body());
+            ui.p.text_in(row, Align::Right, &detail, &small);
+        }
+        vec2(at.w, height)
+    });
+
+    if s.kept {
+        if Button::new("Done").primary().show(ui, buttons.take_right(88.0)).clicked || ui.key_pressed(innards_ui::Key::Enter) {
+            act = Some(Do::Away);
+        }
+        let b = Button::new(if s.leaving { "Yes, remove it" } else { "Remove it" }).id("remove pack");
+        let b = if s.leaving { b } else { b.ghost() };
+        if b.tip("Remove this pack from your library", "Songs that use it keep what they have.").show(ui, buttons.take_left(128.0)).clicked {
+            if s.leaving { act = Some(Do::Remove) } else { s.leaving = true }
+        }
+    } else {
+        let keep = Button::new("Keep it").primary().tip("Keep it in your library", "It is in the browser from then on, for all your songs.");
+        if keep.show(ui, buttons.take_right(88.0)).clicked || ui.key_pressed(innards_ui::Key::Enter) {
+            act = Some(Do::Keep);
+        }
+        buttons.take_right(8.0);
+        if Button::new("Not now").show(ui, buttons.take_right(88.0)).clicked {
+            act = Some(Do::Away);
+        }
+        if song && s.organs.len() == 1 && s.sounds.is_empty() && Button::new("Only add it here").tip("Add it to this song", "Without keeping it for others.").show(ui, buttons.take_left(140.0)).clicked {
+            act = Some(Do::Add);
+        }
+    }
+    let size = if s.size < 50_000 { String::new() } else { format!("{:.1} MB of sound", s.size as f32 / 1e6) };
+    if buttons.w > 120.0 {
+        ui.p.text_in(buttons.inset_xy(10.0, 0.0), Align::Left, &size, &small);
+    }
+    act
+}
+
+/// The donor card: whose it is, over the insides of what is in it.
+fn face(ui: &mut Ui, r: Rect, c: &Card, organs: &[Organ]) {
+    let hue = theme::hue(c.hue);
+    let hair = ui.p.hair();
+    ui.name("donor card", r);
+    ui.p.with_clip(r, theme::R_PLATE, |p| {
+        p.fill(r, theme::R_PLATE, Paint::horizontal(theme::PLATE_HI.mix(hue.dim, 0.7), theme::PLATE.mix(hue.dim, 0.25)));
+    });
+    // The wirings, from the right, fading under the words.
+    let shown: Vec<(&Arc<Patch>, Hue)> = organs.iter().filter_map(|o| Some((&o.chain.first()?.patch, theme::hue(o.chain[0].patch.meta.hue)))).take(6).collect();
+    if !shown.is_empty() {
+        let half = Rect { x: r.x + r.w * 0.44, w: r.w * 0.56, ..r }.inset(12.0);
+        let columns = match shown.len() {
+            1 => 1,
+            2..=4 => 2,
+            _ => 3,
+        };
+        let rows = shown.len().div_ceil(columns);
+        let (w, h) = (half.w / columns as f32, half.h / rows as f32);
+        for (i, (p, hue)) in shown.iter().enumerate() {
+            let cell = rect(half.x + w * (i % columns) as f32, half.y + h * (i / columns) as f32, w, h);
+            ui.opacity(0.85, |ui| thumb::patch(ui, p, cell.inset(4.0), *hue));
+        }
+    }
+    let shade = Rect { w: r.w * 0.62, ..r };
+    ui.p.fill(shade, theme::R_PLATE, Paint::horizontal(theme::PLATE.mix(hue.dim, 0.5), theme::PLATE.mix(hue.dim, 0.5).alpha(0.0)));
+    ui.p.stroke(r, theme::R_PLATE, hair.max(1.0), hue.dim);
+    let mut x = r.inset(16.0);
+    let foot = x.take_bottom(20.0);
+    x.w *= 0.6;
+    let big = theme::title().size(24.0);
+    for l in ui.p.wrap(&c.name, &big, x.w).iter().take(2) {
+        let l = ui.p.ellipsize(l, &big, x.w);
+        ui.p.text_in(x.take_top(29.0), Align::Left, &l, &big);
+    }
+    if !c.maker.is_empty() {
+        x.take_top(4.0);
+        let by = ui.p.ellipsize(&format!("by {}", c.maker), &theme::body(), x.w);
+        ui.p.text_in(x.take_top(20.0), Align::Left, &by, &theme::body().color(theme::BONE_DIM));
+    }
+    if c.donor {
+        ui.p.with_glow(0.5, |p| p.icon(Icon::Organ, vec2(foot.x + 9.0, foot.center().y), 18.0, hue.bright));
+        ui.p.text_in(foot.translate(vec2(26.0, 0.0)), Align::Left, "I'm an organ donor.", &theme::strong().color(hue.bright));
+    }
+}

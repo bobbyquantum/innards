@@ -4,6 +4,7 @@
 mod about;
 mod commands;
 mod dialogs;
+mod donor;
 #[cfg(test)]
 mod fingers;
 mod kept;
@@ -46,6 +47,7 @@ pub struct Shell {
     strip: strip::Strip,
     dialogs: dialogs::Dialogs,
     about: about::About,
+    donor: donor::Donor,
     /// The field of the tempo, to type into.
     tempo_id: Option<innards_ui::Id>,
     picker: crate::parts::pick::Picker,
@@ -165,6 +167,7 @@ impl Shell {
             strip: Default::default(),
             dialogs: dialogs::Dialogs::default(),
             about: about::About::default(),
+            donor: donor::Donor::default(),
             tempo_id: None,
             picker: Default::default(),
             bouncer: Default::default(),
@@ -442,6 +445,7 @@ impl App for Shell {
         let up = self.under + if self.desk.exporting().is_some() { 66.0 } else { 0.0 };
         self.bouncer.show(ui, &mut self.desk, up);
         self.dialogs(ui);
+        self.donor(ui);
         self.palette(ui);
         self.about(ui);
         // One thing at a time.

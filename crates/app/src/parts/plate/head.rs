@@ -127,7 +127,7 @@ impl Keep {
             let meta = &mut std::sync::Arc::make_mut(&mut d.patch).meta;
             meta.blurb = about.trim().to_string();
             (meta.category, meta.hue) = (category.clone(), *hue);
-            match desk.library.save_device(&d, name) {
+            match desk.library.save_device(&d, name, &desk.p.samples) {
                 Ok(s) => {
                     // What had no name of its own has one now.
                     let empty = [innards_devices::blocks::empty_instrument(), innards_devices::blocks::empty_effect()];
@@ -227,6 +227,8 @@ pub fn device_menu(m: &mut Menu, desk: &Desk, id: u64) -> Option<Act> {
     }
     item(m, Icon::Duplicate, "Duplicate", "cmd+d", Act::Duplicate);
     item(m, Icon::Loop, "Replace…", "", Act::Replace);
+    m.separator();
+    item(m, Icon::Organ, "Share it as a file…", "", Act::Give);
     m.separator();
     item(m, Icon::Trash, "Delete", "backspace", Act::Remove);
     act
@@ -487,7 +489,7 @@ impl Plate {
                 match i.checked_sub(edge) {
                     None => wear(desk, cx.id, stock[i]),
                     Some(k) => {
-                        match desk.library.load_device(own[k]) {
+                        match desk.load_own(own[k]) {
                             Ok(patch) => super::replace(desk, cx.id, &patch, None),
                             Err(e) => desk.complain(format!("Can't open {}: {e}", own[k].name)),
                         }

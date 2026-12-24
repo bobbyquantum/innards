@@ -123,6 +123,22 @@ plus WAV files, so it can be looked into without innards, too.
 Your own devices and unsaved work live in `Library/Application Support/innards`.
 Unsaved work is copied every 15 seconds and offered again after a crash.
 
+A song you save today opens in every later version and sounds the same. How that
+is kept: [docs/FORMAT.md](docs/FORMAT.md).
+
+## Transplants
+
+Instruments, effects and sounds can be given to others. *Share it as a file…* in
+the menu of a device makes an `.organ`: one instrument with its effects and
+sounds. *Make a pack…* (`⌘K`) puts several into a `.transplant`.
+
+Each has a card with a name, a maker and what others may do with it. Tick **"I'm
+an organ donor."** to give it to everybody for good
+([CC0](https://creativecommons.org/publicdomain/zero/1.0/)), or say in your own
+words what you would like. Drop somebody else's on the window to see their card;
+what you keep is in the browser under *Packs*. A song has copies of all it uses,
+so it never needs the pack again.
+
 ## Your own voice, live
 
 *Hear me*, before the devices of an audio track, puts the microphone through

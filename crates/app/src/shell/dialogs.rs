@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use innards_host::fs;
 use innards_song::Project;
 use innards_song::file::{EXTENSION, Refused};
+use innards_song::pack::{Pack, is_pack};
 use innards_ui::theme;
 use innards_ui::widgets::{Button, Segmented, Switch, progress};
 use innards_ui::{Align, Command, Key, Rect, Ui, Waker, rect, vec2};
@@ -31,6 +32,8 @@ enum Purpose {
     Open,
     SaveAs,
     Import,
+    OpenPack,
+    SavePack(Box<Pack>),
     /// A sound for a sampler.
     Sound(crate::parts::zones::Seat),
     Export { stems: bool, range: Option<(i64, i64)> },
@@ -139,6 +142,15 @@ impl Dialogs {
         self.ask(desk, waker, Purpose::Open, Kind::OpenSong { dir: desk.library.songs_dir() });
     }
 
+    pub(super) fn open_pack(&mut self, desk: &Desk, waker: Waker) {
+        self.ask(desk, waker, Purpose::OpenPack, Kind::OpenPack);
+    }
+
+    pub(super) fn save_pack(&mut self, desk: &Desk, waker: Waker, pack: Pack) {
+        let name = format!("{}.{}", crate::packs::file_name(&pack.card.name), pack.ending());
+        self.ask(desk, waker, Purpose::SavePack(Box::new(pack)), Kind::SavePack { name });
+    }
+
     pub fn import(&mut self, desk: &Desk, waker: Waker) {
         self.ask(desk, waker, Purpose::Import, Kind::OpenAudio);
     }
@@ -167,6 +179,7 @@ impl Dialogs {
             return;
         };
         match panel.purpose {
+            Purpose::Open if is_pack(&path) => desk.arrived.push_back(path),
             Purpose::Open => match handover::come_in(&path) {
                 Ok(p) => desk.open_file(&p),
                 Err(e) => desk.complain(format!("Can't open {}: {e}", title_of(&path))),
@@ -180,6 +193,17 @@ impl Dialogs {
                 let (track, at) = (desk.sel.track, desk.cursor);
                 desk.import(&path, track, at);
             }
+            Purpose::OpenPack => desk.arrived.push_back(path),
+            Purpose::SavePack(pack) => {
+                let path = with_ending(path, pack.ending());
+                match pack.save(&path) {
+                    Ok(()) => {
+                        handover::deliver(&path);
+                        desk.notice(format!("Saved {}", path.file_name().unwrap_or_default().to_string_lossy()));
+                    }
+                    Err(e) => desk.complain(format!("Couldn't save the pack: {e}")),
+                }
+            }
             Purpose::Sound(to) => crate::parts::zones::put_files(desk, &to, &[path]),
             Purpose::Export { stems, range } => desk.export(path, range, stems),
         }
@@ -189,11 +213,15 @@ impl Dialogs {
 /// Songs are called `Name.innards`. The ending is only added if that
 /// can't hit another song, which nobody was asked about.
 fn song_file(chosen: PathBuf) -> PathBuf {
-    if chosen.extension().is_some_and(|e| e == EXTENSION) {
+    with_ending(chosen, EXTENSION)
+}
+
+fn with_ending(chosen: PathBuf, ending: &str) -> PathBuf {
+    if chosen.extension().is_some_and(|e| e == ending) {
         return chosen;
     }
     let mut full = chosen.clone().into_os_string();
-    full.push(format!(".{EXTENSION}"));
+    full.push(format!(".{ending}"));
     let full = PathBuf::from(full);
     if fs::is_there(&full) { chosen } else { full }
 }
@@ -204,8 +232,11 @@ impl Shell {
             self.dialogs.sound(&self.desk, ui.waker(), to);
         }
         self.dialogs.collect(&mut self.desk);
-        if let Some(w) = std::mem::take(&mut self.desk.wishes).pop() {
-            self.dialogs.guard(&mut self.desk, Ask::Open(w));
+        match std::mem::take(&mut self.desk.wishes).pop() {
+            // Packs take nobody's place.
+            Some(Wish::File(p)) if Self::is_pack(&p) => self.desk.arrived.push_back(p),
+            Some(w) => self.dialogs.guard(&mut self.desk, Ask::Open(w)),
+            None => {}
         }
         self.dialogs.follow_save(&mut self.desk);
         match self.dialogs.ready.take_if(|_| self.desk.saving().is_none()) {

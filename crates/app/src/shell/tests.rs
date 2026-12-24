@@ -890,3 +890,127 @@ fn a_wish_for_the_full_screen_survives_a_quick_key() {
     h.frame(&mut Asks);
     assert_eq!(h.wants_full_screen(), None);
 }
+
+fn settle(shell: &mut Shell, h: &mut Headless) {
+    for _ in 0..4 {
+        h.wait(200).frame(shell);
+    }
+}
+
+#[test]
+fn a_pack_is_made_given_away_and_kept_by_somebody_else() {
+    let (mut shell, mut h) = home("donor", 0);
+    shell.desk.open(fixture::song(), None);
+    settle(&mut shell, &mut h);
+    // One instrument, with a name on it, as a gift.
+    let id = shell.desk.p.tracks.iter().find_map(|t| t.instrument.as_ref()).expect("instrument").id;
+    shell.desk.giving = Some(crate::desk::Giving::One(id));
+    settle(&mut shell, &mut h);
+    h.click_on("pack name").key("cmd+a").type_text("Night: organ");
+    h.key("tab").key("cmd+a").type_text("Robin");
+    settle(&mut shell, &mut h);
+    h.click_on("I'm an organ donor.");
+    settle(&mut shell, &mut h);
+    picture(&mut h, "pack-make");
+    let dir = shell.desk.library.root().to_path_buf();
+    shell.answer(dir.join("Gift"));
+    h.click_on("Save it…");
+    settle(&mut shell, &mut h);
+    let file = dir.join("Gift.organ");
+    assert!(file.exists(), "{:?}", shell.desk.notices);
+    assert_eq!(crate::packs::maker(&shell.desk.library), "Robin");
+
+    // Somebody else drops it on their song, and keeps it.
+    let (mut shell, mut h) = home("friend", 0);
+    shell.desk.open(fixture::song(), None);
+    settle(&mut shell, &mut h);
+    let before = shell.desk.p.tracks.len();
+    h.event(innards_ui::Event::FilesDropped(vec![file.clone()]));
+    settle(&mut shell, &mut h);
+    assert!(h.find("donor card").is_some());
+    picture(&mut h, "pack-card");
+    h.click_on("Keep it");
+    settle(&mut shell, &mut h);
+    assert_eq!(shell.desk.p.tracks.len(), before, "nobody asked to add it");
+    let kept = shell.desk.packs.all().to_vec();
+    assert_eq!((kept.len(), kept[0].card.maker.as_str(), kept[0].card.donor), (1, "Robin", true));
+    assert_eq!(kept[0].organs[0].name, "Night: organ");
+    assert!(shell.browser_open);
+    settle(&mut shell, &mut h);
+    // Two of that name: the pack and what is in it.
+    picture(&mut h, "pack-browser");
+    let all: Vec<Rect> = h.names().filter(|n| n.0 == "Night: organ").map(|n| n.1).collect();
+    let row = all.iter().max_by(|a, b| a.y.total_cmp(&b.y)).expect("listed");
+    shell.desk.sel.track = None;
+    h.double_click(row.center());
+    settle(&mut shell, &mut h);
+    assert_eq!(shell.desk.p.tracks.len(), before + 1);
+    assert_eq!(shell.desk.can_undo(), Some("Add Night: organ"));
+    // A gift carries no strings.
+    let mut from = Vec::new();
+    shell.desk.p.devices().for_each(|d| crate::packs::origins(&d.patch, &mut from));
+    assert!(from.is_empty());
+
+    // Away with it again, after a second thought.
+    shell.desk.arrived.push_back(kept[0].path.clone());
+    settle(&mut shell, &mut h);
+    h.click_on("Remove it");
+    settle(&mut shell, &mut h);
+    assert_eq!(shell.desk.packs.all().len(), 1);
+    h.click_on("Yes, remove it");
+    settle(&mut shell, &mut h);
+    assert!(shell.desk.packs.all().is_empty() && file.exists());
+}
+
+#[test]
+fn nobody_donates_the_organs_of_others() {
+    let (mut shell, mut h) = home("strings", 0);
+    shell.desk.open(fixture::song(), None);
+    let dir = shell.desk.library.root().to_path_buf();
+    let file = crate::packs::tests::someone_elses(&dir, false);
+    let at = shell.desk.packs.keep(&shell.desk.library, &file).expect("kept");
+    shell.desk.sel.track = None;
+    shell.desk.put_organ(&at, 0, crate::desk::Room::Free);
+    let t = shell.desk.p.tracks.last().expect("track").clone();
+    assert_eq!((t.name.as_str(), t.inserts.len()), ("Door", 1));
+    assert!(shell.desk.p.samples.get("knock").is_some());
+    shell.desk.giving = Some(crate::desk::Giving::One(t.instrument.as_ref().expect("instrument").id));
+    settle(&mut shell, &mut h);
+    h.click_on("I'm an organ donor.");
+    settle(&mut shell, &mut h);
+    picture(&mut h, "pack-strings");
+    shell.answer(dir.join("Mine"));
+    h.click_on("Save it…");
+    settle(&mut shell, &mut h);
+    let o = innards_song::pack::Opened::at(&dir.join("Mine.organ")).expect("opens");
+    assert!(!o.card.donor);
+    assert_eq!(o.organs[0].chain.len(), 2);
+    assert_eq!(o.organs[0].chain[0].patch.meta.from, "“House” by Kim");
+}
+
+#[test]
+fn packs_fit_on_a_phone() {
+    let (mut shell, _) = home("donor-phone", 0);
+    let mut h = Headless::new(412, 860, 1.0).expect("headless");
+    shell.desk.open(fixture::song(), None);
+    let id = shell.desk.p.tracks.iter().find_map(|t| t.instrument.as_ref()).expect("instrument").id;
+    shell.desk.giving = Some(crate::desk::Giving::One(id));
+    settle(&mut shell, &mut h);
+    picture(&mut h, "pack-make-phone");
+    let dir = shell.desk.library.root().to_path_buf();
+    shell.answer(dir.join("Pocket"));
+    let window = h.ui().window();
+    h.move_to(window.center()).event(innards_ui::Event::Scroll { delta: vec2(0.0, -2000.0), precise: true });
+    settle(&mut shell, &mut h);
+    picture(&mut h, "pack-make-phone-end");
+    h.click_on("Save it…");
+    settle(&mut shell, &mut h);
+    shell.desk.arrived.push_back(dir.join("Pocket.organ"));
+    settle(&mut shell, &mut h);
+    picture(&mut h, "pack-card-phone");
+    let keep = at(&h, "Keep it");
+    assert!(keep.right() <= window.right() && keep.bottom() <= window.bottom());
+    h.click(keep.center());
+    settle(&mut shell, &mut h);
+    assert_eq!(shell.desk.packs.all().len(), 1);
+}

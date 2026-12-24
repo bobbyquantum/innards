@@ -3,11 +3,13 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use innards_content::factory;
 use innards_content::songs::Song;
 
 use crate::library::Saved;
+use crate::packs::Kept;
 use crate::parts::catalogue::Product;
 use crate::parts::synonyms;
 
@@ -17,22 +19,24 @@ pub enum Section {
     Instruments,
     Effects,
     Mine,
+    Packs,
     Samples,
     Files,
     Demos,
 }
 
 impl Section {
-    pub const ALL: [Self; 6] = [Self::Instruments, Self::Effects, Self::Mine, Self::Samples, Self::Files, Self::Demos];
+    pub const ALL: [Self; 7] = [Self::Instruments, Self::Effects, Self::Mine, Self::Packs, Self::Samples, Self::Files, Self::Demos];
     /// Browsers show no folders: files come in through the page.
     pub const SHOWN: &'static [Self] =
-        if innards_host::WEB { &[Self::Instruments, Self::Effects, Self::Mine, Self::Samples, Self::Demos] } else { &Self::ALL };
+        if innards_host::WEB { &[Self::Instruments, Self::Effects, Self::Mine, Self::Packs, Self::Samples, Self::Demos] } else { &Self::ALL };
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Instruments => "Instruments",
             Self::Effects => "Effects",
             Self::Mine => "Mine",
+            Self::Packs => "Packs",
             Self::Samples => "Samples",
             Self::Files => "Files",
             Self::Demos => "Demos",
@@ -50,6 +54,11 @@ pub enum Thing {
     File(PathBuf),
     Folder(PathBuf),
     Demo(&'static str),
+    Pack(PathBuf),
+    /// An instrument or effect of a pack, by its number there.
+    Organ { pack: PathBuf, i: usize },
+    /// A sound of a pack.
+    Packed { pack: PathBuf, name: String },
 }
 
 impl Thing {
@@ -78,6 +87,7 @@ pub struct Stock<'a> {
     /// `None` while still being made.
     pub products: Option<&'a [Product]>,
     pub own: &'a [Saved],
+    pub packs: &'a [Arc<Kept>],
     /// Samples of the open song that aren't factory ones.
     pub pool: Vec<String>,
     /// Folders and WAV files in the open folder.
@@ -95,6 +105,8 @@ pub struct Filter {
     pub favourites: bool,
     /// Unfolded devices.
     pub open: HashSet<&'static str>,
+    /// Folded packs.
+    pub folded: HashSet<PathBuf>,
     /// Search sections that are listed completely.
     pub all_of: HashSet<Section>,
 }
@@ -119,6 +131,7 @@ impl Filter {
         match self.section {
             Section::Instruments | Section::Effects => self.devices(s, stars, &mut out),
             Section::Mine => self.mine(s, stars, &mut out),
+            Section::Packs => self.packs(s, &mut out),
             Section::Samples => self.samples(s, stars, &mut out),
             Section::Files => files(s, &mut out),
             Section::Demos => {
@@ -193,6 +206,20 @@ impl Filter {
             out.push(Row::Note("Click a star to find something again here.".into()));
         }
         out.extend(liked);
+    }
+
+    fn packs(&self, s: &Stock, out: &mut Vec<Row>) {
+        for k in s.packs {
+            let open = !self.folded.contains(&k.path);
+            out.push(pack(k, Some(open)));
+            if open {
+                out.extend((0..k.organs.len()).map(|i| organ(k, i, 1)));
+                out.extend(k.sounds.iter().map(|n| packed(k, n, 1)));
+            }
+        }
+        if s.packs.is_empty() {
+            out.push(Row::Note("Packs that you keep appear here.".into()));
+        }
     }
 
     fn samples(&self, s: &Stock, stars: &BTreeSet<String>, out: &mut Vec<Row>) {
@@ -277,6 +304,16 @@ impl Filter {
         for d in s.own {
             add(Section::Mine, &d.name, "", own(d));
         }
+        for k in s.packs {
+            add(Section::Packs, &k.card.name, &k.card.maker, pack(k, None));
+            for (i, o) in k.organs.iter().enumerate() {
+                let kind = o.chain.first().map_or("", |d| &d.patch.meta.category);
+                add(Section::Packs, &o.name, &format!("{kind} {} {} {}", k.card.name, k.card.maker, o.words), found_in_pack(k, organ(k, i, 0)));
+            }
+            for n in &k.sounds {
+                add(Section::Packs, n, &format!("{} {}", k.card.name, k.card.maker), found_in_pack(k, packed(k, n, 0)));
+            }
+        }
         for n in &s.pool {
             add(Section::Samples, n, "", pool_sample(n));
         }
@@ -335,6 +372,36 @@ fn found_preset(p: &Product, q: &(&'static str, &'static [&'static str])) -> Row
 fn own(s: &Saved) -> Row {
     let thing = Thing::Own { name: s.name.clone(), path: s.path.clone() };
     Row::Thing { thing, text: s.name.clone(), detail: String::new(), depth: 0, expanded: None, hue: None }
+}
+
+fn pack(k: &Kept, expanded: Option<bool>) -> Row {
+    let thing = Thing::Pack(k.path.clone());
+    Row::Thing { thing, text: k.card.name.clone(), detail: k.card.maker.clone(), depth: 0, expanded, hue: Some(k.card.hue) }
+}
+
+fn organ(k: &Kept, i: usize, depth: usize) -> Row {
+    let o = &k.organs[i];
+    let device = o.chain.first();
+    let detail = match o.chain.len() {
+        0 | 1 => device.map_or(String::new(), |d| d.patch.meta.category.clone()),
+        2 => "with an effect".into(),
+        n => format!("with {} effects", n - 1),
+    };
+    let hue = device.map(|d| d.patch.meta.hue);
+    Row::Thing { thing: Thing::Organ { pack: k.path.clone(), i }, text: o.name.clone(), detail, depth, expanded: None, hue }
+}
+
+fn packed(k: &Kept, name: &str, depth: usize) -> Row {
+    let thing = Thing::Packed { pack: k.path.clone(), name: name.into() };
+    Row::Thing { thing, text: crate::parts::sample_name(name), detail: String::new(), depth, expanded: None, hue: Some(k.card.hue) }
+}
+
+/// Outside of its pack: says which one it is from.
+fn found_in_pack(k: &Kept, r: Row) -> Row {
+    match r {
+        Row::Thing { thing, text, depth, expanded, hue, .. } => Row::Thing { thing, text, detail: k.card.name.clone(), depth, expanded, hue },
+        other => other,
+    }
 }
 
 fn sample(r: &factory::Recipe) -> Row {

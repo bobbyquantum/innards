@@ -11,6 +11,10 @@ pub struct DevicePayload {
     pub preset: Option<String>,
 }
 
+/// One of a pack: the file, and its number in it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OrganPayload(pub std::path::PathBuf, pub usize);
+
 /// A device saved by the user.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UserDevicePayload(pub std::path::PathBuf);

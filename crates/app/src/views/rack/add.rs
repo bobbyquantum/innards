@@ -201,7 +201,7 @@ impl Adder {
             }
             Line::Device(i) => (self.stock[*i].patch.clone(), None),
             Line::Preset(i, k) => (self.stock[*i].patch.clone(), Some(&self.stock[*i].presets[*k])),
-            Line::Own(i) => match desk.library.load_device(&self.saved[*i].0) {
+            Line::Own(i) => match desk.load_own(&self.saved[*i].0) {
                 Ok(p) => (p, None),
                 Err(e) => return desk.complain(format!("Can't open {}: {e}", self.saved[*i].0.name)),
             },

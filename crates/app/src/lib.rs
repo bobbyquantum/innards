@@ -13,6 +13,7 @@ mod handover;
 pub mod history;
 pub mod library;
 pub mod notes;
+pub mod packs;
 pub mod parts;
 pub mod recovery;
 mod saving;

@@ -51,6 +51,8 @@ pub enum Act {
     Replace,
     /// Into the voice of the synth before it.
     Inside,
+    /// Into a file for others.
+    Give,
     Remove,
 }
 

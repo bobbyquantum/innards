@@ -18,7 +18,7 @@ use super::mixer::strip;
 use crate::desk::{Clipboard, Desk, Place};
 use crate::parts::catalogue::wants_instrument;
 use crate::parts::hand::Hand;
-use crate::parts::payload::{DevicePayload, UserDevicePayload};
+use crate::parts::payload::{DevicePayload, OrganPayload, UserDevicePayload};
 use crate::parts::plate::{Act, DeviceMove, Plates, Seat};
 use crate::parts::{dive, hue_of, track_icon};
 use add::{Adder, Purpose};
@@ -267,7 +267,8 @@ impl Rack {
         let moving = ui.dragged::<DeviceMove>().map(|d| d.0);
         let stock = ui.dragged::<DevicePayload>();
         let own = ui.dragged::<UserDevicePayload>();
-        let carrying = moving.is_some() || stock.is_some() || own.is_some();
+        let organ = ui.dragged::<OrganPayload>();
+        let carrying = moving.is_some() || stock.is_some() || own.is_some() || organ.is_some();
         let across = |p: &Placed| rect(p.r.x, p.row.0, p.r.w, p.row.1);
         // (insert index, x, the plate's part of the row)
         let mut turns = Vec::new();
@@ -314,12 +315,17 @@ impl Rack {
         let moved = ui.drop_target::<DeviceMove>("move", view);
         let stocked = ui.drop_target::<DevicePayload>("stock", view);
         let owned = ui.drop_target::<UserDevicePayload>("own", view);
-        let over = moved.over.is_some() || stocked.over.is_some() || owned.over.is_some();
+        let given = ui.drop_target::<OrganPayload>("organ", view);
+        let over = moved.over.is_some() || stocked.over.is_some() || owned.over.is_some() || given.over.is_some();
         let Some((at, x, r)) = near(moved.pointer) else { return };
         if over {
             let instrument = match (&moving, &stock) {
                 (Some(id), _) => desk.p.device(*id).is_some_and(|d| d.1.patch.inputs.is_empty()),
                 (_, Some(d)) => innards_devices::find(&d.id).is_some_and(|d| !d.is_effect()),
+                _ if organ.is_some() => {
+                    let kept = organ.as_ref().and_then(|o| Some(desk.packs.at(&o.0)?.organs.get(o.1)?.is_instrument()));
+                    kept.unwrap_or(false)
+                }
                 _ => false,
             };
             let first = placed.iter().find(|p| p.item == Item::Empty || matches!(p.item, Item::Device(id) if t.instrument.as_ref().is_some_and(|d| d.id == id)));
@@ -336,9 +342,12 @@ impl Rack {
         if let Some(d) = stocked.dropped {
             drop_stock(desk, t.id, at, &d);
         }
+        if let Some(o) = given.dropped {
+            desk.put_organ(&o.0, o.1, crate::desk::Room::At { track: t.id, at });
+        }
         if let Some(d) = owned.dropped {
             let saved = desk.library.devices().into_iter().find(|s| s.path == d.0);
-            match saved.map(|s| desk.library.load_device(&s)) {
+            match saved.map(|s| desk.load_own(&s)) {
                 Some(Ok(patch)) => add(desk, t.id, at, &patch, None),
                 Some(Err(e)) => desk.complain(format!("Can't open this device: {e}")),
                 None => desk.complain("This device is no longer in your library."),
@@ -367,6 +376,7 @@ impl Rack {
             Act::Inside => {
                 super::patch::inside::move_in(desk, id, None);
             }
+            Act::Give => desk.giving = Some(crate::desk::Giving::One(id)),
             Act::Remove => chain::remove(desk, id),
         }
     }

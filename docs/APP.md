@@ -215,6 +215,13 @@ drag); tests are in `shell/fingers.rs`.
   instrument with the tune is there with its live wiring. The controls go away
   after a while without the pointer; a tap brings them or sends them away. It
   leaves by itself when a command goes elsewhere.
+* **packs** — `packs.rs` is the shelf in the user's library and takes things out
+  of packs (a `Graft`: devices with their sounds); `shell/donor.rs` has the two
+  dialogs: making one, and the card of one that arrived or is kept. Whoever has
+  a pack file pushes it to `Desk::arrived`; whoever wants to make one sets
+  `Desk::giving`. The browser lists them in a section of their own. Devices
+  that the user saves with sounds of their own are `.organ` files, too. The
+  format and who owns what: `docs/FORMAT.md`.
 * **palette** — ⌘K: every command, device, preset, song, track by name.
 
 ## Checking

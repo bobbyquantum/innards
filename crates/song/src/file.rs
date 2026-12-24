@@ -37,6 +37,13 @@ const STEPS: &[Step] = &[];
 pub const VERSION: u32 = OLDEST + STEPS.len() as u32;
 /// This innards.
 pub const MADE_WITH: &str = env!("CARGO_PKG_VERSION");
+
+/// Is the innards that saved it newer than this one? Then there may be things
+/// in it that this one passes over, and that are gone once it saves the song.
+pub fn is_newer(made_with: &str) -> bool {
+    let parts = |v: &str| v.split(['.', '-', '+']).map(|n| n.parse::<u32>().unwrap_or(0)).chain([0; 3]).take(3).collect::<Vec<_>>();
+    parts(made_with) > parts(MADE_WITH)
+}
 pub const FACTORY: &str = "factory/";
 pub const EXTENSION: &str = "innards";
 /// The project itself, in its folder.
@@ -621,6 +628,12 @@ mod tests {
 
     fn level(dir: &Path) -> f32 {
         load(dir, |_| None).unwrap().samples.get("take").unwrap().left()[500]
+    }
+
+    #[test]
+    fn versions_are_compared_by_their_numbers() {
+        assert!(is_newer("999.0") && is_newer("999.1.0-beta"));
+        assert!(!is_newer("") && !is_newer(MADE_WITH) && !is_newer("0.2.0") && !is_newer("nonsense"));
     }
 
     #[test]
