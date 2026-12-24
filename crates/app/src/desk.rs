@@ -2110,7 +2110,7 @@ pub mod tests {
         std::fs::write(&bad, "RIFF").unwrap();
         d.recover(l);
         d.finish_jobs();
-        assert_eq!(d.p.missing.len(), 2);
+        assert_eq!(d.p.missing.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["hats", "take 1", "take 3"]);
         assert!(bad.exists());
         std::fs::rename(&away, dir.join("disk")).unwrap();
         d.save_again();

@@ -598,9 +598,9 @@ fn is_unheard_of(e: &std::io::Error) -> bool {
 }
 
 /// On a Mac, `sync_all` asks the drive to empty its own memory, too
-/// (`F_FULLFSYNC`), which by `man 2 fcntl` only HFS, FAT, UDF and APFS can do.
-/// The others, such as servers, answer that they don't know that. They know
-/// `fsync`, which sends them everything and tells if that failed.
+/// (`F_FULLFSYNC`), which `man 2 fcntl` promises for HFS, FAT, UDF and APFS only.
+/// Others, such as servers, may answer that they don't know that. They know
+/// `fsync`, which hands everything over and tells if that failed.
 #[cfg(target_vendor = "apple")]
 fn hand_over(f: &fs::File) -> std::io::Result<()> {
     use std::os::fd::AsRawFd;
