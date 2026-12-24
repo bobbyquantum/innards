@@ -2382,8 +2382,7 @@ pub mod tests {
     fn a_sound_that_was_away_comes_back_with_the_next_save() {
         let dir = folder("away");
         let mut d = Desk::offline_at(Library::at(&dir.join("library")));
-        let mut p = crate::fixture::song();
-        p.samples.insert("mine", Arc::new(Sample::mono("mine", 48_000.0, vec![0.25; 1000])));
+        let p = crate::fixture::song();
         let (song, away) = (dir.join("Song.innards"), dir.join("away"));
         file::save(&p, &song).unwrap();
         // It is opened while its sounds can't be read, as after a crash
@@ -2397,17 +2396,18 @@ pub mod tests {
         let other = dir.join("Other.innards");
         d.save(&other);
         d.finish_jobs();
-        assert!(!whole(&other) && d.notices.last().unwrap().text.contains("Can't find the sound “mine”"));
+        assert!(!whole(&other));
+        assert!(d.notices.last().unwrap().text.contains("Can't find the sound “hats”"), "{:?}", d.notices);
         std::fs::rename(&away, &song).unwrap();
         d.path = Some(song.clone());
         d.stamp = Stamp::of(&song);
         d.save_again();
         d.finish_jobs();
         assert!(whole(&song) && name_in(&song) == "Later");
-        assert!(d.p.missing.is_empty() && d.p.samples.get("mine").is_some(), "{:?}", d.notices);
+        assert!(d.p.missing.is_empty() && d.p.samples.get("hats").is_some(), "{:?}", d.notices);
         assert!(d.notices.last().unwrap().text.starts_with("Found the sound"));
         d.undo();
-        assert!(d.p.missing.is_empty() && d.p.samples.get("mine").is_some());
+        assert!(d.p.missing.is_empty() && d.p.samples.get("hats").is_some());
         let _ = std::fs::remove_dir_all(dir);
     }
 
