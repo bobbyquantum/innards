@@ -101,7 +101,7 @@ impl Packs {
         let to = all.find(free).ok_or("there is no name left for it")?;
         // Beside it first: a full disk must not cost the earlier one.
         let new = to.with_extension("new");
-        let done = fs::copy(file, &new).and_then(|_| fs::rename(&new, &to));
+        let done = fs::read(file).and_then(|data| fs::write(&new, data)).and_then(|()| fs::rename(&new, &to));
         if let Err(e) = done {
             let _ = fs::remove_file(&new);
             return Err(plain(&e));

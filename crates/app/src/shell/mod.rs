@@ -490,6 +490,7 @@ impl Shell {
         let found = match self.found.take() {
             Some(f) => f,
             None => {
+                self.desk.packs.look(&self.desk.library);
                 let entries = crate::parts::catalogue::entries(&self.desk);
                 let items = entries.iter().map(|e| e.item()).collect();
                 (entries, items)

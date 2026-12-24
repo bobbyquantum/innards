@@ -64,6 +64,8 @@ pub enum Entry {
     Device { id: &'static str, name: &'static str, category: &'static str, preset: Option<&'static str> },
     /// Saved by the user.
     Own(crate::library::Saved),
+    /// One of a pack that the user keeps.
+    Organ { pack: std::path::PathBuf, i: usize, name: String, from: String },
     Demo(&'static str),
     Track { id: u64, name: String },
 }
@@ -76,6 +78,7 @@ impl Entry {
                 None => (name.to_string(), "Add device".into(), super::category_icon(category)),
             },
             Entry::Own(s) => (s.name.clone(), "Add my device".into(), Icon::Star),
+            Entry::Organ { name, from, .. } => (name.clone(), format!("From {from}"), Icon::Organ),
             Entry::Demo(id) => (songs::find(id).map_or("", |s| s.title).into(), "Open demo".into(), Icon::Waveform),
             Entry::Track { name, .. } => (name.clone(), "Go to track".to_string(), Icon::Mixer),
         };
@@ -95,6 +98,7 @@ impl Entry {
         match self {
             Entry::Device { id, preset, .. } => desk.add_stock(id, *preset),
             Entry::Own(s) => desk.add_own(s),
+            Entry::Organ { pack, i, .. } => desk.put_organ(pack, *i, crate::desk::Room::Free),
             Entry::Demo(id) => desk.wishes.extend(songs::find(id).map(Wish::Demo)),
             Entry::Track { id, .. } => {
                 desk.select_track(*id);
@@ -118,6 +122,10 @@ pub fn entries(desk: &Desk) -> Vec<Entry> {
     if open {
         out.extend(desk.p.all_tracks().map(|t| Entry::Track { id: t.id, name: t.name.clone() }));
         out.extend(desk.library.devices().into_iter().map(Entry::Own));
+        for k in desk.packs.all() {
+            let organ = |(i, o): (usize, &innards_song::pack::Organ)| Entry::Organ { pack: k.path.clone(), i, name: o.name.clone(), from: k.card.name.clone() };
+            out.extend(k.organs.iter().enumerate().map(organ));
+        }
         out.extend(devices());
     }
     out
