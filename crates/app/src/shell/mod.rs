@@ -29,13 +29,18 @@ use crate::desk::{Desk, Dock, Place};
 use crate::parts::catalogue::Entry;
 use crate::parts::ear::Ear;
 use crate::views::Views;
+use crate::views::show::Show;
 
 const TOP_H: f32 = 44.0;
+/// Opens and closes the visualiser.
+const SHOW_KEY: &str = "cmd+shift+f";
 const DIVE_SECONDS: f64 = 0.34;
 
 pub struct Shell {
     pub desk: Desk,
     pub(crate) views: Views,
+    /// Takes the whole window while it is on.
+    pub show: Show,
     ear: Ear,
     keys: keys::Keys,
     strip: strip::Strip,
@@ -154,6 +159,7 @@ impl Shell {
             under: 0.0,
             desk,
             views: Views::default(),
+            show: Show::default(),
             ear: Ear::default(),
             keys: keys::Keys::default(),
             strip: Default::default(),
@@ -417,13 +423,17 @@ impl App for Shell {
         }
         self.ear.listen(&self.desk, ui.dt());
         self.keys.play(ui, &self.desk);
+        self.show.keys(ui, &self.desk);
         self.commands(ui);
 
         let r = ui.window();
         ui.p.film(r);
         self.shape = small::Shape::of(r);
         self.desk.dock_alone = self.shape != small::Shape::Full;
-        if self.desk.dock_alone {
+        if self.show.is_on(&self.desk) {
+            (self.under, self.piano_at) = (0.0, None);
+            ui.scope("show", |ui| self.show.show(ui, &mut self.desk, &self.ear));
+        } else if self.desk.dock_alone {
             self.small_frame(ui, r);
         } else {
             self.full_frame(ui, r);
@@ -435,7 +445,7 @@ impl App for Shell {
         self.palette(ui);
         self.about(ui);
         // One thing at a time.
-        if !self.story(ui, self.story_at) {
+        if !self.show.is_on(&self.desk) && !self.story(ui, self.story_at) {
             self.first_steps(ui, self.stage_at);
         }
         if let Some(at) = self.piano_at.filter(|_| self.desk.has_song()) {

@@ -11,9 +11,10 @@ use winit::event::{ElementState, Ime, MouseButton as WinitButton, MouseScrollDel
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
-use winit::window::{CursorIcon, Theme, Window, WindowId};
+use winit::window::{CursorIcon, Fullscreen, Theme, Window, WindowId};
 
 use crate::geom::{Rect, Vec2, vec2};
+use crate::shell::awake::Awake;
 use crate::shell::surface::Surface;
 use crate::shell::{App, Driver};
 use crate::ui::{Cursor, Event, Key, KeyEvent, Mods, MouseButton, SystemClipboard, Waker};
@@ -61,6 +62,7 @@ struct Shell<'a> {
     ime_on: bool,
     title: String,
     cursor: Cursor,
+    awake: Awake,
     /// Files that were dropped before we know where.
     dropped: Vec<PathBuf>,
     dropped_at: Option<Instant>,
@@ -91,6 +93,7 @@ pub fn run_window(app: &mut dyn App, options: WindowOptions) -> Result<()> {
         wake_at: None,
         ime_on: false,
         cursor: Cursor::Default,
+        awake: Awake::default(),
         dropped: Vec::new(),
         dropped_at: None,
         error: None,
@@ -145,6 +148,7 @@ impl Shell<'_> {
         let px = window.inner_size();
         let size = vec2(px.width as f32 / scale, px.height as f32 / scale);
         let now = 1.0 + self.start.elapsed().as_secs_f64();
+        self.driver.ui.set_full_screen(Some(window.fullscreen().is_some()));
         self.driver.run(self.app, size, scale, now);
         let drawn = self.surface.as_mut().is_none_or(|s| s.present(&mut self.driver, || window.pre_present_notify()));
         self.obey(el, &window, now);
@@ -180,6 +184,10 @@ impl Shell<'_> {
             let at = LogicalPosition::new(r.x, r.y);
             window.set_ime_cursor_area(at, LogicalSize::new(r.w.max(1.0), r.h));
         }
+        if let Some(on) = out.full_screen {
+            window.set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
+        }
+        self.awake.set(out.stay_awake);
         let zoom = out.zoom_window;
         if out.drag_window {
             // Not supported everywhere, and then there is nothing to do.

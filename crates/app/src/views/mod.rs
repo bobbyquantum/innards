@@ -9,6 +9,7 @@ pub mod patch;
 pub mod rack;
 pub mod roll;
 pub mod sample;
+pub mod show;
 pub mod zones;
 
 use std::path::PathBuf;

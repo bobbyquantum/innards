@@ -14,6 +14,7 @@ innards — a music studio you can open all the way down
   innards                          open the studio
   innards SONG.innards             open a project
   innards demo ID                  open a demo song and play it
+      --show                       in the visualiser
   innards demos                    list the demo songs
   innards devices [ID]             list devices, or one device's knobs, presets and wiring
   innards render SONG OUT.wav      bounce a project folder or demo song

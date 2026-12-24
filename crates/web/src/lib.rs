@@ -29,6 +29,8 @@ pub struct Studio {
     title: Option<String>,
     cursor: &'static str,
     typing: Option<[f32; 4]>,
+    full: Option<bool>,
+    awake: bool,
 }
 
 /// Say on the console what went wrong, before the program stops for good.
@@ -216,7 +218,7 @@ impl Studio {
         let target = Target(Arc::new(move || wgpu::SurfaceTarget::Canvas(canvas.get())));
         let page = Page::open(Shell::new(Desk::live()), target, (w, h), scale).await;
         let page = page.map_err(|e| JsError::new(&format!("{e:#}")))?;
-        Ok(Studio { page, title: None, cursor: "default", typing: None })
+        Ok(Studio { page, title: None, cursor: "default", typing: None, full: None, awake: false })
     }
 
     pub fn resize(&mut self, w: u32, h: u32, scale: f32) {
@@ -238,7 +240,8 @@ impl Studio {
         self.page.app.desk.studio.look_at(heard);
         let w = self.page.frame(now);
         self.title = w.title.or(self.title.take());
-        (self.cursor, self.typing) = (w.cursor, w.typing);
+        (self.cursor, self.typing, self.awake) = (w.cursor, w.typing, w.stay_awake);
+        self.full = w.full_screen.or(self.full.take());
         w.next
     }
 
@@ -266,6 +269,21 @@ impl Studio {
     /// A new title, once.
     pub fn title(&mut self) -> Option<String> {
         self.title.take()
+    }
+
+    /// Whether the page fills the screen; nothing if it can't.
+    pub fn is_full_screen(&mut self, on: Option<bool>) {
+        self.page.is_full_screen(on);
+    }
+
+    /// The wish to fill the screen or to stop that, once.
+    pub fn full_screen(&mut self) -> Option<bool> {
+        self.full.take()
+    }
+
+    /// Somebody watches: the screen should stay on.
+    pub fn stay_awake(&self) -> bool {
+        self.awake
     }
 
     pub fn cursor(&self) -> String {

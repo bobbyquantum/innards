@@ -4,7 +4,7 @@ use innards_song::TrackKind;
 use innards_ui::widgets::Palette;
 use innards_ui::{Command, Icon, Key, Ui};
 
-use super::Shell;
+use super::{SHOW_KEY, Shell};
 use super::dialogs::Ask;
 use crate::desk::{Dock, Place, Wish};
 
@@ -161,6 +161,9 @@ impl Shell {
         if ui.command(v("Browser").shortcut("cmd+b").icon(Icon::Search)) {
             self.browser_open = !self.browser_open;
             self.views.browser.find = self.browser_open;
+        }
+        if ui.command(v("Visualiser").shortcut(SHOW_KEY).icon(Icon::Eye)) {
+            self.show.toggle();
         }
         if ui.command(v("Dock").shortcut("cmd+j").icon(Icon::ChevronDown)) {
             self.dock_open = !self.dock_open;

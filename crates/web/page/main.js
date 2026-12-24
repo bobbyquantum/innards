@@ -217,6 +217,7 @@ class Program {
     if (now + 0.004 < Math.max(this.next, this.shown + gap)) return this.later(gap);
     const start = performance.now();
     this.studio.resize(...this.size());
+    if (document.fullscreenEnabled) this.studio.is_full_screen(!!document.fullscreenElement);
     const wait = this.studio.frame(now, maker.now());
     burn(start, slow);
     this.shown = now;
@@ -236,6 +237,11 @@ class Program {
 
   dress() {
     film.style.cursor = this.studio.cursor();
+    const full = this.studio.full_screen();
+    // Refused when no click or key was just before it; then all stays as it is.
+    if (full) document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+    else if (full === false && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    this.light(this.studio.stay_awake());
     const title = this.studio.title();
     if (title !== undefined) document.title = title === 'innards' ? title : `${title} – innards`;
     const at = this.studio.typing();
@@ -243,6 +249,21 @@ class Program {
       [typed.style.left, typed.style.top] = [`${at[0]}px`, `${at[1]}px`];
       if (document.activeElement !== typed) typed.focus({ preventScroll: true });
     } else if (document.activeElement === typed && !this.pasting) film.focus({ preventScroll: true });
+  }
+
+  // Keep the screen on while somebody watches. The browser lets go of it when
+  // the page is hidden, and may refuse, as to save the battery.
+  async light(on) {
+    if (on === !!this.lamp || !navigator.wakeLock) return;
+    if (!on) {
+      const lamp = this.lamp;
+      this.lamp = undefined;
+      return (await lamp)?.release();
+    }
+    if (document.visibilityState !== 'visible') return;
+    this.lamp = navigator.wakeLock.request('screen').catch(() => null);
+    const lamp = await this.lamp;
+    lamp?.addEventListener('release', () => (this.lamp = undefined));
   }
 
   note(ms) {
@@ -360,6 +381,7 @@ class Program {
       this.held.clear();
       s.focus_lost();
     });
+    this.on(document, 'fullscreenchange', () => this.soon());
     this.on(document, 'visibilitychange', () => {
       if (document.visibilityState === 'hidden') this.leave();
     });

@@ -97,6 +97,10 @@ pub(crate) struct Output {
     pub quit: bool,
     pub drag_window: bool,
     pub zoom_window: bool,
+    /// Fill the screen, or no longer.
+    pub full_screen: Option<bool>,
+    /// Somebody watches without touching anything.
+    pub stay_awake: bool,
 }
 
 /// Wakes the window from another thread, e.g. when the engine has news.
@@ -173,6 +177,7 @@ pub struct Ui {
     clipboard: Box<dyn Clipboard>,
     waker: Waker,
     titlebar: Rect,
+    full_screen: Option<bool>,
     pub(crate) out: Output,
 }
 
@@ -234,6 +239,7 @@ impl Ui {
             clipboard,
             waker,
             titlebar: Rect::ZERO,
+            full_screen: None,
             out: Output::default(),
         })
     }
@@ -565,6 +571,22 @@ impl Ui {
         } else if resp.pressed {
             self.out.drag_window = true;
         }
+    }
+    /// Does the window fill the screen? `None` where it never can.
+    pub fn full_screen(&self) -> Option<bool> {
+        self.full_screen
+    }
+    pub(crate) fn set_full_screen(&mut self, on: Option<bool>) {
+        self.full_screen = on;
+    }
+    /// Fill the screen, or stop that. In a web page only right after a click
+    /// or a key.
+    pub fn request_full_screen(&mut self, on: bool) {
+        self.out.full_screen = Some(on);
+    }
+    /// The screen stays on until a frame doesn't ask for it.
+    pub fn stay_awake(&mut self) {
+        self.out.stay_awake = true;
     }
     pub fn set_title(&mut self, title: impl Into<String>) {
         self.out.title = Some(title.into());

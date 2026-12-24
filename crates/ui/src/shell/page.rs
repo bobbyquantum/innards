@@ -57,6 +57,10 @@ pub struct Wants {
     /// Where text is being typed, if it is.
     pub typing: Option<[f32; 4]>,
     pub quit: bool,
+    /// Fill the screen, or no longer.
+    pub full_screen: Option<bool>,
+    /// Don't let the screen go dark.
+    pub stay_awake: bool,
 }
 
 impl<A: App> Page<A> {
@@ -96,6 +100,11 @@ impl<A: App> Page<A> {
         self.painting.load(Ordering::Relaxed) as f32 / 1000.0
     }
 
+    /// Whether the page fills the screen; `None` if it can't.
+    pub fn is_full_screen(&mut self, on: Option<bool>) {
+        self.driver.ui.set_full_screen(on);
+    }
+
     /// Draw; `now` is in seconds.
     pub fn frame(&mut self, now: f64) -> Wants {
         self.woken.store(false, Ordering::Relaxed);
@@ -116,6 +125,8 @@ impl<A: App> Page<A> {
             cursor: css(out.cursor),
             typing: out.ime.map(|r| [r.x, r.y, r.w, r.h]),
             quit: out.quit,
+            full_screen: out.full_screen,
+            stay_awake: out.stay_awake,
         }
     }
 

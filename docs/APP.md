@@ -198,6 +198,20 @@ drag); tests are in `shell/fingers.rs`.
   loop points, root key, stretch/pitch, "make instrument", "slice to pads".
   "Sing this with a voice" and "Make notes from this" (also in the menu of audio
   clips) work in the background: `sung.rs`, `Desk::hear`.
+* **show** — the visualiser (⇧⌘F, the eye in the top bar, "⋯" on a phone,
+  `innards demo ID --show`): the whole window is a stage. `score.rs` works out
+  once per change of the song what there will be to see: lanes, lines of lyrics,
+  who sings them, who has the tune. Everything after that depends only on the
+  playhead, so jumping about needs no memory. `stage.rs` is the floor: a ring
+  per track in its hue, voices inside, drums outside; notes come from the back
+  along both sides, sound at the side, and go out towards the front; the beam
+  there is the track's level, left and right, with its real waveform in it;
+  behind the floor stands the spectrum of the mix. `cast.rs` shows every voice
+  as a head (`parts/head.rs`) whose mouth follows its chip; whoever has the words
+  stands in the middle. `words.rs` sets the lyrics. When nobody sings, the
+  instrument with the tune is there with its live wiring. The controls go away
+  after a while without the pointer; a tap brings them or sends them away. It
+  leaves by itself when a command goes elsewhere.
 * **palette** — ⌘K: every command, device, preset, song, track by name.
 
 ## Checking

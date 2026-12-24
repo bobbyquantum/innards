@@ -772,3 +772,82 @@ fn a_view_that_breaks_leads_back_to_the_song() {
     h.click(back.center()).wait(300).frame(&mut shell);
     assert!(h.find("Close").is_some());
 }
+
+/// On stage with a song that sings.
+fn on_stage(name: &str, w: u32, h: u32, touch: bool) -> (Shell, Headless) {
+    let mut desk = Desk::offline();
+    desk.library = library(name, 0);
+    let song = innards_content::songs::find("pop").expect("a song that sings");
+    desk.open((song.build)(), None);
+    let mut shell = Shell::new(desk);
+    let mut view = Headless::new(w, h, 1.0).expect("headless");
+    if touch {
+        view.event(innards_ui::Event::Fingers(true));
+    }
+    view.wait(300).frame(&mut shell);
+    (shell, view)
+}
+
+fn play(shell: &mut Shell, h: &mut Headless, seconds: f32) {
+    for _ in 0..(seconds * 60.0) as usize {
+        shell.desk.run(1.0 / 60.0);
+        h.wait(17).frame(shell);
+    }
+}
+
+#[test]
+fn the_visualiser_opens_plays_and_lets_go() {
+    let (mut shell, mut h) = on_stage("stage", 1440, 900, false);
+    h.click_on("visualiser button").frame(&mut shell);
+    play(&mut shell, &mut h, 1.0);
+    assert!(shell.show.is_on(&shell.desk) && shell.desk.playing());
+    // Nothing of the studio is there to be hit by mistake.
+    assert!(h.find("visualiser button").is_none() && h.find("Leave visualiser").is_some());
+    // The controls go away, and come back when the pointer moves.
+    h.move_to(vec2(700.0, 400.0));
+    play(&mut shell, &mut h, 4.0);
+    assert!(h.find("Leave visualiser").is_none());
+    h.move_to(vec2(760.0, 420.0));
+    play(&mut shell, &mut h, 0.3);
+    let way = at(&h, "song position");
+    h.click(way.at(0.5, 0.5));
+    play(&mut shell, &mut h, 0.3);
+    let half = shell.desk.p.end() as f64 * 0.5;
+    assert!((shell.desk.now() / half - 1.0).abs() < 0.03, "{} is not the middle, {half}", shell.desk.now());
+    h.key("space").frame(&mut shell);
+    play(&mut shell, &mut h, 0.3);
+    assert!(!shell.desk.playing() && shell.show.is_on(&shell.desk));
+    h.key("escape").frame(&mut shell);
+    play(&mut shell, &mut h, 0.3);
+    assert!(!shell.show.is_on(&shell.desk) && h.find("visualiser button").is_some());
+    // And by the button, and by going elsewhere.
+    h.key("cmd+shift+f").frame(&mut shell);
+    play(&mut shell, &mut h, 0.3);
+    h.click_on("Leave visualiser").frame(&mut shell);
+    assert!(!shell.show.is_on(&shell.desk));
+    h.key("cmd+shift+f").frame(&mut shell);
+    play(&mut shell, &mut h, 0.3);
+    h.key("cmd+shift+m").frame(&mut shell);
+    play(&mut shell, &mut h, 0.3);
+    assert_eq!((shell.show.is_on(&shell.desk), shell.desk.place()), (false, &Place::Mixer));
+}
+
+#[test]
+fn a_tap_brings_the_controls_of_the_visualiser() {
+    let (mut shell, mut h) = on_stage("stage-touch", 412, 880, true);
+    shell.show.open();
+    play(&mut shell, &mut h, 4.0);
+    assert!(h.find("Leave visualiser").is_none());
+    h.tap(vec2(200.0, 300.0));
+    play(&mut shell, &mut h, 0.4);
+    let leave = at(&h, "Leave visualiser");
+    // Another tap puts them away.
+    h.tap(vec2(200.0, 300.0));
+    play(&mut shell, &mut h, 0.8);
+    assert!(h.find("Leave visualiser").is_none());
+    h.tap(vec2(200.0, 300.0));
+    play(&mut shell, &mut h, 0.4);
+    h.tap(leave.center());
+    play(&mut shell, &mut h, 0.3);
+    assert!(!shell.show.is_on(&shell.desk));
+}

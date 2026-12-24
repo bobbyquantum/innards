@@ -79,6 +79,23 @@ impl Ear {
         self.loud > 1e-4
     }
 
+    /// How loud it is from low to high, 0 to 1, in steps that are equally
+    /// wide to the ear.
+    pub fn bands(&self, out: &mut [f32]) {
+        let bins = self.spectrum.db.len() as f32;
+        let edge = |i: usize, n: usize| 45.0 * (12_000.0f32 / 45.0).powf(i as f32 / n as f32) / self.nyquist * bins;
+        let n = out.len();
+        for (i, x) in out.iter_mut().enumerate() {
+            let (a, b) = (edge(i, n), edge(i + 1, n));
+            let last = self.spectrum.db.len() - 1;
+            let (a, b) = ((a as usize).min(last), (b.ceil() as usize).min(last + 1));
+            let db = self.spectrum.db[a..b.max(a + 1)].iter().fold(-120.0f32, |m, x| m.max(*x));
+            // Music falls by about this much towards the top.
+            let tilt = 3.0 * (12_000.0f32 / 45.0).log2() * i as f32 / n as f32;
+            *x = if self.hears() { ((db + tilt + 62.0) / 50.0).clamp(0.0, 1.0) } else { 0.0 };
+        }
+    }
+
     pub fn draw(&self, ui: &mut Ui, r: Rect) {
         spectrum(&mut ui.p, r, &self.spectrum.db, self.nyquist, &SpectrumView::default(), NEUTRAL);
     }

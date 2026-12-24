@@ -5,7 +5,7 @@ use innards_ui::theme::{self, NEUTRAL};
 use innards_ui::widgets::{Button, Level, Meter, NumberField, Palette, Unit, ValueRange};
 use innards_ui::{Align, Icon, Rect, Response, Sense, Tip, Ui, rect, vec2};
 
-use super::Shell;
+use super::{SHOW_KEY, Shell};
 
 impl Shell {
     pub(super) fn top(&mut self, ui: &mut Ui, r: Rect) {
@@ -435,6 +435,12 @@ impl Shell {
         if b.show(ui, icon(&mut r)).clicked {
             self.browser_open = !self.browser_open;
         }
+        let b = Button::icon(Icon::Eye).tip_key("Visualiser", "The song as a stage: its lanes, its singers, its words.", SHOW_KEY);
+        let at = icon(&mut r);
+        ui.name("visualiser button", at);
+        if b.show(ui, at).clicked {
+            self.show.open();
+        }
         let (lo, hi) = self.keys.range();
         let tip = format!(
             "Letters play {} to {}. Z and X change the octave, C and V the strength.",
@@ -508,7 +514,7 @@ fn transport_w(cells: usize) -> f32 {
     TRANSPORT_W - readout_w(CELLS.len()) + readout_w(cells)
 }
 /// The buttons at the right with the load.
-const RIGHT_W: f32 = 178.0;
+const RIGHT_W: f32 = 210.0;
 
 /// A window of the readout that opens a menu.
 fn cell_button(ui: &mut Ui, name: &str, r: Rect, text: &str, tip: &str) -> Response {

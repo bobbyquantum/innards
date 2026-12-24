@@ -83,6 +83,9 @@ sounds come from this program, including the samples and the singers.
   correction from invisible to full robot, harmonies, vocoder, talkbox. A
   recording can be turned into notes and words for a singer, and `puppet` lets
   another singer follow your voice as you sing.
+* **A visualiser**: the song as a stage. Every track is a ring of light in its
+  colour, singers are heads that move their mouths, and the words light up as
+  they are sung.
 * **Circuits**: amplifiers, pedals, filters and drums simulated from schematics.
   Swap a capacitor or a transistor while the song plays and probe any wire.
 * **Samples**: record, trim, slice, stretch, loop, or turn into an instrument.
@@ -94,6 +97,8 @@ sounds come from this program, including the samples and the singers.
 | ![Devices of a track](docs/pictures/rack.jpg) | ![The mixer](docs/pictures/mixer.jpg) |
 | The front of a device, with its wiring behind glass | The mixer |
 
+![The visualiser: a song on stage](docs/pictures/show.jpg)
+
 ## Keys
 
 | | | | |
@@ -103,8 +108,8 @@ sounds come from this program, including the samples and the singers.
 | to the start | `enter` | devices, clip, mixer | `⌘1` `⌘2` `⌘3` |
 | loop | `l` | up one level | `esc` |
 | metronome | `k` | play with the letter keys | `⇧⌘K` |
-| undo / redo | `⌘Z` / `⇧⌘Z` | all keys | `?` |
-| hear yourself through a track | `⇧H` | | |
+| undo / redo | `⌘Z` / `⇧⌘Z` | visualiser | `⇧⌘F` |
+| hear yourself through a track | `⇧H` | all keys | `?` |
 
 `⌘K` finds every command, device, sound and song by name.
 

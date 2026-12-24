@@ -14,7 +14,7 @@ use crate::shell::Shell;
 pub const HELP: &str = "\
 innards shot PLACE OUT.png [options]
 
-  PLACE   home | song | mixer | clip[:CLIP] | track[:TRACK] | sample:NAME
+  PLACE   home | song | show | mixer | clip[:CLIP] | track[:TRACK] | sample:NAME
           patch[:TRACK/SUB/SUB…]     wiring of a track's instrument
           fx:TRACK/N[/SUB…]          wiring of its Nth effect (from 1)
           zones[:TRACK]              sounds on the keys of a track's sampler
@@ -122,6 +122,9 @@ pub fn command(args: &[String]) -> Result<()> {
         }
     }
     let mut shell = Shell::new(open(&args[0], &o)?);
+    if args[0] == "show" {
+        shell.show.open();
+    }
     shell.dock_open = o.dock != "none";
     shell.browser_open = o.browser;
     shell.browser_w = o.browser_w;
@@ -297,7 +300,7 @@ fn open(place: &str, o: &Options) -> Result<Desk> {
     desk.sel.clips = first_clip.into_iter().collect();
     let mut way = rest.split('/').filter(|s| !s.is_empty());
     let places = match kind {
-        "song" => vec![],
+        "song" | "show" => vec![],
         "mixer" => vec![Place::Mixer],
         "clip" => {
             let id = match way.next() {

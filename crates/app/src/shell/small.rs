@@ -249,9 +249,10 @@ impl Shell {
     /// Everything the bar at the top has on larger screens.
     fn small_menu(&mut self, ui: &mut Ui, toggle: bool, under: Rect) {
         const ROW: f32 = 44.0;
-        const ENTRIES: [(&str, &str, Icon); 8] = [
+        const ENTRIES: [(&str, &str, Icon); 9] = [
             ("Redo", "Redo", Icon::Redo),
             ("Save", "Save", Icon::Save),
+            ("Visualiser", "Visualiser", Icon::Eye),
             ("Browser", "Browser", Icon::Sampler),
             ("", "Find…", Icon::Search),
             ("About this song", "About", Icon::Info),

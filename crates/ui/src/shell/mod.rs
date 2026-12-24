@@ -2,6 +2,8 @@
 //! use the same driver, so what works in one works in the other.
 
 #[cfg(not(target_family = "wasm"))]
+mod awake;
+#[cfg(not(target_family = "wasm"))]
 mod headless;
 #[cfg(target_family = "wasm")]
 pub mod page;
