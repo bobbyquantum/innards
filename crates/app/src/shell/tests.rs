@@ -1045,7 +1045,8 @@ fn packs_fit_on_a_phone() {
     picture(&mut h, "pack-make-phone-end");
     h.click_on("Save it…");
     settle(&mut shell, &mut h);
-    shell.desk.arrived.push_back(dir.join("Pocket.organ"));
+    // As from the Finder.
+    shell.files_opened(&[dir.join("Pocket.organ")]);
     settle(&mut shell, &mut h);
     picture(&mut h, "pack-card-phone");
     let keep = at(&h, "Keep it");
