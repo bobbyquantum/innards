@@ -25,8 +25,9 @@ impl Default for Pose {
 
 impl Pose {
     /// From what the `throat` kernel tells.
-    pub fn read(t: &[f32], level: f32) -> Option<Self> {
-        let [jaw, tongue, lips, nose, shut] = *t.get(5..10)? else { return None };
+    pub fn read(t: &[f32]) -> Option<Self> {
+        let [jaw, tongue, lips, nose, shut, loud] = *t.get(5..11)? else { return None };
+        let level = loud * 4.0;
         let ok = [jaw, tongue, lips, nose, shut, level].iter().all(|v| v.is_finite());
         ok.then(|| Self { jaw, tongue, lips, nose, shut, level }.clamped())
     }
@@ -232,8 +233,8 @@ mod tests {
 
     #[test]
     fn nonsense_is_no_pose() {
-        assert!(Pose::read(&[0.0; 8], 0.0).is_none());
-        assert!(Pose::read(&[f32::NAN; 10], 0.0).is_none());
-        assert_eq!(Pose::read(&[9.0; 10], 0.0).map(|p| p.nose), Some(1.0));
+        assert!(Pose::read(&[0.0; 8]).is_none());
+        assert!(Pose::read(&[f32::NAN; 11]).is_none());
+        assert_eq!(Pose::read(&[9.0; 11]).map(|p| p.nose), Some(1.0));
     }
 }

@@ -31,7 +31,7 @@ pub const DEF: KernelDef = KernelDef {
         port("focus", 0.0, 0.0, 1.0, "joins the second and third resonance to one that whistles: overtone singing"),
     ],
     outputs: &["out"],
-    telemetry: "0–4 F1–F5 in Hz, 5 jaw, 6 tongue, 7 lips, 8 nose, 9 shut",
+    telemetry: "0–4 F1–F5 in Hz, 5 jaw, 6 tongue, 7 lips, 8 nose, 9 shut, 10 loudness of the last moments",
     make: |c, _| Box::new(Throat::new(c.sample_rate)),
 };
 
@@ -79,7 +79,8 @@ struct Throat {
     quiet: usize,
     steps: usize,
     fresh: bool,
-    seen: [f32; 10],
+    /// For pictures: resonances, mouth, and how loud it was lately.
+    seen: [f32; 11],
 }
 
 impl Throat {
@@ -114,7 +115,7 @@ impl Throat {
             quiet: 0,
             steps: 0,
             fresh: true,
-            seen: [0.0; 10],
+            seen: [0.0; 11],
         }
     }
 
@@ -129,7 +130,7 @@ impl Throat {
         self.shut.to(c[inp::SHUT].clamp(0.0, 1.0), n);
         self.shelf_gain.to(db_to_gain(3.0 + 9.0 * c[inp::BRIGHT].clamp(-2.0, 2.0)) - 1.0, n);
         let f = shape.freq;
-        self.seen = [f[0], f[1], f[2], f[3], f[4], c[3], c[4], c[5], c[6], c[7]];
+        self.seen = [f[0], f[1], f[2], f[3], f[4], c[3], c[4], c[5], c[6], c[7], self.seen[10]];
         self.steps += 1;
         if self.steps.is_multiple_of(64) {
             self.tract.check();
@@ -250,6 +251,9 @@ impl Kernel for Throat {
                 self.step(std::array::from_fn(|k| read(k, i)));
             }
         }
+        let peak = out.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        let fallen = self.seen[10] * exp2(-(out.len() as f32) / (0.015 * self.host_sr));
+        self.seen[10] = if fallen > 1e-6 { peak.max(fallen) } else { peak };
     }
 
     fn reset(&mut self) {
@@ -260,5 +264,31 @@ impl Kernel for Throat {
         let n = self.seen.len().min(out.len());
         out[..n].copy_from_slice(&self.seen[..n]);
         n
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tells_how_loud_it_is() {
+        let mut t = Throat::new(48_000.0);
+        let mut told = |sound: bool| {
+            let x: [f32; BLOCK] = std::array::from_fn(|i| if sound { i as f32 / BLOCK as f32 - 0.5 } else { 0.0 });
+            let mut peak = 0.0f32;
+            for _ in 0..48_000 / 4 / BLOCK {
+                let mut out = [0.0; BLOCK];
+                t.process(&[&x[..]], &mut [&mut out[..]]);
+                peak = out.iter().fold(peak, |m, v| m.max(v.abs()));
+            }
+            let mut v = [0.0; 16];
+            assert_eq!(t.telemetry(&mut v), 11);
+            (v[10], peak)
+        };
+        assert_eq!(told(false).0, 0.0);
+        let (loud, peak) = told(true);
+        assert!(loud > 0.05 && loud <= peak, "{loud} {peak}");
+        assert!(told(false).0 < 1e-3, "falls silent with the voice");
     }
 }

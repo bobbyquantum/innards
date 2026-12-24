@@ -1161,9 +1161,7 @@ impl Pic<'_> {
 
     /// The curve of the resonances, and the head they belong to.
     fn throat(&mut self) {
-        let loud = self.live.outs.first().copied().flatten().map_or(0.0, |x| x.iter().fold(0.0f32, |m, v| m.max(v.abs())));
-        let level = if loud.is_finite() { (loud * 4.0).min(1.0) } else { 0.0 };
-        let pose = Pose::read(self.live.telemetry, level).unwrap_or_default();
+        let pose = Pose::read(self.live.telemetry).unwrap_or_default();
         let r = self.r;
         let w = (r.h * 1.0).min(r.w * 0.5);
         head::draw(self.p, rect(r.x, r.y, w, r.h), &pose, self.h, self.live.time);

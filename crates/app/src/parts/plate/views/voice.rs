@@ -117,16 +117,14 @@ fn head(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut State, 
     let area = screen(ui, r);
     let mut out = [0.0; 16];
     let t = telemetry(desk, cx, s.source.as_ref(), &mut out).to_vec();
-    let mut x = [0.0; 1024];
-    if let Some(o) = s.source.as_ref().and_then(|s| s.outs.first()) {
-        desk.probe(cx.id, *o, &mut x);
-    }
-    let level = (super::peak(&x) * 4.0).min(1.0);
     let wide = area.w > area.h * 1.45;
     // Beside its label, not under it.
     let place = if wide { rect(area.x + 38.0, area.y, area.h, area.h) } else { area };
 
-    let mut to = Pose::read(&t, level).unwrap_or_default();
+    // The loudness, too, has to be that of what is heard, not of what was
+    // made last: players may work ahead.
+    let mut to = Pose::read(&t).unwrap_or_default();
+    let level = to.level;
     let find = |name: &str| s.params.iter().copied().find(|i| cx.a.specs[*i].name == name);
     let (tongue, jaw) = (find("tongue"), find("jaw"));
     if level < 0.01 {
