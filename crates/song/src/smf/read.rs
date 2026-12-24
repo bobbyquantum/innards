@@ -10,6 +10,8 @@ use crate::tempo::TempoMap;
 /// Nobody writes a song this big; a mistaken or evil file can be.
 const BIGGEST: usize = 64 << 20;
 const MOST_EVENTS: usize = 3_000_000;
+/// As many as the head of a file can count.
+const MOST_TRACKS: usize = u16::MAX as usize;
 const MOST_NOTES: usize = 500_000;
 const MOST_PARTS: usize = 128;
 const MOST_WORDS: usize = 100_000;
@@ -154,50 +156,73 @@ impl File {
         };
         let mut f = File { format: word(0), clock, tracks: Vec::new(), cut: false, crowded: false };
         let mut room = MOST_EVENTS;
+        let next = |b: &[u8]| b.windows(4).position(|w| w == b"MTrk");
+        // Something isn't as it should be. Often nothing is missing all the
+        // same: some programs miscount, and some files have a few bytes more
+        // at their end.
+        let mut odd = false;
         while !b.0.is_empty() {
+            let rest = b.0;
             let Some((id, len)) = b.chunk() else {
-                f.cut = true;
+                odd = true;
                 break;
             };
             if !id.iter().all(|c| (b' '..=b'~').contains(c)) {
-                // The chunk before was longer or shorter than it said.
-                match b.0.windows(4).position(|w| w == b"MTrk") {
-                    Some(i) => b.0 = &b.0[i..],
+                // The chunk before was longer than it said, so the next one may
+                // begin anywhere from here.
+                odd = true;
+                match next(rest) {
+                    Some(i) => b.0 = &rest[i..],
                     None => break,
                 }
                 continue;
             }
-            let body = &b.0[..len.min(b.0.len())];
-            f.cut |= body.len() < len && id == *b"MTrk";
-            b.0 = &b.0[body.len()..];
+            let from = b.0;
+            let body = &from[..len.min(from.len())];
+            b.0 = &from[body.len()..];
             if id == *b"MTrk" {
                 let mut t = Track::default();
-                f.cut |= !t.parse(Bytes(body), &mut room);
+                let (whole, left) = t.parse(Bytes(body), &mut room);
+                f.cut |= !whole;
+                match left {
+                    // Shorter than it said: the next one begins in what is left.
+                    Some(left) => {
+                        odd |= body.len() < len;
+                        let rest = &from[body.len() - left.len()..];
+                        if let Some(i) = next(&rest[..rest.len().min(left.len() + 3)]) {
+                            b.0 = &rest[i..];
+                        }
+                    }
+                    None => f.cut |= body.len() < len,
+                }
                 f.tracks.push(t);
-                if room == 0 {
+                if room == 0 || f.tracks.len() == MOST_TRACKS && !b.0.is_empty() {
                     f.crowded = true;
                     break;
                 }
             }
         }
+        f.cut |= odd && !f.crowded && f.tracks.len() < word(2) as usize;
         Ok(f)
     }
 }
 
 impl Track {
-    /// Whether it ends where it should.
-    fn parse(&mut self, mut b: Bytes, room: &mut usize) -> bool {
+    /// Whether all of its events are whole, and what follows its last one if it
+    /// says that this is the last.
+    fn parse<'a>(&mut self, mut b: Bytes<'a>, room: &mut usize) -> (bool, Option<&'a [u8]>) {
         let (mut at, mut port) = (0u64, 0u8);
         let mut heard = BTreeSet::new();
-        let whole = self.events(&mut b, room, &mut at, &mut port, &mut heard).is_some();
+        let ended = self.events(&mut b, room, &mut at, &mut port, &mut heard);
         self.events.extend(heard.into_iter().map(|c| (at, c, What::End)));
-        whole
+        (ended.is_some(), ended.filter(|e| *e).map(|_| b.0))
     }
 
-    /// `None` if the bytes end in the middle of something.
+    /// `None` if the bytes end in the middle of something; otherwise whether
+    /// there was an event that says that the track ends.
     fn events(
         &mut self, b: &mut Bytes, room: &mut usize, at: &mut u64, port: &mut u8, heard: &mut BTreeSet<u8>,
-    ) -> Option<()> {
+    ) -> Option<bool> {
         // A status byte is left out where it is the same as before.
         let mut running = 0u8;
         while !b.0.is_empty() && *room > 0 {
@@ -241,7 +266,7 @@ impl Track {
                     let len = b.number()? as usize;
                     let data = b.take(len)?;
                     if kind == meta::END {
-                        return Some(());
+                        return Some(true);
                     }
                     self.meta(*at, kind, data, port);
                     continue;
@@ -267,13 +292,13 @@ impl Track {
             heard.insert(chan);
             self.events.push((*at, chan, what));
         }
-        Some(())
+        Some(false)
     }
 
     fn meta(&mut self, at: u64, kind: u8, data: &[u8], port: &mut u8) {
         match (kind, data) {
             (meta::TEXT..=meta::MARKER, _) => {
-                let text = decode(&data[..data.len().min(LONGEST_TEXT)]);
+                let text = decode(data);
                 self.texts.push((at, kind, text));
             }
             (meta::PORT, [p, ..]) => *port = p & 0x0f,
@@ -306,14 +331,29 @@ impl Track {
 
 /// Files don't say how their text is written. What isn't UTF-8 is most
 /// likely from western Europe in the nineties.
-fn decode(b: &[u8]) -> String {
+fn decode(all: &[u8]) -> String {
+    let b = &all[..all.len().min(LONGEST_TEXT)];
+    let cut = b.len() < all.len();
     let b = b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(b);
     match std::str::from_utf8(b) {
         Ok(s) => s.into(),
-        // Cut in the middle of a sign, by us or by who wrote it.
-        Err(e) if e.error_len().is_none() => String::from_utf8_lossy(&b[..e.valid_up_to()]).into(),
-        Err(_) => b.iter().map(|c| *c as char).collect(),
+        // Cut in the middle of a sign, by us or by who wrote it. A single é
+        // at the end looks the same, so there must be a reason to think so.
+        Err(e) if e.error_len().is_none() && (cut || !b[..e.valid_up_to()].is_ascii()) => {
+            String::from_utf8_lossy(&b[..e.valid_up_to()]).into()
+        }
+        Err(_) => b.iter().map(|c| western(*c)).collect(),
     }
+}
+
+/// A sign as Windows wrote it (code page 1252): Latin-1, with quotes, dashes and
+/// a few letters where that has nothing to be seen.
+fn western(c: u8) -> char {
+    const MORE: [char; 32] = [
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', //
+        '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
+    ];
+    if (0x80..0xa0).contains(&c) { MORE[c as usize - 0x80] } else { c as char }
 }
 
 /// Text for one line: a name, a marker.
@@ -397,7 +437,8 @@ impl Line {
             };
             tick.clamp(0, LATEST as i128 * 2) as Tick + from
         };
-        let start = self.events.len();
+        // Only what is new is sorted: there may be thousands of patterns.
+        let (start, words, texts, signatures) = (self.events.len(), self.words.len(), self.texts.len(), self.signatures.len());
         for (i, t) in tracks.iter().enumerate() {
             let track = number(i);
             for (at, chan, what) in &t.events {
@@ -429,9 +470,34 @@ impl Line {
         }
         self.tempos.extend(tempos.iter().map(|(at, m)| (tick(*at), *m)).filter(|t| t.0 <= LATEST));
         self.events[start..].sort_by_key(|e| e.at);
-        self.signatures.sort_by_key(|s| s.0);
-        self.words.sort_by_key(|w| w.0);
-        self.texts.sort_by_key(|w| w.0);
+        self.signatures[signatures..].sort_by_key(|s| s.0);
+        self.words[words..].sort_by_key(|w| w.0);
+        self.texts[texts..].sort_by_key(|w| w.0);
+    }
+
+    /// The time signature that holds longest, and how often it changes.
+    fn signature(&self) -> (Option<(u8, u8)>, usize) {
+        // Of several at the same moment the last one counts, as for tempo.
+        let mut all: Vec<(Tick, (u8, u8))> = Vec::new();
+        for s in &self.signatures {
+            if all.last().is_some_and(|l| l.0 == s.0) {
+                all.pop();
+            }
+            all.push(*s);
+        }
+        let changes = all.windows(2).filter(|w| w[0].1 != w[1].1).count();
+        let mut long: Vec<((u8, u8), Tick)> = Vec::new();
+        for (i, (from, s)) in all.iter().enumerate() {
+            let to = all.get(i + 1).map_or(self.end, |n| n.0);
+            let time = (to - from).max(0);
+            match long.iter_mut().find(|l| l.0 == *s) {
+                Some(l) => l.1 += time,
+                None => long.push((*s, time)),
+            }
+        }
+        // Of two that hold as long, the first.
+        let best = long.into_iter().reduce(|a, b| if b.1 > a.1 { b } else { a });
+        (best.map(|b| b.0), changes)
     }
 
     fn tempo(&self, remarks: &mut Vec<String>) -> Vec<TempoPoint> {
@@ -459,12 +525,17 @@ impl Line {
     fn music(mut self, file: &File) -> Result<Music, String> {
         let mut m = Music::default();
         let mut remarks = Vec::new();
+        // What a pattern has after its last note lies in the next one.
+        self.tempos.sort_by_key(|t| t.0);
+        self.signatures.sort_by_key(|s| s.0);
+        self.words.sort_by_key(|w| w.0);
+        self.texts.sort_by_key(|t| t.0);
         m.tempo = self.tempo(&mut remarks);
-        m.signature = self.signatures.first().map(|s| s.1);
-        let others = self.signatures.windows(2).filter(|w| w[0].1 != w[1].1).count();
+        let (signature, others) = self.signature();
+        m.signature = signature;
         if others > 0 {
             let times = if others == 1 { "once".into() } else { format!("{others} times") };
-            remarks.push(format!("The time signature changes {times} in the file; a song here has one, so it has the first."));
+            remarks.push(format!("The time signature changes {times} in the file; a song here has one, so it has the one that holds longest."));
         }
         m.key = file.tracks.iter().find_map(|t| t.keys.first().copied());
         self.markers.sort_by_key(|x| x.tick);
@@ -572,13 +643,16 @@ impl Line {
             }
         }
         own.retain(|_, l| l.iter().any(|i| matches!(self.events[*i as usize].what, What::On { .. })));
-        if own.len() > MOST_PARTS {
-            remarks.push(format!("The file has {} parts: only the first {MOST_PARTS} are here.", own.len()));
-        }
         let mut parts = Vec::new();
+        let mut more = false;
         let mut room = MOST_NOTES;
         let mut wide = false;
-        for ((track, chan), mine) in own.into_iter().take(MOST_PARTS) {
+        for ((track, chan), mine) in own {
+            let left = MOST_PARTS - parts.len();
+            if left == 0 {
+                more = true;
+                break;
+            }
             // A track that sets its volume means itself. If it doesn't,
             // another one of the same channel may do it for both.
             let kinds: BTreeSet<Kind> = mine.iter().filter_map(|i| Kind::of(&self.events[*i as usize].what)).collect();
@@ -606,7 +680,12 @@ impl Line {
             }
             wide |= hand.wide;
             let exact = |at: Tick, key: u8| self.exact.get(&(track, at, key)).cloned();
-            parts.extend(hand.parts(track, &exact));
+            // One that changes its program is several.
+            more |= hand.voices.len() > left;
+            parts.extend(hand.parts(track, &exact, left));
+        }
+        if more {
+            remarks.push(format!("The file has more than {MOST_PARTS} parts: only the first {MOST_PARTS} are here."));
         }
         if room == 0 {
             remarks.push(format!("The file has more than {MOST_NOTES} notes: the rest is missing."));
@@ -838,7 +917,8 @@ impl Player {
         }
     }
 
-    fn parts(mut self, track: u16, exact: &dyn Fn(Tick, u8) -> Option<String>) -> Vec<Playing> {
+    /// One for each sound, `most` at most.
+    fn parts(mut self, track: u16, exact: &dyn Fn(Tick, u8) -> Option<String>, most: usize) -> Vec<Playing> {
         // Without an end of the track.
         let last = self.notes.iter().map(|n| n.1.end()).max().unwrap_or(0);
         self.silence(last);
@@ -858,7 +938,7 @@ impl Player {
             }
         }
         let mut out = Vec::new();
-        for (i, voice) in self.voices.iter().enumerate() {
+        for (i, voice) in self.voices.iter().enumerate().take(most) {
             let mut notes: Vec<Note> = self.notes.iter().filter(|n| n.0 == i).map(|n| n.1.clone()).collect();
             notes.sort_by_key(|n| (n.start, n.key));
             let from = notes.first().map_or(0, |n| n.start);

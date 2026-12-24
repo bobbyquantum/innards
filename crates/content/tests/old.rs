@@ -7,12 +7,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use innards_content::{factory, promise, songs};
 use innards_engine::{CompileOptions, compile::{ParamRegistry, compile}, file as device};
-use innards_song::{Project, file, zip};
+use innards_song::{Project, file, pack::Opened, zip};
 
-fn versions() -> Vec<PathBuf> {
+/// The folders of all versions that kept a file of this name.
+fn versions(with: &str) -> Vec<PathBuf> {
     let all = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/old")).expect("old files");
-    let all: Vec<_> = all.flatten().map(|d| d.path()).filter(|d| d.is_dir()).collect();
-    assert!(!all.is_empty());
+    let all: Vec<_> = all.flatten().map(|d| d.path()).filter(|d| d.join(with).is_file()).collect();
+    assert!(!all.is_empty(), "{with}");
     all
 }
 
@@ -36,7 +37,7 @@ fn everything_keeps_its_name_and_place() {
     let now = promise::names();
     let words = |l: &str| -> Vec<String> { l.split('\t').map(str::to_string).collect() };
     let now: Vec<Vec<String>> = now.lines().map(words).collect();
-    for v in versions() {
+    for v in versions("names.txt") {
         let old = std::fs::read_to_string(v.join("names.txt")).expect("names");
         let scales = |of: &[Vec<String>]| of.iter().filter(|w| w[0] == "scale").cloned().collect::<Vec<_>>();
         let old: Vec<Vec<String>> = old.lines().map(words).collect();
@@ -66,7 +67,7 @@ fn everything_keeps_its_name_and_place() {
 
 #[test]
 fn old_devices_open_and_run() {
-    for v in versions() {
+    for v in versions("devices.zip") {
         let all = zip::read(&std::fs::read(v.join("devices.zip")).expect("devices")).expect("a zip file");
         assert!(all.len() > 100);
         at_once(&all, |(name, text)| {
@@ -85,7 +86,7 @@ fn old_devices_open_and_run() {
 fn old_songs_open_and_sound_as_they_did() {
     let dir = std::env::temp_dir().join(format!("innards-old-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a folder");
-    for v in versions() {
+    for v in versions("sounds.txt") {
         let sounds = std::fs::read_to_string(v.join("sounds.txt")).expect("sounds");
         let ids: Vec<&str> = sounds.lines().step_by(3).filter_map(|l| l.split('\t').next()).collect();
         assert!(ids.len() >= 18);
@@ -111,6 +112,36 @@ fn old_songs_open_and_sound_as_they_did() {
         });
     }
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// What is in a zip file, with its text as text.
+fn parts(z: &[u8]) -> (String, Vec<(String, Vec<u8>)>) {
+    let (text, sounds): (Vec<_>, Vec<_>) = zip::read(z).expect("a zip file").into_iter().partition(|f| f.0.ends_with(".ron"));
+    (String::from_utf8(text[0].1.clone()).expect("text"), sounds)
+}
+
+/// Everything that can be saved is still read as what it was. A field that has
+/// another name now would be read as its default, without a word.
+#[test]
+fn nothing_in_old_songs_and_packs_is_passed_over() {
+    let same = |what: &str, is: &[u8], was: &[u8]| {
+        let ((is, sounds), (was, old_sounds)) = (parts(is), parts(was));
+        for (i, (a, b)) in is.lines().zip(was.lines()).enumerate() {
+            assert_eq!(a, b, "{what}, line {i}");
+        }
+        assert!(is == was && sounds == old_sounds, "{what}");
+    };
+    for v in versions("song.innards") {
+        let p = file::load(&v.join("song.innards"), factory::get).unwrap_or_else(|e| panic!("{e}"));
+        assert!(p.missing.is_empty(), "{:?}", p.missing);
+        assert_eq!(Some(p.made_with.as_ref()), v.file_name());
+        same("the song", &file::pack(&p).expect("packed"), &file::pack(&promise::song()).expect("packed"));
+        for (name, pack) in promise::packs() {
+            let old = Opened::at(&v.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(Some(old.made_with.as_ref()), v.file_name());
+            same(name, &old.whole().bytes().expect("packed"), &pack.bytes().expect("packed"));
+        }
+    }
 }
 
 /// They were left out of the files, being large.

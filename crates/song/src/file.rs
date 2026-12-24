@@ -60,6 +60,12 @@ pub fn is_song(at: &Path) -> bool {
     }
 }
 
+/// Is this a place that belongs to a song, so that it can be saved there
+/// again? A zip file that it came in may have other things in it.
+pub fn has_place(at: &Path) -> bool {
+    fs::is_folder(at) || at.extension().is_some_and(|x| x.eq_ignore_ascii_case(EXTENSION))
+}
+
 /// The song that is meant by the file `project.ron` of a folder.
 pub fn whole(at: PathBuf) -> PathBuf {
     match at.parent() {
@@ -140,7 +146,7 @@ impl Packed {
     }
 
     fn find(&self, name: &str) -> Option<usize> {
-        self.zip.names().iter().position(|n| n.strip_prefix(&self.above) == Some(name))
+        self.zip.find(&format!("{}{name}", self.above))
     }
 
     fn get(&mut self, name: &str) -> Option<Vec<u8>> {
@@ -216,7 +222,9 @@ struct OnlyDevices {
 /// innards that did. `steps` are those of its kind of file, from `oldest` on.
 pub(crate) fn present<'a>(text: &'a str, name: &str, oldest: u32, steps: &[Step]) -> Result<(Cow<'a, str>, String), String> {
     let damaged = |line: usize| format!("its file {name} is damaged in line {line}");
-    let head: Head = ron::from_str(text).map_err(|e| damaged(e.span.start.line))?;
+    let mut head: Head = ron::from_str(text).map_err(|e| damaged(e.span.start.line))?;
+    // People get to read it, whoever wrote it.
+    head.made_with = head.made_with.chars().filter(|c| !c.is_control()).take(40).collect();
     readable(head.version, oldest, oldest + steps.len() as u32)?;
     readable(head.wiring, wiring::OLDEST, wiring::FORMAT_VERSION)?;
     if head.version == oldest + steps.len() as u32 && head.wiring == wiring::FORMAT_VERSION {
@@ -228,9 +236,15 @@ pub(crate) fn present<'a>(text: &'a str, name: &str, oldest: u32, steps: &[Step]
     Ok((tree.to_string().into(), head.made_with))
 }
 
+/// Read the text of a file that `made_with` wrote. What a newer innards made
+/// may have things in it that this one has no name for: then it isn't damaged.
+pub(crate) fn read_made<T: serde::de::DeserializeOwned>(text: &str, name: &str, made_with: &str) -> Result<T, String> {
+    read_with_devices(text, name).map_err(|e| if is_newer(made_with) { wiring::NEWER.into() } else { e })
+}
+
 /// Read a text whose devices are written as names of what is in its field
 /// `devices`.
-pub(crate) fn read_with_devices<T: serde::de::DeserializeOwned>(text: &str, name: &str) -> Result<T, String> {
+fn read_with_devices<T: serde::de::DeserializeOwned>(text: &str, name: &str) -> Result<T, String> {
     let err = |e: ron::error::SpannedError| format!("its file {name} is damaged in line {}", e.span.start.line);
     let devices = ron::from_str::<OnlyDevices>(text).map_err(err)?.devices;
     let mut reader = LibraryReader::new(&devices);
@@ -348,7 +362,7 @@ pub fn from_text(
     mut sample: impl FnMut(&str, Option<&str>) -> Option<Arc<Sample>>,
 ) -> Result<Project, String> {
     let (text, made_with) = present(text, FILE, OLDEST, STEPS)?;
-    let loaded: Loaded = read_with_devices(&text, FILE)?;
+    let loaded: Loaded = read_made(&text, FILE, &made_with)?;
     let mut p = loaded.project;
     p.repair();
     p.made_with = made_with;
@@ -410,15 +424,16 @@ fn write_either(p: &Project, at: &Path, ready: impl FnOnce() -> Result<(), Refus
 
 /// The song as one file, in memory.
 pub fn pack(p: &Project) -> Result<Vec<u8>, String> {
-    pack_into(&to_text(p)?, p, Vec::new())
-}
-
-fn pack_into<W: std::io::Write>(text: &str, p: &Project, to: W) -> Result<W, String> {
-    pack_all(FILE, text, &p.samples, to)
+    pack_all(FILE, &to_text(p)?, &p.samples, Vec::new())
 }
 
 /// A text and the sounds that go with it.
 pub(crate) fn pack_all<W: std::io::Write>(main: &str, text: &str, samples: &SamplePool, to: W) -> Result<W, String> {
+    fill(main, text, samples, to)?.finish()
+}
+
+/// The same, with room for more.
+fn fill<W: std::io::Write>(main: &str, text: &str, samples: &SamplePool, to: W) -> Result<zip::Writer<W>, String> {
     let mut z = zip::Writer::new(to);
     z.put(main, text.as_bytes())?;
     // In order, so that the same song is the same file.
@@ -428,7 +443,29 @@ pub(crate) fn pack_all<W: std::io::Write>(main: &str, text: &str, samples: &Samp
         s.write_wav(&mut wav)?;
         z.put(&format!("{SAMPLES}/{}", file_name(name, s)), wav.get_ref())?;
     }
-    z.finish()
+    Ok(z)
+}
+
+/// Sounds that couldn't be read may still be in the file `old`, which is about
+/// to be replaced: they go along as they are. A damaged one can perhaps be
+/// rescued, and others were only out of reach when the song was opened.
+fn carry_over<W: std::io::Write>(p: &Project, old: &Path, to: &mut zip::Writer<W>) -> Result<(), String> {
+    let gone = p.missing.iter().filter(|d| p.samples.get(&d.name).is_none());
+    let gone: Vec<&SampleDef> = gone.filter(|d| d.plain_file().is_some()).collect();
+    if gone.is_empty() || !fs::is_there(old) {
+        return Ok(());
+    }
+    let Ok(mut old) = Packed::open(old) else { return Ok(()) };
+    for d in gone {
+        let name = format!("{SAMPLES}/{}", d.plain_file().unwrap_or_default());
+        // What isn't there either is really missing.
+        let Some(i) = old.find(&name).filter(|_| !to.has(&name)) else { continue };
+        let raw = old.zip.raw(i).map_err(|e| {
+            format!("the sound “{}” in the old file would be lost ({e}). Save the song under another name, and keep the old file", d.name)
+        })?;
+        to.put_raw(&name, &raw)?;
+    }
+    Ok(())
 }
 
 fn write_one(p: &Project, at: &Path, ready: impl FnOnce() -> Result<(), Refused>) -> Result<Stamp, Refused> {
@@ -439,7 +476,9 @@ fn write_one(p: &Project, at: &Path, ready: impl FnOnce() -> Result<(), Refused>
     let mut refused = None;
     let done = replace(at, |tmp| {
         let file = fs::File::create(tmp).map_err(|e| plain(&e))?;
-        pack_into(&text, p, BufWriter::new(file))?;
+        let mut z = fill(FILE, &text, &p.samples, BufWriter::new(file))?;
+        carry_over(p, at, &mut z)?;
+        z.finish()?;
         ready().map_err(|r| {
             refused = Some(r);
             String::new()
@@ -455,6 +494,10 @@ fn write_one(p: &Project, at: &Path, ready: impl FnOnce() -> Result<(), Refused>
 /// Save a project where it came from. It isn't put in place of what others
 /// did: `known` is the stamp from when it was opened or saved last.
 pub fn save_again(p: &Project, dir: &Path, known: Option<Stamp>) -> Result<Stamp, Refused> {
+    // A zip file can have more in it than the song.
+    if fs::is_there(dir) && !has_place(dir) {
+        return Err(Refused::Failed("the file it came in isn't one of innards. Save it under a name of its own".into()));
+    }
     let look = || match Stamp::of(dir) {
         // What is on a disk that isn't connected must not be made anew.
         None if !fs::is_there(dir) => Err(Refused::Gone),
@@ -531,7 +574,7 @@ pub fn replace(path: &Path, write: impl FnOnce(&Path) -> Result<(), String>) -> 
     tmp.push(format!(".{}.tmp", innards_host::process_id()));
     let tmp = Path::new(&tmp);
     let done = write(tmp).and_then(|_| {
-        let put = || fs::File::open(tmp)?.sync_all().and_then(|_| fs::rename(tmp, path));
+        let put = || settle(&fs::File::open(tmp)?).and_then(|_| fs::rename(tmp, path));
         put().map_err(|e: std::io::Error| plain(&e))
     });
     if done.is_err() {
@@ -541,13 +584,75 @@ pub fn replace(path: &Path, write: impl FnOnce(&Path) -> Result<(), String>) -> 
     done
 }
 
+/// Wait until a file is on the disk, as far as the disk can tell.
+pub(crate) fn settle(f: &fs::File) -> std::io::Result<()> {
+    f.sync_all().or_else(|e| if is_unheard_of(&e) { hand_over(f) } else { Err(e) })
+}
+
+/// Does this say that a disk doesn't know the question, and not that something
+/// went wrong? Codes as in `sys/errno.h`; std has no names for most of them.
+fn is_unheard_of(e: &std::io::Error) -> bool {
+    // EINVAL, ENOTTY, ENOTSUP, EOPNOTSUPP
+    let known = cfg!(target_vendor = "apple") && matches!(e.raw_os_error(), Some(22 | 25 | 45 | 102));
+    known || e.kind() == std::io::ErrorKind::Unsupported
+}
+
+/// On a Mac, `sync_all` asks the drive to empty its own memory, too
+/// (`F_FULLFSYNC`), which `man 2 fcntl` promises for HFS, FAT, UDF and APFS only.
+/// Others, such as servers, may answer that they don't know that. They know
+/// `fsync`, which hands everything over and tells if that failed.
+#[cfg(target_vendor = "apple")]
+fn hand_over(f: &fs::File) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    unsafe extern "C" {
+        fn fsync(file: std::ffi::c_int) -> std::ffi::c_int;
+    }
+    loop {
+        // SAFETY: the file is open for as long as it is borrowed.
+        if unsafe { fsync(f.as_raw_fd()) } == 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        match e.kind() {
+            std::io::ErrorKind::Interrupted => {}
+            // Then nobody can know more than that it was written and closed.
+            _ if is_unheard_of(&e) => return Ok(()),
+            _ => return Err(e),
+        }
+    }
+}
+
+/// Elsewhere `sync_all` is `fsync` already.
+#[cfg(not(target_vendor = "apple"))]
+fn hand_over(_: &fs::File) -> std::io::Result<()> {
+    Ok(())
+}
+
 /// Read a song. `factory` supplies generated samples by name.
 pub fn load(at: &Path, factory: impl FnMut(&str) -> Option<Arc<Sample>>) -> Result<Project, String> {
     load_beside(at, None, factory)
 }
 
+/// Does a copy that [`save_beside`] made have files of sounds that couldn't be
+/// read? Then nobody else has them.
+pub fn holds_missing(copy: &Path, p: &Project) -> bool {
+    p.missing.iter().filter_map(SampleDef::plain_file).any(|f| fs::is_there(&copy.join(SAMPLES).join(f)))
+}
+
 /// Read what [`save_beside`] wrote.
 pub fn load_beside(
+    at: &Path,
+    other: Option<&Path>,
+    factory: impl FnMut(&str) -> Option<Arc<Sample>>,
+) -> Result<Project, String> {
+    let held = size(at).saturating_add(other.map_or(0, size));
+    load_within(zip::most(held), at, other, factory)
+}
+
+/// `room` is how many bytes of sound are read at most: a small file can claim
+/// to have any number of long sounds in it, or name one of them again and again.
+fn load_within(
+    mut room: u64,
     at: &Path,
     other: Option<&Path>,
     mut factory: impl FnMut(&str) -> Option<Arc<Sample>>,
@@ -556,9 +661,10 @@ pub fn load_beside(
     let mut places = [Sounds::of(at), other.and_then(Sounds::of)];
     from_text(&text, |name, file| match file {
         // Only names, no paths: a project can't reach out of its folder.
-        Some(f) if Path::new(f).file_name().is_some_and(|n| n == f) => {
-            places.iter_mut().flatten().find_map(|p| p.read(f)).map(Arc::new)
-        }
+        Some(f) if Path::new(f).file_name().is_some_and(|n| n == f) => places.iter_mut().flatten().find_map(|p| {
+            room = room.checked_sub(p.size(f)?)?;
+            p.read(f).map(Arc::new)
+        }),
         Some(_) => None,
         None => factory(name),
     })
@@ -830,6 +936,96 @@ mod tests {
         assert_eq!(level(&dir.0), 0.25);
     }
 
+    /// Like the one before, but a file that is replaced as a whole.
+    #[test]
+    fn what_cannot_be_read_stays_in_the_file() {
+        let (dir, at) = temp("one-missing");
+        let mut p = song(0.25);
+        p.samples.insert("gone", tone(0.5));
+        p.samples.insert("fine", tone(0.75));
+        let files: Vec<String> = ["take", "gone"].iter().map(|n| format!("{SAMPLES}/{}", file_name(n, p.samples.get(n).unwrap()))).collect();
+        save(&p, &at).unwrap();
+        // One is damaged, one isn't there at all.
+        let mut all = zip::read(&std::fs::read(&at).unwrap()).unwrap();
+        all.retain(|f| f.0 != files[1]);
+        let mut bytes = zip::write(&all).unwrap();
+        let sound = &all.iter().find(|f| f.0 == files[0]).unwrap().1;
+        let from = bytes.windows(sound.len()).position(|w| w == sound).unwrap();
+        bytes[from + 2000] ^= 1;
+        std::fs::write(&at, &bytes).unwrap();
+        for _ in 0..3 {
+            let mut p = load(&at, |_| None).unwrap();
+            assert_eq!(p.missing.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["gone", "take"]);
+            p.name.push('!');
+            save_again(&p, &at, Stamp::of(&at)).unwrap();
+        }
+        let mut z = zip::Reader::new(Cursor::new(std::fs::read(&at).unwrap())).unwrap();
+        let i = z.find(&files[0]).expect("still there");
+        assert!(z.get(i).is_err() && z.find(&files[1]).is_none() && z.names().len() == 3);
+        // Whoever knows how can rescue it.
+        let mut bytes = std::fs::read(&at).unwrap();
+        let from = bytes.windows(1000).position(|w| *w == sound[..1000]).unwrap();
+        bytes[from + 2000] ^= 1;
+        std::fs::write(&at, bytes).unwrap();
+        assert_eq!(level(&at), 0.25);
+        // If it can't be told where it is, the file isn't replaced.
+        let mut bytes = std::fs::read(&at).unwrap();
+        let head = bytes.windows(4).enumerate().filter(|w| w.1 == b"PK\x03\x04").nth(2).unwrap().0;
+        bytes[head] = 0;
+        bytes[from + 2000] ^= 1;
+        std::fs::write(&at, &bytes).unwrap();
+        let p = load(&at, |_| None).unwrap();
+        assert_eq!(p.missing.len(), 2);
+        assert!(matches!(save_again(&p, &at, None), Err(Refused::Failed(e)) if e.contains("take")));
+        assert_eq!(std::fs::read(&at).unwrap(), bytes);
+        save(&p, &dir.0.join("other.innards")).unwrap();
+    }
+
+    #[test]
+    fn a_file_with_other_things_in_it_is_not_replaced() {
+        let (dir, _) = temp("strange");
+        let at = dir.0.join("band.zip");
+        save(&song(0.25), &at.with_extension("innards")).unwrap();
+        std::fs::rename(at.with_extension("innards"), &at).unwrap();
+        let was = std::fs::read(&at).unwrap();
+        assert!(!has_place(&at) && has_place(&dir.0) && has_place(Path::new("a/SONG.INNARDS")));
+        assert!(matches!(save_again(&song(0.5), &at, Stamp::of(&at)), Err(Refused::Failed(_))));
+        assert_eq!(std::fs::read(&at).unwrap(), was);
+    }
+
+    #[test]
+    fn one_sound_named_again_and_again_does_not_fill_the_memory() {
+        let (_dir, at) = temp("again");
+        let p = song(0.25);
+        let text = to_text(&p).unwrap();
+        let from = text.find("samples: [").unwrap() + 10;
+        let to = from + text[from..].find("\n    ],").unwrap();
+        let more: String = (0..50).map(|i| text[from..to].replacen("\"take\"", &format!("\"take {i}\""), 1)).collect();
+        let text = format!("{}{more}{}", &text[..to], &text[to..]);
+        std::fs::write(&at, pack_all(FILE, &text, &p.samples, Vec::new()).unwrap()).unwrap();
+        assert_eq!(load(&at, |_| None).unwrap().samples.len(), 51);
+        let one = Sounds::of(&at).unwrap().size(&file_name("take", &tone(0.25))).unwrap();
+        let q = load_within(one * 10 + 5, &at, None, |_| None).unwrap();
+        assert_eq!((q.samples.len(), q.missing.len()), (10, 41));
+    }
+
+    /// Network shares and the like don't know the question whether a file is
+    /// on the disk for good. Songs can be saved there all the same.
+    #[test]
+    fn a_disk_that_cannot_tell_is_no_failure() {
+        let e = std::io::Error::from_raw_os_error;
+        // EIO, ENOSPC, EROFS, EDQUOT: something did go wrong.
+        assert!([5, 28, 30, 69].iter().all(|n| !is_unheard_of(&e(*n))));
+        #[cfg(target_os = "macos")]
+        {
+            assert!([22, 25, 45, 102].iter().all(|n| is_unheard_of(&e(*n))));
+            // One place on every Mac that answers like that.
+            let dev = std::fs::File::open("/dev").unwrap();
+            assert!(is_unheard_of(&dev.sync_all().unwrap_err()));
+            settle(&dev).unwrap();
+        }
+    }
+
     #[test]
     fn any_name_can_be_saved() {
         let dir = Folder::new("names");
@@ -858,6 +1054,12 @@ mod tests {
         let better = text.replace(&format!("wiring: {}", wiring::FORMAT_VERSION), "wiring: 99");
         assert_ne!(text, better);
         assert!(from_text(&better, |_, _| None).unwrap_err().contains("newer version"));
+        // One that is laid out the same, but has something in it that is new.
+        let odd = text.replacen("kind: Audio", "kind: Hologram", 1);
+        assert_ne!(text, odd);
+        assert!(from_text(&odd, |_, _| None).unwrap_err().contains("damaged"));
+        let odd = odd.replacen(&format!("made_with: \"{MADE_WITH}\""), "made_with: \"999.0\"", 1);
+        assert_eq!(from_text(&odd, |_, _| None).unwrap_err(), wiring::NEWER);
     }
 
     #[test]

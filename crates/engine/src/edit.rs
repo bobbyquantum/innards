@@ -115,6 +115,8 @@ impl Patch {
             return None;
         }
         let mut inner = Patch { name: name.into(), ..Default::default() };
+        // Whoever's work this is, it stays that when it leaves as a part.
+        inner.meta.from = self.meta.from.clone();
         inner.nodes = self.nodes.iter().filter(|n| set.contains(&n.id)).cloned().collect();
         let place: Vec<[f32; 2]> = inner.nodes.iter().filter_map(|n| n.pos).collect();
         let n = place.len().max(1) as f32;
@@ -191,6 +193,12 @@ impl Patch {
                     add.push(Edge { from, to: port(map[&e.to.node], e.to.port) });
                 }
                 _ => {}
+            }
+        }
+        // Whose work was in it is in this one now.
+        for o in &inner.meta.from {
+            if !self.meta.from.contains(o) {
+                self.meta.from.push(o.clone());
             }
         }
         self.remove_node(id);

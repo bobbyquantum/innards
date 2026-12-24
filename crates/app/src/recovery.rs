@@ -218,6 +218,11 @@ impl Leftover {
         Ok(p)
     }
 
+    /// Sounds are in it that couldn't be read, but perhaps rescued.
+    pub fn has_more(&self, p: &Project) -> bool {
+        file::holds_missing(&self.dir, p)
+    }
+
     pub fn throw_away(&self) {
         let _ = fs::remove_dir_all(&self.dir);
     }

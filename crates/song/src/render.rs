@@ -377,7 +377,7 @@ impl Files {
         for (_, wav) in self.parts.drain(..) {
             wav.finish()?;
         }
-        let put = |from: &Path, to: &Path| File::open(from)?.sync_all().and_then(|_| fs::rename(from, to));
+        let put = |from: &Path, to: &Path| crate::file::settle(&File::open(from)?).and_then(|_| fs::rename(from, to));
         let all = || {
             if let Some((from, to)) = &self.stems {
                 fs::create_dir_all(to)?;
