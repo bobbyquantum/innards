@@ -200,6 +200,15 @@ const COUNT_IN: &str = "count-in.txt";
 const AUTOSAVE: u64 = 15;
 /// Seconds that an exported song may go on after its end.
 const LONGEST_TAIL: f32 = 30.0;
+
+/// The first of some names, and how many more there are.
+fn first_of<'a>(mut names: impl Iterator<Item = &'a str>) -> Option<String> {
+    let first = names.next()?;
+    Some(match names.count() {
+        0 => format!("“{first}”"),
+        n => format!("“{first}” and {n} more"),
+    })
+}
 /// Seconds between two looks for an output if there is none.
 const LOOK_AGAIN: f32 = 3.0;
 
@@ -1616,10 +1625,13 @@ impl Desk {
                 l.throw_away();
             }
         }
-        let missing: Vec<&str> = self.p.missing.iter().map(|d| d.name.as_str()).collect();
-        if let [first, rest @ ..] = &missing[..] {
-            let more = if rest.is_empty() { String::new() } else { format!(" and {} more", rest.len()) };
-            self.complain(format!("Can't find the sound “{first}”{more}: silent until its file is back in the song"));
+        self.tell_missing();
+    }
+
+    fn tell_missing(&mut self) {
+        let names = self.p.missing.iter().map(|d| d.name.as_str());
+        if let Some(names) = first_of(names) {
+            self.complain(format!("Can't find the sound {names}: silent until its file is back in the song"));
         }
     }
 
@@ -1645,7 +1657,8 @@ impl Desk {
 
     fn order_save(&mut self, to: PathBuf, again: bool) {
         self.refused = None;
-        self.saver.order(Order { p: self.p.clone(), to, again, song: self.songs, revision: self.history.revision });
+        let from = self.path.clone();
+        self.saver.order(Order { p: self.p.clone(), to, from, again, song: self.songs, revision: self.history.revision });
         self.next_save();
     }
 
@@ -1688,6 +1701,14 @@ impl Desk {
                     // It may have been edited meanwhile.
                     self.saved = o.revision;
                     self.settle_copy();
+                    if let Some(names) = first_of(done.found.iter().map(|s| s.name.as_str())) {
+                        self.p.found(&done.found);
+                        self.history.all(|p| p.found(&done.found));
+                        self.sync();
+                        self.notice(format!("Found the sound {names} again"));
+                    }
+                    // It is easily forgotten, and nobody hears silence.
+                    self.tell_missing();
                 }
             }
             Err(r) => {
@@ -2354,6 +2375,39 @@ pub mod tests {
         d.finish_jobs();
         assert!(!d.is_dirty() && d.notices.iter().all(|n| !n.bad), "{:?}", d.notices);
         assert!(file::load(&song, factory::get).unwrap().missing.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_sound_that_was_away_comes_back_with_the_next_save() {
+        let dir = folder("away");
+        let mut d = Desk::offline_at(Library::at(&dir.join("library")));
+        let mut p = crate::fixture::song();
+        p.samples.insert("mine", Arc::new(Sample::mono("mine", 48_000.0, vec![0.25; 1000])));
+        let (song, away) = (dir.join("Song.innards"), dir.join("away"));
+        file::save(&p, &song).unwrap();
+        // It is opened while its sounds can't be read, as after a crash
+        // without the disk.
+        let text = file::text_of(&song).unwrap();
+        d.open(file::from_text(&text, |n, f| if f.is_none() { factory::get(n) } else { None }).unwrap(), Some(song.clone()));
+        d.stamp = Stamp::of(&song);
+        d.rename("Later");
+        let whole = |at: &Path| file::load(at, factory::get).unwrap().missing.is_empty();
+        std::fs::rename(&song, &away).unwrap();
+        let other = dir.join("Other.innards");
+        d.save(&other);
+        d.finish_jobs();
+        assert!(!whole(&other) && d.notices.last().unwrap().text.contains("Can't find the sound “mine”"));
+        std::fs::rename(&away, &song).unwrap();
+        d.path = Some(song.clone());
+        d.stamp = Stamp::of(&song);
+        d.save_again();
+        d.finish_jobs();
+        assert!(whole(&song) && name_in(&song) == "Later");
+        assert!(d.p.missing.is_empty() && d.p.samples.get("mine").is_some(), "{:?}", d.notices);
+        assert!(d.notices.last().unwrap().text.starts_with("Found the sound"));
+        d.undo();
+        assert!(d.p.missing.is_empty() && d.p.samples.get("mine").is_some());
         let _ = std::fs::remove_dir_all(dir);
     }
 

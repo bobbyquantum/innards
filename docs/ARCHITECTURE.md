@@ -40,8 +40,9 @@ can rewire component by component**. Nothing is sealed.
   registers (`batch`). Every short way gives the same sound as the long one;
   `crates/dsp/tests/fast_paths.rs` checks it for all kernels and
   `crates/content/tests/shortcuts.rs` for all devices. Effects that nobody has
-  turned up sleep, and so does every device after five silent seconds, until a
-  sound, a note, a knob or the start of the song wakes it. To see what costs what:
+  turned up sleep, and so does every device after five silent seconds (or as
+  long as its slowest echo takes), until a sound, a note, a knob or the start of
+  the song wakes it. To see what costs what:
   `cargo run --release -p innards-content --example profile -- SONG [from_bar
   to_bar] [--devices | --steps [NAME] | --kernels]`.
 * **Determinism.** Same project, same render, bit for bit. Seed all noise.
@@ -54,6 +55,28 @@ can rewire component by component**. Nothing is sealed.
   frequency, level, aliasing, THD, decay time, stability.
 * No downloaded assets. All samples are synthesised by our code. All demo
   music is original.
+
+## Being in time
+
+Some devices look ahead (limiters, singers, everything that works on spectra),
+so what they give comes late. Everything else waits for them, but it doesn't
+keep sound back: a track that waits *does* later what the transport does.
+`innards_song::course` remembers the last seconds of the transport, and every
+track reads it so many samples late: its notes, clips, automation, tempo, loops
+and stops. Hence
+
+* a rewiring has no sound to lose, since none is on its way,
+* notes from a keyboard and the microphone are heard at once, whatever the mix
+  waits for, while the arrangement stays in time,
+* automation is read where the sound is, also just after a loop has started over.
+
+Tracks wait in whole blocks and as long as they can, so that side chains hear
+what sounds at the same time; the few samples that remain are made up for in
+`joints::Delay`, one for each cable between tracks. The metronome waits for the
+whole mix, and recorded notes and takes are laid where the player heard them.
+
+Audio clips that are cut in the middle, by a stop, a jump, a loop or an edit,
+fade out over some milliseconds (`joints::Mend`).
 
 ## Domains
 

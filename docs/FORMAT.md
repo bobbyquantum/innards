@@ -17,6 +17,11 @@ The first three are zip files: one readable text (RON) and `samples/*.wav` in
 32-bit float. Anybody can look into them and take their sounds out without
 innards. No file holds program code, only wiring, settings and sounds.
 
+A sound that can't be read, since the disk was away or the file is damaged, is
+silent and stays mentioned in the text (`Project::missing`). Saving looks for it
+once more, and otherwise copies its file as it is. If even that can't be done
+the old song isn't replaced.
+
 The text of a song or pack begins with
 
 * `version`: how this text is laid out,

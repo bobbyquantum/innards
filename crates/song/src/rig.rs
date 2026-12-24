@@ -1381,6 +1381,9 @@ impl AudioSide {
         };
         self.pool.run(&round);
         self.live.clear();
+        if let Some(t) = ear.and_then(|id| self.rig.iter_mut().find(|t| t.id == id)) {
+            self.listener.guard(&self.link.ear, [&t.out[0], &t.out[1]], frames, self.sr);
+        }
 
         let heads = [&self.link.master, &self.link.focus].map(|t| t.head.load(Ordering::Relaxed));
         let focus = self.focus;

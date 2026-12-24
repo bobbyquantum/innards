@@ -1263,3 +1263,31 @@ fn a_take_goes_on_after_a_change_of_tempo() {
     let r = s.recorded();
     assert!((r[0].tick - 73.0 * PPQ as f64).abs() < 30.0, "{r:?}");
 }
+
+#[test]
+fn a_howl_is_noticed_though_the_speakers_are_far_away() {
+    let mut p = Project::new("t", 120.0);
+    let t = p.add_track("a", TrackKind::Audio, 0.0);
+    p.track_mut(t).unwrap().strip.gain_db = 15.0;
+    let (mut s, mut a) = Studio::new(SR, 0);
+    s.sync(&p);
+    let tone = |hz: f64, level: f64, t: f64| (level * (t * hz * std::f64::consts::TAU).sin()) as f32;
+    s.hear(t);
+    sing(&s, &mut a, SR, 128, 1.5, |t| tone(700.0, 0.25, t));
+    assert!(s.howled());
+    // A voice at the same level has overtones that meet in peaks, and a hot
+    // microphone is no howl either.
+    let voice = |level: f64| move |t: f64| (1..8).map(|k| tone(200.0 * k as f64, level, t + 0.0012)).sum::<f32>();
+    for (gain, level) in [(15.0, 0.12), (0.0, 0.26)] {
+        p.track_mut(t).unwrap().strip.gain_db = gain;
+        s.sync(&p);
+        s.hear(t);
+        let x = sing(&s, &mut a, SR, 128, 3.0, voice(level));
+        assert!(!s.howled() && steepest(&x[SR as usize..]) > 0.0, "{gain} dB");
+    }
+    // What is only quiet is none.
+    p.track_mut(t).unwrap().strip.gain_db = 0.0;
+    s.sync(&p);
+    sing(&s, &mut a, SR, 128, 2.0, |t| tone(700.0, 0.3, t));
+    assert!(!s.howled());
+}

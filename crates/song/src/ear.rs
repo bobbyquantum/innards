@@ -54,9 +54,15 @@ const MOST: f32 = 0.03;
 const HOPELESS: f32 = 0.06;
 /// Seconds over which the smallest reserve is looked for.
 const WATCH: f32 = 0.4;
-/// Loud as only a howl is, for longer than any note is held at full voice.
+/// Loud as only a howl is, for longer than any note is held at full voice: at
+/// the microphone, or in what the track makes of it if the speakers are far
+/// away and the track makes up for that.
 const HOWL: f32 = 0.45;
+const HOWL_MADE: f32 = 0.6;
 const HOWL_FOR: f32 = 0.6;
+/// A howl is one tone, so its peaks are hardly above its power (1.4 times for a
+/// sine). Voices and strings have much higher ones.
+const HOWL_CREST: f32 = 1.8;
 
 /// The side that takes it out.
 pub(crate) struct Listener {
@@ -74,6 +80,9 @@ pub(crate) struct Listener {
     watched: f32,
     speed: f32,
     power: f32,
+    peak: f32,
+    /// Power of what the track makes of it.
+    made: f32,
     loud_for: f32,
 }
 
@@ -94,6 +103,8 @@ impl Listener {
             watched: 0.0,
             speed: 1.0,
             power: 0.0,
+            peak: 0.0,
+            made: 0.0,
             loud_for: 0.0,
         }
     }
@@ -148,10 +159,6 @@ impl Listener {
             }
         }
         self.keep_pace(ear.queue.len() as f32 / rate, frames as f32 / sr);
-        if self.howls(frames, sr) {
-            ear.track.store(0, Ordering::Relaxed);
-            ear.howled.store(true, Ordering::Relaxed);
-        }
         Some(track)
     }
 
@@ -169,11 +176,25 @@ impl Listener {
         }
     }
 
-    fn howls(&mut self, frames: usize, sr: f32) -> bool {
+    /// Stop listening if the speakers feed the microphone. `made` is what the
+    /// track put out in these `frames`.
+    pub fn guard(&mut self, ear: &Ear, made: [&[f32]; 2], frames: usize, sr: f32) {
         let n = frames.max(1) as f32;
-        let now: f32 = self.out.iter().map(|c| c[..frames].iter().map(|x| x * x).sum::<f32>() / n).fold(0.0, f32::max);
-        self.power += (now - self.power) * (1.0 - (-n / (0.05 * sr)).exp());
-        self.loud_for = if self.power.sqrt() > HOWL { self.loud_for + n / sr } else { 0.0 };
-        self.loud_for > HOWL_FOR
+        let power = |x: &[f32]| x[..frames].iter().map(|x| x * x).sum::<f32>() / n;
+        let goes = (-n / (0.05 * sr)).exp();
+        let follow = |old: &mut f32, now: f32| *old += (now - *old) * (1.0 - goes);
+        follow(&mut self.power, self.out.iter().map(|c| power(c)).fold(0.0, f32::max));
+        // Not a number is no howl, and must not stay here.
+        let made = made.map(power).into_iter().fold(0.0, f32::max);
+        follow(&mut self.made, made.min(100.0));
+        let top = self.out.iter().flat_map(|c| &c[..frames]).fold(0.0f32, |m, x| m.max(x.abs()));
+        self.peak = (self.peak * goes).max(top);
+        let level = self.power.sqrt();
+        let loud = level > HOWL || self.made.sqrt() > HOWL_MADE && level > 0.01;
+        self.loud_for = if loud && self.peak < HOWL_CREST * level { self.loud_for + n / sr } else { 0.0 };
+        if self.loud_for > HOWL_FOR {
+            ear.track.store(0, Ordering::Relaxed);
+            ear.howled.store(true, Ordering::Relaxed);
+        }
     }
 }
