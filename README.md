@@ -23,8 +23,8 @@ What it can't do there is in [docs/WEB.md](docs/WEB.md#what-is-different-from-th
 3. Go to *System Settings → Privacy & Security*, scroll down to where innards is
    named, and press *Open Anyway*. That is needed once for each version.
 
-After that a double-click on a song opens it, and so does dropping it on the icon
-in the Dock. If innards ever fails to start, `Library/Logs/innards.log` says why.
+After that a double-click on a song or a transplant opens it, and so does dropping
+it on the icon in the Dock. If innards ever fails to start, `Library/Logs/innards.log` says why.
 
 **From the source**, with [Rust](https://rustup.rs):
 
@@ -144,8 +144,24 @@ plus WAV files, so it can be looked into without innards, too.
 Your own devices and unsaved work live in `Library/Application Support/innards`.
 Unsaved work is copied every 15 seconds and offered again after a crash.
 
+A song you save today opens in every later version and sounds the same. How that
+is kept: [docs/FORMAT.md](docs/FORMAT.md).
+
 What each version brought is in [CHANGES.md](CHANGES.md), and in the program under
 “What's new”.
+
+## Transplants
+
+Instruments, effects and sounds can be given to others. *Share it as a file…* in
+the menu of a device makes an `.organ`: one instrument with its effects and
+sounds. *Make a pack…* (`⌘K`) puts several into a `.transplant`.
+
+Each has a card with a name, a maker and what others may do with it. Tick **"I'm
+an organ donor."** to give it to everybody for good
+([CC0](https://creativecommons.org/publicdomain/zero/1.0/)), or say in your own
+words what you would like. Drop somebody else's on the window to see their card;
+what you keep is in the browser under *Packs*. A song has copies of all it uses,
+so it never needs the pack again.
 
 ## Your own voice, live
 

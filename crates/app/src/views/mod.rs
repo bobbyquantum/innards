@@ -109,10 +109,17 @@ impl Views {
     pub fn files_dropped(&mut self, desk: &mut Desk, files: &[PathBuf], at: Option<Vec2>) {
         let mut here = Vec::new();
         for f in files {
+            if innards_song::pack::is_pack(f) {
+                desk.arrived.push_back(f.clone());
+                continue;
+            }
             match crate::handover::come_in(f) {
                 Ok(f) => here.push(f),
                 Err(e) => desk.complain(format!("Can't open {}: {e}", crate::desk::shown(f))),
             }
+        }
+        if here.is_empty() {
+            return;
         }
         let files = &here[..];
         let home = desk.depth().len() < 2;

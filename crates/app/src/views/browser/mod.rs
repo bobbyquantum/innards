@@ -19,9 +19,9 @@ use innards_ui::theme::{self, Hue, NEUTRAL};
 use innards_ui::widgets::{Button, Chip, ListRow, ScrollArea, TextField, TextStatus, list};
 use innards_ui::{Align, Color, Icon, Key, Paint, Rect, Sense, Tip, Ui, rect, vec2};
 
-use crate::desk::{Desk, Wish, id_of};
+use crate::desk::{Desk, Giving, Room, Wish, id_of};
 use crate::library::Saved;
-use crate::parts::payload::{DevicePayload, SamplePayload, UserDevicePayload};
+use crate::parts::payload::{DevicePayload, OrganPayload, SamplePayload, UserDevicePayload};
 use crate::parts::{catalogue, category_icon, miniature, thumb};
 use shelf::{Filter, Row, Section, Stock, Thing, common_tags};
 use tryout::Tryout;
@@ -105,6 +105,12 @@ impl Folder {
 }
 
 impl Browser {
+    pub fn show_packs(&mut self) {
+        self.filter.query.clear();
+        self.go_to(Section::Packs);
+        self.looked = None;
+    }
+
     /// The keyboard belongs to the list: Enter adds, arrows move.
     pub fn wants_keys(&self, ui: &Ui) -> bool {
         ui.has_focus(self.list_id())
@@ -135,7 +141,7 @@ impl Browser {
         if !self.filter.searching() {
             self.sections(ui, x.take_top(32.0).inset_xy(10.0, 0.0));
             x.skip_top(8.0);
-            self.chips(ui, &mut x);
+            self.chips(ui, desk, &mut x);
         }
         ui.p.hline(r.x, r.right(), x.y, hair, theme::EDGE);
         if r.h > 440.0 && self.chosen.as_ref().is_some_and(|t| !matches!(t, Thing::Folder(_))) {
@@ -148,13 +154,14 @@ impl Browser {
     // ---- what there is ------------------------------------------------------------------
 
     /// Folders may change behind our back.
-    fn look_around(&mut self, ui: &Ui, desk: &Desk) {
+    fn look_around(&mut self, ui: &Ui, desk: &mut Desk) {
         if self.stars.is_none() {
             self.stars = Some(desk.library.read(STARS).lines().map(str::to_string).collect());
         }
         if self.looked.is_none_or(|t| ui.time() - t > 2.0) {
             self.looked = Some(ui.time());
             self.own = desk.library.devices();
+            desk.packs.look(&desk.library);
             if self.filter.section == Section::Files || self.filter.searching() {
                 self.folder.read();
             }
@@ -171,8 +178,11 @@ impl Browser {
         let open = f.open.iter().fold(0, |h, id| h ^ id_of(id));
         let all = f.all_of.iter().fold(0, |h, s| h ^ id_of(s));
         let own: Vec<_> = self.own.iter().map(|s| &s.name).collect();
+        let packs: Vec<_> = desk.packs.all().iter().map(Arc::as_ptr).collect();
+        let folded = f.folded.iter().fold(0, |h, p| h ^ id_of(p));
+        let packs = (packs, folded);
         let what = (&f.query, f.section, &f.category, &f.tag, f.favourites, open, all, &*stars);
-        let made_from = id_of(&(what, &pool, products.is_some(), own, &self.folder.at, &self.folder.files, &self.folder.folders));
+        let made_from = id_of(&(what, &pool, products.is_some(), own, packs, &self.folder.at, &self.folder.files, &self.folder.folders));
         if self.made_from == made_from {
             return;
         }
@@ -180,6 +190,7 @@ impl Browser {
         let stock = Stock {
             products,
             own: &self.own,
+            packs: desk.packs.all(),
             pool,
             folders: &self.folder.folders,
             files: &self.folder.files,
@@ -302,7 +313,7 @@ impl Browser {
         }
     }
 
-    fn chips(&mut self, ui: &mut Ui, x: &mut Rect) {
+    fn chips(&mut self, ui: &mut Ui, desk: &mut Desk, x: &mut Rect) {
         match self.filter.section {
             Section::Instruments | Section::Effects => self.device_chips(ui, x),
             Section::Samples => {
@@ -312,6 +323,18 @@ impl Browser {
                 }
             }
             Section::Files => self.places(ui, x),
+            Section::Packs => {
+                let mut line = x.take_top(26.0).inset_xy(10.0, 0.0);
+                x.skip_top(8.0);
+                let half = (line.w - 6.0) / 2.0;
+                let open = Button::new("Open a pack…").tip("Open a pack", "A file that ends in .organ or .transplant. You can also drop it anywhere.");
+                desk.wants_pack |= open.show(ui, line.take_left(half)).clicked;
+                line.take_left(6.0);
+                let make = Button::new("Make one…").enabled(desk.has_song()).tip("Make a pack", "Of instruments, effects and sounds of this song, or devices you saved.");
+                if make.show(ui, line).clicked {
+                    desk.giving = Some(Giving::Several);
+                }
+            }
             Section::Mine | Section::Demos => {}
         }
     }
@@ -503,26 +526,35 @@ impl Browser {
             {
                 act = Some(4);
             }
-            if !matches!(thing, Thing::Demo(_) | Thing::Folder(_)) && m.item_with(Icon::Speaker, "Listen", "") {
+            let pack = matches!(thing, Thing::Pack(_) | Thing::Organ { .. } | Thing::Packed { .. });
+            if pack && m.item_with(Icon::Organ, "About this pack…", "") {
+                act = Some(5);
+            }
+            if !matches!(thing, Thing::Demo(_) | Thing::Folder(_) | Thing::Pack(_)) && m.item_with(Icon::Speaker, "Listen", "") {
                 act = Some(1);
             }
             if thing.mark().is_some() && m.item_with(Icon::Star, "Favourite on / off", "") {
                 act = Some(2);
             }
-            if !innards_host::WEB && matches!(thing, Thing::Own { .. } | Thing::File(_)) && m.item_with(Icon::Folder, "Show in Finder", "") {
+            if !innards_host::WEB && matches!(thing, Thing::Own { .. } | Thing::File(_) | Thing::Pack(_)) && m.item_with(Icon::Folder, "Show in Finder", "") {
                 act = Some(3);
             }
         });
         match act {
             Some(0) => self.add(desk, thing),
             Some(4) => self.swap(desk, thing),
+            Some(5) => {
+                if let Thing::Pack(pack) | Thing::Organ { pack, .. } | Thing::Packed { pack, .. } = thing {
+                    desk.arrived.push_back(pack.clone());
+                }
+            }
             Some(1) => {
                 self.chosen = Some(thing.clone());
                 self.tryout.ask(ui, desk, thing, false);
             }
             Some(2) => _ = thing.mark().map(|m| self.toggle_star(desk, m)),
             Some(3) => {
-                if let Thing::Own { path, .. } | Thing::File(path) = thing {
+                if let Thing::Own { path, .. } | Thing::File(path) | Thing::Pack(path) = thing {
                     // If that fails there is nothing useful to say.
                     if !desk.is_offline() {
                         let _ = std::process::Command::new("open").arg("-R").arg(path).spawn();
@@ -588,6 +620,15 @@ impl Browser {
     }
 
     fn unfold(&mut self, thing: &Thing, open: Option<bool>) {
+        if let Thing::Pack(p) | Thing::Organ { pack: p, .. } | Thing::Packed { pack: p, .. } = thing {
+            if !open.unwrap_or(self.filter.folded.contains(p)) {
+                self.filter.folded.insert(p.clone());
+                self.chosen = Some(Thing::Pack(p.clone()));
+            } else {
+                self.filter.folded.remove(p);
+            }
+            return;
+        }
         let Thing::Device { id, preset } = thing else { return };
         let is = self.filter.open.contains(id);
         if open.unwrap_or(!is) {
@@ -618,6 +659,16 @@ impl Browser {
             Thing::Sample(name) => desk.add_sample(name),
             Thing::File(path) => _ = desk.import(path, desk.sel.track, desk.cursor),
             Thing::Folder(path) => self.enter(path.clone()),
+            Thing::Pack(path) => desk.arrived.push_back(path.clone()),
+            Thing::Organ { pack, i } => desk.put_organ(pack, *i, Room::Free),
+            Thing::Packed { pack, name } => match crate::packs::sound(pack, name) {
+                Ok(s) => {
+                    let name = innards_song::pack::take_sound(&mut desk.p, name, s);
+                    desk.add_sample(&name);
+                    desk.settle_guest(&name);
+                }
+                Err(e) => desk.complain(format!("Can't take it out of the pack: {e}")),
+            },
             Thing::Demo(id) => desk.wishes.extend(self.songs.iter().find(|s| s.id == *id).map(Wish::Demo)),
         }
     }
@@ -627,6 +678,7 @@ impl Browser {
         match thing {
             Thing::Device { id, preset } => desk.swap_stock(id, *preset),
             Thing::Own { name, path } => desk.swap_own(&Saved { name: name.clone(), path: path.clone() }),
+            Thing::Organ { pack, i } => desk.put_organ(pack, *i, Room::Swap),
             _ => return self.add(desk, thing),
         }
         self.tryout.stop(desk);
@@ -650,7 +702,17 @@ impl Browser {
                 }
                 Err(e) => desk.complain(format!("Can't read {label}: {e}")),
             },
-            Thing::Folder(_) | Thing::Demo(_) => {}
+            Thing::Organ { pack, i } => ui.start_drag(OrganPayload(pack.clone(), *i), label, hue),
+            Thing::Packed { pack, name } => match crate::packs::sound(pack, name) {
+                Ok(s) => {
+                    let had = desk.p.samples.names();
+                    let name = innards_song::pack::take_sound(&mut desk.p, name, s);
+                    self.guest = (!had.contains(&name)).then(|| name.clone());
+                    ui.start_drag(SamplePayload(name), label, hue);
+                }
+                Err(e) => desk.complain(format!("Can't take it out of the pack: {e}")),
+            },
+            Thing::Folder(_) | Thing::Demo(_) | Thing::Pack(_) => {}
         }
     }
 
@@ -678,7 +740,7 @@ impl Browser {
         x.skip_top(8.0);
         let mut line = x.take_top(24.0);
         let (text, swap) = add_text(desk, &thing);
-        let add = Button::new(if matches!(thing, Thing::Demo(_)) { "Open" } else { "Add" }).id("add").tip_key(&text, "", "enter");
+        let add = Button::new(if matches!(thing, Thing::Demo(_) | Thing::Pack(_)) { "Open" } else { "Add" }).id("add").tip_key(&text, "", "enter");
         if add.show(ui, line.take_right(52.0)).clicked {
             self.add(desk, &thing);
         }
@@ -697,7 +759,7 @@ impl Browser {
             self.tryout.stop(desk);
         }
         line.take_right(6.0);
-        let (name, about) = self.words(&thing);
+        let (name, about) = self.words(desk, &thing);
         let name = ui.p.ellipsize(&name, &theme::strong(), line.w);
         ui.p.text_in(line, Align::Left, &name, &theme::strong());
         let st = theme::small().color(theme::BONE_DIM);
@@ -709,7 +771,7 @@ impl Browser {
         }
     }
 
-    fn words(&self, thing: &Thing) -> (String, String) {
+    fn words(&self, desk: &Desk, thing: &Thing) -> (String, String) {
         let seconds = || self.tryout.sound(thing).map_or(String::new(), |s| format!("{:.2} s", s.sample.seconds()));
         match thing {
             Thing::Device { preset, .. } => {
@@ -724,6 +786,22 @@ impl Browser {
                 let s = self.songs.iter().find(|s| s.id == *id);
                 s.map_or_else(Default::default, |s| (s.title.into(), s.blurb.into()))
             }
+            Thing::Pack(p) => desk.packs.at(p).map_or_else(Default::default, |k| {
+                let by = if k.card.maker.is_empty() { String::new() } else { format!("By {}. ", k.card.maker) };
+                (k.card.name.clone(), format!("{by}{}", k.card.words))
+            }),
+            Thing::Organ { pack, i } => {
+                let found = desk.packs.at(pack).and_then(|k| Some((k, k.organs.get(*i)?)));
+                found.map_or_else(Default::default, |(k, o)| {
+                    let blurb = o.chain.first().map_or("", |d| &d.patch.meta.blurb);
+                    let words = if o.words.is_empty() { blurb } else { &o.words };
+                    (o.name.clone(), format!("{words} From {}.", crate::packs::whose(&k.card)).trim().to_string())
+                })
+            }
+            Thing::Packed { pack, name } => {
+                let from = desk.packs.at(pack).map_or(String::new(), |k| format!("From {}. ", crate::packs::whose(&k.card)));
+                (crate::parts::sample_name(name), format!("{from}{}", seconds()))
+            }
         }
     }
 
@@ -733,16 +811,18 @@ impl Browser {
         ui.p.plate(r, theme::R_CONTROL, theme::FILM.alpha(0.8), hair, theme::EDGE);
         let resp = ui.interact(ui.id("picture"), r, Sense::CLICK);
         let product = device_of(thing);
-        let hue = product.map_or(theme::DYE_HUE, |p| theme::hue(p.hue));
+        let organ = organ_of(desk, thing);
+        let hue = product.map(|p| p.hue).or(organ.as_ref().map(|p| p.meta.hue)).map_or(theme::DYE_HUE, theme::hue);
+        let wired = product.is_some() || organ.is_some();
         let inner = r.inset_xy(8.0, 5.0);
         let done = self.tryout.progress(thing, ui.time());
-        if let Some(p) = product.and_then(|p| innards_devices::patch(p.id)) {
+        if let Some(p) = product.and_then(|p| innards_devices::patch(p.id)).or(organ) {
             let k = if done.is_some() { 0.30 } else { 0.9 };
             let k = ui.animate(ui.id("wiring"), k);
             ui.opacity(k, |ui| thumb::patch(ui, &p, inner, hue));
         }
         if let Some(s) = self.tryout.sound(thing)
-            && (product.is_none() || done.is_some())
+            && (!wired || done.is_some())
         {
             shape(ui, inner, &s.shape, hue, done);
             let text = miniature::duration(s.sample.seconds());
@@ -788,11 +868,22 @@ fn device_of(thing: &Thing) -> Option<&'static catalogue::Product> {
     }
 }
 
+/// The wiring to show for one of a pack, or for a whole one: its first.
+fn organ_of(desk: &Desk, thing: &Thing) -> Option<Arc<innards_engine::Patch>> {
+    let (pack, i) = match thing {
+        Thing::Organ { pack, i } => (pack, *i),
+        Thing::Pack(p) => (p, 0),
+        _ => return None,
+    };
+    Some(desk.packs.at(pack)?.organs.get(i)?.chain.first()?.patch.clone())
+}
+
 fn section_icon(s: Section) -> Icon {
     match s {
         Section::Instruments => Icon::Piano,
         Section::Effects => Icon::Fx,
         Section::Mine => Icon::Star,
+        Section::Packs => Icon::Organ,
         Section::Samples => Icon::Waveform,
         Section::Files => Icon::Folder,
         Section::Demos => Icon::Play,
@@ -807,6 +898,9 @@ fn icon_of(thing: &Thing) -> Icon {
         Thing::Sample(_) | Thing::File(_) => Icon::Waveform,
         Thing::Folder(_) => Icon::Folder,
         Thing::Demo(_) => Icon::Play,
+        Thing::Pack(_) => Icon::Organ,
+        Thing::Organ { .. } => Icon::Chip,
+        Thing::Packed { .. } => Icon::Waveform,
     }
 }
 
@@ -821,6 +915,12 @@ fn add_text(desk: &Desk, thing: &Thing) -> (String, Option<String>) {
         Thing::Sample(_) | Thing::File(_) => return ("Add at the cursor".into(), None),
         Thing::Folder(_) => return ("Open folder".into(), None),
         Thing::Demo(_) => return ("Open demo".into(), None),
+        Thing::Pack(_) => return ("Open its card".into(), None),
+        Thing::Packed { .. } => return ("Add at the cursor".into(), None),
+        Thing::Organ { pack, i } => {
+            let organ = desk.packs.at(pack).and_then(|k| k.organs.get(*i));
+            organ.and_then(|o| Some((o.chain.first()?.patch.name.as_str(), !o.is_instrument())))
+        }
     };
     match (device, desk.sel.track) {
         (Some((_, true)), t) => (format!("Add to {}", name(t.unwrap_or(innards_song::MASTER))), None),

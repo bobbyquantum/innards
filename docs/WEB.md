@@ -102,7 +102,9 @@ the page is built, together with its picture for the start screen
 **Files.** The program works on a disk in memory (`crates/host/src/disk.rs`).
 Once a second and when the page is left, `page/store.js` copies what has changed
 to IndexedDB. Sound files over 256 KB are only read from there when somebody
-wants them (`fs::want`), and leave the memory again.
+wants them (`fs::want`), and leave the memory again. That goes for `.wav` files
+only: packs (`docs/FORMAT.md`) stay in memory as they are, so a shelf full of
+large ones costs a phone what it weighs.
 
 | on that disk | |
 |---|---|

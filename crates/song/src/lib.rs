@@ -15,6 +15,7 @@ mod ear;
 pub mod file;
 pub mod model;
 mod pool;
+pub mod pack;
 pub mod render;
 pub mod rig;
 pub mod score;

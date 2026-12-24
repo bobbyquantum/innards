@@ -17,6 +17,7 @@ pub mod library;
 pub mod prim;
 pub mod program;
 mod reel;
+pub mod tree;
 pub mod voices;
 
 pub use builder::{Chip, Feedback, PatchBuilder, Sig};

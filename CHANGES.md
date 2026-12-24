@@ -8,9 +8,9 @@ date, and one line for each thing worth knowing. Newest first.
 24 December 2026
 
 - **Songs that last.** A song you save from now on opens in every later version.
-- **Organs and transplants.** Give away an instrument as one file, an `.organ`, or a whole pack of them, a `.transplant`. Its donor card says who it comes from.
+- **Organs and transplants.** Give away an instrument as one file, an `.organ`, or a whole pack of them, a `.transplant`. The donor card says who made it and what others may do with it.
 - **MIDI files and controllers.** Bring in a MIDI file, and turn the knobs on the screen with the ones on your desk.
-- **A Mac app.** Drag innards into your Applications. A double-click on a song opens it, and so does dropping one on the icon in the Dock.
+- **A Mac app.** Drag innards into your Applications. A double-click on a song or a transplant opens it, and so does dropping it on the icon in the Dock.
 - **Without a network.** In a browser, innards starts and works offline once you have opened it there.
 - **Two new demos.** “Missed the Last Bus” is ska with a diesel engine in the band. In “Something Under the Stairs”, dubstep, the wobble is somebody asleep.
 - **A window of its own.** In Chrome and Edge the start page has an “Install” card, which makes a program of the page.

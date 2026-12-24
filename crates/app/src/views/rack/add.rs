@@ -1,5 +1,6 @@
 //! The list behind every "+": all devices and presets, by typing.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use innards_devices::{Preset, blocks};
@@ -9,7 +10,7 @@ use innards_ui::widgets::*;
 use innards_ui::{Align, Icon, Id, Key, Placement, Rect, Ui, vec2};
 
 use super::chain::{self, Spot};
-use crate::desk::{Desk, Place};
+use crate::desk::{Desk, Place, Room};
 use crate::library::Saved;
 use crate::parts::{category_icon, synonyms};
 
@@ -30,6 +31,16 @@ pub struct Adder {
     stock: Vec<Stock>,
     /// The user's own, and which of them are instruments.
     saved: Vec<(Saved, bool)>,
+    /// Out of packs.
+    given: Vec<Given>,
+}
+
+struct Given {
+    pack: PathBuf,
+    i: usize,
+    name: String,
+    from: String,
+    instrument: bool,
 }
 
 struct Stock {
@@ -44,6 +55,7 @@ enum Line {
     Device(usize),
     Preset(usize, usize),
     Own(usize),
+    Given(usize),
     /// Nothing yet: straight into its wiring.
     Scratch,
 }
@@ -55,7 +67,7 @@ impl Adder {
         TextField::with_id(id.with("search")).icon(Icon::Search).keep_focus()
     }
 
-    pub fn open(&mut self, ui: &mut Ui, desk: &Desk, purpose: Purpose, anchor: Rect) {
+    pub fn open(&mut self, ui: &mut Ui, desk: &mut Desk, purpose: Purpose, anchor: Rect) {
         if self.stock.is_empty() {
             let stock = |d: &innards_devices::DeviceDef| Some(Stock { id: d.id, patch: innards_devices::patch(d.id)?, presets: (d.presets)() });
             self.stock = innards_devices::devices().filter_map(stock).collect();
@@ -65,6 +77,21 @@ impl Adder {
             Some((s, p.inputs.is_empty()))
         };
         self.saved = desk.library.devices().into_iter().filter_map(sort).collect();
+        self.given.clear();
+        // To replace something, one device has to do: see the browser.
+        if matches!(purpose, Purpose::Add { .. }) {
+            desk.packs.look(&desk.library);
+            for k in desk.packs.all() {
+                let given = |(i, o): (usize, &innards_song::pack::Organ)| Given {
+                    pack: k.path.clone(),
+                    i,
+                    name: o.name.clone(),
+                    from: k.card.name.clone(),
+                    instrument: o.is_instrument(),
+                };
+                self.given.extend(k.organs.iter().enumerate().map(given));
+            }
+        }
         self.purpose = Some(purpose);
         self.query.clear();
         self.row = 0;
@@ -83,6 +110,11 @@ impl Adder {
             if !own.is_empty() {
                 out.push(Line::Heading("my own".into()));
                 out.extend(own);
+            }
+            let given: Vec<_> = (0..self.given.len()).filter(|i| self.given[*i].instrument == instruments).map(Line::Given).collect();
+            if !given.is_empty() {
+                out.push(Line::Heading("from packs".into()));
+                out.extend(given);
             }
             let mut last = "";
             for (i, s) in self.stock.iter().enumerate().filter(|s| fits(s.1)) {
@@ -106,6 +138,9 @@ impl Adder {
         look(SCRATCH, DEVICE, "scratch blank new init modular own build", Line::Scratch);
         for (i, (s, _)) in self.saved.iter().enumerate().filter(|s| s.1.1 == instruments) {
             look(&s.name, DEVICE, "", Line::Own(i));
+        }
+        for (i, g) in self.given.iter().enumerate().filter(|g| g.1.instrument == instruments) {
+            look(&g.name, DEVICE, &g.from, Line::Given(i));
         }
         for (i, s) in self.stock.iter().enumerate().filter(|s| fits(s.1)) {
             look(&s.patch.name, DEVICE, &format!("{} {}", synonyms::of(s.id), s.patch.meta.category), Line::Device(i));
@@ -170,6 +205,7 @@ impl Adder {
                     }
                     Line::Preset(k, q) => (innards_song::proper_name(self.stock[*k].presets[*q].name), self.stock[*k].patch.name.clone(), Icon::Tag),
                     Line::Own(k) => (self.saved[*k].0.name.clone(), "my own".into(), Icon::Star),
+                    Line::Given(k) => (self.given[*k].name.clone(), self.given[*k].from.clone(), Icon::Organ),
                     Line::Scratch => (SCRATCH.into(), String::new(), Icon::XRay),
                 };
                 let resp = ListRow::new(&name).id(("line", i)).detail(&detail).icon(icon).selected(i == current).show(ui, row).response;
@@ -192,6 +228,11 @@ impl Adder {
     fn take(&self, desk: &mut Desk, purpose: Purpose, line: &Line) {
         let (patch, preset) = match line {
             Line::Heading(_) => return,
+            Line::Given(k) => {
+                let (g, Purpose::Add { track, spot }) = (&self.given[*k], purpose) else { return };
+                let at = if let Spot::Insert(i) = spot { i } else { 0 };
+                return desk.put_organ(&g.pack, g.i, Room::At { track, at });
+            }
             Line::Scratch => {
                 let instrument = match purpose {
                     Purpose::Add { spot, .. } => spot == Spot::Instrument,
@@ -201,7 +242,7 @@ impl Adder {
             }
             Line::Device(i) => (self.stock[*i].patch.clone(), None),
             Line::Preset(i, k) => (self.stock[*i].patch.clone(), Some(&self.stock[*i].presets[*k])),
-            Line::Own(i) => match desk.library.load_device(&self.saved[*i].0) {
+            Line::Own(i) => match desk.load_own(&self.saved[*i].0) {
                 Ok(p) => (p, None),
                 Err(e) => return desk.complain(format!("Can't open {}: {e}", self.saved[*i].0.name)),
             },

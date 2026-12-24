@@ -3,6 +3,9 @@
 //! Every distinct device definition is stored once, by name; instances refer
 //! to it. Shared definitions stay shared on load, so copy-on-write editing
 //! keeps working after a round trip.
+//!
+//! Files stay readable for good: see `docs/FORMAT.md` before changing anything
+//! that is written here.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -11,8 +14,35 @@ use serde::{Deserialize, Serialize};
 
 use crate::graph::{Edge, Meta, Node, NodeId, NodeKind, Patch, Port};
 use crate::prim::Prim;
+use crate::tree::{self, Step, Tree};
 
-pub const FORMAT_VERSION: u32 = 2;
+/// The first version that anybody outside has files of.
+pub const OLDEST: u32 = 2;
+/// What makes the wiring in a file of one version into that of the next; each
+/// gets the map of [`PatchFile::devices`]. Songs and packs hold the same.
+const STEPS: &[Step] = &[];
+/// How devices are written today.
+pub const FORMAT_VERSION: u32 = OLDEST + STEPS.len() as u32;
+
+/// Why a file of another version isn't opened.
+pub const NEWER: &str = "it was made with a newer version of innards";
+const TOO_OLD: &str = "it was made with a very early version of innards";
+
+/// Can files of this version be read?
+pub fn readable(version: u32, oldest: u32, newest: u32) -> Result<(), String> {
+    match version {
+        v if v > newest => Err(NEWER.into()),
+        v if v < oldest => Err(TOO_OLD.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Bring the devices in a file to the present. `file` has a field `devices`.
+pub fn upgrade_devices(file: &mut Tree, from: u32) {
+    if let Some(devices) = file.get_mut("devices") {
+        tree::upgrade(devices, from, OLDEST, STEPS);
+    }
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct PatchFile {
@@ -132,19 +162,38 @@ impl LibraryWriter {
 }
 
 pub fn load(text: &str) -> Result<Arc<Patch>, String> {
-    let file: PatchFile = ron::from_str(text).map_err(|e| format!("its file is damaged in line {}", e.span.start.line))?;
-    if file.version != FORMAT_VERSION {
-        return Err("it was made with another version of innards".into());
+    /// Read before anything else: the rest may look different.
+    #[derive(Deserialize)]
+    struct Head {
+        version: u32,
     }
+    let damaged = |line: usize| format!("its file is damaged in line {line}");
+    let err = |e: ron::error::SpannedError| damaged(e.span.start.line);
+    let version = ron::from_str::<Head>(text).map_err(err)?.version;
+    readable(version, OLDEST, FORMAT_VERSION)?;
+    let mut newer = None;
+    if version < FORMAT_VERSION {
+        let mut tree = Tree::read(text).map_err(damaged)?;
+        upgrade_devices(&mut tree, version);
+        newer = Some(tree.to_string());
+    }
+    let file: PatchFile = ron::from_str(newer.as_deref().unwrap_or(text)).map_err(err)?;
     LibraryReader::new(&file.devices).get(&file.root)
 }
 
 /// Rebuilds devices from stored definitions, sharing what was shared.
 pub struct LibraryReader<'a> {
     defs: &'a BTreeMap<String, DeviceDef>,
-    cache: HashMap<String, Arc<Patch>>,
+    /// With the number of parts in it, all the way down.
+    cache: HashMap<String, (Arc<Patch>, usize)>,
     stack: Vec<String>,
 }
+
+/// Devices in devices in devices: more than anybody builds, and few enough for
+/// the stack.
+const DEEPEST: usize = 64;
+/// Parts of a device, all the way down. A few lines can stand for billions.
+const MOST: usize = 200_000;
 
 impl<'a> LibraryReader<'a> {
     pub fn new(defs: &'a BTreeMap<String, DeviceDef>) -> Self {
@@ -156,8 +205,11 @@ impl<'a> LibraryReader<'a> {
     }
 
     pub fn get(&mut self, key: &str) -> Result<Arc<Patch>, String> {
-        if let Some(p) = self.cache.get(key) {
+        if let Some((p, _)) = self.cache.get(key) {
             return Ok(p.clone());
+        }
+        if self.stack.len() >= DEEPEST {
+            return Err(format!("device `{key}` lies too deep"));
         }
         if self.stack.iter().any(|k| k == key) {
             return Err(format!("device `{key}` contains itself"));
@@ -183,6 +235,14 @@ impl<'a> LibraryReader<'a> {
             });
         }
         self.stack.pop();
+        let inside = |n: &NodeDef| match &n.kind {
+            KindDef::Device(k) => self.cache.get(k).map_or(1, |c| c.1),
+            _ => 1,
+        };
+        let size = def.nodes.iter().map(inside).fold(1, usize::saturating_add);
+        if size > MOST {
+            return Err(format!("device `{key}` is too large"));
+        }
         let patch = Arc::new(Patch {
             name: def.name.clone(),
             meta: def.meta.clone(),
@@ -204,7 +264,37 @@ impl<'a> LibraryReader<'a> {
                 })
                 .collect(),
         });
-        self.cache.insert(key.to_string(), patch.clone());
+        self.cache.insert(key.to_string(), (patch.clone(), size));
         Ok(patch)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `n` devices, each made of `each` of the next.
+    fn nested(n: usize, each: usize) -> String {
+        let nodes = |i: usize| if i + 1 == n { String::new() } else { (0..each).map(|k| format!("(id: {k}, label: \"\", kind: Device(\"{}\")),", i + 1)).collect() };
+        let device = |i| format!("\"{i}\": (name: \"{i}\", inputs: [], outputs: [], nodes: [{}], edges: []),", nodes(i));
+        format!("(version: {FORMAT_VERSION}, root: \"0\", devices: {{{}}})", (0..n).map(device).collect::<String>())
+    }
+
+    #[test]
+    fn files_that_unfold_without_end_are_refused() {
+        assert!(load(&nested(10, 3)).is_ok());
+        assert!(load(&nested(40, 1)).is_ok());
+        assert!(load(&nested(100_000, 1)).unwrap_err().contains("too deep"));
+        assert!(load(&nested(40, 10)).unwrap_err().contains("too large"));
+        let own = nested(2, 1).replace("nodes: []", "nodes: [(id: 0, label: \"\", kind: Device(\"0\"))]");
+        assert!(load(&own).unwrap_err().contains("contains itself"));
+    }
+
+    #[test]
+    fn other_versions_are_told_apart() {
+        let of = |v: u32| load(&nested(1, 1).replace(&format!("version: {FORMAT_VERSION}"), &format!("version: {v}")));
+        assert!(of(OLDEST).is_ok() && of(FORMAT_VERSION).is_ok());
+        assert_eq!(of(FORMAT_VERSION + 1).unwrap_err(), NEWER);
+        assert_eq!(of(OLDEST - 1).unwrap_err(), TOO_OLD);
     }
 }

@@ -21,7 +21,7 @@ use super::sound;
 use super::Arrange;
 use crate::desk::{Desk, Dock, Grid, Place};
 use crate::library::Saved;
-use crate::parts::payload::{DevicePayload, SamplePayload, UserDevicePayload};
+use crate::parts::payload::{DevicePayload, OrganPayload, SamplePayload, UserDevicePayload};
 
 /// What is under the pointer.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -689,6 +689,23 @@ impl Arrange {
     fn device_drops(&mut self, ui: &mut Ui, desk: &mut Desk, lay: &Layout, r: Rect) {
         let d = ui.drop_target::<DevicePayload>("device", r);
         let mine = ui.drop_target::<UserDevicePayload>("own device", r);
+        let given = ui.drop_target::<OrganPayload>("organ", r);
+        let alters = |desk: &Desk, o: &OrganPayload| desk.packs.at(&o.0).and_then(|k| k.organs.get(o.1)).is_some_and(|o| !o.is_instrument());
+        if let Some(o) = &given.over {
+            self.aim = Some(device_aim(desk, lay, given.pointer.y, alters(desk, o)));
+        }
+        if let Some(o) = &given.dropped {
+            let fx = alters(desk, o);
+            let aim = device_aim(desk, lay, given.pointer.y, fx);
+            if fx && aim.row.is_none() {
+                return desk.complain("Drop effects onto a track");
+            }
+            desk.sel.track = None;
+            if let Some(t) = aim.row {
+                desk.select_track(t);
+            }
+            desk.put_organ(&o.0, o.1, crate::desk::Room::Swap);
+        }
         let effect = |id: &str| innards_devices::find(id).is_some_and(|d| d.is_effect());
         if let Some(p) = &d.over {
             self.aim = Some(device_aim(desk, lay, d.pointer.y, effect(&p.id)));

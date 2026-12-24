@@ -8,7 +8,7 @@
 mod ears;
 mod moves;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -32,6 +32,7 @@ use crate::handover;
 use crate::parts::lanes::blocks::Held;
 use crate::history::History;
 use crate::library::Library;
+use crate::packs::{self, Packs};
 use crate::recovery::{Leftover, Recovery};
 use crate::saving::{Order, Saver};
 use crate::sung::{self, Recording, Wanted};
@@ -157,6 +158,26 @@ pub enum Wish {
     Browse,
 }
 
+/// Where something out of a pack goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Room {
+    /// Where it disturbs nothing: see [`Desk::seat`].
+    Free,
+    /// The selected track plays it from now on.
+    Swap,
+    /// Before this insert of this track.
+    At { track: u64, at: usize },
+}
+
+/// What a new pack begins with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Giving {
+    /// This device of the song.
+    One(u64),
+    /// The user picks.
+    Several,
+}
+
 /// Message for the user, shown as a toast by the shell.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notice {
@@ -198,6 +219,15 @@ pub struct Desk {
     refused: Option<Refused>,
 
     pub library: Library,
+    pub packs: Packs,
+    /// Pack files that somebody wants to look into.
+    pub arrived: VecDeque<PathBuf>,
+    /// The user wants to choose one.
+    pub wants_pack: bool,
+    /// What should go into a pack.
+    pub giving: Option<Giving>,
+    /// Sounds of saved devices that may have found a place in the song.
+    guests: Vec<String>,
     pub studio: Studio,
     /// What views look at inside devices.
     pub looks: Looks,
@@ -325,6 +355,11 @@ impl Desk {
     fn with(studio: Studio, sound: Sound, library: Library) -> Self {
         Self {
             recovery: Recovery::new(library.root()),
+            packs: Packs::default(),
+            arrived: VecDeque::new(),
+            wants_pack: false,
+            giving: None,
+            guests: Vec::new(),
             leftovers: Vec::new(),
             news: crate::news::News::look(&library),
             scratch: None,
@@ -419,6 +454,9 @@ impl Desk {
         for id in self.studio.crashed() {
             let name = self.p.device(id).map_or(String::new(), |d| d.1.name.clone());
             self.complain(format!("{name} ran into a bug and is switched off until it is changed"));
+        }
+        for n in std::mem::take(&mut self.guests) {
+            self.settle_guest(&n);
         }
         self.looks.apply(&mut self.studio);
         if self.supply.tick(&mut self.p) || self.studio.behind() {
@@ -1206,10 +1244,72 @@ impl Desk {
     }
 
     fn put_own(&mut self, s: &crate::library::Saved, swap: bool) {
-        match self.library.load_device(s) {
+        match self.load_own(s) {
             Ok(patch) => self.put_device(&patch, None, &s.name, swap),
             Err(e) => self.complain(format!("Can't read {}: {e}", s.name)),
         }
+    }
+
+    /// A saved device to be used in the song at once, with its sounds.
+    pub fn load_own(&mut self, s: &crate::library::Saved) -> Result<Arc<Patch>, String> {
+        let Some(g) = packs::own(&self.library, s) else { return self.library.load_device(s) };
+        let had = self.p.samples.names();
+        let d = pack::take_in(&mut self.p, &g.organ, |n| g.samples.get(n).cloned());
+        self.guests.extend(self.p.samples.names().into_iter().filter(|n| !had.contains(n)));
+        d.into_iter().next().map(|d| d.patch).ok_or("there is no device in it".into())
+    }
+
+    /// Put one of a pack into the song.
+    pub fn put_organ(&mut self, file: &Path, i: usize, room: Room) {
+        match packs::graft(&self.library, file, i) {
+            Ok(g) => self.put_graft(&g, room),
+            Err(e) => self.complain(format!("Can't take it out of {}: {e}", title_of(file))),
+        }
+    }
+
+    fn put_graft(&mut self, g: &packs::Graft, room: Room) {
+        let effect = !g.organ.is_instrument();
+        let Some(first) = g.organ.chain.first() else { return };
+        let plays = |p: &Project, t: &u64| p.track(*t).is_some_and(|t| t.kind == TrackKind::Instrument);
+        let track = match room {
+            Room::At { track, .. } if effect || plays(&self.p, &track) => Some(track),
+            Room::At { .. } => return self.complain("An instrument needs an instrument track."),
+            _ if effect => self.sel.track.or(Some(MASTER)),
+            Room::Swap => self.sel.track.filter(|t| plays(&self.p, t)),
+            Room::Free => self.seat(&first.patch.name),
+        };
+        let hue = self.next_hue();
+        let name = if g.organ.name.is_empty() { first.name.clone() } else { g.organ.name.clone() };
+        let (track, device) = self.edit(&format!("Add {name}"), |p| {
+            let mut devices = pack::take_in(p, &g.organ, |n| g.samples.get(n).cloned());
+            let ids: Vec<u64> = devices.iter().map(|d| d.id).collect();
+            for d in &mut devices {
+                crate::parts::dress(d, None, p.key);
+            }
+            let track = track.unwrap_or_else(|| p.add_track(&name, TrackKind::Instrument, hue));
+            name_after_sound(p, track, |p| {
+                let Some(t) = p.track_mut(track) else { return };
+                let mut devices = devices.into_iter();
+                let mut at = match room {
+                    Room::At { at, .. } if effect => at,
+                    _ if effect => t.inserts.len(),
+                    _ => 0,
+                };
+                if !effect {
+                    if let Some(old) = t.instrument.take() {
+                        t.automation.retain(|l| !matches!(&l.target, Target::Param { device, .. } if *device == old.id));
+                    }
+                    t.instrument = devices.next();
+                }
+                at = at.min(t.inserts.len());
+                t.inserts.splice(at..at, devices);
+            });
+            for id in &ids {
+                crate::parts::listen(p, *id);
+            }
+            (track, ids.first().copied())
+        });
+        self.show_added(track, device, effect);
     }
 
     /// The track an instrument of this name goes on when it is added, `None`
@@ -1256,6 +1356,10 @@ impl Desk {
             });
             (track, id)
         });
+        self.show_added(track, Some(device), effect);
+    }
+
+    fn show_added(&mut self, track: u64, device: Option<u64>, effect: bool) {
         // Show what was added, but leave whoever tries sounds for a clip alone.
         if effect || self.sel.track != Some(track) {
             self.dock = Dock::Devices;
@@ -1264,7 +1368,7 @@ impl Desk {
             self.sel.clips.clear();
         }
         self.select_track(track);
-        self.sel.device = Some(device);
+        self.sel.device = device;
         self.aim_live();
     }
 
@@ -1493,6 +1597,12 @@ impl Desk {
         if self.is_dirty() && self.history.revision != o.revision {
             // Edited while it was loading, so nobody was asked about that.
             return self.complain(format!("{} wasn't opened, because this song has changed meanwhile", o.title));
+        }
+        if innards_song::file::is_newer(&p.made_with) {
+            self.notice(format!(
+                "A newer innards ({}) saved this song. If you save it here, what this one doesn't know is lost: better keep a copy",
+                p.made_with
+            ));
         }
         self.open(p, o.path);
         self.stamp = stamp;

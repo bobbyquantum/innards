@@ -8,12 +8,14 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use innards_content::compose::{Composer, grid, mel, voicing};
 use innards_content::factory;
-use innards_dsp::Sample;
+use innards_dsp::{Sample, SamplePool};
+use innards_song::pack::{self, Organ};
 use innards_song::{RenderOptions, render};
 use innards_ui::Ui;
 
 use super::shelf::Thing;
 use crate::desk::Desk;
+use crate::packs::{self, Graft};
 use crate::parts::catalogue;
 
 /// Columns of the picture of a sound.
@@ -57,7 +59,7 @@ pub struct Tryout {
 impl Tryout {
     /// Get the sound of a thing, and play it unless `quiet`.
     pub fn ask(&mut self, ui: &Ui, desk: &Desk, thing: &Thing, quiet: bool) {
-        if matches!(thing, Thing::Folder(_) | Thing::Demo(_)) {
+        if matches!(thing, Thing::Folder(_) | Thing::Demo(_) | Thing::Pack(_)) {
             return;
         }
         self.wanted = Some((thing.clone(), !quiet));
@@ -71,8 +73,13 @@ impl Tryout {
         let own = match thing {
             Thing::Own { name, path } => {
                 let saved = crate::library::Saved { name: name.clone(), path: path.clone() };
-                desk.library.load_device(&saved).ok()
+                let alone = || {
+                    let chain = vec![innards_song::Device::new(1, desk.library.load_device(&saved).ok()?)];
+                    Some(Graft { organ: Organ { chain, ..Default::default() }, samples: SamplePool::default() })
+                };
+                packs::own(&desk.library, &saved).or_else(alone)
             }
+            Thing::Organ { pack, i } => packs::graft(&desk.library, pack, *i).ok(),
             _ => None,
         };
         let (tx, _) = self.line.get_or_insert_with(channel);
@@ -90,8 +97,9 @@ impl Tryout {
                 Thing::Sample(name) => pool.or_else(|| factory::get(name)),
                 Thing::File(path) => load(path),
                 Thing::Device { id, preset } => phrase(Player::Stock(id, preset.unwrap_or(""))),
-                Thing::Own { .. } => phrase(Player::Own(own?)),
-                Thing::Folder(_) | Thing::Demo(_) => None,
+                Thing::Own { .. } | Thing::Organ { .. } => phrase(Player::Own(own?)),
+                Thing::Packed { pack, name } => packs::sound(pack, name).ok(),
+                Thing::Folder(_) | Thing::Demo(_) | Thing::Pack(_) => None,
             };
             let sample = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make)).ok().flatten();
             let _ = tx.send((thing, sample.filter(|s| !s.is_empty()).map(Sound::new)));
@@ -158,29 +166,40 @@ fn load(path: &Path) -> Option<Arc<Sample>> {
 
 enum Player {
     Stock(&'static str, &'static str),
-    Own(Arc<innards_engine::Patch>),
+    Own(Graft),
+}
+
+/// Let the track play this from now on, or through it.
+fn graft(p: &mut innards_song::Project, track: u64, g: &Graft) {
+    let mut devices = pack::take_in(p, &g.organ, |n| g.samples.get(n).cloned()).into_iter();
+    if let Some(t) = p.track_mut(track) {
+        if g.organ.is_instrument() {
+            t.instrument = devices.next();
+        }
+        t.inserts.extend(devices);
+    }
 }
 
 /// Two bars that suit the device; effects get something to work on.
 fn phrase(player: Player) -> Option<Arc<Sample>> {
     let (effect, category) = match &player {
         Player::Stock(id, _) => catalogue::product(id).map(|p| (p.effect, p.category.clone()))?,
-        Player::Own(p) => (!p.inputs.is_empty(), p.meta.category.clone()),
+        Player::Own(g) => (!g.organ.is_instrument(), g.organ.chain.first()?.patch.meta.category.clone()),
     };
     let mut s = Composer::new("", 104.0, "A", "minor");
     let source = |ids: &[&str]| ids.iter().find_map(|id| catalogue::product(id)).map(|p| p.id);
     let track = match (&player, effect) {
         (Player::Stock(id, preset), false) => s.synth("", id, preset, 0.0),
-        (Player::Own(patch), false) => {
+        (Player::Own(g), false) => {
             let t = s.p.add_track("", innards_song::TrackKind::Instrument, 0.0);
-            s.p.set_instrument(t, patch);
+            graft(&mut s.p, t, g);
             t
         }
         (_, true) => {
             let t = s.synth("", source(&["glass", "prism"])?, "", 0.0);
             match &player {
                 Player::Stock(id, preset) => _ = s.fx(t, id, preset),
-                Player::Own(patch) => _ = s.p.add_insert(t, patch),
+                Player::Own(g) => graft(&mut s.p, t, g),
             }
             t
         }

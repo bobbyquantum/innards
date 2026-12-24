@@ -16,6 +16,7 @@ pub mod library;
 pub mod mishap;
 pub mod news;
 pub mod notes;
+pub mod packs;
 pub mod parts;
 pub mod recovery;
 mod saving;

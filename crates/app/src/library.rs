@@ -7,6 +7,8 @@ use std::sync::Arc;
 use innards_engine::file;
 use innards_host::fs;
 use innards_song::Device;
+use innards_song::pack::{ORGAN, Opened, Organ, Pack, mentioned};
+use innards_dsp::SamplePool;
 use innards_dsp::words::plain;
 use innards_song::file::write_text;
 
@@ -85,7 +87,7 @@ impl Library {
             .flatten()
             .flatten()
             .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|e| e == "device"))
+            .filter(|p| p.extension().is_some_and(|e| e == "device" || e == ORGAN))
             .filter_map(|path| Some(Saved { name: path.file_stem()?.to_string_lossy().into(), path }))
             .collect();
         v.sort_by_key(|s| s.name.to_lowercase());
@@ -114,20 +116,45 @@ impl Library {
 
     /// Keep a device with its wiring; the knob settings become its defaults.
     /// Replaces one of the same name: ask first, see [`Self::in_the_way`].
-    pub fn save_device(&self, d: &Device, name: &str) -> Result<Saved, String> {
-        let new = self.place_for(name).ok_or("it needs a name")?;
+    /// Sounds that aren't from the factory go along, in one file with it.
+    pub fn save_device(&self, d: &Device, name: &str, sounds: &SamplePool) -> Result<Saved, String> {
+        let mut new = self.place_for(name).ok_or("it needs a name")?;
+        let old = self.in_the_way(name);
         let mut patch = d.patch.clone();
         bake(&mut patch, d);
         let p = Arc::make_mut(&mut patch);
         p.name = new.name.clone();
         p.meta.voice = Some(d.voice);
         fs::create_dir_all(self.devices_dir()).map_err(|e| plain(&e))?;
-        write_text(&new.path, &file::save(&patch))?;
+        let mut played = Vec::new();
+        mentioned(&patch, &mut played);
+        if played.iter().any(|n| sounds.get(n).is_some() && !n.starts_with(innards_song::file::FACTORY)) {
+            let kept = Device { voice: d.voice, ..Device::new(1, patch) };
+            let organ = Organ { name: new.name.clone(), words: String::new(), chain: vec![kept] };
+            new.path = self.devices_dir().join(format!("{}.{ORGAN}", new.name));
+            Pack { organs: vec![organ], samples: sounds.clone(), ..Default::default() }.save(&new.path)?;
+        } else {
+            write_text(&new.path, &file::save(&patch))?;
+        }
+        // It may have been the other kind of file.
+        if let Some(old) = old.filter(|o| o.path != new.path && o.path.extension() != new.path.extension()) {
+            let _ = fs::remove_file(old.path);
+        }
         Ok(new)
     }
 
+    /// Its wiring; for its own sounds see [`Self::sounds_of`].
     pub fn load_device(&self, s: &Saved) -> Result<Arc<innards_engine::Patch>, String> {
+        if s.path.extension().is_some_and(|e| e == ORGAN) {
+            let organ = Opened::at(&s.path)?.organs.into_iter().next();
+            return organ.and_then(|o| o.chain.into_iter().next()).map(|d| d.patch).ok_or("there is no device in it".into());
+        }
         file::load(&fs::read_to_string(&s.path).map_err(|e| plain(&e))?)
+    }
+
+    /// The sounds that were saved with a device.
+    pub fn sounds_of(&self, s: &Saved) -> SamplePool {
+        if s.path.extension().is_some_and(|e| e == ORGAN) { Opened::at(&s.path).map_or(SamplePool::default(), |o| o.whole().samples) } else { SamplePool::default() }
     }
 
     /// A small text file of the library, empty if there is none.
@@ -160,7 +187,7 @@ impl Library {
 }
 
 /// Make knob settings the defaults of the patch.
-fn bake(p: &mut Arc<innards_engine::Patch>, d: &Device) {
+pub fn bake(p: &mut Arc<innards_engine::Patch>, d: &Device) {
     use innards_engine::{NodeKind, Prim};
     for n in &mut Arc::make_mut(p).nodes {
         match &mut n.kind {
@@ -192,7 +219,7 @@ mod tests {
         b.output("left", y);
         let mut d = Device::new(5, b.build());
         d.set("bite", 0.7);
-        let s = lib.save_device(&d, "My / thing").unwrap();
+        let s = lib.save_device(&d, "My / thing", &SamplePool::default()).unwrap();
         assert_eq!(lib.devices(), std::slice::from_ref(&s));
         let back = Device::new(6, lib.load_device(&s).unwrap());
         assert_eq!((back.name.as_str(), back.param("bite")), ("My - thing", Some(0.7)));

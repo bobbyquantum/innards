@@ -162,6 +162,10 @@ pub struct Meta {
     pub sections: Vec<Section>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub voice: Option<VoiceMode>,
+    /// The pack it came from, and by whom, if that person kept a say in what
+    /// becomes of it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub from: String,
 }
 
 #[derive(Clone, Debug, Default)]

@@ -45,6 +45,10 @@ pub struct Project {
     /// Samples the file mentions that couldn't be found.
     #[serde(skip)]
     pub missing: Vec<crate::file::SampleDef>,
+    /// The innards that saved the file it came from; empty for new songs and
+    /// those from before 0.9.
+    #[serde(skip)]
+    pub made_with: String,
     pub next_id: u64,
 }
 
@@ -445,6 +449,7 @@ impl Default for Project {
             }),
             samples: SamplePool::default(),
             missing: Vec::new(),
+            made_with: String::new(),
             next_id: MASTER + 1,
         }
     }

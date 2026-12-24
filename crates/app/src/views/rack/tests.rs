@@ -707,6 +707,29 @@ fn things_from_the_browser_land_where_the_line_is() {
 }
 
 #[test]
+fn organs_can_be_dropped_and_searched_for() {
+    let mut s = Stage::new(false);
+    let dir = std::env::temp_dir().join(format!("innards-organs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    s.shell.desk.library = crate::library::Library::at(&dir.join("library"));
+    let file = crate::packs::tests::someone_elses(&dir, true);
+    let desk = &mut s.shell.desk;
+    let at = desk.packs.keep(&desk.library, &file).expect("kept");
+    let was = s.shell.desk.p.clone();
+    let organ = crate::parts::payload::OrganPayload(at, 0);
+    let (shelf, clipper) = (vec2(720.0, 210.0), s.plate(s.clipper) - vec2(110.0, 60.0));
+    s.h.settle(&mut Shelf(&mut s.shell, organ.clone()), 100);
+    s.h.drag(shelf, clipper);
+    s.h.settle(&mut Shelf(&mut s.shell, organ), 900);
+    let t = s.shell.desk.p.track(s.track).expect("track").clone();
+    assert_eq!(t.instrument.as_ref().map(|d| d.name.as_str()), Some("Knocker"));
+    assert_eq!(t.inserts.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["Hall", "Clipper"]);
+    s.undone(&was);
+    assert!(s.shell.desk.p.samples.get("knock").is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn pads_play_and_light_up() {
     let mut s = Stage::new(true);
     let kit = innards_devices::patch("kit").expect("kit");
