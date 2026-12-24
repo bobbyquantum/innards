@@ -57,6 +57,8 @@ struct Look {
     y: [Axis; 2],
     /// Which of them were set up.
     fitted: [bool; 2],
+    /// How high the grid was.
+    h: f32,
     /// Moving there.
     goal: Option<(Axis, Axis)>,
     /// Scrolled away from the playhead by hand.
@@ -466,6 +468,7 @@ impl Roll {
             x: fit_time(s, grid.w),
             y: [Axis::new(14.0, 5.0, 40.0), Axis::new(24.0, 14.0, 72.0)],
             fitted: [false; 2],
+            h: grid.h,
             goal: None,
             away: false,
         });
@@ -473,6 +476,13 @@ impl Roll {
             look.fitted[which] = true;
             look.y[which] = fit_rows(look.y[which], s, &rows, grid.h, plan.small, ui.is_touch());
         }
+        // A splitter moved or a tablet was turned: what was in the middle stays.
+        if look.h != grid.h && which == 0 {
+            let shift = |y: &mut Axis| y.start += (look.h - grid.h) as f64 / y.scale / 2.0;
+            shift(&mut look.y[0]);
+            look.goal.iter_mut().for_each(|g| shift(&mut g.1));
+        }
+        look.h = grid.h;
         if let Some((x, y)) = look.goal {
             let k = 1.0 - (-18.0 * ui.dt() as f64).exp();
             let near = glide(&mut look.x, &x, k) & glide(&mut look.y[which], &y, k);

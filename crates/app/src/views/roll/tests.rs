@@ -583,6 +583,22 @@ fn words_on_a_phone() {
 }
 
 #[test]
+fn notes_stay_in_view_when_a_tablet_is_turned() {
+    let song = innards_content::songs::SONGS.iter().find(|s| s.id == "mouths").expect("a song");
+    let mut b = sized((song.build)(), "I sold the old piano", (820, 1180), true);
+    let seen = |b: &mut Bed| {
+        let geo = b.roll().geo.clone().expect("drawn");
+        b.notes().iter().filter(|n| geo.note(n, 0).is_some_and(|r| geo.grid.y <= r.center().y && r.center().y <= geo.grid.bottom())).count()
+    };
+    let all = b.notes().len();
+    assert_eq!(seen(&mut b), all);
+    b.view.resize(1180, 820);
+    b.run(3).shoot("turned");
+    let n = seen(&mut b);
+    assert!(n * 3 > all * 2, "{n} of {all}");
+}
+
+#[test]
 fn words_come_before_the_tune() {
     let mut p = fixture::song();
     let (track, _) = p.tracks.iter().find_map(|t| Some((t.id, t.clips.iter().find(|c| c.name == "Tune")?))).expect("a singer");

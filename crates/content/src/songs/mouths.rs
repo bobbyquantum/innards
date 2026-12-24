@@ -49,31 +49,32 @@ type Lines = [(f64, &'static str, &'static str)];
 /// (beat, words, tune); pickups lie before the bar.
 const WORDS_1: &Lines = &[
     (-0.5, "I sold the old piano", "f3:.5 a3! g3? f3:1 c4:.5! a3:.75"),
-    (3.5, "I lost the last guitar", "a3:.5 c4! a3? g3 f3 g3:1.25!"),
+    (3.5, "I lost the last guitar\\", "a3:.5 c4! a3? g3 f3 g3:1.25!"),
     (7.5, "The drummer took the money", "f3:.5 bb3! a3? bb3 g3? d4! bb3:.75"),
     (11.5, "and drove off in my car", "a3:.5 c4! a3? g3 f3? f3:1.25!"),
     (15.5, "So now I keep the music", "a3:.5 d4! c4? d4 a3? f3! g3:.75"),
-    (19.5, "where nobody can look", "a3:.5 bb3! a3? g3 f3? d4:1.25!"),
+    (19.5, "(where nobody can look)", "a3:.5 bb3! a3? g3 f3? d4:1.25!"),
     (23.5, "between my teeth and shoulders", "c4:.5 d4! c4? bb3 c4? d4! bb3:.75"),
-    (27.5, "is all the noise it took", "c4:.5 bb3! a3? g3 a3? g3:1.25!"),
+    (27.5, "is all the noise it took!", "c4:.5 bb3! a3? g3 a3? g3:1.25!"),
 ];
 const WORDS_2: &Lines = &[
     (-0.5, "My tongue can do the trumpet", "f3:.5 a3! g3? f3 g3? c4! a3:.75"),
-    (3.5, "my lips can do the rain", "a3:.5 c4! a3? g3 f3? g3:1.25!"),
-    (7.5, "My throat can do a motor", "f3:.5 bb3! a3? bb3 g3? d4! bb3:.75"),
+    (3.5, "(my lips can do the rain)", "a3:.5 c4! a3? g3 f3? g3:1.25!"),
+    (7.5, "My *throat* can do a *motor*", "f3:.5 bb3! a3? bb3 g3? d4! bb3:.75"),
     (11.5, "a tunnel and a train", "a3:.5 c4! a3? g3 f3? f3:1.25!"),
     (15.5, "So if you lose your treasure", "a3:.5 d4! c4? d4 a3? f4! d4:.75"),
     (19.5, "your hammer and your horn", "a3:.5 bb3! a3? g3 f3? d4:1.25!"),
     (23.5, "remember there's an organ", "c4:.5 d4! c4? bb3 c4? d4! f4:.75"),
-    (27.5, "you had when you were born", "f4:.5 e4! d4? c4 d4? c4:1.25!"),
+    (27.5, "you had when you were born!", "f4:.5 e4! d4? c4 d4? c4:1.25!"),
 ];
+/// The voice flips up where the room gets higher.
 const HOOK: &Lines = &[
-    (0.0, "No strings no keys", "c4:.5 f4:1.25! .:.25 c4:.5 e4:1.25!"),
-    (4.0, "only a mouth and a little breeze", "c4:.5! c4? a3 c4! d4? c4 a3! g3? f3:2.5!"),
+    (0.0, "No strings no /keys", "c4:.5 f4:1.25! .:.25 c4:.5 e4:1.25!"),
+    (4.0, "only a mouth and a little breeze~", "c4:.5! c4? a3 c4! d4? c4 a3! g3? f3:2.5!"),
     (16.0, "No wood no wire", "c4:.5 f4:1.25! .:.25 c4:.5 e4:1.25!"),
-    (20.0, "open it wide and the room gets higher", "c4:.5! c4? d4 e4! f4? e4 f4! g4? a4:1! g4:2.25"),
+    (20.0, "open it wide! and the room gets ^higher~", "c4:.5! c4? d4 e4! f4? e4 f4! g4? a4:1! g4:2.25"),
 ];
-const LAST_HOOK: &Lines = &[(0.0, "No strings no keys", "c4:.5 f4:1.25! .:.25 c4:.5 e4:1.5!"), (5.0, "only a mouth", "c4:.5 c4? a3 f3:3!")];
+const LAST_HOOK: &Lines = &[(0.0, "No strings no /keys~", "c4:.5 f4:1.25! .:.25 c4:.5 e4:1.5!"), (5.0, "only a mouth\\", "c4:.5 c4? a3 f3:3!")];
 
 /// The answers in the chorus, on the choir's own chords.
 fn lay(lines: &Lines, up: i32) -> Notes {
