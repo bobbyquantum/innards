@@ -304,7 +304,7 @@ mod tests {
         let osc = b.osc.clone();
         b.visit(osc.clone());
         b.click("pin this");
-        assert_eq!(b.shown(), [osc.clone()]);
+        assert_eq!(b.shown(), std::slice::from_ref(&osc));
         b.picture("pins-one.png");
         let pin = b.shell.desk.pins().next().map(|_| place_name(&b.shell.desk, &osc)).unwrap();
         b.visit(Place::Mixer);
@@ -332,7 +332,7 @@ mod tests {
         b.go();
         b.click("Pin to the side bar");
         let track = Place::Track(b.shell.desk.p.tracks[0].id);
-        assert_eq!(b.shown(), [track.clone()]);
+        assert_eq!(b.shown(), std::slice::from_ref(&track));
         // A pin has the same menu.
         let tile = b.h.find("pinned Bass").unwrap();
         b.h.right_click(tile.center());

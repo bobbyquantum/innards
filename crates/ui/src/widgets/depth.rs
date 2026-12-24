@@ -283,7 +283,7 @@ pub fn depth_rail(
         let resp = ui.interact(id, hit, Sense::CLICK | Sense::TAB);
         ui.name(&format!("depth {}", l.label), hit);
         tile(ui, &resp, box_, l, here, &names[i], |ui, r| thumb(ui, i, r));
-        rail.tiles.push((resp.clone(), box_));
+        rail.tiles.push((resp, box_));
         if here {
             continue;
         }
