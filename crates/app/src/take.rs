@@ -8,7 +8,7 @@ use innards_engine::Event;
 use innards_song::*;
 
 use crate::audio::Microphone;
-use crate::tape::{Heard, Outline, Spot};
+use crate::tape::{Heard, Outline, Slip, Spot};
 
 /// A recording that is going on.
 pub struct Take {
@@ -25,11 +25,144 @@ pub struct Take {
     pub count: f64,
     /// The count-in, if there is one, is over.
     pub begun: bool,
+    /// How the song has run meanwhile.
+    pub run: Run,
+    /// Somebody was told that nothing comes from the microphone.
+    pub warned: bool,
 }
 
 impl Take {
     pub fn spot(&self) -> Spot {
-        Spot { track: self.track, from: self.from, heard_from: self.heard_from, count: self.count }
+        Spot {
+            track: self.track,
+            from: self.from,
+            heard_from: self.heard_from,
+            count: self.count,
+            looped: self.run.looped,
+            slips: self.run.slips.clone(),
+        }
+    }
+
+    /// Watch how the song runs on, which is at `now`: a microphone hears
+    /// everything in one go, and to put that in its place one has to know
+    /// what was played to it when. Says why if there is no telling any more.
+    pub fn follow(&mut self, p: &Project, now: f64, heard_from: Option<f64>) -> Result<(), &'static str> {
+        let (Some(_), true, Some(heard)) = (&self.mic, self.begun, heard_from) else {
+            // Until then anything may still change.
+            self.run = Run::new(p);
+            return Ok(());
+        };
+        self.run.follow(p, self.from, now, heard)
+    }
+}
+
+/// How the song runs while a microphone listens.
+#[derive(Default)]
+pub struct Run {
+    pub tempo: Vec<TempoPoint>,
+    /// The loop of the song, and the one that it goes round in: one that is
+    /// switched on behind the playhead does nothing.
+    asked: Option<(Tick, Tick)>,
+    looped: Option<(Tick, Tick)>,
+    /// How often it has started over.
+    rounds: f64,
+    /// When the start of the song would have been heard, as the clocks have it
+    /// by now. Each round moves that on.
+    due: Option<f64>,
+    slips: Vec<Slip>,
+    /// Where it may have slipped, and for how many looks.
+    doubt: Option<(f64, u32)>,
+    /// Seconds of the song that were played so far, rounds and all.
+    long: f64,
+}
+
+/// Seconds that the song and the sound can be apart without anybody hearing.
+const APART: f64 = 0.015;
+/// So many looks in a row have to agree: single times jump about.
+const SURE: u32 = 8;
+
+impl Run {
+    pub fn new(p: &Project) -> Self {
+        Self { tempo: p.tempo.clone(), asked: loop_of(p), looped: loop_of(p), ..Default::default() }
+    }
+
+    fn follow(&mut self, p: &Project, from: Tick, now: f64, heard: f64) -> Result<(), &'static str> {
+        let was = TempoMap::new(&self.tempo);
+        if self.tempo != p.tempo {
+            // What comes later may still change.
+            let same = (was.seconds(now) - p.tempo_map().seconds(now)).abs() < 1e-6;
+            if !same || self.rounds > 0.0 {
+                return Err("The tempo was changed");
+            }
+            self.tempo.clone_from(&p.tempo);
+        }
+        if self.asked != loop_of(p) {
+            if self.rounds > 0.0 {
+                return Err("The loop was changed");
+            }
+            self.asked = loop_of(p);
+            self.looped = self.asked.filter(|l| now < l.1 as f64);
+        }
+        let map = p.tempo_map();
+        let round = self.looped.filter(|l| from < l.1).map_or(0.0, |(a, b)| map.seconds(b as f64) - map.seconds(a as f64));
+        let due = self.due.get_or_insert(heard);
+        if round > 0.0 {
+            let more = ((heard - *due) / round).round().max(0.0);
+            *due += more * round;
+            self.rounds += more;
+        }
+        // The place is told a little later than the time, and there can be
+        // the start of a round between them.
+        let mut long = map.seconds(now) - map.seconds(from as f64) + self.rounds * round;
+        if round > 0.0 && long < self.long - round * 0.5 {
+            long += round;
+        }
+        self.long = long;
+        let off = heard - *due;
+        if off.abs() < APART {
+            // Clocks run a little differently, which is no slip. A few lost
+            // buffers are, once they come to something.
+            *due += off.clamp(-2e-6, 2e-6);
+            self.doubt = None;
+            return Ok(());
+        }
+        let (at, looks) = self.doubt.unwrap_or((long, 0));
+        self.doubt = Some((at, looks + 1));
+        if looks + 1 >= SURE {
+            self.slips.push(Slip { at, by: off });
+            *due = heard;
+            self.doubt = None;
+        }
+        Ok(())
+    }
+}
+
+/// Where the seconds of the song are in the sound of a take, counted from
+/// where it begins and on through all rounds.
+struct Course {
+    into: f64,
+    slips: Vec<Slip>,
+}
+
+impl Course {
+    fn new(first: Option<f64>, spot: &Spot, tempo: &TempoMap) -> Self {
+        Self { into: into(first, spot, tempo), slips: spot.slips.clone() }
+    }
+
+    fn sound(&self, song: f64) -> f64 {
+        self.into + song + self.slips.iter().filter(|s| s.at <= song).map(|s| s.by).sum::<f64>()
+    }
+
+    /// How much of the song fits into so much sound.
+    fn long(&self, sound: f64) -> f64 {
+        let mut long = sound - self.into;
+        for s in &self.slips {
+            if long <= s.at {
+                break;
+            }
+            long = (long - s.by).max(s.at);
+        }
+        long.max(0.0)
     }
 }
 
@@ -38,29 +171,29 @@ pub struct Growing<'a> {
     outline: MutexGuard<'a, Outline>,
     sample_rate: f64,
     tempo: TempoMap,
-    /// Seconds: into the sound where the take begins, and in the song.
-    into: f64,
+    course: Course,
+    /// Seconds into the song where the take begins.
     begin: f64,
     /// The loop it goes round in, in seconds.
     looped: Option<(f64, f64)>,
 }
 
 impl<'a> Growing<'a> {
-    pub fn new(t: &'a Take, p: &Project) -> Option<Self> {
+    pub fn new(t: &'a Take) -> Option<Self> {
         let tape = &t.mic.as_ref()?.tape;
         // The count-in isn't part of it, nor known to be over at once.
         if !t.begun || (t.count > 0.0 && t.heard_from.is_none()) {
             return None;
         }
-        let tempo = p.tempo_map();
-        let looped = loop_of(p).filter(|l| t.from < l.1).map(|(a, b)| (tempo.seconds(a as f64), tempo.seconds(b as f64)));
-        let (into, begin) = (into(tape.head.first(), t.spot(), &tempo), tempo.seconds(t.from as f64));
-        Some(Self { outline: tape.head.outline(), sample_rate: tape.sample_rate as f64, tempo, into, begin, looped })
+        let tempo = TempoMap::new(&t.run.tempo);
+        let looped = t.run.looped.filter(|l| t.from < l.1).map(|(a, b)| (tempo.seconds(a as f64), tempo.seconds(b as f64)));
+        let (course, begin) = (Course::new(tape.head.first(), &t.spot(), &tempo), tempo.seconds(t.from as f64));
+        Some(Self { outline: tape.head.outline(), sample_rate: tape.sample_rate as f64, tempo, course, begin, looped })
     }
 
     /// Seconds of the song that were heard.
     fn long(&self) -> f64 {
-        self.outline.frames() as f64 / self.sample_rate - self.into
+        self.course.long(self.outline.frames() as f64 / self.sample_rate)
     }
 
     /// The loop, once it has started over.
@@ -87,20 +220,26 @@ impl<'a> Growing<'a> {
         if at < 0.0 {
             return None;
         }
-        let frame = |s: f64| (self.into + s) * self.sample_rate;
-        self.outline.span(frame(at), frame(at + to - from))
+        let frame = self.course.sound(at) * self.sample_rate;
+        self.outline.span(frame, frame + (to - from) * self.sample_rate)
     }
 }
 
 /// Where the sound of a take belongs.
 pub struct Placed {
     pub sample: Sample,
+    /// One clip, or several where the song has slipped.
+    pub parts: Vec<Part>,
+    /// How many times the loop was recorded.
+    pub rounds: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Part {
     pub at: Tick,
     pub len: Tick,
     /// Seconds into the sample at which the clip begins.
     pub start: f64,
-    /// How many times the loop was recorded.
-    pub rounds: usize,
 }
 
 /// Clocks further apart than this can't be of the same recording.
@@ -108,7 +247,7 @@ const MOST: f64 = 10.0;
 
 /// Seconds into the sound at which the player heard the song where the take
 /// begins; negative if the microphone woke up later than that.
-fn into(first: Option<f64>, spot: Spot, tempo: &TempoMap) -> f64 {
+fn into(first: Option<f64>, spot: &Spot, tempo: &TempoMap) -> f64 {
     let into = match (first, spot.heard_from) {
         (Some(first), Some(song)) => song + tempo.seconds(spot.from as f64) - first,
         _ => 0.0,
@@ -116,41 +255,56 @@ fn into(first: Option<f64>, spot: Spot, tempo: &TempoMap) -> f64 {
     if into.abs() < MOST + spot.count { into } else { 0.0 }
 }
 
-/// Line up what the microphone heard with what the player heard. The song's
-/// loop, if it was on: then the clip shows the last complete round, and the
+/// Line up what the microphone heard with what the player heard. If the song
+/// went round in its loop, the clip shows the last complete round, and the
 /// others are in the sample before it.
-pub fn place(h: Heard, spot: Spot, tempo: &TempoMap, looped: Option<(Tick, Tick)>) -> Placed {
+pub fn place(h: Heard, spot: &Spot, tempo: &TempoMap) -> Placed {
     let from = spot.from;
     let sr = h.sample_rate as f64;
     let begin = tempo.seconds(from as f64);
-    let into = into(h.first, spot, tempo);
+    let mut course = Course::new(h.first, spot, tempo);
     let sample_rate = h.sample_rate;
     let mut channels = h.channels();
-    if into < 0.0 {
+    if course.into < 0.0 {
         // The microphone woke up late.
-        let gap = (-into * sr).round() as usize;
+        let gap = (-course.into * sr).round() as usize;
         for c in &mut channels {
             c.splice(0..0, std::iter::repeat_n(0.0, gap));
         }
+        course.into = 0.0;
     }
-    let into = into.max(0.0);
     let sample = Sample { sample_rate, channels, root: 60.0, ..Default::default() };
-    let long = (sample.len() as f64 / sr - into).max(0.0);
+    let long = course.long(sample.len() as f64 / sr);
     let to = |seconds: f64| tempo.tick(seconds).round() as Tick;
-    if let Some((a, b)) = looped.filter(|l| l.0 < l.1 && from < l.1) {
+    // Seconds of the song from `a` to `b`, which are at these ticks.
+    let parts = |a: f64, b: f64, at: Tick, end: Tick| {
+        let there = tempo.seconds(at as f64);
+        let inside = course.slips.iter().map(|s| s.at).filter(|s| (a + 0.05..b - 0.05).contains(s));
+        let mut parts: Vec<Part> = Vec::new();
+        for (at, s) in [(at, a)].into_iter().chain(inside.map(|s| (to(there + s - a), s))) {
+            if let Some(last) = parts.last_mut() {
+                last.len = at - last.at;
+            }
+            parts.push(Part { at, len: end - at, start: course.sound(s) });
+        }
+        parts.retain(|p| p.len > 0);
+        parts
+    };
+    if let Some((a, b)) = spot.looped.filter(|l| l.0 < l.1 && from < l.1) {
         let (sa, sb) = (tempo.seconds(a as f64), tempo.seconds(b as f64));
         let (first, round) = (sb - begin, sb - sa);
         // Stopping a little early still counts as a whole round.
         let more = ((long - first) / round + 0.05).floor().max(0.0) as usize;
         if more > 0 {
-            let start = into + first + (more - 1) as f64 * round;
-            return Placed { sample, at: a, len: b - a, start, rounds: more + 1 };
+            let start = first + (more - 1) as f64 * round;
+            return Placed { parts: parts(start, start + round, a, b), sample, rounds: more + 1 };
         }
         if long > first {
-            return Placed { sample, at: from, len: b - from, start: into, rounds: 1 };
+            return Placed { parts: parts(0.0, first, from, b), sample, rounds: 1 };
         }
     }
-    Placed { sample, at: from, len: (to(begin + long) - from).max(1), start: into, rounds: 1 }
+    let end = to(begin + long).max(from + 1);
+    Placed { parts: parts(0.0, long, from, end), sample, rounds: 1 }
 }
 
 /// Pair recorded note-ons and -offs. `end` is where the recording stopped;
@@ -222,17 +376,30 @@ pub fn blank(t: &Track, from: Tick, to: Tick) -> Option<Arc<Clip>> {
 }
 
 /// Put a recording on its track, as the sample `name`. Returns the track, the
-/// clip and how many rounds of the loop there are.
-pub fn lay(p: &mut Project, h: Heard, spot: Spot, name: &str, hue: f32) -> (u64, u64, usize) {
-    let placed = place(h, spot, &p.tempo_map(), loop_of(p));
+/// clips and how many rounds of the loop there are. `tempo` is what the song
+/// had while it was made.
+pub fn lay(p: &mut Project, h: Heard, spot: &Spot, tempo: &TempoMap, name: &str, hue: f32) -> (u64, BTreeSet<u64>, usize) {
+    let mut placed = place(h, spot, tempo);
+    // To the end of the sound, also if the tempo is another one by now.
+    if let Some(last) = placed.parts.last_mut() {
+        let now = p.tempo_map();
+        let long = |t: &TempoMap, to: Tick| t.seconds(to as f64) - t.seconds(last.at as f64);
+        let was = long(tempo, last.at + last.len);
+        if (was - long(&now, last.at + last.len)).abs() > 1e-3 {
+            last.len = (now.tick(now.seconds(last.at as f64) + was).round() as Tick - last.at).max(1);
+        }
+    }
     p.samples.insert(name, named(placed.sample, name));
     let track = track_for(p, spot.track, TrackKind::Audio, hue);
-    let id = p.fresh_id();
-    let audio = AudioClip { sample: name.into(), start: placed.start, ..Default::default() };
-    let content = Content::Audio(audio);
-    let clip = Clip { id, start: placed.at, len: placed.len, name: name.into(), content, ..Default::default() };
-    crate::views::arrange::put(p, track, clip, &BTreeSet::new());
-    (track, id, placed.rounds)
+    let mut clips = BTreeSet::new();
+    for Part { at, len, start } in placed.parts {
+        let id = p.fresh_id();
+        let content = Content::Audio(AudioClip { sample: name.into(), start, ..Default::default() });
+        let clip = Clip { id, start: at, len, name: name.into(), content, ..Default::default() };
+        crate::views::arrange::put(p, track, clip, &clips);
+        clips.insert(id);
+    }
+    (track, clips, placed.rounds)
 }
 
 /// The range that playing goes round in, if it does.
@@ -312,12 +479,14 @@ mod tests {
     }
 
     fn at(from: Tick, heard_from: Option<f64>) -> Spot {
-        Spot { track: 1, from, heard_from, count: 0.0 }
+        Spot { track: 1, from, heard_from, count: 0.0, looped: None, slips: Vec::new() }
     }
 
     fn click_in(p: &Placed, tempo: &TempoMap) -> f64 {
         let i = p.sample.left().iter().position(|x| *x > 0.5).unwrap();
-        tempo.seconds(p.at as f64) + i as f64 / p.sample.sample_rate as f64 - p.start
+        let sound = i as f64 / p.sample.sample_rate as f64;
+        let part = p.parts.iter().rfind(|q| q.start <= sound).unwrap();
+        tempo.seconds(part.at as f64) + sound - part.start
     }
 
     #[test]
@@ -325,19 +494,95 @@ mod tests {
         let tempo = TempoMap::new(&[TempoPoint::new(0, 120.0)]);
         for early in [0.3, 0.0, -0.2] {
             let (h, song) = click_at(3.0, early, 2.0, 4.0);
-            let p = place(h.clone(), at(4 * PPQ, Some(song)), &tempo, None);
-            assert_eq!(p.at, 4 * PPQ);
+            let p = place(h.clone(), &at(4 * PPQ, Some(song)), &tempo);
+            assert_eq!((p.parts[0].at, p.parts.len()), (4 * PPQ, 1));
             assert!((click_in(&p, &tempo) - 3.0).abs() < 1e-4, "{early}: {}", click_in(&p, &tempo));
-            assert!(((p.len as f64) / PPQ as f64 * 0.5 - (4.0 - early)).abs() < 0.01);
+            assert!(((p.parts[0].len as f64) / PPQ as f64 * 0.5 - (4.0 - early)).abs() < 0.01);
         }
         // Twelve seconds of count-in are in the sample, before the clip.
         let (h, song) = click_at(3.0, 12.0, 2.0, 16.0);
-        let p = place(h.clone(), Spot { count: 12.0, ..at(4 * PPQ, Some(song)) }, &tempo, None);
-        assert!((p.start - 12.0).abs() < 1e-6 && (click_in(&p, &tempo) - 3.0).abs() < 1e-4);
+        let p = place(h.clone(), &Spot { count: 12.0, ..at(4 * PPQ, Some(song)) }, &tempo);
+        assert!((p.parts[0].start - 12.0).abs() < 1e-6 && (click_in(&p, &tempo) - 3.0).abs() < 1e-4);
         // No clock, or nonsense: from the beginning.
         let (h, _) = click_at(3.0, 0.0, 2.0, 4.0);
-        assert_eq!(place(h.clone(), at(0, Some(1e6)), &tempo, None).start, 0.0);
-        assert_eq!(place(h.clone(), at(0, None), &tempo, None).start, 0.0);
+        assert_eq!(place(h.clone(), &at(0, Some(1e6)), &tempo).parts[0].start, 0.0);
+        assert_eq!(place(h.clone(), &at(0, None), &tempo).parts[0].start, 0.0);
+    }
+
+    #[test]
+    fn sound_after_a_slip_of_the_song_lands_where_it_was_made() {
+        // The output stood still for 0.3 seconds when the song was at 4: what
+        // was sung to second 5 came that much later.
+        let tempo = TempoMap::new(&[TempoPoint::new(0, 120.0)]);
+        let slips = vec![Slip { at: 2.0, by: 0.3 }];
+        let (h, song) = click_at(5.3, 0.1, 2.0, 6.0);
+        let p = place(h, &Spot { slips: slips.clone(), ..at(4 * PPQ, Some(song)) }, &tempo);
+        assert_eq!(p.parts.iter().map(|q| q.at).collect::<Vec<_>>(), [4 * PPQ, 8 * PPQ]);
+        assert_eq!(p.parts[0].len, 4 * PPQ);
+        assert!((click_in(&p, &tempo) - 5.0).abs() < 1e-4, "{}", click_in(&p, &tempo));
+        // The last round of a loop, with the slip before it.
+        let looped = Some((0, 4 * PPQ));
+        let (h, song) = click_at(4.8, 0.1, 1.0, 6.4);
+        let p = place(h, &Spot { looped, slips: vec![Slip { at: 0.5, by: 0.3 }], ..at(2 * PPQ, Some(song)) }, &tempo);
+        assert_eq!((p.parts.len(), p.parts[0].at, p.rounds), (1, 0, 3));
+        assert!((click_in(&p, &tempo) - 0.5).abs() < 1e-4, "{}", click_in(&p, &tempo));
+    }
+
+    /// The song at 120, watched 60 times a second from `from` seconds on, by
+    /// clocks that jump about by a few milliseconds.
+    fn watched(p: &Project, from: f64, seconds: f64, late: impl Fn(f64) -> f64) -> (Run, Result<(), &'static str>) {
+        let map = p.tempo_map();
+        let looped = loop_of(p).map(|(a, b)| (map.seconds(a as f64), map.seconds(b as f64)));
+        let mut run = Run::new(p);
+        let mut done = Ok(());
+        for i in 0..(seconds * 60.0) as usize {
+            let long = i as f64 / 60.0;
+            let (mut at, mut rounds) = (from + long, 0.0);
+            while let Some((a, b)) = looped.filter(|l| at >= l.1) {
+                (at, rounds) = (at - (b - a), rounds + (b - a));
+            }
+            let heard = 100.0 + rounds + late(long) + 0.004 * (i as f64 * 1.7).sin();
+            done = done.and_then(|_| run.follow(p, map.tick(from).round() as Tick, map.tick(at), heard));
+        }
+        (run, done)
+    }
+
+    #[test]
+    fn slips_of_the_song_are_noticed_and_nothing_else_is() {
+        let mut p = Project { tempo: vec![TempoPoint::new(0, 120.0)], ..Default::default() };
+        // Clocks that run apart, and one time that is wrong.
+        let drift = |t: f64| t * 1e-4 + if (30.0..30.05).contains(&t) { 0.1 } else { 0.0 };
+        for looped in [false, true] {
+            (p.loop_on, p.loop_range) = (looped, (0, 4 * PPQ));
+            let (run, done) = watched(&p, 1.0, 400.0, drift);
+            assert_eq!((run.slips.len(), done), (0, Ok(())));
+            let (run, _) = watched(&p, 1.0, 20.0, |t| if t < 7.0 { 0.0 } else { 0.3 });
+            assert_eq!(run.slips.len(), 1, "{:?}", run.slips);
+            let s = run.slips[0];
+            assert!((s.at - 7.0).abs() < 0.03 && (s.by - 0.3).abs() < 0.01, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn a_loop_or_tempo_that_changes_under_a_take_ends_it_only_if_it_has_to() {
+        let mut p = Project { tempo: vec![TempoPoint::new(0, 120.0)], loop_range: (0, 4 * PPQ), ..Default::default() };
+        let (mut run, _) = watched(&p, 1.0, 9.0, |_| 0.0);
+        // Behind the playhead, a loop does nothing.
+        p.loop_on = true;
+        assert_eq!((run.follow(&p, 2 * PPQ, 20.0 * PPQ as f64, 100.0), run.looped), (Ok(()), None));
+        p.loop_range = (0, 40 * PPQ);
+        assert_eq!((run.follow(&p, 2 * PPQ, 20.0 * PPQ as f64, 100.0), run.looped), (Ok(()), Some((0, 40 * PPQ))));
+        // A tempo that is still to come can be set.
+        p.tempo.push(TempoPoint::new(30 * PPQ, 90.0));
+        assert_eq!(run.follow(&p, 2 * PPQ, 20.0 * PPQ as f64, 100.0), Ok(()));
+        p.tempo[0].bpm = 121.0;
+        assert!(run.follow(&p, 2 * PPQ, 20.0 * PPQ as f64, 100.0).is_err());
+        // Once around, there is no other loop.
+        let mut p = Project { tempo: vec![TempoPoint::new(0, 120.0)], loop_on: true, loop_range: (0, 4 * PPQ), ..Default::default() };
+        let (mut run, _) = watched(&p, 1.0, 9.0, |_| 0.0);
+        assert_eq!(run.rounds, 4.0);
+        p.loop_on = false;
+        assert!(run.follow(&p, 2 * PPQ, 0.0, 108.0).is_err());
     }
 
     #[test]
@@ -347,13 +592,14 @@ mod tests {
         let tempo = TempoMap::new(&[TempoPoint::new(0, 120.0)]);
         let round = (0, 4 * PPQ);
         let (h, song) = click_at(4.5, 0.1, 1.0, 6.1);
-        let p = place(h.clone(), at(2 * PPQ, Some(song)), &tempo, Some(round));
-        assert_eq!((p.at, p.len, p.rounds), (0, 4 * PPQ, 3));
+        let spot = |song| Spot { looped: Some(round), ..at(2 * PPQ, Some(song)) };
+        let p = place(h.clone(), &spot(song), &tempo);
+        assert_eq!((p.parts[0].at, p.parts[0].len, p.rounds), (0, 4 * PPQ, 3));
         // Song time 4.5 without the loop is 0.5 in the round from 4 to 6.
         assert!((click_in(&p, &tempo) - 0.5).abs() < 1e-4, "{}", click_in(&p, &tempo));
         // Not once around: what there is, up to the end of the loop.
         let (h, song) = click_at(1.5, 0.0, 1.0, 1.5);
-        let p = place(h.clone(), at(2 * PPQ, Some(song)), &tempo, Some(round));
-        assert_eq!((p.at, p.len, p.rounds), (2 * PPQ, 2 * PPQ, 1));
+        let p = place(h.clone(), &spot(song), &tempo);
+        assert_eq!((p.parts[0].at, p.parts[0].len, p.rounds), (2 * PPQ, 2 * PPQ, 1));
     }
 }

@@ -8,7 +8,8 @@ use super::Desk;
 use crate::audio::{self, Ears};
 
 /// Seconds of nothing but zeros after which something must be wrong.
-const PATIENCE: f32 = 3.0;
+pub(super) const PATIENCE: f32 = 3.0;
+pub(super) const NOTHING: &str = "Nothing comes from the microphone. Is it allowed in System Settings, under Privacy?";
 
 #[derive(Default)]
 pub(super) struct OwnEars {
@@ -63,7 +64,7 @@ impl Desk {
         let Some((track, ears)) = &self.ears.on else { return };
         let (track, gone) = (*track, ears.as_ref().is_some_and(Ears::is_gone));
         let quiet = ears.as_ref().is_some_and(Ears::is_deaf);
-        if self.p.track(track).is_none() {
+        if self.p.track(track).is_none_or(|t| t.kind != TrackKind::Audio) {
             self.hear_nobody();
         } else if self.studio.howled() {
             self.hear_nobody();
@@ -75,7 +76,7 @@ impl Desk {
             let before = self.ears.waited;
             self.ears.waited += dt;
             if before < PATIENCE && self.ears.waited >= PATIENCE {
-                self.complain("Nothing comes from the microphone. Is it allowed in System Settings, under Privacy?");
+                self.complain(NOTHING);
             }
         }
     }

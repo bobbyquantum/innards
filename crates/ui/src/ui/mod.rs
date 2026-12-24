@@ -136,6 +136,8 @@ pub struct Ui {
     fingers: touch::Fingers,
     keys: Vec<(KeyEvent, bool)>,
     keys_down: Vec<Key>,
+    /// The same by position on the keyboard, whatever they type.
+    places_down: Vec<char>,
     text: Vec<TextInput>,
     preedit: String,
     scroll: Vec2,
@@ -203,6 +205,7 @@ impl Ui {
             fingers: Default::default(),
             keys: Vec::new(),
             keys_down: Vec::new(),
+            places_down: Vec::new(),
             text: Vec::new(),
             preedit: String::new(),
             scroll: Vec2::ZERO,
@@ -341,8 +344,10 @@ impl Ui {
             Event::Mods(m) => self.mods = m,
             Event::Key(k) => {
                 self.keys_down.retain(|d| *d != k.key);
+                self.places_down.retain(|d| Some(*d) != k.position);
                 if k.pressed {
                     self.keys_down.push(k.key);
+                    self.places_down.extend(k.position);
                 }
                 self.keys.push((k, false));
                 self.text.push(TextInput::Key(k));
@@ -355,6 +360,7 @@ impl Ui {
             Event::FocusLost => {
                 self.mods = Mods::NONE;
                 self.keys_down.clear();
+                self.places_down.clear();
                 self.fingers.forget();
                 self.button(MouseButton::Primary, false);
                 self.button(MouseButton::Middle, false);
@@ -891,6 +897,10 @@ impl Ui {
     /// `key` is being held down.
     pub fn is_key_down(&self, key: Key) -> bool {
         self.keys_down.contains(&key)
+    }
+    /// The key at this position is being held down, whoever gets its events.
+    pub fn is_place_down(&self, position: char) -> bool {
+        self.places_down.contains(&position)
     }
     /// All unused key events of this frame, for playing notes. Empty while
     /// someone is typing text.

@@ -40,7 +40,7 @@ use crate::packs::{self, Packs};
 use crate::recovery::{Leftover, Recovery};
 use crate::saving::{Order, Saver};
 use crate::sung::{self, Recording, Wanted};
-use crate::take::{self, Growing, Take};
+use crate::take::{self, Growing, Run, Take};
 use crate::tape::{Heard, Spot};
 use crate::versions::{self, Versions};
 use crate::parts::looks::Looks;
@@ -565,7 +565,7 @@ impl Desk {
     pub fn strike(&mut self, track: u64, note: Event, seconds: f32) {
         let Event::NoteOn { key, .. } = note else { return };
         self.let_go(track, key);
-        self.studio.live(track, note);
+        self.studio.strike(track, note);
         self.auditions.push(Audition { track, key, left: seconds });
     }
 
@@ -580,7 +580,7 @@ impl Desk {
     pub fn let_go(&mut self, track: u64, key: u8) {
         if let Some(i) = self.auditions.iter().position(|a| a.track == track && a.key == key) {
             self.auditions.swap_remove(i);
-            self.studio.live(track, Event::off(key));
+            self.studio.strike(track, Event::off(key));
         }
     }
 
@@ -604,7 +604,14 @@ impl Desk {
                 News::None => {}
                 News::Moved => {
                     let text = format!("Playing through {}", s.device);
-                    self.notice(text);
+                    if self.is_taping() {
+                        // From here on the song could be anywhere against it,
+                        // and out of speakers it would be on the recording.
+                        self.stop_recording();
+                        self.notice(format!("{text}. The recording has ended there; it is on the track"));
+                    } else {
+                        self.notice(text);
+                    }
                 }
                 News::Gone => self.reopen_audio(),
             },
@@ -660,9 +667,11 @@ impl Desk {
 
     /// Go on with another engine where the old one was.
     fn change_studio(&mut self, new: Studio) {
-        // A recording ends here, and what it has is kept.
+        // A recording ends here, and what it has is kept. The old engine may
+        // be past being told to stop.
+        let was_recording = self.is_recording();
         self.stop_recording();
-        let (playing, at) = (self.playing(), self.studio.position());
+        let (playing, at) = (!was_recording && self.playing(), self.studio.position());
         self.studio = new;
         if let Some(m) = &self.midi {
             m.aim(self.studio.live_sender());
@@ -863,10 +872,15 @@ impl Desk {
         }
     }
 
-    /// Live playing goes to the selected instrument track.
+    /// The track that live playing goes to: the selected one, but notes that
+    /// are being recorded stay on theirs.
+    pub fn played(&self) -> Option<u64> {
+        let taken = self.recording.as_ref().filter(|t| t.mic.is_none()).map(|t| t.track);
+        taken.or(self.sel.track).filter(|t| self.p.track(*t).is_some_and(|t| t.instrument.is_some()))
+    }
+
     fn aim_live(&mut self) {
-        let t = self.sel.track.filter(|t| self.p.track(*t).is_some_and(|t| t.instrument.is_some()));
-        self.studio.set_live_target(t.unwrap_or(0));
+        self.studio.set_live_target(self.played().unwrap_or(0));
     }
 
     pub fn place(&self) -> &Place {
@@ -950,8 +964,21 @@ impl Desk {
         self.studio.seek(self.cursor);
     }
 
-    /// Move the playhead, playing or not.
+    /// All sound off, what comes from the microphone too. What was recorded
+    /// is kept.
+    pub fn silence(&mut self) {
+        if self.is_recording() { self.stop_recording() } else { self.stop() }
+        self.hear_nobody();
+        self.studio.panic();
+    }
+
+    /// Move the playhead, playing or not. A microphone hears everything in one
+    /// go, so its recording ends here.
     pub fn locate(&mut self, t: Tick) {
+        if self.is_taping() {
+            self.stop_recording();
+            self.notice("The recording has ended where the playhead was moved. It is on the track");
+        }
         self.cursor = t.max(0);
         self.studio.seek(self.cursor);
         if let Some(t) = self.recording.as_mut().filter(|t| !t.begun) {
@@ -984,6 +1011,11 @@ impl Desk {
         self.recording.is_some()
     }
 
+    /// A microphone is being recorded, and the count-in is over.
+    fn is_taping(&self) -> bool {
+        self.recording.as_ref().is_some_and(|t| t.mic.is_some() && t.begun)
+    }
+
     /// The track being recorded on and where the recording began.
     pub fn recording_on(&self) -> Option<(u64, Tick)> {
         self.recording.as_ref().map(|t| (t.track, t.from))
@@ -998,7 +1030,7 @@ impl Desk {
     /// Not to be held for longer than it takes to draw it.
     pub fn being_sung(&self) -> Option<(u64, Growing<'_>)> {
         let t = self.recording.as_ref()?;
-        Some((t.track, Growing::new(t, &self.p)?))
+        Some((t.track, Growing::new(t)?))
     }
 
     /// Record notes into the selected instrument track, or the microphone
@@ -1037,7 +1069,8 @@ impl Desk {
             m.tape.keep(self.recovery.safe());
         }
         self.begin_moves();
-        self.recording = Some(Take { from, notes: Vec::new(), live: Vec::new(), mic, track, heard_from, count, begun: lead == 0 });
+        let run = Run::new(&self.p);
+        self.recording = Some(Take { from, notes: Vec::new(), live: Vec::new(), mic, track, heard_from, count, begun: lead == 0, run, warned: false });
         self.studio.recorded();
         self.studio.record(true);
         self.studio.metronome(true);
@@ -1047,16 +1080,25 @@ impl Desk {
         }
     }
 
-    /// Take in what the recording heard so far.
     fn follow_recording(&mut self) {
+        if let Err(why) = self.take_in() {
+            self.stop_recording();
+            self.complain(format!("{why}, so the recording has ended. What it had is on the track"));
+        }
+    }
+
+    /// Take in what the recording heard so far. Says why if it can't go on.
+    fn take_in(&mut self) -> Result<(), &'static str> {
+        // In this order: a new round may begin in between.
+        let (heard_from, place) = (self.studio.heard_from(), self.studio.position());
         let playing = self.playing() && self.studio.counting().is_none();
         let (now, looped) = (self.now() as Tick, take::loop_of(&self.p));
-        let Some(t) = &mut self.recording else { return };
+        let Some(t) = &mut self.recording else { return Ok(()) };
         t.begun |= playing;
-        t.notes.extend(self.studio.recorded());
-        if t.heard_from.is_none() && playing {
-            t.heard_from = self.studio.heard_from();
-        }
+        t.notes.extend(self.studio.recorded().into_iter().filter(|r| r.track == t.track));
+        let heard_from = heard_from.filter(|_| playing);
+        t.heard_from = t.heard_from.or(heard_from);
+        let on = t.follow(&self.p, place, heard_from);
         if !t.notes.is_empty() {
             t.live = take::notes(&t.notes, now, looped);
         }
@@ -1064,11 +1106,19 @@ impl Desk {
         if let Some(m) = &mut t.mic {
             m.tape.belongs(spot);
         }
+        on
     }
 
     /// End a recording whose microphone was unplugged, or whose tape is full,
     /// and keep what it has.
     fn follow_microphone(&mut self) {
+        // It goes on: some are quiet, and it may be allowed any moment.
+        if let Some(t) = self.recording.as_mut().filter(|t| !t.warned)
+            && t.mic.as_ref().is_some_and(|m| m.tape.is_silent_for(ears::PATIENCE))
+        {
+            t.warned = true;
+            self.complain(ears::NOTHING);
+        }
         if self.recording.as_ref().and_then(|t| t.mic.as_ref()).is_some_and(|m| m.tape.is_full()) {
             self.stop_recording();
             self.complain("The recording has ended, since no file can be longer. All of it is on the track");
@@ -1081,9 +1131,11 @@ impl Desk {
 
     pub fn stop_recording(&mut self) {
         let end = self.studio.position() as Tick;
-        self.follow_recording();
+        // It ends anyway.
+        let _ = self.take_in();
         self.hands_off();
         let Some(take) = self.recording.take() else { return };
+        self.aim_live();
         self.studio.record(false);
         self.studio.metronome(self.metronome);
         self.stop();
@@ -1099,7 +1151,7 @@ impl Desk {
             Some(m) => {
                 let heard = m.finish();
                 if take.begun {
-                    self.keep_sound(heard, spot);
+                    self.keep_sound(heard, &spot, &TempoMap::new(&take.run.tempo));
                 }
                 self.settle_copy();
             }
@@ -1152,15 +1204,15 @@ impl Desk {
         self.sel.clips = [id].into();
     }
 
-    fn keep_sound(&mut self, h: Heard, spot: Spot) {
+    fn keep_sound(&mut self, h: Heard, spot: &Spot, tempo: &TempoMap) {
         if h.is_nothing() {
             return self.complain("Nothing was recorded. Is the microphone allowed in System Settings?");
         }
         let name = self.fresh_sample_name("take");
         let hue = self.next_hue();
-        let (track, id, rounds) = self.edit("Record audio", |p| take::lay(p, h, spot, &name, hue));
+        let (track, clips, rounds) = self.edit("Record audio", |p| take::lay(p, h, spot, tempo, &name, hue));
         self.select_track(track);
-        self.sel.clips = [id].into();
+        self.sel.clips = clips;
         if rounds > 1 {
             self.notice(format!("{rounds} rounds recorded; the last whole one is on the track"));
         }
@@ -1473,6 +1525,8 @@ impl Desk {
     /// Show a project, replacing the open one.
     pub fn open(&mut self, p: Project, path: Option<PathBuf>) {
         self.stop_recording();
+        // The track of this number is another one there.
+        self.hear_nobody();
         self.recovery.clear();
         self.studio.stop();
         self.studio.forget();
@@ -2321,6 +2375,139 @@ pub mod tests {
             d.farewell();
             let _ = std::fs::remove_dir_all(dir);
         }
+    }
+
+    #[test]
+    fn a_take_of_the_microphone_ends_where_the_song_jumps() {
+        for what in ["the playhead", "the loop", "the tempo"] {
+            let (mut whole, t, dir) = singing("stays", true, 1.0);
+            whole.stop_recording();
+            let clip = |d: &Desk| {
+                let c = d.p.track(t).unwrap().clips[0].clone();
+                let Content::Audio(a) = &c.content else { panic!() };
+                (c.start, a.start)
+            };
+            let want = clip(&whole);
+            whole.farewell();
+            let _ = std::fs::remove_dir_all(dir);
+
+            let (mut d, _, dir) = singing("jumps", true, 1.0);
+            d.notices.clear();
+            match what {
+                "the playhead" => d.locate(0),
+                "the loop" => d.toggle_loop(),
+                _ => d.edit("Tempo", |p| p.tempo[0].bpm *= 1.5),
+            }
+            d.tick(0.01);
+            d.run(0.02);
+            assert!(!d.is_recording() && !d.playing(), "{what}");
+            let c = clip(&d);
+            assert!(c.0 == want.0 && (c.1 - want.1).abs() < 1e-3, "{what}: {c:?} for {want:?}");
+            assert!(d.notices.iter().any(|n| n.text.contains("ended")), "{what}: it is said");
+            d.farewell();
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn a_take_has_only_what_was_played_on_its_track() {
+        let dir = folder("only-played");
+        let mut d = Desk::offline_at(Library::at(&dir));
+        d.open(crate::fixture::song(), None);
+        d.edit("No loop", |p| p.loop_on = false);
+        let keys: Vec<u64> = d.p.tracks.iter().filter(|t| t.instrument.is_some()).map(|t| t.id).take(2).collect();
+        let [a, b] = keys[..] else { panic!("two instruments") };
+        d.edit("Clear", |p| p.track_mut(a).map(|t| t.clips.clear()));
+        d.select_track(a);
+        d.locate(0);
+        d.set_count_in(0);
+        d.record();
+        let hands = d.studio.live_sender();
+        let step = |d: &mut Desk| {
+            d.run(0.1);
+            d.tick(0.1);
+        };
+        step(&mut d);
+        hands.send(Event::on(60, 0.8));
+        step(&mut d);
+        // Heard while editing: elsewhere, and the very key that is held.
+        d.strike(b, Event::on(40, 0.8), 0.05);
+        d.strike(a, Event::on(60, 0.8), 0.05);
+        step(&mut d);
+        step(&mut d);
+        // Another track is looked at, but the hands stay where they were.
+        d.select_track(b);
+        assert_eq!(d.played(), Some(a));
+        hands.send(Event::on(64, 0.8));
+        step(&mut d);
+        hands.send(Event::off(64));
+        hands.send(Event::off(60));
+        step(&mut d);
+        d.stop_recording();
+        let n = d.p.track(a).unwrap().clips[0].notes().unwrap().clone();
+        assert_eq!(n.iter().map(|n| n.key).collect::<Vec<_>>(), [60, 64]);
+        let long = d.p.tempo_map().tick(0.4);
+        assert!((n[0].len as f64 - long).abs() < 60.0, "{} for {long}", n[0].len);
+        d.select_track(b);
+        assert_eq!(d.played(), Some(b));
+        d.farewell();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn all_sound_off_keeps_the_take_and_closes_the_microphone() {
+        let (mut d, t, dir) = singing("silence", false, 1.0);
+        d.hear_live(t);
+        d.silence();
+        assert!(!d.is_recording() && d.singer().is_none());
+        assert_eq!(d.p.track(t).unwrap().clips.len(), 1);
+        // Nor does it go on in the next song.
+        d.hear_live(t);
+        d.open(crate::fixture::song(), None);
+        assert_eq!(d.singer(), None);
+        d.farewell();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_microphone_that_gives_nothing_is_noticed_at_once() {
+        let dir = folder("nothing");
+        let mut d = Desk::offline_at(Library::at(&dir));
+        d.open(crate::fixture::song(), None);
+        let t = d.edit("Add track", |p| p.add_track("Voice", TrackKind::Audio, 0.0));
+        d.record_on(t, Some(Microphone::silent(48_000.0)));
+        let head = d.recording.as_ref().and_then(|t| t.mic.as_ref()).unwrap().tape.head.clone();
+        d.notices.clear();
+        head.put(5.0, (0..48_000 * 4).map(|_| [0.0; 2]));
+        for _ in 0..200 {
+            if head.outline().frames() > 48_000 * 3 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        for _ in 0..5 {
+            d.tick(0.01);
+        }
+        assert_eq!(d.notices.iter().filter(|n| n.text.contains("microphone")).count(), 1);
+        assert!(d.is_recording());
+        d.farewell();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_song_does_not_start_by_itself_when_the_output_has_gone() {
+        let (mut d, t, dir) = singing("output", false, 1.0);
+        let (studio, side) = Studio::new(48_000.0, 0);
+        d.sound = Sound::Mute(side);
+        d.change_studio(studio);
+        assert!(!d.is_recording());
+        assert_eq!(d.p.track(t).unwrap().clips.len(), 1);
+        d.run(0.1);
+        d.tick(0.1);
+        assert!(!d.playing());
+        d.farewell();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

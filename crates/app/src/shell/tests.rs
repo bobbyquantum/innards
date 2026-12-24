@@ -1187,3 +1187,33 @@ fn midi_files_go_out_and_come_back_by_command() {
     assert_eq!((shell.desk.p.tracks.len(), shell.desk.can_undo().map(str::to_string)), (was, top));
     std::fs::remove_file(&file).unwrap();
 }
+
+#[test]
+fn letter_keys_let_go_when_something_else_gets_the_keys() {
+    use innards_ui::{Event, Key, Mods};
+    let mut desk = Desk::offline();
+    desk.open(fixture::song(), None);
+    let mut shell = Shell::new(desk);
+    let mut h = Headless::new(1440, 900, 1.0).expect("headless");
+    h.wait(300).frame(&mut shell);
+    h.key("cmd+shift+k").frame(&mut shell);
+    let held = |shell: &mut Shell, h: &mut Headless| {
+        for _ in 0..3 {
+            h.wait(16).frame(shell);
+            shell.desk.run(0.02);
+        }
+        shell.desk.held.iter().filter(|v| **v > 0.0).count()
+    };
+    // Another window comes to the front, and gets the key's release.
+    h.key_event(Key::Char('a'), true, Mods::NONE);
+    assert_eq!(held(&mut shell, &mut h), 1);
+    h.event(Event::FocusLost);
+    assert_eq!(held(&mut shell, &mut h), 0);
+    // Or somebody begins to type a command meanwhile.
+    h.key_event(Key::Char('d'), true, Mods::NONE);
+    assert_eq!(held(&mut shell, &mut h), 1);
+    h.key("cmd+k");
+    held(&mut shell, &mut h);
+    h.key_event(Key::Char('d'), false, Mods::NONE);
+    assert_eq!(held(&mut shell, &mut h), 0);
+}
