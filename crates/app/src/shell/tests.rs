@@ -371,11 +371,72 @@ fn unsaved_work_of_a_crashed_run_is_offered() {
     std::thread::sleep(std::time::Duration::from_millis(300));
     let mut shell = Shell::new(Desk::offline_at(lib));
     let mut h = Headless::new(1440, 900, 1.0).expect("headless");
-    h.wait(300).frame(&mut shell).wait(300).frame(&mut shell);
+    // A pack that comes at the same moment waits.
+    shell.desk.arrived.push_back(crate::packs::tests::someone_elses(shell.desk.library.root(), true));
+    h.wait(300).frame(&mut shell).wait(300).frame(&mut shell).wait(300).frame(&mut shell);
+    assert!(h.find("donor card").is_none());
     h.click_on("Get it back").frame(&mut shell);
     arrive(&mut shell, &mut h);
     assert_eq!(shell.desk.p.name, "Almost lost");
-    assert!(shell.desk.is_dirty());
+    assert!(shell.desk.is_dirty() && h.find("donor card").is_some());
+}
+
+#[test]
+fn enter_is_for_the_button_with_the_focus() {
+    let (mut shell, mut h, dir) = kept("focus");
+    let (mine, other) = (dir.join("Mine.innards"), dir.join("Other.innards"));
+    innards_song::file::save(&Project::new("Other", 90.0), &other).expect("saved");
+    let title = title_in(&mine);
+    shell.desk.rename("Not like this");
+    // Save, Cancel, Don't save and the cross follow each other.
+    for (tabs, goes) in [(2, false), (4, false), (3, true)] {
+        shell.files_opened(std::slice::from_ref(&other));
+        h.frame(&mut shell).wait(300).frame(&mut shell);
+        assert!(h.find("Don't save").is_some(), "it asks");
+        for _ in 0..tabs {
+            h.key("tab").frame(&mut shell);
+        }
+        h.key("enter").frame(&mut shell).wait(300).frame(&mut shell);
+        assert!(h.find("Don't save").is_none());
+        if goes {
+            arrive(&mut shell, &mut h);
+        }
+        assert_eq!((title_in(&mine), shell.desk.p.name == "Other"), (title.clone(), goes), "{tabs}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_answer_of_a_file_panel_belongs_to_the_song_it_was_opened_for() {
+    let (mut shell, mut h) = song("panel");
+    let dir = shell.desk.library.root().join("elsewhere");
+    let other = dir.join("Other.innards");
+    innards_song::file::save(&Project::new("Other", 90.0), &other).expect("saved");
+    let waker = innards_ui::Waker::new(|| ());
+    shell.dialogs.save_as(&shell.desk, waker.clone());
+    let answer = shell.dialogs.answer_later();
+    // One from the Finder waits until it is clear where this one goes.
+    shell.files_opened(std::slice::from_ref(&other));
+    for _ in 0..5 {
+        h.wait(100).frame(&mut shell);
+    }
+    let name = shell.desk.p.name.clone();
+    assert_ne!(name, "Other");
+    answer.send(Some(dir.join("First"))).expect("asked");
+    h.frame(&mut shell);
+    saved(&mut shell, &mut h);
+    arrive(&mut shell, &mut h);
+    assert_eq!(title_in(&dir.join("First.innards")), "First");
+    assert_eq!(shell.desk.p.name, "Other");
+    // One that was already on its way comes in between.
+    shell.dialogs.save_as(&shell.desk, waker);
+    let answer = shell.dialogs.answer_later();
+    shell.desk.open(fixture::song(), None);
+    answer.send(Some(dir.join("Second"))).expect("asked");
+    h.wait(30).frame(&mut shell);
+    saved(&mut shell, &mut h);
+    assert!(!dir.join("Second.innards").exists() && shell.desk.p.name == name);
+    assert!(shell.desk.path.is_none());
 }
 
 /// For whoever wants to see it: write it to the folder `PICTURES`, if set.
@@ -1000,6 +1061,76 @@ fn a_pack_is_made_given_away_and_kept_by_somebody_else() {
     h.click_on("Yes, remove it");
     settle(&mut shell, &mut h);
     assert!(shell.desk.packs.all().is_empty() && file.exists());
+}
+
+#[test]
+fn a_pack_in_the_making_is_not_forgotten() {
+    let (mut shell, mut h) = home("making", 0);
+    shell.desk.open(fixture::song(), None);
+    settle(&mut shell, &mut h);
+    let ids: Vec<u64> = shell.desk.p.tracks.iter().filter_map(|t| Some(t.instrument.as_ref()?.id)).collect();
+    let give = |shell: &mut Shell, h: &mut Headless, id: u64| {
+        shell.desk.giving = Some(crate::desk::Giving::One(id));
+        settle(shell, h);
+    };
+    let named = |shell: &Shell| shell.donor.name().map(str::to_string);
+    give(&mut shell, &mut h, ids[0]);
+    h.click_on("pack name").key("cmd+a").type_text("Night organ");
+    settle(&mut shell, &mut h);
+    // The file panel is cancelled, or the file can't be written.
+    h.click_on("Save it…");
+    settle(&mut shell, &mut h);
+    assert!(h.find("Save it…").is_some() && named(&shell).as_deref() == Some("Night organ"));
+    shell.answer("/dev/null/nowhere".into());
+    h.click_on("Save it…");
+    settle(&mut shell, &mut h);
+    assert!(h.find("Save it…").is_some() && named(&shell).as_deref() == Some("Night organ"));
+    // Another question comes over it.
+    shell.desk.rename("Changed");
+    assert!(!shell.close_requested());
+    settle(&mut shell, &mut h);
+    assert!(h.find("Don't save").is_some() && h.find("Save it…").is_none());
+    h.click_on("Cancel");
+    settle(&mut shell, &mut h);
+    assert!(h.find("Save it…").is_some() && named(&shell).as_deref() == Some("Night organ"));
+    // Put away by mistake, it goes on where it was, but not for another.
+    h.key("escape");
+    settle(&mut shell, &mut h);
+    assert_eq!(named(&shell), None);
+    give(&mut shell, &mut h, ids[0]);
+    assert_eq!(named(&shell).as_deref(), Some("Night organ"));
+    h.key("escape");
+    settle(&mut shell, &mut h);
+    give(&mut shell, &mut h, ids[1]);
+    assert_ne!(named(&shell).as_deref(), Some("Night organ"));
+    // Another song opens behind it: what was ticked goes into the pack.
+    let made_of = shell.desk.p.device(ids[1]).expect("there").1.patch.clone();
+    shell.desk.open(Project::new("Empty", 90.0), None);
+    settle(&mut shell, &mut h);
+    let to = shell.desk.library.root().join("Second");
+    shell.answer(to.clone());
+    h.click_on("Save it…");
+    settle(&mut shell, &mut h);
+    let o = innards_song::pack::Opened::at(&to.with_extension("organ")).expect("opens");
+    assert_eq!(o.organs[0].chain[0].patch.name, made_of.name);
+    assert!(h.find("Save it…").is_none());
+}
+
+#[test]
+fn what_is_added_from_the_start_page_is_shown() {
+    let (mut shell, mut h) = song("added");
+    shell.desk.surface_to(0);
+    settle(&mut shell, &mut h);
+    let dir = shell.desk.library.root().to_path_buf();
+    shell.desk.arrived.push_back(crate::packs::tests::someone_elses(&dir, true));
+    settle(&mut shell, &mut h);
+    let song = |shell: &Shell| shell.desk.place() == &Place::Song;
+    assert!(!song(&shell));
+    if h.find("Only add it here").is_some() {
+        h.click_on("Only add it here");
+        settle(&mut shell, &mut h);
+        assert!(song(&shell) && shell.desk.can_undo().is_some());
+    }
 }
 
 #[test]

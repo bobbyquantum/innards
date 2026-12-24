@@ -88,11 +88,18 @@ the licence of innards.
 
 innards remembers whose something is. What comes out of a pack that isn't a
 donation has that in its wiring (`Meta::from`: the work, its maker, and what has
-to be said with it), wherever it goes. Sounds are recognised by what is in them.
-A pack with such things in it names them all on its card (`credits`). If all of
+to be said with it), wherever it goes: also when a piece of it is copied or kept
+as a part. For sounds the song has a list, `whose`: the names of the sounds that
+came from others, each with the same three things about it. Versions made by
+editing a sound are in it, too. It is only written if there is something in it, and
+files without it are as good as before. An instrument that somebody saves with its
+sounds has their origins on its card (`credits`). For songs from before there was
+such a list, sounds are also recognised by what is in them, as long as the pack
+they came from is in the library. A pack with such things in it names them all on its card (`credits`). If all of
 them are shared alike, so is the pack; if anybody wants to be asked, it can still
 be made, but not given away in either of the two ways. This is a reminder between
-friends, not a lock.
+friends, not a lock: parts copied from one circuit to another on the bench
+don't carry it.
 
 Circuits modelled on real hardware belong into packs and not into innards itself:
 there they can keep the licence of their design.

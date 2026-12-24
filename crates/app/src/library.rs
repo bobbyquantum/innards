@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use innards_engine::file;
 use innards_host::fs;
-use innards_song::Device;
-use innards_song::pack::{ORGAN, Opened, Organ, Pack, mentioned};
+use innards_song::{Device, Project};
+use innards_song::pack::{Card, ORGAN, Opened, Organ, Pack, mentioned};
 use innards_dsp::SamplePool;
 use innards_dsp::words::plain;
 use innards_song::file::write_text;
@@ -117,7 +117,7 @@ impl Library {
     /// Keep a device with its wiring; the knob settings become its defaults.
     /// Replaces one of the same name: ask first, see [`Self::in_the_way`].
     /// Sounds that aren't from the factory go along, in one file with it.
-    pub fn save_device(&self, d: &Device, name: &str, sounds: &SamplePool) -> Result<Saved, String> {
+    pub fn save_device(&self, d: &Device, name: &str, song: &Project) -> Result<Saved, String> {
         let mut new = self.place_for(name).ok_or("it needs a name")?;
         let old = self.in_the_way(name);
         let mut patch = d.patch.clone();
@@ -128,11 +128,15 @@ impl Library {
         fs::create_dir_all(self.devices_dir()).map_err(|e| plain(&e))?;
         let mut played = Vec::new();
         mentioned(&patch, &mut played);
-        if played.iter().any(|n| sounds.get(n).is_some() && !n.starts_with(innards_song::file::FACTORY)) {
+        if played.iter().any(|n| song.samples.get(n).is_some() && !n.starts_with(innards_song::file::FACTORY)) {
+            let mut credits: Vec<_> = played.iter().filter_map(|n| song.whose.get(n)).flatten().cloned().collect();
+            credits.sort();
+            credits.dedup();
+            // Whose the sounds are; the wiring says it of itself.
             let kept = Device { voice: d.voice, ..Device::new(1, patch) };
             let organ = Organ { name: new.name.clone(), words: String::new(), chain: vec![kept] };
             new.path = self.devices_dir().join(format!("{}.{ORGAN}", new.name));
-            Pack { organs: vec![organ], samples: sounds.clone(), ..Default::default() }.save(&new.path)?;
+            Pack { card: Card { credits, ..Default::default() }, organs: vec![organ], samples: song.samples.clone(), ..Default::default() }.save(&new.path)?;
         } else {
             write_text(&new.path, &file::save(&patch))?;
         }
@@ -154,7 +158,13 @@ impl Library {
 
     /// The sounds that were saved with a device.
     pub fn sounds_of(&self, s: &Saved) -> SamplePool {
-        if s.path.extension().is_some_and(|e| e == ORGAN) { Opened::at(&s.path).map_or(SamplePool::default(), |o| o.whole().samples) } else { SamplePool::default() }
+        self.with_sounds(s).map_or(SamplePool::default(), |p| p.samples)
+    }
+
+    /// All that was saved with a device, if it came with sounds.
+    pub fn with_sounds(&self, s: &Saved) -> Option<Pack> {
+        s.path.extension().filter(|e| *e == ORGAN)?;
+        Opened::at(&s.path).ok().map(Opened::whole)
     }
 
     /// A small text file of the library, empty if there is none.
@@ -219,7 +229,7 @@ mod tests {
         b.output("left", y);
         let mut d = Device::new(5, b.build());
         d.set("bite", 0.7);
-        let s = lib.save_device(&d, "My / thing", &SamplePool::default()).unwrap();
+        let s = lib.save_device(&d, "My / thing", &Project::default()).unwrap();
         assert_eq!(lib.devices(), std::slice::from_ref(&s));
         let back = Device::new(6, lib.load_device(&s).unwrap());
         assert_eq!((back.name.as_str(), back.param("bite")), ("My - thing", Some(0.7)));

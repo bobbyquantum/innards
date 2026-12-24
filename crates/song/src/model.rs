@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use innards_dsp::SamplePool;
+use innards_engine::graph::Origin;
 use innards_engine::{NodeKind, ParamSpec, Patch, Prim, VoiceMode};
 use serde::{Deserialize, Serialize};
 
@@ -51,6 +52,9 @@ pub struct Project {
     #[serde(skip)]
     pub made_with: String,
     pub next_id: u64,
+    /// Whose the sounds are that came from others, by their names.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub whose: BTreeMap<String, Vec<Origin>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -458,6 +462,7 @@ impl Default for Project {
             missing: Vec::new(),
             made_with: String::new(),
             next_id: MASTER + 1,
+            whose: BTreeMap::new(),
         }
     }
 }
@@ -466,6 +471,12 @@ impl Default for Project {
 pub const MASTER: u64 = 1;
 
 impl Project {
+    /// Take a sound out of the pool, with what is known about it.
+    pub fn drop_sound(&mut self, name: &str) {
+        self.samples.remove(name);
+        self.whose.remove(name);
+    }
+
     pub fn new(name: &str, bpm: f64) -> Self {
         Self {
             name: name.into(),

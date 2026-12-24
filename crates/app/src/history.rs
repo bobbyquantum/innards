@@ -51,7 +51,7 @@ impl History {
             if s.before.samples.get(sample).is_none() || versions::uses(&s.before, sample) != (0, 0) {
                 return;
             }
-            s.before.samples.remove(sample);
+            s.before.drop_sound(sample);
         }
     }
 

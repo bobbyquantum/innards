@@ -1178,13 +1178,16 @@ impl Desk {
         let between = self.versions.is_made(from);
         self.edit(what, |p| {
             p.samples.insert(name.clone(), Arc::new(Sample { name: name.clone(), ..new }));
+            if let Some(whose) = p.whose.get(from).cloned() {
+                p.whose.insert(name.clone(), whose);
+            }
             match clip.and_then(|c| p.clip_mut(c)).map(|c| &mut c.content) {
                 Some(Content::Audio(a)) => a.sample = name.clone(),
                 _ => versions::repoint(p, from, &name),
             }
             more(p, &name);
             if between && versions::uses(p, from) == (0, 0) {
-                p.samples.remove(from);
+                p.drop_sound(from);
             }
         });
         self.versions.add(from, &name);
@@ -1284,7 +1287,7 @@ impl Desk {
     pub fn load_own(&mut self, s: &crate::library::Saved) -> Result<Arc<Patch>, String> {
         let Some(g) = packs::own(&self.library, s) else { return self.library.load_device(s) };
         let had = self.p.samples.names();
-        let d = pack::take_in(&mut self.p, &g.organ, |n| g.samples.get(n).cloned());
+        let d = g.take_in(&mut self.p);
         self.guests.extend(self.p.samples.names().into_iter().filter(|n| !had.contains(n)));
         d.into_iter().next().map(|d| d.patch).ok_or("there is no device in it".into())
     }
@@ -1311,7 +1314,7 @@ impl Desk {
         let hue = self.next_hue();
         let name = if g.organ.name.is_empty() { first.name.clone() } else { g.organ.name.clone() };
         let (track, device) = self.edit(&format!("Add {name}"), |p| {
-            let mut devices = pack::take_in(p, &g.organ, |n| g.samples.get(n).cloned());
+            let mut devices = g.take_in(p);
             let ids: Vec<u64> = devices.iter().map(|d| d.id).collect();
             for d in &mut devices {
                 crate::parts::dress(d, None, p.key);
@@ -1451,7 +1454,7 @@ impl Desk {
         if self.uses_sample(name) {
             self.history.never_had(name);
         } else {
-            self.p.samples.remove(name);
+            self.p.drop_sound(name);
         }
     }
 

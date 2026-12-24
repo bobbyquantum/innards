@@ -134,6 +134,29 @@ fn a_dragged_file_leaves_nothing_behind_unless_used() {
     assert!(d.desk.p.samples.get(&held.0).is_none());
 }
 
+/// As when a pack makes way for a newer one.
+#[test]
+fn a_file_that_was_replaced_is_heard_as_it_is_now() {
+    let dir = folder("replaced");
+    let (mut d, mut h) = drawer(&dir);
+    let at = dir.join("knock.wav");
+    let thing = Thing::File(at.clone());
+    let mut heard = |frames: usize| {
+        Sample::mono("knock", 48_000.0, vec![0.5; frames]).save_wav(&at).expect("wav");
+        h.frame(&mut d);
+        d.browser.tryout.ask(h.ui(), &d.desk, &thing, true);
+        for _ in 0..200 {
+            h.wait(10).frame(&mut d);
+            if !d.browser.tryout.is_loading(&thing) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        d.browser.tryout.sound(&thing).expect("heard").sample.len()
+    };
+    assert_eq!((heard(4800), heard(4800), heard(9600)), (4800, 4800, 9600));
+}
+
 #[test]
 fn undo_takes_a_dropped_file_out_of_the_song() {
     let dir = folder("file-undo");

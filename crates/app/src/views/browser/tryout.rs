@@ -9,13 +9,13 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use innards_content::compose::{Composer, grid, mel, voicing};
 use innards_content::factory;
 use innards_dsp::{Sample, SamplePool};
-use innards_song::pack::{self, Organ};
+use innards_song::pack::Organ;
 use innards_song::{RenderOptions, render};
 use innards_ui::Ui;
 
 use super::shelf::Thing;
 use crate::desk::Desk;
-use crate::packs::{self, Graft};
+use crate::packs::{self, Graft, Stamp};
 use crate::parts::catalogue;
 
 /// Columns of the picture of a sound.
@@ -44,12 +44,21 @@ impl Sound {
     }
 }
 
-type News = (Thing, Option<Sound>);
+type News = (Thing, Option<Stamp>, Option<Sound>);
+
+/// The file a thing comes out of: another may take its place.
+fn stamp(t: &Thing) -> Option<Stamp> {
+    match t {
+        Thing::Own { path, .. } | Thing::File(path) | Thing::Organ { pack: path, .. } | Thing::Packed { pack: path, .. } => packs::stamp(path),
+        _ => None,
+    }
+}
 
 #[derive(Default)]
 pub struct Tryout {
     line: Option<(Sender<News>, Receiver<News>)>,
-    kept: HashMap<Thing, Sound>,
+    /// With the stamp of the file as it was then.
+    kept: HashMap<Thing, (Option<Stamp>, Sound)>,
     /// Asked for but not there yet, and whether to play it then.
     wanted: Option<(Thing, bool)>,
     /// Since when it has been playing.
@@ -63,8 +72,12 @@ impl Tryout {
             return;
         }
         self.wanted = Some((thing.clone(), !quiet));
-        if self.kept.contains_key(thing) {
-            return;
+        let stamp = stamp(thing);
+        if let Some(k) = self.kept.get(thing) {
+            if k.0 == stamp {
+                return;
+            }
+            self.kept.remove(thing);
         }
         let pool = match thing {
             Thing::Sample(name) => desk.p.samples.get(name).cloned(),
@@ -75,7 +88,7 @@ impl Tryout {
                 let saved = crate::library::Saved { name: name.clone(), path: path.clone() };
                 let alone = || {
                     let chain = vec![innards_song::Device::new(1, desk.library.load_device(&saved).ok()?)];
-                    Some(Graft { organ: Organ { chain, ..Default::default() }, samples: SamplePool::default() })
+                    Some(Graft { organ: Organ { chain, ..Default::default() }, samples: SamplePool::default(), from: vec![] })
                 };
                 packs::own(&desk.library, &saved).or_else(alone)
             }
@@ -102,7 +115,7 @@ impl Tryout {
                 Thing::Folder(_) | Thing::Demo(_) | Thing::Pack(_) => None,
             };
             let sample = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make)).ok().flatten();
-            let _ = tx.send((thing, sample.filter(|s| !s.is_empty()).map(Sound::new)));
+            let _ = tx.send((thing, stamp, sample.filter(|s| !s.is_empty()).map(Sound::new)));
             waker.wake();
         });
     }
@@ -110,7 +123,7 @@ impl Tryout {
     /// Call every frame.
     pub fn update(&mut self, ui: &Ui, desk: &mut Desk) {
         if let Some((_, rx)) = &self.line {
-            for (thing, sound) in rx.try_iter() {
+            for (thing, stamp, sound) in rx.try_iter() {
                 let Some(s) = sound else {
                     if self.wanted.as_ref().is_some_and(|w| w.0 == thing) {
                         self.wanted = None;
@@ -123,11 +136,11 @@ impl Tryout {
                 if self.kept.len() >= KEEP {
                     self.kept.clear();
                 }
-                self.kept.insert(thing, s);
+                self.kept.insert(thing, (stamp, s));
             }
         }
         if let Some((thing, play)) = &self.wanted
-            && let Some(s) = self.kept.get(thing)
+            && let Some((_, s)) = self.kept.get(thing)
         {
             if *play {
                 desk.studio.audition(Some(s.sample.clone()));
@@ -138,7 +151,7 @@ impl Tryout {
     }
 
     pub fn sound(&self, thing: &Thing) -> Option<&Sound> {
-        self.kept.get(thing)
+        self.kept.get(thing).map(|k| &k.1)
     }
 
     pub fn is_loading(&self, thing: &Thing) -> bool {
@@ -148,7 +161,7 @@ impl Tryout {
     /// How far it has played, 0..1.
     pub fn progress(&self, thing: &Thing, now: f64) -> Option<f32> {
         let (t, since) = self.playing.as_ref()?;
-        let seconds = self.kept.get(thing)?.sample.seconds();
+        let seconds = self.sound(thing)?.sample.seconds();
         let done = (now - since) as f32 / seconds;
         (t == thing && done < 1.0).then_some(done)
     }
@@ -171,7 +184,7 @@ enum Player {
 
 /// Let the track play this from now on, or through it.
 fn graft(p: &mut innards_song::Project, track: u64, g: &Graft) {
-    let mut devices = pack::take_in(p, &g.organ, |n| g.samples.get(n).cloned()).into_iter();
+    let mut devices = g.take_in(p).into_iter();
     if let Some(t) = p.track_mut(track) {
         if g.organ.is_instrument() {
             t.instrument = devices.next();

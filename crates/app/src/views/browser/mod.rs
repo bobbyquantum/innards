@@ -661,9 +661,8 @@ impl Browser {
             Thing::Folder(path) => self.enter(path.clone()),
             Thing::Pack(path) => desk.arrived.push_back(path.clone()),
             Thing::Organ { pack, i } => desk.put_organ(pack, *i, Room::Free),
-            Thing::Packed { pack, name } => match crate::packs::sound(pack, name) {
-                Ok(s) => {
-                    let name = innards_song::pack::take_sound(&mut desk.p, name, s);
+            Thing::Packed { pack, name } => match crate::packs::take(&desk.library, &mut desk.p, pack, name) {
+                Ok(name) => {
                     desk.add_sample(&name);
                     desk.settle_guest(&name);
                 }
@@ -703,15 +702,16 @@ impl Browser {
                 Err(e) => desk.complain(format!("Can't read {label}: {e}")),
             },
             Thing::Organ { pack, i } => ui.start_drag(OrganPayload(pack.clone(), *i), label, hue),
-            Thing::Packed { pack, name } => match crate::packs::sound(pack, name) {
-                Ok(s) => {
-                    let had = desk.p.samples.names();
-                    let name = innards_song::pack::take_sound(&mut desk.p, name, s);
-                    self.guest = (!had.contains(&name)).then(|| name.clone());
-                    ui.start_drag(SamplePayload(name), label, hue);
+            Thing::Packed { pack, name } => {
+                let had = desk.p.samples.names();
+                match crate::packs::take(&desk.library, &mut desk.p, pack, name) {
+                    Ok(name) => {
+                        self.guest = (!had.contains(&name)).then(|| name.clone());
+                        ui.start_drag(SamplePayload(name), label, hue);
+                    }
+                    Err(e) => desk.complain(format!("Can't take it out of the pack: {e}")),
                 }
-                Err(e) => desk.complain(format!("Can't take it out of the pack: {e}")),
-            },
+            }
             Thing::Folder(_) | Thing::Demo(_) | Thing::Pack(_) => {}
         }
     }

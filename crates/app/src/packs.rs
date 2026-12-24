@@ -10,7 +10,9 @@ use innards_engine::graph::Origin;
 use innards_engine::{NodeKind, Patch};
 use innards_host::fs;
 use innards_host::time::SystemTime;
+use innards_song::file::FACTORY;
 use innards_song::pack::{self, Card, ORGAN, Opened, Organ, TRANSPLANT};
+use innards_song::{Device, Project};
 
 use crate::library::{Library, Saved};
 
@@ -29,7 +31,8 @@ pub struct Kept {
     stamp: Stamp,
 }
 
-type Stamp = (u64, Option<SystemTime>);
+/// Length and time of change of a file: another one has another.
+pub type Stamp = (u64, Option<SystemTime>);
 
 #[derive(Default)]
 pub struct Packs {
@@ -42,7 +45,7 @@ fn dir(l: &Library) -> PathBuf {
     l.root().join("packs")
 }
 
-fn stamp(at: &Path) -> Option<Stamp> {
+pub fn stamp(at: &Path) -> Option<Stamp> {
     let m = fs::metadata(at).ok()?;
     Some((m.len(), m.modified().ok()))
 }
@@ -121,11 +124,11 @@ impl Packs {
         Ok(())
     }
 
-    /// Packs whose makers did not give them away, other than the user.
+    /// Packs with work in them that others did not give away.
     pub fn not_ours(&self, l: &Library) -> Vec<(Vec<Origin>, Opened)> {
         let me = maker(l);
-        let theirs = self.kept.iter().filter(|k| !k.card.donor && !is_me(&k.card.maker, &me));
-        theirs.filter_map(|k| Some((origins_of(&k.card), Opened::at(&k.path).ok()?))).collect()
+        let all = self.kept.iter().map(|k| (owed(&k.card, &me), k)).filter(|(from, _)| !from.is_empty());
+        all.filter_map(|(from, k)| Some((from, Opened::at(&k.path).ok()?))).collect()
     }
 }
 
@@ -162,6 +165,34 @@ fn origins_of(c: &Card) -> Vec<Origin> {
     all
 }
 
+/// The same for the sounds in it: nobody for a donation, and in a pack of the
+/// user's own only the others that it names.
+fn owed(c: &Card, me: &str) -> Vec<Origin> {
+    match is_me(&c.maker, me) {
+        _ if c.donor => Vec::new(),
+        true => c.credits.clone(),
+        false => origins_of(c),
+    }
+}
+
+/// Let the song remember whose this sound is.
+fn credit(p: &mut Project, sound: &str, from: &[Origin]) {
+    if from.is_empty() || sound.starts_with(FACTORY) {
+        return;
+    }
+    let all = p.whose.entry(sound.into()).or_default();
+    from.iter().for_each(|o| add(all, o));
+}
+
+/// Texts of strangers are cut to a sensible length.
+fn add(all: &mut Vec<Origin>, o: &Origin) {
+    let mut o = o.clone();
+    pack::tame_origin(&mut o);
+    if !all.contains(&o) {
+        all.push(o);
+    }
+}
+
 /// It is as innards came with it, so it belongs to nobody.
 pub fn is_stock(p: &Arc<Patch>) -> bool {
     let same = |d: &innards_devices::DeviceDef| {
@@ -172,13 +203,7 @@ pub fn is_stock(p: &Arc<Patch>) -> bool {
 
 /// Whose work is in this wiring, going by what [`graft`] wrote into it.
 pub fn origins(p: &Patch, out: &mut Vec<Origin>) {
-    for o in &p.meta.from {
-        let mut o = o.clone();
-        pack::tame_origin(&mut o);
-        if !out.contains(&o) {
-            out.push(o);
-        }
-    }
+    p.meta.from.iter().for_each(|o| add(out, o));
     for n in &p.nodes {
         if let NodeKind::Sub(c) = &n.kind {
             origins(c, out);
@@ -186,11 +211,29 @@ pub fn origins(p: &Patch, out: &mut Vec<Origin>) {
     }
 }
 
+/// Whose sounds these are, as far as the song remembers.
+pub fn origins_of_sounds(p: &Project, names: &[String], out: &mut Vec<Origin>) {
+    names.iter().filter_map(|n| p.whose.get(n)).flatten().for_each(|o| add(out, o));
+}
+
 /// An instrument or effect out of a pack, with its sounds, ready to go into
 /// a song.
 pub struct Graft {
     pub organ: Organ,
     pub samples: SamplePool,
+    /// Whose the sounds are.
+    pub from: Vec<Origin>,
+}
+
+impl Graft {
+    /// Make its devices part of a song, with their sounds.
+    pub fn take_in(&self, p: &mut Project) -> Vec<Device> {
+        let devices = pack::take_in(p, &self.organ, |n| self.samples.get(n).cloned());
+        let mut names = Vec::new();
+        devices.iter().for_each(|d| pack::mentioned(&d.patch, &mut names));
+        names.iter().for_each(|n| credit(p, n, &self.from));
+        devices
+    }
 }
 
 /// Take one out. What isn't given away remembers whose it is.
@@ -216,14 +259,23 @@ pub fn graft(l: &Library, path: &Path, i: usize) -> Result<Graft, String> {
             }
         }
     }
-    Ok(Graft { organ, samples })
+    Ok(Graft { organ, samples, from: owed(&o.card, &maker(l)) })
 }
 
 /// One that the user saved, if it came with sounds.
 pub fn own(l: &Library, s: &Saved) -> Option<Graft> {
-    let samples = l.sounds_of(s);
-    let chain = vec![innards_song::Device::new(1, l.load_device(s).ok()?)];
-    (!samples.names().is_empty()).then(|| Graft { organ: Organ { name: s.name.clone(), chain, ..Default::default() }, samples })
+    let whole = l.with_sounds(s)?;
+    let chain = whole.organs.into_iter().next()?.chain;
+    let organ = Organ { name: s.name.clone(), chain, ..Default::default() };
+    (!whole.samples.names().is_empty()).then(|| Graft { organ, samples: whole.samples, from: whole.card.credits })
+}
+
+/// Put a sound of a pack into a song; tells the name it has there.
+pub fn take(l: &Library, p: &mut Project, path: &Path, name: &str) -> Result<String, String> {
+    let s = sound(path, name)?;
+    let name = pack::take_sound(p, name, s);
+    credit(p, &name, &owed(&Opened::at(path)?.card, &maker(l)));
+    Ok(name)
 }
 
 pub fn sound(path: &Path, name: &str) -> Result<Arc<Sample>, String> {
@@ -234,7 +286,6 @@ pub fn sound(path: &Path, name: &str) -> Result<Arc<Sample>, String> {
 pub mod tests {
     use innards_dsp::Config;
     use innards_engine::PatchBuilder;
-    use innards_song::Device;
     use innards_song::pack::Pack;
 
     use super::*;
@@ -268,8 +319,8 @@ pub mod tests {
         let l = Library::at(&dir);
         let g = graft(&l, &someone_elses(&dir, true), 0).expect("comes out");
         // Under this name without sounds, before.
-        l.save_device(&g.organ.chain[1], "Knock", &SamplePool::default()).expect("saved");
-        let s = l.save_device(&g.organ.chain[0], "Knock", &g.samples).expect("saved");
+        l.save_device(&g.organ.chain[1], "Knock", &Project::default()).expect("saved");
+        let s = l.save_device(&g.organ.chain[0], "Knock", &Project { samples: g.samples.clone(), ..Default::default() }).expect("saved");
         assert_eq!(l.devices(), std::slice::from_ref(&s), "one took the other's place");
         assert_eq!(l.sounds_of(&s).names(), ["knock"]);
 
@@ -288,6 +339,53 @@ pub mod tests {
         desk.tick(0.1);
         assert_eq!(desk.p.samples.names(), ["knock"]);
         std::fs::remove_dir_all(&dir).expect("gone");
+    }
+
+    /// Also when the pack is gone, and the sound is another one by now.
+    #[test]
+    fn a_song_knows_whose_its_sounds_are() {
+        let dir = std::env::temp_dir().join(format!("innards-whose-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = someone_elses(&dir, false);
+        let mut desk = crate::desk::Desk::offline_at(Library::at(&dir.join("library")));
+        let kims = |p: &Project, name: &str| {
+            let mut from = Vec::new();
+            origins_of_sounds(p, &[name.into()], &mut from);
+            from.iter().map(|o| o.work.clone()).collect::<Vec<_>>() == ["“House” by Kim"]
+        };
+        // Carried over the song and dropped nowhere: nothing is left of it.
+        let name = take(&desk.library, &mut desk.p, &file, "knock").expect("taken");
+        assert!(name == "knock" && kims(&desk.p, "knock"));
+        desk.settle_guest("knock");
+        assert!(desk.p.whose.is_empty());
+
+        desk.put_organ(&file, 0, crate::desk::Room::Free);
+        assert!(kims(&desk.p, "knock"));
+        let new = Sample::mono("x", 48_000.0, vec![0.5; 480]);
+        let name = desk.edit_sample("Reverse", "knock", None, new, |_, _| {});
+        assert!(name != "knock" && kims(&desk.p, &name));
+        // Into a file and back.
+        let song = dir.join("Song.innards");
+        innards_song::file::save(&desk.p, &song).expect("saved");
+        let p = innards_song::file::load(&song, |_| None).expect("opens");
+        assert!(kims(&p, &name));
+        // The user's own device with it says it, too, in a song it is put into.
+        let d = p.devices().find(|d| uses(&d.patch, &name)).expect("the sampler").clone();
+        let s = desk.library.save_device(&d, "Mine", &p).expect("saved");
+        let mut p = Project::default();
+        own(&desk.library, &s).expect("with sounds").take_in(&mut p);
+        assert!(kims(&p, &name));
+        // Nobody has to be named for a donation, nor for one's own.
+        let mut p = Project::default();
+        take(&desk.library, &mut p, &someone_elses(&dir, true), "knock").expect("taken");
+        assert!(p.whose.is_empty());
+        std::fs::remove_dir_all(&dir).expect("gone");
+    }
+
+    fn uses(p: &Patch, sound: &str) -> bool {
+        let mut names = Vec::new();
+        pack::mentioned(p, &mut names);
+        names.iter().any(|n| n == sound)
     }
 
     #[test]

@@ -127,7 +127,7 @@ impl Keep {
             let meta = &mut std::sync::Arc::make_mut(&mut d.patch).meta;
             meta.blurb = about.trim().to_string();
             (meta.category, meta.hue) = (category.clone(), *hue);
-            match desk.library.save_device(&d, name, &desk.p.samples) {
+            match desk.library.save_device(&d, name, &desk.p) {
                 Ok(s) => {
                     // What had no name of its own has one now.
                     let empty = [innards_devices::blocks::empty_instrument(), innards_devices::blocks::empty_effect()];

@@ -28,6 +28,13 @@ pub enum Ask {
     Quit,
 }
 
+impl Purpose {
+    /// The answer is about the song that was open when it was asked.
+    fn is_about_the_song(&self) -> bool {
+        !matches!(self, Purpose::Open | Purpose::OpenPack | Purpose::SavePack(_))
+    }
+}
+
 enum Purpose {
     Open,
     SaveAs,
@@ -45,6 +52,8 @@ enum Purpose {
 struct Panel {
     purpose: Purpose,
     answer: Receiver<Option<PathBuf>>,
+    /// The song it was opened for, as [`Desk::songs`] counts them.
+    song: u64,
 }
 
 #[derive(Default)]
@@ -63,6 +72,8 @@ pub struct Dialogs {
     /// The song's place isn't what it was: where to save it?
     refused: Option<Refused>,
     panel: Option<Panel>,
+    /// A pack was written after [`Dialogs::save_pack`], or it wasn't.
+    pub(super) pack_went: Option<bool>,
     /// The panels of a browser, which has none of its own.
     pub(super) kept: Kept,
     /// What file panels say while there is nobody to ask (tests, pictures).
@@ -76,11 +87,19 @@ impl Dialogs {
         if !desk.is_live() {
             let _ = tx.send(self.answers.pop_front());
         } else if innards_host::WEB {
-            self.kept.ask(panel, tx);
+            self.kept.ask(panel, desk.path.clone(), tx);
         } else {
             panels::open(panel, tx, waker);
         }
-        self.panel = Some(Panel { purpose, answer });
+        self.panel = Some(Panel { purpose, answer, song: desk.songs });
+    }
+
+    /// Answer the panel that is open later, as people do.
+    #[cfg(test)]
+    pub(super) fn answer_later(&mut self) -> std::sync::mpsc::Sender<Option<PathBuf>> {
+        let (tx, answer) = channel();
+        self.panel.as_mut().expect("a panel").answer = answer;
+        tx
     }
 
     /// Do `ask`, but offer to save first if there are changes.
@@ -186,8 +205,13 @@ impl Dialogs {
         let Some(panel) = self.panel.take() else { return };
         let Some(path) = answer else {
             self.after_save = None;
+            self.pack_went = matches!(panel.purpose, Purpose::SavePack(_)).then_some(false);
             return;
         };
+        if panel.song != desk.songs && panel.purpose.is_about_the_song() {
+            self.after_save = None;
+            return desk.complain("Another song has opened meanwhile, so nothing was done with the file you chose");
+        }
         match panel.purpose {
             Purpose::Open if is_pack(&path) => desk.arrived.push_back(path),
             Purpose::Open => match handover::come_in(&path) {
@@ -206,9 +230,10 @@ impl Dialogs {
             Purpose::OpenPack => desk.arrived.push_back(path),
             Purpose::SavePack(pack) => {
                 let path = with_ending(path, pack.ending());
-                match pack.save(&path) {
+                let went = pack.save(&path).and_then(|()| handover::deliver(&path));
+                self.pack_went = Some(went.is_ok());
+                match went {
                     Ok(()) => {
-                        handover::deliver(&path);
                         desk.notice(format!("Saved {}", path.file_name().unwrap_or_default().to_string_lossy()));
                     }
                     Err(e) => desk.complain(format!("Couldn't save the pack: {e}")),
@@ -246,7 +271,9 @@ impl Shell {
             self.dialogs.sound(&self.desk, ui.waker(), to);
         }
         self.dialogs.collect(&mut self.desk);
-        match std::mem::take(&mut self.desk.wishes).pop() {
+        // The answer to a file panel is about the song it was opened for.
+        let free = self.dialogs.panel.is_none();
+        match free.then(|| std::mem::take(&mut self.desk.wishes)).and_then(|mut w| w.pop()) {
             // Packs take nobody's place.
             Some(Wish::File(p)) if Self::is_pack(&p) => self.desk.arrived.push_back(p),
             Some(w) => self.dialogs.guard(&mut self.desk, Ask::Open(w)),
@@ -298,12 +325,12 @@ impl Shell {
             let more = if l.take { " What was recorded is there." } else { "" };
             let text = format!("{what} when innards stopped.{when}{more}");
             ui.p.paragraph(r, Align::Left, &text, &theme::body().color(theme::BONE_DIM));
-            let enter = ui.key_pressed(Key::Enter);
-            let back = Button::new("Get it back").primary().show(ui, buttons.take_right(108.0)).clicked || enter;
+            let back = Button::new("Get it back").primary().show(ui, buttons.take_right(108.0)).clicked;
             buttons.take_right(8.0);
             let later = Button::new("Not now").show(ui, buttons.take_right(88.0)).clicked;
             let away = Button::new("Throw it away").ghost().show(ui, buttons.take_left(118.0)).clicked;
-            (back, later, away)
+            // Last, as Enter may belong to one of the others.
+            (back || ui.key_pressed(Key::Enter), later, away)
         });
         let (back, later, away) = choice.unwrap_or_default();
         if back {
@@ -331,12 +358,11 @@ impl Shell {
                 None => format!("“{name}” has never been saved. If you don't save it now, it is gone."),
             };
             ui.p.paragraph(r, Align::Left, &text, &theme::body().color(theme::BONE_DIM));
-            let enter = ui.key_pressed(Key::Enter);
-            let save = Button::new("Save").primary().show(ui, buttons.take_right(88.0)).clicked || enter;
+            let save = Button::new("Save").primary().show(ui, buttons.take_right(88.0)).clicked;
             buttons.take_right(8.0);
             let cancel = Button::new("Cancel").show(ui, buttons.take_right(88.0)).clicked;
             let discard = Button::new("Don't save").ghost().show(ui, buttons.take_left(104.0)).clicked;
-            (save, cancel, discard)
+            (save || ui.key_pressed(Key::Enter), cancel, discard)
         });
         let Some((save, cancel, discard)) = choice.filter(|_| open) else {
             self.dialogs.guarded = None;
@@ -380,13 +406,12 @@ impl Shell {
             let mut buttons = r.take_bottom(30.0);
             r.take_bottom(16.0);
             ui.p.paragraph(r, Align::Left, &text, &theme::body().color(theme::BONE_DIM));
-            let enter = ui.key_pressed(Key::Enter);
             let (label, w) = if gone { ("Choose a place…", 138.0) } else { ("Save as a new song…", 164.0) };
-            let choose = Button::new(label).primary().show(ui, buttons.take_right(w)).clicked || enter;
+            let choose = Button::new(label).primary().show(ui, buttons.take_right(w)).clicked;
             buttons.take_right(8.0);
             let cancel = Button::new("Cancel").id("cancel save").show(ui, buttons.take_right(88.0)).clicked;
             let replace = !gone && Button::new("Replace it").ghost().show(ui, buttons.take_left(104.0)).clicked;
-            (choose, replace, cancel)
+            (choose || ui.key_pressed(Key::Enter), replace, cancel)
         });
         let (choose, replace, cancel) = choice.unwrap_or_default();
         if choose {
@@ -455,11 +480,10 @@ impl Shell {
             let seconds = map.seconds(b as f64) - map.seconds(a as f64);
             let text = format!("{} of audio, WAV, 24 bit, {} kHz.", duration(seconds as f32), self.desk.export_rate() / 1000.0);
             ui.p.text_in(r.take_top(18.0), Align::Left, &text, &theme::small().color(theme::BONE_DIM));
-            let enter = ui.key_pressed(Key::Enter);
             let go = Button::new(if innards_host::WEB { "Export" } else { "Choose file…" }).primary().show(ui, buttons.take_right(122.0)).clicked;
             buttons.take_right(8.0);
             cancel = Button::new("Cancel").show(ui, buttons.take_right(88.0)).clicked;
-            go || enter
+            go || ui.key_pressed(Key::Enter)
         });
         self.dialogs.export_open = open && !cancel;
         if go == Some(true) {

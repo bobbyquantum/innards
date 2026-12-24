@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use innards_dsp::SamplePool;
 use innards_engine::Patch;
 use innards_engine::graph::Origin;
 use innards_host::fs;
@@ -12,11 +13,11 @@ use innards_song::pack::{self, ALIKE, ALIKE_LICENCE, Card, DONATED, LICENCE, Ope
 use innards_song::{Device, Project, TrackKind};
 use innards_ui::theme::{self, Hue};
 use innards_ui::widgets::{Button, HuePicker, ScrollArea, Switch, TextArea, TextField};
-use innards_ui::{Align, Icon, Paint, Rect, Sense, Ui, rect, vec2};
+use innards_ui::{Align, Icon, Key, Paint, Rect, Sense, Ui, rect, vec2};
 
 use super::Shell;
 use crate::desk::{Desk, Giving, Room, title_of};
-use crate::library::Saved;
+use crate::library::{Library, Saved};
 use crate::packs;
 use crate::parts::{sample_name, thumb, title};
 
@@ -27,10 +28,28 @@ const WIDE: f32 = 640.0;
 #[derive(Default)]
 pub struct Donor {
     making: Option<Making>,
+    /// One that was put away without being saved, for the next time.
+    draft: Option<Making>,
+    /// The file panel asks where `making` should go.
+    placing: bool,
+    /// Another dialog has taken the place of the one for `making`.
+    under: bool,
     shown: Option<Shown>,
 }
 
+#[cfg(test)]
+impl Donor {
+    /// What the pack in the making is called.
+    pub fn name(&self) -> Option<&str> {
+        self.making.as_ref().map(|m| m.card.name.as_str())
+    }
+}
+
 struct Making {
+    /// The song as it was then: another may open behind the dialog.
+    p: Project,
+    song: u64,
+    giving: Giving,
     card: Card,
     items: Vec<Item>,
     /// Instruments go along with the effects behind them.
@@ -50,6 +69,7 @@ enum Leaves {
     Ask,
 }
 
+#[derive(PartialEq)]
 enum What {
     /// An instrument of the song, with the effects of its track.
     Track(u64),
@@ -84,22 +104,22 @@ struct Shown {
 }
 
 /// The devices that go into a pack for an item, first the one to play.
-fn chain(desk: &Desk, what: &What, effects: bool) -> Vec<Device> {
+fn chain(p: &Project, library: &Library, what: &What, effects: bool) -> Vec<Device> {
     let mut chain = match what {
         What::Track(id) => {
-            let Some((t, d)) = desk.p.device(*id) else { return Vec::new() };
+            let Some((t, d)) = p.device(*id) else { return Vec::new() };
             let behind = t.inserts.iter().filter(|_| effects);
             std::iter::once(d).chain(behind).cloned().collect()
         }
-        What::Effect(id) => desk.p.device(*id).map(|d| d.1.clone()).into_iter().collect(),
-        What::Own(s) => desk.library.load_device(s).ok().map(|p| Device::new(1, p)).into_iter().collect(),
+        What::Effect(id) => p.device(*id).map(|d| d.1.clone()).into_iter().collect(),
+        What::Own(s) => library.load_device(s).ok().map(|p| Device::new(1, p)).into_iter().collect(),
         What::Sound(_) => Vec::new(),
     };
     for d in &mut chain {
         // In another song they follow that one's key.
         let key = |s: &&innards_engine::ParamSpec| crate::parts::asks_for_key(s);
         for s in d.param_specs().iter().filter(key) {
-            let ours = if s.name == "key" { desk.p.key.root } else { desk.p.key.scale };
+            let ours = if s.name == "key" { p.key.root } else { p.key.scale };
             if d.params.get(&s.name) == Some(&(ours as f32)) {
                 d.params.remove(&s.name);
             }
@@ -151,12 +171,25 @@ impl Making {
         let items: Vec<Item> = items.into_iter().map(item).collect();
         let mut card = Card { maker: packs::maker(&desk.library), terms: USUAL_TERMS.into(), hue: 0.08, ..Default::default() };
         if let Some(i) = items.iter().find(|i| i.on) {
-            let first = chain(desk, &i.what, false).into_iter().next();
+            let first = chain(&desk.p, &desk.library, &i.what, false).into_iter().next();
             (card.name, card.words, card.hue) = first.map_or(Default::default(), |d| (i.name.clone(), d.patch.meta.blurb.clone(), d.patch.meta.hue));
         } else {
             card.name = desk.p.name.clone();
         }
-        Self { card, items, effects: true, based: String::new() }
+        Self { p: desk.p.clone(), song: desk.songs, giving, card, items, effects: true, based: String::new() }
+    }
+
+    /// Go on with what was put away, if it was about the same.
+    fn resume(&mut self, draft: Self) {
+        if (draft.song, draft.giving) != (self.song, self.giving) {
+            return;
+        }
+        for i in &mut self.items {
+            if let Some(was) = draft.items.iter().find(|d| d.what == i.what) {
+                i.on = was.on;
+            }
+        }
+        (self.card, self.effects, self.based) = (draft.card, draft.effects, draft.based);
     }
 
     /// Whose work is in it, besides the user's.
@@ -176,22 +209,22 @@ impl Making {
         }
     }
 
-    fn pack(&self, desk: &Desk) -> Pack {
+    fn pack(&self, library: &Library) -> Pack {
         // As into a song: sounds of the same name get along there.
         let mut home = Project::default();
         let mut organs = Vec::new();
         let mut sounds = Vec::new();
         for i in self.items.iter().filter(|i| i.on) {
             if let What::Sound(n) = &i.what {
-                if let Some(s) = desk.p.samples.get(n) {
+                if let Some(s) = self.p.samples.get(n) {
                     sounds.push(pack::take_sound(&mut home, n, s.clone()));
                 }
                 continue;
             }
-            let organ = Organ { name: i.name.clone(), words: String::new(), chain: chain(desk, &i.what, self.effects) };
+            let organ = Organ { name: i.name.clone(), words: String::new(), chain: chain(&self.p, library, &i.what, self.effects) };
             let own = match &i.what {
-                What::Own(s) => desk.library.sounds_of(s),
-                _ => desk.p.samples.clone(),
+                What::Own(s) => library.sounds_of(s),
+                _ => self.p.samples.clone(),
             };
             let chain = pack::take_in(&mut home, &organ, |n| own.get(n).cloned());
             if !chain.is_empty() {
@@ -218,17 +251,24 @@ impl Making {
 }
 
 fn origins(desk: &Desk, theirs: &[(Vec<Origin>, Opened)], what: &What, effects: bool) -> Vec<Origin> {
-    let chain = chain(desk, what, effects);
+    let chain = chain(&desk.p, &desk.library, what, effects);
     let mut from = Vec::new();
     chain.iter().for_each(|d| packs::origins(&d.patch, &mut from));
-    if theirs.is_empty() {
-        return from;
-    }
     let mut names = Vec::new();
     chain.iter().for_each(|d| pack::mentioned(&d.patch, &mut names));
-    let own = if let What::Own(s) = what { desk.library.sounds_of(s) } else { desk.p.samples.clone() };
     if let What::Sound(n) = what {
         names.push(n.clone());
+    }
+    let own = if let What::Own(s) = what {
+        let g = packs::own(&desk.library, s);
+        from.extend(g.iter().flat_map(|g| &g.from).filter(|o| !from.contains(o)).cloned().collect::<Vec<_>>());
+        g.map_or(SamplePool::default(), |g| g.samples)
+    } else {
+        packs::origins_of_sounds(&desk.p, &names, &mut from);
+        desk.p.samples.clone()
+    };
+    if theirs.is_empty() {
+        return from;
     }
     names.sort();
     names.dedup();
@@ -245,12 +285,24 @@ fn origins(desk: &Desk, theirs: &[(Vec<Origin>, Opened)], what: &What, effects: 
 impl Shell {
     pub(super) fn donor(&mut self, ui: &mut Ui) {
         if let Some(g) = self.desk.giving.take() {
-            self.donor.making = Some(Making::new(&mut self.desk, g));
+            let mut m = Making::new(&mut self.desk, g);
+            if let Some(d) = self.donor.draft.take() {
+                m.resume(d);
+            }
+            self.donor.making = Some(m);
+        }
+        self.donor.draft.take_if(|d| d.song != self.desk.songs);
+        if let Some(saved) = self.dialogs.pack_went.take() {
+            self.donor.placing = false;
+            self.donor.making.take_if(|_| saved);
         }
         if std::mem::take(&mut self.desk.wants_pack) {
             self.dialogs.open_pack(&self.desk, ui.waker());
         }
+        // It waits for its turn: one dialog would put away the other.
         if self.donor.shown.is_none()
+            && self.donor.making.is_none()
+            && !ui.modal_open()
             && let Some(path) = self.desk.arrived.pop_front()
         {
             self.donor.shown = self.look_into(path);
@@ -276,19 +328,31 @@ impl Shell {
     // ---- making one ---------------------------------------------------------------------
 
     fn make(&mut self, ui: &mut Ui) {
-        let mut open = self.donor.making.is_some();
+        // While it isn't shown itself, any dialog is another one.
+        self.donor.under &= ui.modal_open();
+        let mut open = self.donor.making.is_some() && !self.donor.placing && !self.donor.under;
+        let shown = open;
         let w = ui.window().w;
         let size = if w < WIDE + 80.0 { vec2(420.0, 860.0) } else { vec2(780.0, 560.0) };
-        let mut making = self.donor.making.take();
+        let making = &mut self.donor.making;
         let done = ui.modal("Make a pack", size, &mut open, |ui, r| making.as_mut().map(|m| making_dialog(ui, m, r)));
         let (save, cancel) = done.flatten().unwrap_or_default();
         if let Some(m) = making.as_ref().filter(|_| save) {
             packs::sign_as(&self.desk.library, &m.card.maker);
-            let pack = m.pack(&self.desk);
+            let pack = m.pack(&self.desk.library);
             self.dialogs.save_pack(&self.desk, ui.waker(), pack);
-            return ui.request_redraw();
+            // It is kept until it is written.
+            self.donor.placing = true;
+            ui.request_redraw();
+        } else if cancel {
+            *making = None;
+        } else if shown && !open {
+            if ui.modal_open() {
+                self.donor.under = true;
+            } else {
+                self.donor.draft = making.take();
+            }
         }
-        self.donor.making = making.filter(|_| open && !cancel);
     }
 
     // ---- looking at one -----------------------------------------------------------------
@@ -308,7 +372,13 @@ impl Shell {
         ui.request_redraw();
         match act {
             Do::Away => {}
-            Do::Add => self.desk.put_organ(&s.path, 0, Room::Free),
+            Do::Add => {
+                self.desk.put_organ(&s.path, 0, Room::Free);
+                // From the start page there is nothing to see of it.
+                if self.desk.depth().len() < 2 {
+                    self.desk.go([]);
+                }
+            }
             Do::Keep => match self.desk.packs.keep(&self.desk.library, &s.path) {
                 Ok(_) => {
                     if song {
@@ -470,7 +540,7 @@ fn terms(ui: &mut Ui, m: &mut Making, mut r: Rect) {
 fn tick(ui: &mut Ui, r: Rect, i: usize, item: &mut Item) {
     let resp = ui.interact(ui.id(("item", i)), r, Sense::CLICK | Sense::TAB);
     ui.name(&format!("pack item {}", item.name), r);
-    if resp.clicked || resp.focused && ui.key_pressed(innards_ui::Key::Space) {
+    if resp.clicked || resp.focused && ui.key_pressed(Key::Space) {
         item.on = !item.on;
     }
     let hover = ui.animate_bool(resp.id.with("hover"), resp.hovered);
@@ -571,25 +641,28 @@ fn card_dialog(ui: &mut Ui, s: &mut Shown, mut r: Rect, song: bool) -> Option<Do
     });
 
     if s.kept {
-        if Button::new("Done").primary().show(ui, buttons.take_right(88.0)).clicked || ui.key_pressed(innards_ui::Key::Enter) {
-            act = Some(Do::Away);
-        }
+        let done = Button::new("Done").primary().show(ui, buttons.take_right(88.0)).clicked;
         let b = Button::new(if s.leaving { "Yes, remove it" } else { "Remove it" }).id("remove pack");
         let b = if s.leaving { b } else { b.ghost() };
         if b.tip("Remove this pack from your library", "Songs that use it keep what they have.").show(ui, buttons.take_left(128.0)).clicked {
             if s.leaving { act = Some(Do::Remove) } else { s.leaving = true }
         }
+        if done || ui.key_pressed(Key::Enter) {
+            act = Some(Do::Away);
+        }
     } else {
         let keep = Button::new("Keep it").primary().tip("Keep it in your library", "It is in the browser from then on, for all your songs.");
-        if keep.show(ui, buttons.take_right(88.0)).clicked || ui.key_pressed(innards_ui::Key::Enter) {
-            act = Some(Do::Keep);
-        }
+        let keep = keep.show(ui, buttons.take_right(88.0)).clicked;
         buttons.take_right(8.0);
         if Button::new("Not now").show(ui, buttons.take_right(88.0)).clicked {
             act = Some(Do::Away);
         }
         if song && s.organs.len() == 1 && s.sounds.is_empty() && Button::new("Only add it here").tip("Add it to this song", "Without keeping it for others.").show(ui, buttons.take_left(140.0)).clicked {
             act = Some(Do::Add);
+        }
+        // Last, as Enter may belong to one of the others.
+        if keep || ui.key_pressed(Key::Enter) {
+            act = Some(Do::Keep);
         }
     }
     let size = if s.size < 50_000 { String::new() } else { format!("{:.1} MB of sound", s.size as f32 / 1e6) };
