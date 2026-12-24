@@ -537,6 +537,21 @@ fn grouping_and_dissolving_do_not_change_the_sound() {
 }
 
 #[test]
+fn dissolving_keeps_the_names_of_those_whose_work_it_is() {
+    use crate::graph::{Meta, Origin};
+    let by = |who: &str| Origin { work: who.into(), alike: true, words: String::new() };
+    let mut inner = PatchBuilder::new("inner");
+    let x = inner.param("x", 0.5, 0.0, 1.0);
+    inner.output("out", x);
+    let mut inner = (*inner.build()).clone();
+    inner.meta = Meta { from: vec![by("Ann"), by("Bob")], ..Default::default() };
+    let mut p = Patch { meta: Meta { from: vec![by("Bob")], ..Default::default() }, ..Default::default() };
+    let id = p.add_node("inner".into(), NodeKind::Sub(Arc::new(inner)), [0.0; 2]);
+    assert_eq!(p.dissolve(id).len(), 1);
+    assert_eq!(p.meta.from, [by("Bob"), by("Ann")]);
+}
+
+#[test]
 fn removing_from_a_chain_heals_it_and_splicing_restores_it() {
     let mut b = PatchBuilder::new("t");
     let x = b.param("x", 0.5, 0.0, 1.0);
