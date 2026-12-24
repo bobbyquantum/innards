@@ -25,7 +25,7 @@ export async function hire(module, memory) {
   if (!memory) return { helpers: 0 };
   const helpers = Math.min(HELPERS, Math.max(0, (navigator.hardwareConcurrency || 4) - 3));
   const start = (lead) => {
-    const w = new Worker('crew.js', { type: 'module' });
+    const w = new Worker(new URL('crew.js', import.meta.url), { type: 'module' });
     w.postMessage({ module, memory, lead });
     return w;
   };

@@ -41,7 +41,7 @@ export class Sound {
 
   async open() {
     const { context, maker } = this;
-    await context.audioWorklet.addModule('sound.js');
+    await context.audioWorklet.addModule(new URL('sound.js', import.meta.url));
     this.node = new AudioWorkletNode(context, 'player', {
       numberOfInputs: 0,
       outputChannelCount: [2],

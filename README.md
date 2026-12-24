@@ -58,10 +58,12 @@ sounds come from this program, including the samples and the singers.
 | Understorey | jungle | Undertow: a bass with a river in it |
 | The Last Train Can Wait | anthem drum & bass | Rails: every joint in the track shakes the bass twice |
 | The Centipede Works Nights | dark neurofunk | Centipede: six notches take the same step one after another |
+| Something Under the Stairs | dubstep | Sleeper, then its breathing: the wobble is somebody asleep |
 | Miles of Humming Wire | desert rock | Guitar left, then its preamp: starve the valves |
 | Four Pixels of Moon | chiptune | Pulse two: a counter and three little tables |
 | The Other Nickel | americana | Flat-top, then its soundbox: turn the wood up and down |
 | Goat on the Church Roof | porch picking | any player: one string model in five different boxes |
+| Missed the Last Bus | ska | Last bus: a diesel engine with a throttle and an air brake |
 | Look, No Instruments | a cappella | a singer: pull the tongue around while it plays |
 
 ## What is in it

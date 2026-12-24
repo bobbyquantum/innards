@@ -75,7 +75,7 @@ function alone() {
 
 // The program, compiled while it comes in.
 async function load(folder) {
-  const answer = await fetch(`${folder}/innards_bg.wasm`);
+  const answer = await fetch(new URL(`${folder}/innards_bg.wasm`, import.meta.url));
   if (!answer.ok) throw new Error(`innards_bg.wasm: ${answer.status}`);
   const all = Number(document.querySelector('meta[name=size]')?.content) || 1e7;
   let have = 0;
@@ -494,7 +494,7 @@ async function start() {
   const [module, api, demos] = await Promise.all([
     load(folder),
     import(glue),
-    fetch('demos.txt').then((a) => (a.ok ? a.text() : '')),
+    fetch(new URL('demos.txt', import.meta.url)).then((a) => (a.ok ? a.text() : '')),
   ]);
   innards = api;
   await innards.default({ module_or_path: module, memory });

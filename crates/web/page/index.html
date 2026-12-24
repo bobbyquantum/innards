@@ -30,6 +30,9 @@
   #words { margin: 26px 0 0; max-width: 27rem; text-align: center; color: #8fa0b2; min-height: 3em; }
   #words strong { display: block; font-weight: 600; font-size: 16px; color: #e3ecf2; margin-bottom: 4px; }
   #cover.stuck svg { display: none; }
+  /* Replaced as soon as the program says something. */
+  #late { opacity: 0; animation: late .4s 12s forwards; }
+  @keyframes late { to { opacity: 1; } }
   button { font: inherit; font-weight: 500; color: #e3ecf2; background: #161d28; border: 1px solid #263142; border-radius: 3px; height: 28px; padding: 0 14px; margin-top: 14px; }
   button:hover { background: #1d2635; }
   button:focus-visible { outline: 1px solid #ff5a3c; outline-offset: 2px; }
@@ -44,7 +47,7 @@
     <path id="wire" pathLength="1" d="M0 30H62C70 30 72 8 80 8S92 52 101 52 112 16 121 16 132 44 141 44 152 22 161 22 171 37 180 37 190 30 200 30H300"/>
     <path id="signal" pathLength="1" d="M0 30H62C70 30 72 8 80 8S92 52 101 52 112 16 121 16 132 44 141 44 152 22 161 22 171 37 180 37 190 30 200 30H300"/>
   </svg>
-  <p id="words"><noscript>innards needs JavaScript.</noscript></p>
+  <p id="words"><noscript>innards needs JavaScript.</noscript><span id="late">This takes longer than it should. Loading the page again may help.</span></p>
 </div>
 <script type="module" src="main.js"></script>
 </body>

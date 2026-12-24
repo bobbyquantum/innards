@@ -71,7 +71,7 @@ export class Services {
   }
 
   hire() {
-    const worker = new Worker('helper.js', { type: 'module' });
+    const worker = new Worker(new URL('helper.js', import.meta.url), { type: 'module' });
     const h = { worker, name: null };
     worker.postMessage(this.program);
     worker.onmessage = ({ data }) => {

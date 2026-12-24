@@ -8,6 +8,7 @@ mod anthem;
 mod chip;
 mod cinema;
 mod dub;
+mod dubstep;
 mod funk;
 mod jungle;
 mod lofi;
@@ -16,6 +17,7 @@ mod neuro;
 mod pop;
 mod porch;
 mod rock;
+mod ska;
 mod synthwave;
 mod techno;
 
@@ -44,10 +46,12 @@ pub const SONGS: &[Song] = &[
     jungle::SONG,
     anthem::SONG,
     neuro::SONG,
+    dubstep::SONG,
     rock::SONG,
     chip::SONG,
     americana::SONG,
     porch::SONG,
+    ska::SONG,
     mouths::SONG,
 ];
 

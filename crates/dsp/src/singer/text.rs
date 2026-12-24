@@ -618,6 +618,15 @@ fn hyphenate(word: &str, n: usize) -> Vec<String> {
         // One consonant goes to the next syllable, two are shared.
         cuts.push(if i - a == 1 { a } else { a + (i - a) / 2 });
     }
+    // "qui-et", "li-on": two vowels side by side can be two syllables.
+    for i in 1..c.len() {
+        let side_by_side = v(c[i - 1]) && v(c[i]) && !c.get(i + 1).is_some_and(|x| v(*x));
+        let after_q = i > 1 && c[i - 1].eq_ignore_ascii_case(&'u') && c[i - 2].eq_ignore_ascii_case(&'q');
+        if cuts.len() + 1 < n && side_by_side && !after_q {
+            cuts.push(i);
+        }
+    }
+    cuts.sort_unstable();
     cuts.push(c.len());
     let mut from = 0;
     cuts.into_iter()
@@ -956,6 +965,7 @@ mod tests {
         let l = split_line("Beautiful dreamer, hold - me [AA M]");
         assert_eq!(l, ["Beau-", "ti-", "ful", "drea-", "mer,", "hold", "-", "me", "[AA M]"]);
         assert_eq!(line("Beautiful dreamer").len(), 5);
+        assert_eq!(split_line("quiet lion, ninety poems"), ["qui-", "et", "li-", "on,", "ni-", "nety", "po-", "ems"]);
         // Signs stay on the word they are on.
         let l = split_line("(over and) hello! ^[AA M - N OW]~ -~ you\\");
         assert_eq!(l, ["(o-", "ver", "and)", "hel-", "lo!", "^[AA M]", "[N OW]~", "-~", "you\\"]);

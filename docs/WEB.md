@@ -21,6 +21,11 @@ compiled in `target/web`, or in `INNARDS_WASM_TARGET`.
 `application/wasm`, packs what it sends (gzip or brotli) and sends the headers in
 `dist/_headers`; browsers want https unless it is this computer.
 
+Every build lies in a folder of its own inside `dist/`, named after its contents;
+only `index.html` and a few files beside it keep their names. While a new version
+goes online, a network of servers hands out both for a minute. A visitor then gets
+the whole of one of them, or a message, but never a mixture.
+
 `?silent` in the address does everything but give sound to the speakers. All
 automatic checks use it. `?slow=2` takes twice the time for everything, sound,
 pictures and work, by waiting: like a phone, whose cores are about half as fast
@@ -224,8 +229,8 @@ Mac: one thread makes the sound (`page/crew.js`) and up to three help it. The pa
 keeps the pictures, the edits and the work beside them. A slow picture can't
 stop the sound any more, and heavy songs get more than one core.
 
-* `cargo web` compiles the program twice. `dist/innards_bg.wasm` is for one
-  thread, `dist/threads/` for several; a visitor loads one of them. The second
+* `cargo web` compiles the program twice. `innards_bg.wasm` is for one
+  thread, `threads/` for several; a visitor loads one of them. The second
   has atomic operations and shared memory, for which Rust's own library has to be
   built from source: `-Z build-std` with `RUSTC_BOOTSTRAP=1`, for this one build,
   and the component `rust-src`. Without that component `cargo web` says so and

@@ -48,7 +48,7 @@ type Lines = [(f64, &'static str, &'static str)];
 
 /// (beat, words, tune); pickups lie before the bar.
 const WORDS_1: &Lines = &[
-    (-0.5, "I sold the old piano", "f3:.5 a3! g3? f3:1 c4:.5! a3:.75"),
+    (-0.5, "I sold the old pia-no", "f3:.5 a3! g3? f3:1 c4:.5! a3:.75"),
     (3.5, "I lost the last guitar\\", "a3:.5 c4! a3? g3 f3 g3:1.25!"),
     (7.5, "The drummer took the money", "f3:.5 bb3! a3? bb3 g3? d4! bb3:.75"),
     (11.5, "and drove off in my car", "a3:.5 c4! a3? g3 f3? f3:1.25!"),
@@ -322,7 +322,7 @@ fn build() -> Project {
     // ---- the cellar ----
     s.clip(machine, CELLAR, 2.0, "Nothing here is made of wire", 2.0, lyrics("Nothing here is made of wire", "d3:.5! d3? d3! d3? f3! d3? a3:1.5!"));
     s.clip(mouse, CELLAR + 2.0, 2.0, "Who said that?", 2.0, lyrics("Who said that", "d5:.5 f5:1! d5:1.25").at(1.0));
-    s.clip(cellar, CELLAR + 3.0, 3.0, "I ate the old piano", 3.0, lyrics("I ate the old piano", "g2:.5 bb2! g2? bb2:1! g2:.75! d2:1.75").at(3.5));
+    s.clip(cellar, CELLAR + 3.0, 3.0, "I ate the old piano", 3.0, lyrics("I ate the old pia-no", "g2:.5 bb2! g2? bb2:1! g2:.75! d2:1.75").at(3.5));
     s.clip(mouse, CELLAR + 6.0, 1.0, "Oh dear", 1.0, lyrics("Oh dear", "g5:.75! e5:1.5").at(0.5));
     s.clip(engine, CELLAR + 4.0, 4.0, "Digesting", 4.0, mel("bb1:7.5 .:.5 c2:7.5"));
     s.clip(cellar, CELLAR + 7.0, 1.0, "And the drums", 1.0, lyrics("and the drums", "c2:.5 c2? c2:1.5!").at(1.0));

@@ -5,6 +5,7 @@ mod demos;
 mod licences;
 mod serve;
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};
@@ -66,10 +67,10 @@ fn build(root: &Path, dist: &Path) -> Result<()> {
     }
     fs::write(dist.join("demos.txt"), demos::describe())?;
     fs::write(dist.join("licences.txt"), licences::collect(root, TARGET)?)?;
-    let files = files(dist)?;
-    says_nothing_of_home(&files)?;
+    says_nothing_of_home(&files(dist)?)?;
     tell_size(dist)?;
-    for f in files {
+    move_together(dist)?;
+    for f in files(dist)? {
         println!("{:>9}  {}", fs::metadata(&f)?.len(), f.strip_prefix(dist)?.display());
     }
     println!("Built {}", dist.display());
@@ -140,6 +141,36 @@ fn tell_size(dist: &Path) -> Result<()> {
     Ok(fs::write(page, text)?)
 }
 
+/// What is asked for by its name, whatever the version.
+const FRONT: [&str; 5] = ["index.html", "_headers", "app.webmanifest", "icon.svg", "licences.txt"];
+
+/// While a new version goes online, some servers of a network still have the
+/// old one. So that nobody gets half of each, all parts of a program lie in a
+/// folder named after what is in them, and the page asks for that folder.
+fn move_together(dist: &Path) -> Result<()> {
+    let mut all = files(dist)?;
+    all.sort();
+    let mut hash = DefaultHasher::new();
+    for f in &all {
+        f.strip_prefix(dist)?.hash(&mut hash);
+        fs::read(f)?.hash(&mut hash);
+    }
+    let name = format!("{:016x}", hash.finish());
+    let folder = dist.join(&name);
+    fs::create_dir(&folder)?;
+    for f in fs::read_dir(dist)? {
+        let f = f?;
+        let own = f.file_name();
+        if f.path() != folder && !FRONT.iter().any(|n| own == *n) {
+            fs::rename(f.path(), folder.join(own))?;
+        }
+    }
+    let page = dist.join("index.html");
+    let text = fs::read_to_string(&page)?;
+    ensure!(text.matches("src=\"main.js\"").count() == 1, "the page doesn't start main.js");
+    Ok(fs::write(&page, text.replace("src=\"main.js\"", &format!("src=\"{name}/main.js\"")))?)
+}
+
 /// The page may go anywhere, so nothing in it may tell whose computer made it.
 fn says_nothing_of_home(files: &[PathBuf]) -> Result<()> {
     let home = env::home_dir().context("no home folder")?;
@@ -149,4 +180,31 @@ fn says_nothing_of_home(files: &[PathBuf]) -> Result<()> {
         ensure!(!found, "{} contains the path of your home folder", f.display());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_version_keeps_to_itself() {
+        let dist = env::temp_dir().join(format!("innards-pack-{}", std::process::id()));
+        let build = |program: &str| {
+            let _ = fs::remove_dir_all(&dist);
+            fs::create_dir_all(dist.join("threads")).unwrap();
+            fs::write(dist.join("index.html"), include_str!("../../web/page/index.html")).unwrap();
+            fs::write(dist.join("main.js"), program).unwrap();
+            fs::write(dist.join("threads/innards.js"), "2").unwrap();
+            move_together(&dist).unwrap();
+            let page = fs::read_to_string(dist.join("index.html")).unwrap();
+            let from = page.find("src=\"").unwrap() + 5;
+            let main = page[from..].split('"').next().unwrap().to_string();
+            assert_eq!(fs::read_to_string(dist.join(&main)).unwrap(), program);
+            assert!(dist.join(main.replace("main.js", "threads/innards.js")).exists() && !dist.join("threads").exists());
+            main
+        };
+        let (one, same, other) = (build("1"), build("1"), build("3"));
+        fs::remove_dir_all(&dist).unwrap();
+        assert!(one == same && one != other);
+    }
 }
