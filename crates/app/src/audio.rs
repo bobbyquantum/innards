@@ -479,15 +479,17 @@ mod tests {
         m.system.there = vec!["a", "b"];
         assert_eq!(m.look().came, ["a", "b"]);
         assert_eq!(m.look(), Plugs::default());
-        // One key held, one only by the pedal, one let go; the wheel is up.
+        // One key held, one only by the pedal, one let go; the wheels are up,
+        // and the held one is pressed.
         let a = &mut m.open[0].2;
-        for msg in [[0x90, 60, 99], [0x90, 62, 99], [0x90, 64, 99], [0x80, 62, 0], [0xb0, 64, 127], [0x80, 64, 0], [0xe0, 0, 100]] {
+        for msg in [[0x90, 60, 99], [0x90, 62, 99], [0x90, 64, 99], [0x80, 62, 0], [0xb0, 64, 127], [0x80, 64, 0], [0xe0, 0, 100], [0xb0, 1, 90]] {
             a.follow(&msg, |_| {});
         }
+        a.follow(&[0xd0, 50], |_| {});
         m.open[1].2.follow(&[0x90, 70, 99], |_| {});
         m.system.there = vec!["b"];
         assert_eq!(m.look().gone, ["a"]);
-        assert_eq!(m.system.sent, [Event::off(60), Event::off(64), Event::Bend(0.0)]);
+        assert_eq!(m.system.sent, [Event::off(60), Event::off(64), Event::Bend(0.0), Event::ModWheel(0.0), Event::Pressure(0.0)]);
         assert_eq!(m.names(), ["b"]);
         // One that can't be opened yet is tried again.
         (m.system.there, m.system.broken) = (vec!["b", "c"], true);

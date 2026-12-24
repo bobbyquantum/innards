@@ -31,8 +31,8 @@ pub struct Turned {
 
 /// Numbers from here on are commands, such as “all notes off”.
 pub const COMMANDS: u8 = 120;
-const WHEEL: u8 = 1;
-const PEDAL: u8 = 64;
+pub const WHEEL: u8 = 1;
+pub const PEDAL: u8 = 64;
 
 /// The controls of one controller that are linked, a bit for each of 128 on
 /// 16 channels. Read for every message, so it must not make anyone wait.
@@ -55,12 +55,14 @@ pub struct Hub {
     turned: ArrayQueue<Turned>,
     /// Of those that are connected, by name. Two of the same name are one.
     taken: Mutex<HashMap<String, Weak<Taken>>>,
+    /// How often something was connected.
+    wired: AtomicU64,
 }
 
 impl Default for Hub {
     fn default() -> Self {
         // More than anyone can turn between two frames.
-        Self { turned: ArrayQueue::new(4096), taken: Mutex::default() }
+        Self { turned: ArrayQueue::new(4096), taken: Mutex::default(), wired: AtomicU64::new(0) }
     }
 }
 
@@ -69,6 +71,7 @@ impl Hub {
     pub fn wire(self: &Arc<Self>, name: &str) -> Wire {
         let mut all = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
         all.retain(|_, t| t.strong_count() > 0);
+        self.wired.fetch_add(1, Ordering::Relaxed);
         let known = all.get(name).and_then(Weak::upgrade);
         let taken = known.unwrap_or_else(|| {
             let new = Arc::<Taken>::default();
@@ -76,6 +79,12 @@ impl Hub {
             new
         });
         Wire { name: name.into(), hub: self.clone(), taken, pedal: Pedal::default() }
+    }
+
+    /// Another number whenever something was connected since, even if that has
+    /// the name of what was there before.
+    pub fn wired(&self) -> u64 {
+        self.wired.load(Ordering::Relaxed)
     }
 
     /// Who is connected, in no particular order.
@@ -195,6 +204,7 @@ pub struct Pedal {
     sounding: u128,
     bent: bool,
     swaying: bool,
+    pressed: bool,
 }
 
 impl Pedal {
@@ -224,7 +234,7 @@ impl Pedal {
             Event::AllNotesOff => (self.waiting, self.sounding) = (0, 0),
             Event::Bend(x) => self.bent = x != 0.0,
             Event::ModWheel(x) => self.swaying = x != 0.0,
-            _ => {}
+            Event::Pressure(x) => self.pressed = x != 0.0,
         }
         send(ev);
     }
@@ -235,6 +245,12 @@ impl Pedal {
         (0..128).filter(|k| was.sounding >> k & 1 == 1).for_each(|k| send(Event::off(k)));
         if was.bent {
             send(Event::Bend(0.0));
+        }
+        if was.swaying {
+            send(Event::ModWheel(0.0));
+        }
+        if was.pressed {
+            send(Event::Pressure(0.0));
         }
     }
 }
