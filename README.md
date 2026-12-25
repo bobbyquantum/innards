@@ -82,6 +82,7 @@ sounds come from this program, including the samples and the singers.
 | The Last Train Can Wait | anthem drum & bass | Rails: every joint in the track shakes the bass twice |
 | The Centipede Works Nights | dark neurofunk | Centipede: six notches take the same step one after another |
 | Something Under the Stairs | dubstep | Sleeper, then its breathing: the wobble is somebody asleep |
+| Moths at the Transformer | slow electronics | Filament, its filter, then the ladder: a synth soldered out of transistors |
 | Miles of Humming Wire | desert rock | Guitar left, then its preamp: starve the valves |
 | Four Pixels of Moon | chiptune | Pulse two: a counter and three little tables |
 | The Other Nickel | americana | Flat-top, then its soundbox: turn the wood up and down |

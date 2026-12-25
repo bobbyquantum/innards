@@ -12,6 +12,7 @@ mod dubstep;
 mod funk;
 mod jungle;
 mod lofi;
+mod moths;
 mod mouths;
 mod neuro;
 mod pop;
@@ -43,6 +44,7 @@ pub const SONGS: &[Song] = &[
     techno::SONG,
     cinema::SONG,
     dub::SONG,
+    moths::SONG,
     jungle::SONG,
     anthem::SONG,
     neuro::SONG,

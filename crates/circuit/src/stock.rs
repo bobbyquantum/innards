@@ -2,7 +2,7 @@
 //! doing its job across the whole travel of its pots.
 
 mod drive;
-mod draw;
+pub mod draw;
 mod drums;
 mod dynamics;
 mod filter;

@@ -49,12 +49,13 @@ impl From<ParamSpec> for Wire {
 pub type Wires = Vec<(String, Wire)>;
 
 /// `wires! { "rate": hz, "mix": 1.0 }`
+#[macro_export]
 macro_rules! wires {
     ($($port:literal : $what:expr),* $(,)?) => {
         vec![$(($port.to_string(), $crate::effects::parts::Wire::from($what))),*]
     };
 }
-pub(crate) use wires;
+pub use wires;
 
 /// Knobs that carry the name of the port they turn.
 pub fn direct(knobs: impl IntoIterator<Item = ParamSpec>) -> Wires {
@@ -434,7 +435,7 @@ pub fn beats_to_seconds(b: &mut PatchBuilder, beats: Sig) -> Sig {
 }
 
 /// Position in the list of [`cycle`] → beats.
-fn cycle_beats(b: &mut PatchBuilder, choice: Sig) -> Sig {
+pub fn cycle_beats(b: &mut PatchBuilder, choice: Sig) -> Sig {
     let sixteen = b.konst(16.0);
     let halvings = b.exp2(choice);
     let beats = b.div(sixteen, halvings);

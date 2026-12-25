@@ -18,7 +18,7 @@ use crate::{DeviceDef, Preset};
 
 mod mixing;
 mod movement;
-pub(crate) mod parts;
+pub mod parts;
 mod perform;
 mod pitch;
 mod space;
