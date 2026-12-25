@@ -16,10 +16,10 @@ Nothing to install, and after the first visit it also starts without a network.
 What it can't do there is in [docs/WEB.md](docs/WEB.md#what-is-different-from-the-mac).
 
 **On a Mac** with Apple silicon (M1 or later) and macOS 11 or later. On an Intel
-Mac, use the page in a browser. The Mac app is still being tried out and can't be
-downloaded here yet. Until then, `cargo mac` (below) makes the same disk image.
+Mac, use the page in a browser.
 
-1. Open `innards-0.9.0.dmg` and drag innards into Applications.
+1. Download `innards-0.9.0.dmg` from the
+   [latest release](https://github.com/BobbyQuantum/innards/releases/latest), open it and drag innards into Applications.
 2. Open innards. If the image wasn't signed with a paid Apple account, macOS says
    that it can't check it, and only offers to throw it away. Press *Done*.
 3. Go to *System Settings → Privacy & Security*, scroll down to where innards is

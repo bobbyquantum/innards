@@ -80,5 +80,4 @@ browser that comes back throws away what it kept. Songs stay where they are.
 for Apple silicon, the notes have to say so, too: “For Macs with Apple silicon (M1 or
 later)”, or people with an Intel Mac download something that doesn't start. If the image isn't signed by Apple's rules,
 add how to open it (from the README), or people will think it is broken. Change the
-name of the image in the README. With the first release, also take out its
-sentence that the Mac app can't be downloaded yet.
+name of the image in the README.
