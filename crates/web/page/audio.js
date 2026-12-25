@@ -71,6 +71,9 @@ export class Sound {
   }
 
   async close() {
+    // It says that it closed only later, when there may be the next one, which
+    // would take that for its own start and make sound with nowhere to go.
+    this.context.onstatechange = null;
     this.node?.disconnect();
     await this.context.close();
   }
