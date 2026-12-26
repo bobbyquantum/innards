@@ -33,13 +33,27 @@ as those of an Apple M1. `?alone` does without threads.
 
 ## What it needs
 
-WebGPU, AudioWorklet, IndexedDB, WebAssembly with SIMD: Chrome and Edge 113,
-Safari 26, Firefox 141 (on a Mac 145) or newer. Others get a sentence that says so.
+AudioWorklet, IndexedDB, WebAssembly with SIMD, and WebGPU or WebGL2 to draw
+with. Others get a sentence that says so. `?webgl` does without WebGPU.
 
-There is no WebGL2 version. All three shaders read their shapes, colours and
-clips from storage buffers, which WebGL2 doesn't have; they would have to come
-from textures instead, packed and unpacked by hand, and every change to a
-shader would have to be made and looked at twice.
+WebGL2 has no storage buffers, so the lists of shapes, clips and values come
+from textures there. That is the only difference: `shapes.wgsl` asks for them
+through three functions, which are in `from_buffers.wgsl` and
+`from_textures.wgsl`, and a test compares the two pictures. Whoever changes
+`Inst` or `ClipGpu` changes both.
+
+**LibreWolf** and others that hide what tells computers apart need some care:
+
+- WebGPU is off, and WebGL has to be allowed for each site. The browser asks,
+  with a small sign in the address bar, as soon as a page wants to have it. So
+  the page does ask, says what to do, and goes on when it may.
+- Whoever reads the pixels of a canvas gets noise. The page finds that out
+  (`Services.is_sealed`), and the letters then go to the graphics as pictures
+  that nobody has read.
+- Pictures can't be larger than 2048 pixels a side. In a large window they are
+  coarser than the screen.
+- Clocks go in steps of 17 ms, and `devicePixelContentBoxSize` doesn't know the
+  ratio of the screen.
 
 ## How it is made
 
@@ -267,7 +281,7 @@ computer they are lower. No phone was at hand: `?slow=2` stands for one.
 
 | | |
 |---|---|
-| program | 13.4 MB for one thread, 15.0 MB for several; 4.5 MB with gzip, and only one of them is loaded |
+| program | 19.7 MB for one thread, 21.4 MB for several; 6.4 MB with gzip, and only one of them is loaded |
 | until the start screen shows | 0.3–1 s |
 | from pressing a demo to its sound | 0.4–4 s; with `?slow=2` the same |
 | memory with a song open | 80 to 330 MB for the engine |

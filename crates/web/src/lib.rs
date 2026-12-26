@@ -232,9 +232,10 @@ pub fn work_on(ms: f64, all: bool) -> bool {
 #[wasm_bindgen]
 impl Studio {
     /// Needs the files that were [`restore`]d. `command_key`: shortcuts use
-    /// that instead of ctrl. `helpers` threads will [`help`].
+    /// that instead of ctrl. `helpers` threads will [`help`]. `webgl`: draw
+    /// with that instead of WebGPU.
     #[allow(clippy::too_many_arguments)]
-    pub async fn open(canvas: HtmlCanvasElement, services: Services, w: u32, h: u32, scale: f32, sample_rate: f32, helpers: usize, command_key: bool, demos: String) -> Result<Studio, JsError> {
+    pub async fn open(canvas: HtmlCanvasElement, services: Services, w: u32, h: u32, scale: f32, sample_rate: f32, helpers: usize, command_key: bool, demos: String, webgl: bool) -> Result<Studio, JsError> {
         serve(services, command_key);
         audio::set_sample_rate(sample_rate);
         audio::set_helpers(helpers);
@@ -243,7 +244,7 @@ impl Studio {
         // Everything stays on this thread.
         let canvas = Shared(canvas);
         let target = Target(Arc::new(move || wgpu::SurfaceTarget::Canvas(canvas.get())));
-        let page = Page::open(Shell::new(Desk::live()), target, (w, h), scale).await;
+        let page = Page::open(Shell::new(Desk::live()), target, (w, h), scale, webgl).await;
         let page = page.map_err(|e| JsError::new(&format!("{e:#}")))?;
         Ok(Studio { page, title: None, cursor: "default", typing: None, full: None, install: false, awake: false })
     }

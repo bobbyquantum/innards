@@ -16,7 +16,8 @@ mod typeface;
 #[path = "typeface_web.rs"]
 mod typeface;
 
-use typeface::{FALLBACKS, SOURCES, Source, Typeface};
+use typeface::{FALLBACKS, Picture, SOURCES, Source, Typeface};
+pub(crate) use typeface::place;
 
 /// Side of the (square, single-channel) glyph atlas in texels.
 pub(crate) const ATLAS: u32 = 2048;
@@ -103,6 +104,8 @@ struct Bitmap {
     left: i32,
     top: i32,
     data: Vec<u8>,
+    /// Instead of `data`.
+    picture: Option<Picture>,
 }
 
 /// Loaded fonts plus the glyph atlas.
@@ -117,6 +120,9 @@ pub struct Fonts {
     pub(crate) atlas: Vec<u8>,
     /// Rows of the atlas that changed since the last upload.
     pub(crate) dirty: Option<(u32, u32)>,
+    /// New glyphs that only the graphics may see, and where they go. The atlas
+    /// here stays black, so nothing else may be uploaded over them.
+    pub(crate) pictures: Vec<(Picture, [u32; 2])>,
     shelves: Vec<Shelf>,
     next_y: u32,
     overflow: bool,
@@ -141,6 +147,7 @@ impl Fonts {
             glyphs: HashMap::new(),
             atlas: vec![0; (ATLAS * ATLAS) as usize],
             dirty: Some((0, ATLAS)),
+            pictures: Vec::new(),
             shelves: Vec::new(),
             next_y: 1,
             overflow: false,
@@ -278,13 +285,17 @@ impl Fonts {
                 self.overflow = true;
                 return None;
             };
-            for row in 0..bitmap.h {
-                let dst = (y as usize + row) * ATLAS as usize + x as usize;
-                self.atlas[dst..dst + bitmap.w]
-                    .copy_from_slice(&bitmap.data[row * bitmap.w..(row + 1) * bitmap.w]);
+            if let Some(p) = bitmap.picture {
+                self.pictures.push((p, [x, y]));
+            } else {
+                for row in 0..bitmap.h {
+                    let dst = (y as usize + row) * ATLAS as usize + x as usize;
+                    self.atlas[dst..dst + bitmap.w]
+                        .copy_from_slice(&bitmap.data[row * bitmap.w..(row + 1) * bitmap.w]);
+                }
+                let (lo, hi) = self.dirty.unwrap_or((y, y));
+                self.dirty = Some((lo.min(y), hi.max(y + bitmap.h as u32)));
             }
-            let (lo, hi) = self.dirty.unwrap_or((y, y));
-            self.dirty = Some((lo.min(y), hi.max(y + bitmap.h as u32)));
             g.u = x as f32;
             g.v = y as f32;
         } else {
@@ -320,6 +331,7 @@ impl Fonts {
         self.glyphs.clear();
         self.shelves.clear();
         self.next_y = 1;
+        self.pictures.clear();
         self.atlas.fill(0);
         self.dirty = Some((0, ATLAS));
     }

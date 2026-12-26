@@ -25,6 +25,28 @@ pub const SOURCES: [&[Source]; FACES] = [
 /// The browser finds missing characters by itself.
 pub const FALLBACKS: &[Source] = &[];
 
+/// A character that only the graphics may see.
+pub type Picture = web_sys::ImageBitmap;
+
+/// Put it into a texture.
+pub fn place(queue: &wgpu::Queue, texture: &wgpu::Texture, picture: Picture, at: [u32; 2]) {
+    let size = wgpu::Extent3d { width: picture.width(), height: picture.height(), depth_or_array_layers: 1 };
+    let from = wgpu::CopyExternalImageSourceInfo {
+        source: wgpu::ExternalImageSource::ImageBitmap(picture),
+        origin: wgpu::Origin2d::ZERO,
+        flip_y: false,
+    };
+    let to = wgpu::CopyExternalImageDestInfo {
+        texture,
+        mip_level: 0,
+        origin: wgpu::Origin3d { x: at[0], y: at[1], z: 0 },
+        aspect: wgpu::TextureAspect::All,
+        color_space: wgpu::PredefinedColorSpace::Srgb,
+        premultiplied_alpha: false,
+    };
+    queue.copy_external_image_to_texture(&from, to, size);
+}
+
 pub struct Typeface {
     font: Source,
     kerns: RefCell<HashMap<(char, char), f32>>,
@@ -60,6 +82,6 @@ impl Typeface {
     /// A character `px` pixels large, moved to the right by a part of one.
     pub fn draw(&self, ch: char, px: f32, shift: f32) -> Bitmap {
         let g = web::draw_text(self.font.0, self.font.1, ch.encode_utf8(&mut [0; 4]), px, shift);
-        Bitmap { w: g.w, h: g.h, left: g.left, top: g.top, data: g.data }
+        Bitmap { w: g.w, h: g.h, left: g.left, top: g.top, data: g.data, picture: g.picture }
     }
 }

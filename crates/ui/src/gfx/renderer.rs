@@ -8,11 +8,10 @@
 use std::collections::HashMap;
 
 use anyhow::{Context, Result};
-use bytemuck::Pod;
 use wgpu::util::DeviceExt;
 
 use crate::gfx::painter::{Batch, ClipGpu, Inst, Painter, TextureId, TextureKind, TextureOp};
-use crate::gfx::text::ATLAS;
+use crate::gfx::text::{ATLAS, place};
 
 #[cfg(not(target_family = "wasm"))]
 #[path = "offscreen.rs"]
@@ -49,47 +48,134 @@ pub async fn open_device(
         // Nobody could wait for the result there.
         timing = wgpu::Features::empty();
     }
+    // WebGL2 has less of everything, but pictures may be as large as they can.
+    let required_limits = if adapter.limits().max_storage_buffers_per_shader_stage < LISTS {
+        wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
+    } else {
+        wgpu::Limits::default()
+    };
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("innards"),
             required_features: timing,
+            required_limits,
             ..Default::default()
         })
         .await?;
     Ok((adapter, device, queue))
 }
 
-/// A GPU buffer that grows with its content.
-struct Growable {
-    buffer: wgpu::Buffer,
-    usage: wgpu::BufferUsages,
+/// Shapes, clips and values.
+const LISTS: u32 = 3;
+
+/// How the shader for the shapes gets its lists. The bytes are the same.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Feed {
+    Buffers,
+    /// For WebGL2, which has no buffers that a shader can read like that.
+    Textures,
 }
 
-impl Growable {
-    fn new(device: &wgpu::Device, label: &str, bytes: u64) -> Self {
-        let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
-        Self {
-            buffer: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size: bytes,
-                usage,
-                mapped_at_creation: false,
-            }),
-            usage,
+impl Feed {
+    fn of(device: &wgpu::Device) -> Self {
+        if device.limits().max_storage_buffers_per_shader_stage < LISTS {
+            Self::Textures
+        } else {
+            Self::Buffers
         }
     }
-    /// Returns true if the buffer was replaced.
-    fn reserve(&mut self, device: &wgpu::Device, bytes: u64) -> bool {
-        if bytes <= self.buffer.size() {
-            return false;
-        }
-        self.buffer = device.create_buffer(&wgpu::BufferDescriptor {
+}
+
+const TEXEL: u32 = 16;
+
+/// A list on the GPU that grows with its content.
+struct List {
+    store: Store,
+    /// Texels in a row of the texture.
+    row: u32,
+    /// Bytes on their way to a texture.
+    scratch: Vec<u8>,
+}
+
+enum Store {
+    Buffer(wgpu::Buffer),
+    Texture(wgpu::Texture, wgpu::TextureView),
+}
+
+impl Store {
+    fn buffer(device: &wgpu::Device, size: u64) -> Self {
+        Self::Buffer(device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: bytes.next_power_of_two(),
-            usage: self.usage,
+            size,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
-        });
-        true
+        }))
+    }
+    fn texture(device: &wgpu::Device, row: u32, rows: u32) -> Self {
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+        let t = texture(device, (row, rows), wgpu::TextureFormat::Rgba32Uint, usage);
+        let view = t.create_view(&Default::default());
+        Self::Texture(t, view)
+    }
+}
+
+impl List {
+    fn new(device: &wgpu::Device, feed: Feed, row: u32, bytes: u64) -> Self {
+        let rows = bytes.div_ceil((row * TEXEL) as u64) as u32;
+        Self {
+            store: match feed {
+                Feed::Buffers => Store::buffer(device, bytes),
+                Feed::Textures => Store::texture(device, row, rows),
+            },
+            row,
+            scratch: Vec::new(),
+        }
+    }
+
+    fn binding(&self) -> wgpu::BindingResource<'_> {
+        match &self.store {
+            Store::Buffer(b) => b.as_entire_binding(),
+            Store::Texture(_, view) => wgpu::BindingResource::TextureView(view),
+        }
+    }
+
+    /// Returns true if there had to be a larger one.
+    fn write<'a>(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        parts: impl Iterator<Item = &'a [u8]> + Clone,
+    ) -> bool {
+        let bytes: u64 = parts.clone().map(|p| p.len() as u64).sum();
+        let rows = bytes.div_ceil((self.row * TEXEL) as u64) as u32;
+        let larger = match &self.store {
+            Store::Buffer(b) => {
+                (bytes > b.size()).then(|| Store::buffer(device, bytes.next_power_of_two()))
+            }
+            Store::Texture(t, _) => (rows > t.height())
+                .then(|| Store::texture(device, self.row, rows.next_power_of_two())),
+        };
+        let moved = larger.is_some();
+        if let Some(l) = larger {
+            self.store = l;
+        }
+        match &self.store {
+            Store::Buffer(b) => {
+                let mut at = 0;
+                for p in parts.filter(|p| !p.is_empty()) {
+                    queue.write_buffer(b, at, p);
+                    at += p.len() as u64;
+                }
+            }
+            Store::Texture(t, _) if rows > 0 => {
+                self.scratch.clear();
+                parts.for_each(|p| self.scratch.extend_from_slice(p));
+                self.scratch.resize((rows * self.row * TEXEL) as usize, 0);
+                upload(queue, t, [0, 0], [self.row, rows], TEXEL, &self.scratch);
+            }
+            Store::Texture(..) => {}
+        }
+        moved
     }
 }
 
@@ -215,9 +301,9 @@ pub struct Renderer {
     globals: wgpu::Buffer,
     globals_glow: wgpu::Buffer,
     composite_params: wgpu::Buffer,
-    insts: Growable,
-    clips: Growable,
-    data: Growable,
+    insts: List,
+    clips: List,
+    data: List,
     atlas: wgpu::Texture,
     atlas_view: wgpu::TextureView,
     black: wgpu::TextureView,
@@ -231,6 +317,11 @@ struct Timer {
     set: wgpu::QuerySet,
     resolve: wgpu::Buffer,
     read: wgpu::Buffer,
+}
+
+/// The size of a `T` in a list, in texels.
+const fn texels<T>() -> u32 {
+    std::mem::size_of::<T>() as u32 / TEXEL
 }
 
 fn entry(
@@ -261,10 +352,17 @@ const fn buffer(ty: wgpu::BufferBindingType) -> wgpu::BindingType {
     }
 }
 
-fn layouts(device: &wgpu::Device) -> Layouts {
+fn layouts(device: &wgpu::Device, feed: Feed) -> Layouts {
     use wgpu::ShaderStages as S;
     let both = S::VERTEX_FRAGMENT;
-    let storage = buffer(wgpu::BufferBindingType::Storage { read_only: true });
+    let list = match feed {
+        Feed::Buffers => buffer(wgpu::BufferBindingType::Storage { read_only: true }),
+        Feed::Textures => wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Uint,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+    };
     let uniform = buffer(wgpu::BufferBindingType::Uniform);
     let make = |entries: &[wgpu::BindGroupLayoutEntry]| {
         device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -275,9 +373,9 @@ fn layouts(device: &wgpu::Device) -> Layouts {
     Layouts {
         shapes: make(&[
             entry(0, both, uniform),
-            entry(1, both, storage),
-            entry(2, both, storage),
-            entry(3, S::FRAGMENT, storage),
+            entry(1, both, list),
+            entry(2, both, list),
+            entry(3, S::FRAGMENT, list),
             entry(4, S::FRAGMENT, TEXTURE),
             entry(5, S::FRAGMENT, SAMPLER),
             entry(6, S::FRAGMENT, TEXTURE),
@@ -293,14 +391,23 @@ fn layouts(device: &wgpu::Device) -> Layouts {
     }
 }
 
-fn pipelines(device: &wgpu::Device, l: &Layouts, out: wgpu::TextureFormat) -> Pipelines {
+fn pipelines(
+    device: &wgpu::Device,
+    feed: Feed,
+    l: &Layouts,
+    out: wgpu::TextureFormat,
+) -> Pipelines {
     let module = |label, src: &str| {
         device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(label),
             source: wgpu::ShaderSource::Wgsl(src.into()),
         })
     };
-    let shapes = module("shapes", include_str!("shapes.wgsl"));
+    let shapes = match feed {
+        Feed::Buffers => concat!(include_str!("shapes.wgsl"), include_str!("from_buffers.wgsl")),
+        Feed::Textures => concat!(include_str!("shapes.wgsl"), include_str!("from_textures.wgsl")),
+    };
+    let shapes = module("shapes", shapes);
     let post = module("post", include_str!("post.wgsl"));
     let premultiplied = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
     let share = wgpu::BlendComponent {
@@ -383,8 +490,18 @@ impl Renderer {
     /// `out` is the format of the views passed to [`Renderer::render`]; it
     /// should not be an `…Srgb` one, since colours are already encoded.
     pub fn new(device: wgpu::Device, queue: wgpu::Queue, out: wgpu::TextureFormat) -> Self {
-        let layouts = layouts(&device);
-        let pipelines = pipelines(&device, &layouts, out);
+        let feed = Feed::of(&device);
+        Self::fed_by(feed, device, queue, out)
+    }
+
+    pub(crate) fn fed_by(
+        feed: Feed,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        out: wgpu::TextureFormat,
+    ) -> Self {
+        let layouts = layouts(&device, feed);
+        let pipelines = pipelines(&device, feed, &layouts, out);
         let sampler = |mode| {
             device.create_sampler(&wgpu::SamplerDescriptor {
                 address_mode_u: mode,
@@ -408,7 +525,10 @@ impl Renderer {
             &device,
             (ATLAS, ATLAS),
             wgpu::TextureFormat::R8Unorm,
-            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            // The last only because `place` has to have it.
+            wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::RENDER_ATTACHMENT,
         );
         let black = target(&device, (1, 1), LIGHT);
         let blank_image = read_group(&device, &layouts.read, &repeat, &black);
@@ -421,9 +541,11 @@ impl Renderer {
             globals: uniform(16),
             globals_glow: uniform(16),
             composite_params: uniform(16),
-            insts: Growable::new(&device, "shapes", 1 << 20),
-            clips: Growable::new(&device, "clips", 1 << 14),
-            data: Growable::new(&device, "data", 1 << 18),
+            // Rows as from_textures.wgsl has them: 256 shapes, 256 clips,
+            // 4096 values.
+            insts: List::new(&device, feed, 256 * texels::<Inst>(), 1 << 20),
+            clips: List::new(&device, feed, 256 * texels::<ClipGpu>(), 1 << 14),
+            data: List::new(&device, feed, 1024, 1 << 18),
             atlas_view: atlas.create_view(&Default::default()),
             atlas,
             black,
@@ -443,9 +565,9 @@ impl Renderer {
         let view = wgpu::BindingResource::TextureView;
         let entries = [
             globals.as_entire_binding(),
-            self.insts.buffer.as_entire_binding(),
-            self.clips.buffer.as_entire_binding(),
-            self.data.buffer.as_entire_binding(),
+            self.insts.binding(),
+            self.clips.binding(),
+            self.data.binding(),
             view(&self.atlas_view),
             wgpu::BindingResource::Sampler(&self.clamp),
             view(backdrop),
@@ -539,27 +661,14 @@ impl Renderer {
         }
     }
 
-    fn upload_buffers(&mut self, p: &Painter) -> bool {
-        fn bytes<T: Pod>(n: usize) -> u64 {
-            (n * std::mem::size_of::<T>()) as u64
-        }
-        let count: usize = p.layers.values().map(|l| l.insts.len()).sum();
-        let d = &self.device;
-        let mut moved = self.insts.reserve(d, bytes::<Inst>(count));
-        moved |= self.clips.reserve(d, bytes::<ClipGpu>(p.clips.len()));
-        moved |= self.data.reserve(d, bytes::<f32>(p.data.len()));
-        let mut at = 0;
-        for l in p.layers.values().filter(|l| !l.insts.is_empty()) {
-            self.queue
-                .write_buffer(&self.insts.buffer, at, bytemuck::cast_slice(&l.insts));
-            at += bytes::<Inst>(l.insts.len());
-        }
-        self.queue
-            .write_buffer(&self.clips.buffer, 0, bytemuck::cast_slice(&p.clips));
-        if !p.data.is_empty() {
-            self.queue
-                .write_buffer(&self.data.buffer, 0, bytemuck::cast_slice(&p.data));
-        }
+    /// Returns true if something is in another place than before.
+    fn upload_lists(&mut self, p: &Painter) -> bool {
+        use bytemuck::cast_slice;
+        let (d, q) = (&self.device, &self.queue);
+        let insts = p.layers.values().map(|l| cast_slice(&l.insts));
+        let mut moved = self.insts.write(d, q, insts);
+        moved |= self.clips.write(d, q, [cast_slice(&p.clips)].into_iter());
+        moved |= self.data.write(d, q, [cast_slice(&p.data)].into_iter());
         moved
     }
 
@@ -572,7 +681,10 @@ impl Renderer {
             let extent = [ATLAS, hi.min(ATLAS) - lo];
             upload(&self.queue, &self.atlas, [0, lo], extent, 1, rows);
         }
-        let moved = self.upload_buffers(p);
+        for (picture, at) in p.fonts.pictures.drain(..) {
+            place(&self.queue, &self.atlas, picture, at);
+        }
+        let moved = self.upload_lists(p);
 
         let mut batches: Vec<Batch> = Vec::new();
         let mut base = 0;

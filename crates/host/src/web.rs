@@ -50,6 +50,9 @@ pub struct Glyph {
     pub left: i32,
     pub top: i32,
     pub data: Vec<u8>,
+    /// Instead of `data`, if the browser lets nobody read what was drawn:
+    /// white on black, for the graphics.
+    pub picture: Option<web_sys::ImageBitmap>,
 }
 
 thread_local! {

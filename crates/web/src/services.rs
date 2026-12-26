@@ -43,6 +43,8 @@ extern "C" {
     fn top(this: &Drawn) -> i32;
     #[wasm_bindgen(method, getter)]
     fn data(this: &Drawn) -> Vec<u8>;
+    #[wasm_bindgen(method, getter)]
+    fn picture(this: &Drawn) -> Option<web_sys::ImageBitmap>;
 }
 
 thread_local! {
@@ -95,6 +97,6 @@ impl Page for Served {
 
     fn draw_text(&self, weight: &str, families: &str, text: &str, px: f32, shift: f32) -> Glyph {
         let d = self.0.draw(weight, families, text, px, shift);
-        Glyph { w: d.w() as usize, h: d.h() as usize, left: d.left(), top: d.top(), data: d.data() }
+        Glyph { w: d.w() as usize, h: d.h() as usize, left: d.left(), top: d.top(), data: d.data(), picture: d.picture() }
     }
 }

@@ -4,7 +4,7 @@
 //
 // For tests: `?silent` does everything but give sound to the speakers, and
 // `?slow=2` takes twice the time for everything, like a device half as fast,
-// and `?alone` does without threads. `?fresh` is a way out if what the browser
+// and `?alone` does without threads, `?webgl` without WebGPU. `?fresh` is a way out if what the browser
 // has put aside of innards ever does harm: it is thrown away.
 
 import { Services } from './services.js';
@@ -61,17 +61,46 @@ const progress = (x) => ($('signal').style.strokeDashoffset = 1 - x);
 
 // ---- what a browser has to have ----
 
-async function lacks() {
+function lacks() {
   if (!isSecureContext) return 'Browsers allow what innards needs only on pages from https:// or from this computer.';
-  if (!('gpu' in navigator)) {
-    return 'innards draws with WebGPU, which this browser doesn’t have. The newest Chrome, Edge, Safari or Firefox do.';
-  }
   if (!window.AudioWorkletNode || !window.OffscreenCanvas || !window.indexedDB) {
     return 'This browser is too old for innards. The newest Chrome, Edge, Safari or Firefox will do.';
   }
-  if (!(await navigator.gpu.requestAdapter().catch(() => null))) {
-    return 'This browser has WebGPU, but can’t use the graphics of this computer. “Hardware acceleration” may be switched off in its settings.';
-  }
+}
+
+// Asks for WebGL, for pictures of up to so many pixels a side. Where that is up
+// to whoever sits there, as in LibreWolf, this makes the browser ask them.
+function askWebGL() {
+  const gl = document.createElement('canvas').getContext('webgl2');
+  const most = gl?.getExtension('EXT_color_buffer_float') && gl.getParameter(gl.MAX_TEXTURE_SIZE);
+  gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  return most && { webgl: true, most };
+}
+
+// What to draw with. Waits for a permission for as long as it takes.
+async function drawing() {
+  const gpu = !options.has('webgl') && (await navigator.gpu?.requestAdapter().catch(() => null));
+  if (gpu) return { webgl: false, most: 8192 }; // what WebGPU has everywhere
+  const found = askWebGL();
+  if (found) return found;
+  return new Promise((ok) => {
+    const look = () => {
+      const found = askWebGL();
+      if (!found) return;
+      clearInterval(clock);
+      cover.classList.remove('stuck');
+      cover.querySelector('button')?.remove();
+      ok(found);
+    };
+    // LibreWolf loads the page anew after a yes; others may not.
+    const clock = setInterval(look, 2000);
+    stop(
+      'May innards draw?',
+      'It needs WebGL or WebGPU for its pictures, and this browser holds both back. If there is a small sign in the address bar, click it and allow WebGL for this page; innards then starts by itself. If there is none, “hardware acceleration” may be switched off in the settings.',
+      'Try again',
+      look,
+    );
+  });
 }
 
 // Two of them would write over each other's files. The lock lasts as long as
@@ -111,7 +140,8 @@ class Program {
   pace = new Pace();
   worked = 0; // when work was last done
 
-  async open(program, crew, demos) {
+  async open(program, crew, demos, { webgl, most }) {
+    this.most = most;
     this.sound = new Sound(innards, { silent: options.has('silent'), slow, lead: crew.lead });
     this.services = new Services(innards, program, () => this.soon());
     this.crew = crew;
@@ -122,7 +152,7 @@ class Program {
     progress(0.95);
     this.sound.choose(innards.quality());
     this.studio = await innards.Studio.open(
-      film, this.services, ...this.size(), this.sound.rate, crew.helpers, mac, demos,
+      film, this.services, ...this.size(), this.sound.rate, crew.helpers, mac, demos, webgl,
     );
     crew.onbroken = () => this.collapse();
     if (crew.broken) throw new Error('A thread has stopped.');
@@ -159,8 +189,11 @@ class Program {
 
   size() {
     const ratio = devicePixelRatio || 1;
-    const scale = this.pace.scale(ratio);
-    const all = this.exact ?? [Math.round(innerWidth * ratio), Math.round(innerHeight * ratio)];
+    let all = [film.clientWidth, film.clientHeight].map((n) => Math.round(n * ratio));
+    // Off by a pixel at most, but in LibreWolf by the whole ratio.
+    if (this.exact?.every((n, i) => Math.abs(n - all[i]) < 3)) all = this.exact;
+    // LibreWolf allows 2048 pixels a side, whatever the computer can do.
+    const scale = Math.min(this.pace.scale(ratio), (this.most * ratio) / Math.max(...all));
     const [w, h] = all.map((n) => Math.round((n * scale) / ratio));
     if (film.width !== w || film.height !== h) [film.width, film.height] = [w, h];
     return [w, h, scale];
@@ -395,6 +428,8 @@ class Program {
   listen() {
     const s = this.studio;
     this.on(window, 'resize', () => {});
+    // WebGPU tells the program itself.
+    film.addEventListener('webglcontextlost', () => this.broken || this.dark());
     new ResizeObserver(([e]) => {
       const box = e.devicePixelContentBoxSize?.[0];
       this.exact = box && [box.inlineSize, box.blockSize];
@@ -559,8 +594,9 @@ class Program {
 
 async function start() {
   const began = performance.now();
-  const lacking = await lacks();
+  const lacking = lacks();
   if (lacking) return stop('innards can’t run here', lacking);
+  const draw = await drawing();
   if (!(await alone())) {
     return stop('innards is open already', 'It runs in another tab or window of this browser. Two at once would write over each other’s songs.', 'Try again', () => location.reload());
   }
@@ -579,7 +615,7 @@ async function start() {
   progress(0.9);
   const crew = await hire(module, memory);
   const program = new Program();
-  await program.open({ glue, module, shared: !!memory }, crew, demos);
+  await program.open({ glue, module, shared: !!memory }, crew, demos, draw);
   progress(1);
   requestAnimationFrame(() => cover.classList.add('gone'));
   film.focus({ preventScroll: true });

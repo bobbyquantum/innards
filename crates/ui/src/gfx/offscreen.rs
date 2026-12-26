@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 
-use super::{Renderer, open_device, texture};
+use super::{Feed, Renderer, open_device, texture};
 use crate::gfx::painter::Painter;
 
 impl Renderer {
@@ -38,10 +38,16 @@ pub struct Offscreen {
 
 impl Offscreen {
     pub fn new() -> Result<Self> {
+        Self::fed_by(None)
+    }
+
+    /// `None`: as the device can.
+    fn fed_by(feed: Option<Feed>) -> Result<Self> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let (_, device, queue) = pollster::block_on(open_device(&instance, None))?;
+        let feed = feed.unwrap_or(Feed::of(&device));
         Ok(Self {
-            renderer: Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm),
+            renderer: Renderer::fed_by(feed, device, queue, wgpu::TextureFormat::Rgba8Unorm),
             texture: None,
         })
     }
@@ -118,4 +124,65 @@ pub fn write_png(path: &std::path::Path, pixels: &[u8], (w, h): (u32, u32)) -> R
     enc.set_depth(png::BitDepth::Eight);
     enc.write_header()?.write_image_data(pixels)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::color::{Color, rgb};
+    use crate::geom::{rect, vec2};
+    use crate::gfx::{Align, Path, Stroke, TextureKind};
+
+    const SIZE: (u32, u32) = (640, 480);
+
+    /// Something of every kind, and more of it than there is room for at first.
+    fn draw(p: &mut Painter, many: usize) {
+        p.begin(vec2(SIZE.0 as f32, SIZE.1 as f32), 1.0);
+        p.film(rect(0.0, 0.0, 640.0, 480.0));
+        for i in 0..many {
+            let (x, y) = ((i % 128) as f32 * 5.0, (i / 128 % 96) as f32 * 5.0);
+            p.with_clip(rect(x, y, 4.0, 3.0), 1.0, |p| p.fill(rect(x, y, 5.0, 5.0), 1.0, rgb(0x3080e0).alpha(0.1)));
+        }
+        let (red, blue) = (rgb(0xff4d33).alpha(0.9), rgb(0x3399ff).alpha(0.7));
+        p.plate(rect(20.0, 20.0, 120.0, 60.0), 8.0, red, 1.0, blue);
+        p.with_glow(0.8, |p| {
+            p.arc(vec2(200.0, 60.0), 30.0, 0.3, 4.0, Stroke::new(5.0, red));
+            p.line(vec2(250.0, 20.0), vec2(330.0, 90.0), Stroke::new(1.5, blue));
+            let wave: Vec<_> = (0..200).map(|i| [(i as f32 * 0.1).sin() - 0.1, (i as f32 * 0.1).sin() + 0.1]).collect();
+            p.wave(rect(20.0, 120.0, 300.0, 80.0), &wave, blue, red);
+        });
+        let hills: Vec<_> = (0..60).map(|i| vec2(340.0 + i as f32 * 4.0, 150.0 + 30.0 * (i as f32 * 0.3).cos())).collect();
+        p.area(&hills, 200.0, red, blue);
+        p.polyline(&hills, Stroke::new(2.0, Color::WHITE));
+        let mut path = Path::new();
+        path.move_to(vec2(400.0, 20.0)).line_to(vec2(470.0, 40.0)).cubic_to(vec2(480.0, 90.0), vec2(420.0, 60.0), vec2(390.0, 100.0)).close();
+        p.fill_path(&path, blue);
+        let style = crate::theme::body().size(20.0).color(Color::WHITE);
+        p.text_in(rect(20.0, 220.0, 300.0, 40.0), Align::Left, "Somebody Asleep Next Door", &style);
+        let grey = p.create_texture(16, 16, TextureKind::Value);
+        p.update_texture(grey, [0, 0], [16, 16], (0..=255).collect());
+        p.heatmap(grey, rect(20.0, 280.0, 160.0, 120.0), rect(0.0, 0.0, 1.0, 1.0), 6.0, [Color::BLACK, blue, red]);
+        p.with_layer(5, |p| p.frosted(rect(100.0, 90.0, 260.0, 220.0), 12.0, rgb(0x1a1a33).alpha(0.4), blue));
+    }
+
+    /// WebGL2 gets its lists from textures. That shows nowhere on a computer
+    /// that has WebGPU, so somebody has to look.
+    #[test]
+    fn a_picture_from_textures_is_the_same() {
+        for many in [10, 30_000] {
+            let picture = |feed| {
+                let mut p = Painter::new().expect("fonts");
+                let mut o = Offscreen::fed_by(Some(feed)).expect("graphics");
+                // The second picture has the lists in their new places.
+                draw(&mut p, 10);
+                o.draw(&mut p, SIZE);
+                draw(&mut p, many);
+                o.pixels(&mut p, SIZE).expect("a picture")
+            };
+            let (a, b) = (picture(Feed::Buffers), picture(Feed::Textures));
+            assert!(a.chunks(4).filter(|c| c[0] > 100).count() > 5000, "there is something to see");
+            let off = a.iter().zip(&b).filter(|(a, b)| a != b).count();
+            assert_eq!(off, 0, "{off} of {} values are different", a.len());
+        }
+    }
 }

@@ -31,9 +31,8 @@ struct Clip {
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
-@group(0) @binding(1) var<storage, read> insts: array<Inst>;
-@group(0) @binding(2) var<storage, read> clips: array<Clip>;
-@group(0) @binding(3) var<storage, read> data: array<f32>;
+// Bindings 1 to 3 are the lists of shapes, clips and values: `inst`, `clip_at`
+// and `value` in from_buffers.wgsl or from_textures.wgsl.
 @group(0) @binding(4) var atlas: texture_2d<f32>;
 @group(0) @binding(5) var linear_samp: sampler;
 @group(0) @binding(6) var backdrop: texture_2d<f32>;
@@ -74,7 +73,7 @@ fn color(c: vec2u) -> vec4f {
 
 @vertex
 fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut {
-    let i = insts[ii];
+    let i = inst(ii);
     let corner = vec2f(f32(vi & 1u), f32(vi >> 1u));
     let aa = 1.0 / g.k;
     var out: VOut;
@@ -108,7 +107,7 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut 
             lo = i.a.xy - r;
             hi = i.a.xy + r;
         }
-        let clip = clips[i.clip].bounds;
+        let clip = clip_at(i.clip).bounds;
         out.p = mix(lo - aa, hi + aa, corner);
         // Cutting the quad to the clip saves shading hidden pixels.
         out.p = clamp(out.p, clip.xy - aa, max(clip.zw, clip.xy) + aa);
@@ -136,7 +135,7 @@ fn coverage(d: f32) -> f32 {
 }
 
 fn clip_coverage(p: vec2f, index: u32) -> f32 {
-    let c = clips[index];
+    let c = clip_at(index);
     var cov = coverage(sd_box(p, c.bounds));
     if (c.radius.x > 0.0) {
         let half = (c.round.zw - c.round.xy) * 0.5;
@@ -214,8 +213,8 @@ fn columns(i: Inst, p: vec2f) -> vec4f {
     let fx = clamp((p.x - i.a.x) / i.a.z * n - 0.5, 0.0, n - 1.0);
     let at = u32(fx);
     let next = min(at + 1u, u32(n) - 1u);
-    let c0 = vec2f(data[start + 2u * at], data[start + 2u * at + 1u]);
-    let c1 = vec2f(data[start + 2u * next], data[start + 2u * next + 1u]);
+    let c0 = vec2f(value(start + 2u * at), value(start + 2u * at + 1u));
+    let c1 = vec2f(value(start + 2u * next), value(start + 2u * next + 1u));
     let half = i.a.w * 0.5;
     let mid = i.a.y + half;
     // y down: the larger value is the upper edge.
@@ -254,11 +253,11 @@ fn columns(i: Inst, p: vec2f) -> vec4f {
 fn polygon(i: Inst, p: vec2f) -> vec4f {
     let start = u32(i.b.x);
     let n = u32(i.b.y);
-    var prev = vec2f(data[start + 2u * n - 2u], data[start + 2u * n - 1u]);
+    var prev = vec2f(value(start + 2u * n - 2u), value(start + 2u * n - 1u));
     var best = 1e12;
     var inside = 1.0;
     for (var j = 0u; j < n; j++) {
-        let v = vec2f(data[start + 2u * j], data[start + 2u * j + 1u]);
+        let v = vec2f(value(start + 2u * j), value(start + 2u * j + 1u));
         let e = prev - v;
         let w = p - v;
         let q = w - e * clamp(dot(w, e) / max(dot(e, e), 1e-9), 0.0, 1.0);
@@ -357,7 +356,7 @@ fn to_linear(c: vec3f) -> vec3f {
 
 @fragment
 fn fs(in: VOut) -> @location(0) vec4f {
-    let i = insts[in.i];
+    let i = inst(in.i);
     let c = shade(i, in.p);
     let a = c.a * clip_coverage(in.p, i.clip);
     let cover = select(a, 0.0, (i.flags & ADDITIVE) != 0u);
@@ -366,7 +365,7 @@ fn fs(in: VOut) -> @location(0) vec4f {
 
 @fragment
 fn fs_glow(in: VOut) -> @location(0) vec4f {
-    let i = insts[in.i];
+    let i = inst(in.i);
     let c = shade(i, in.p);
     let a = c.a * clip_coverage(in.p, i.clip);
     let cover = select(a, 0.0, (i.flags & ADDITIVE) != 0u);

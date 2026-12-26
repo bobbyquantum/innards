@@ -43,6 +43,8 @@ pub struct Page<A> {
     dark: Arc<AtomicBool>,
     /// How long the graphics took for the last picture, in microseconds.
     painting: Arc<AtomicU32>,
+    /// With WebGL, which doesn't tell when it has painted something.
+    webgl: bool,
     /// Text on the clipboard, as the last paste brought it.
     clipboard: Arc<std::sync::Mutex<String>>,
 }
@@ -66,17 +68,19 @@ pub struct Wants {
 }
 
 impl<A: App> Page<A> {
-    pub async fn open(app: A, target: Target, size: (u32, u32), scale: f32) -> Result<Self> {
+    /// `webgl`: draw with that, since there is no WebGPU.
+    pub async fn open(app: A, target: Target, size: (u32, u32), scale: f32, webgl: bool) -> Result<Self> {
         let woken = Arc::new(AtomicBool::new(false));
         let flag = woken.clone();
         let waker = Waker::new(move || flag.store(true, Ordering::Relaxed));
         let clipboard = Arc::<std::sync::Mutex<String>>::default();
         let driver = Driver::new(Box::new(SystemClipboard::of(clipboard.clone())), waker)?;
-        let surface = Surface::open(target, size).await?;
+        let backends = if webgl { wgpu::Backends::GL } else { wgpu::Backends::BROWSER_WEBGPU };
+        let surface = Surface::open(target, size, backends).await?;
         let dark = Arc::new(AtomicBool::new(false));
         let flag = dark.clone();
         surface.on_lost(move || flag.store(true, Ordering::Relaxed));
-        Ok(Self { app, driver, surface, size, scale, mods: Mods::NONE, woken, dark, painting: Arc::default(), clipboard })
+        Ok(Self { app, driver, surface, size, scale, mods: Mods::NONE, woken, dark, painting: Arc::default(), webgl, clipboard })
     }
 
     pub fn resize(&mut self, size: (u32, u32), scale: f32) {
@@ -97,7 +101,8 @@ impl<A: App> Page<A> {
     }
 
     /// Milliseconds from the commands for the last picture until it was
-    /// painted. That is longer when the page was busy meanwhile.
+    /// painted. That is longer when the page was busy meanwhile. 0 if nobody
+    /// can tell.
     pub fn painting(&self) -> f32 {
         self.painting.load(Ordering::Relaxed) as f32 / 1000.0
     }
@@ -119,8 +124,10 @@ impl<A: App> Page<A> {
         self.driver.run(&mut self.app, size, self.scale, now);
         let start = Instant::now();
         let drawn = self.surface.present(&mut self.driver, || ()) != Shown::Again;
-        let painting = self.painting.clone();
-        self.surface.on_painted(move || painting.store(start.elapsed().as_micros() as u32, Ordering::Relaxed));
+        if !self.webgl {
+            let painting = self.painting.clone();
+            self.surface.on_painted(move || painting.store(start.elapsed().as_micros() as u32, Ordering::Relaxed));
+        }
         let out = &mut self.driver.ui.out;
         let mut next = out.redraw_at.map(|t| (t - now).max(0.0));
         if !drawn {

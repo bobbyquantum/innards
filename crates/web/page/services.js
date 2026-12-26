@@ -10,6 +10,8 @@ export class Services {
     this.ondone = ondone; // something is there for the program to go on with
     this.canvas = new OffscreenCanvas(256, 256);
     this.pen = this.canvas.getContext('2d', { willReadFrequently: true });
+    this.half = new OffscreenCanvas(128, 128);
+    this.sealed = this.is_sealed();
     this.helpers = [];
     this.wanted = [];
     this.incoming = 0;
@@ -113,6 +115,19 @@ export class Services {
 
   // ---- text ----
 
+  // LibreWolf and others give noise to whoever reads what was drawn, since
+  // that tells computers apart.
+  is_sealed() {
+    this.pen.fillStyle = '#fff';
+    this.pen.clearRect(0, 0, 16, 16);
+    this.pen.fillRect(0, 0, 8, 16);
+    const seen = this.pen.getImageData(0, 0, 16, 16).data;
+    for (let i = 0; i < 256; i++) {
+      if (Math.abs(seen[i * 4 + 3] - (i % 16 < 8 ? 255 : 0)) > 8) return true;
+    }
+    return false;
+  }
+
   copy(text) {
     navigator.clipboard?.writeText(text).catch(() => {});
   }
@@ -133,7 +148,7 @@ export class Services {
   }
 
   // Coverage of pixels by some text, with the pen `shift` pixels to the
-  // right of a pixel's edge.
+  // right of a pixel's edge. It is a picture if it can't be read.
   draw(weight, families, text, px, shift) {
     const k = DRAWN;
     this.font(weight, families, px * k);
@@ -153,7 +168,15 @@ export class Services {
     }
     this.pen.clearRect(0, 0, w * k, h * k);
     this.pen.fillStyle = '#fff';
+    if (this.sealed) {
+      this.pen.fillStyle = '#000';
+      this.pen.fillRect(0, 0, w * k, h * k);
+      this.pen.fillStyle = '#fff';
+    }
     this.pen.fillText(text, (shift - left) * k, top * k);
+    if (this.sealed) {
+      return { w, h, left, top, data: new Uint8Array(0), picture: this.shrunk(w, h) };
+    }
     const big = this.pen.getImageData(0, 0, w * k, h * k).data;
     const data = new Uint8Array(w * h);
     for (let y = 0; y < h; y++) {
@@ -167,5 +190,18 @@ export class Services {
       }
     }
     return { w, h, left, top, data };
+  }
+
+  // What was drawn, DRAWN times smaller. Halving is an exact average.
+  shrunk(w, h) {
+    const half = this.half;
+    if (half.width < w * 2 || half.height < h * 2) {
+      half.width = Math.max(half.width, w * 2);
+      half.height = Math.max(half.height, h * 2);
+    }
+    const small = new OffscreenCanvas(w, h);
+    half.getContext('2d').drawImage(this.canvas, 0, 0, w * 4, h * 4, 0, 0, w * 2, h * 2);
+    small.getContext('2d').drawImage(half, 0, 0, w * 2, h * 2, 0, 0, w, h);
+    return small.transferToImageBitmap();
   }
 }

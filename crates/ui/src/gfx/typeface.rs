@@ -13,6 +13,13 @@ const DEJAVU: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
 const DEJAVU_BOLD: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf";
 const DEJAVU_MONO: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf";
 
+/// There is none: these characters are always `data`.
+pub type Picture = std::convert::Infallible;
+
+pub fn place(_: &wgpu::Queue, _: &wgpu::Texture, picture: Picture, _: [u32; 2]) {
+    match picture {}
+}
+
 /// Candidates for each [`super::Face`], best first.
 pub const SOURCES: [&[Source]; FACES] = [
     &[
@@ -103,6 +110,7 @@ fn resample(m: &fontdue::Metrics, sub: &[u8], shift: f32) -> Bitmap {
             left: 0,
             top: 0,
             data: Vec::new(),
+            picture: None,
         };
     }
     let sw = m.width * 3;
@@ -135,6 +143,7 @@ fn resample(m: &fontdue::Metrics, sub: &[u8], shift: f32) -> Bitmap {
         left,
         top: m.ymin + m.height as i32,
         data,
+        picture: None,
     }
 }
 

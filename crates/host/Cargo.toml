@@ -7,3 +7,4 @@ license.workspace = true
 [target.'cfg(target_family = "wasm")'.dependencies]
 # std has no clock there. winit needs it anyway.
 web-time = "1.1.0"
+web-sys = { version = "0.3.107", features = ["ImageBitmap"] }

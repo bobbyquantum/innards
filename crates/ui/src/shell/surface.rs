@@ -26,9 +26,11 @@ pub struct Surface<T> {
 }
 
 impl<T: Into<wgpu::SurfaceTarget<'static>> + Clone> Surface<T> {
-    /// `size` is in physical pixels.
-    pub async fn open(window: T, size: (u32, u32)) -> Result<Self> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    /// `size` is in physical pixels. `backends` may be used to draw.
+    pub async fn open(window: T, size: (u32, u32), backends: wgpu::Backends) -> Result<Self> {
+        let mut with = wgpu::InstanceDescriptor::new_without_display_handle();
+        with.backends = backends;
+        let instance = wgpu::Instance::new(with);
         let surface = instance.create_surface(window.clone())?;
         let (adapter, device, queue) = open_device(&instance, Some(&surface)).await?;
         let caps = surface.get_capabilities(&adapter);

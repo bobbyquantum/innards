@@ -18,7 +18,8 @@ winit = "0.30.13"
 
 # In a browser the page has the window, and draws text.
 [target.'cfg(target_family = "wasm")'.dependencies]
-wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl", "webgpu"] }
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl", "webgpu", "webgl"] }
+web-sys = { version = "0.3.107", features = ["ImageBitmap"] }
 
 # Needs the main thread.
 [[test]]
