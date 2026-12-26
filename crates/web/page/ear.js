@@ -75,7 +75,8 @@ class Ear extends AudioWorkletProcessor {
     this.power += (sum / n - this.power) * (1 - goes);
     this.peak = Math.max(this.peak * goes, top);
     const level = Math.sqrt(this.power);
-    this.loud = level > HOWL && this.peak < HOWL_CREST * level ? this.loud + n / sampleRate : 0;
+    const loud = level > HOWL && this.peak < HOWL_CREST * level;
+    this.loud = Math.max(0, this.loud + (loud ? n : -n) / sampleRate);
     if (this.loud > HOWL_FOR) {
       this.loud = 0;
       this.plain = false;

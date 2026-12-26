@@ -58,10 +58,12 @@ impl EarSender {
 }
 
 /// Seconds of sound that wait at least when a buffer has been made.
-const LEAST: f32 = 0.001;
-const MOST: f32 = 0.03;
+const LEAST: f32 = if PAGE { 0.025 } else { 0.001 };
+const MOST: f32 = if PAGE { 0.08 } else { 0.03 };
 /// Longer than this nobody waits: it is thrown away.
-const HOPELESS: f32 = 0.06;
+const HOPELESS: f32 = if PAGE { 0.16 } else { 0.06 };
+/// In a page both sides come in bursts, whenever the page gets round to it.
+const PAGE: bool = cfg!(target_arch = "wasm32");
 /// Seconds over which the smallest reserve is looked for.
 const WATCH: f32 = 0.4;
 /// Loud as only a howl is, for longer than any note is held at full voice: at
@@ -189,6 +191,10 @@ impl Listener {
     /// Stop listening if the speakers feed the microphone. `made` is what the
     /// track put out in these `frames`.
     pub fn guard(&mut self, ear: &Ear, made: [&[f32]; 2], frames: usize, sr: f32) {
+        // A hole in the sound is not the end of a howl.
+        if !self.flows {
+            return;
+        }
         let n = frames.max(1) as f32;
         let power = |x: &[f32]| x[..frames].iter().map(|x| x * x).sum::<f32>() / n;
         let goes = (-n / (0.05 * sr)).exp();
@@ -201,7 +207,7 @@ impl Listener {
         self.peak = (self.peak * goes).max(top);
         let level = self.power.sqrt();
         let loud = level > HOWL || self.made.sqrt() > HOWL_MADE && level > 0.01;
-        self.loud_for = if loud && self.peak < HOWL_CREST * level { self.loud_for + n / sr } else { 0.0 };
+        self.loud_for = if loud && self.peak < HOWL_CREST * level { self.loud_for + n / sr } else { (self.loud_for - n / sr).max(0.0) };
         if self.loud_for > HOWL_FOR {
             ear.howl();
         }

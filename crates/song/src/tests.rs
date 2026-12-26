@@ -1265,6 +1265,19 @@ fn a_take_goes_on_after_a_change_of_tempo() {
 }
 
 #[test]
+fn a_howl_with_holes_in_it_is_noticed() {
+    let mut p = Project::new("t", 120.0);
+    let t = p.add_track("a", TrackKind::Audio, 0.0);
+    let (mut s, mut a) = Studio::new(SR, 0);
+    s.sync(&p);
+    s.hear(t);
+    // Gone for a moment, three times a second.
+    let hole = |t: f64| if t % 0.33 < 0.06 { 0.0 } else { 0.9 };
+    sing(&s, &mut a, SR, 128, 1.6, |t| (hole(t) * (t * 700.0 * std::f64::consts::TAU).sin()) as f32);
+    assert!(s.howled());
+}
+
+#[test]
 fn a_howl_is_noticed_though_the_speakers_are_far_away() {
     let mut p = Project::new("t", 120.0);
     let t = p.add_track("a", TrackKind::Audio, 0.0);
