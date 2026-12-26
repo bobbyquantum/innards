@@ -374,6 +374,38 @@ fn news_are_a_line_on_the_start_page_until_put_away() {
 }
 
 #[test]
+fn issues_can_be_reported_from_the_settings_and_by_searching() {
+    let (mut shell, mut h) = home("issues", 0);
+    h.key("cmd+,").frame(&mut shell).wait(400).frame(&mut shell);
+    h.click_on("Report an issue").frame(&mut shell).wait(300).frame(&mut shell);
+    assert!(shell.dialogs.settings_open, "it is still there when they come back");
+    assert!(h.find("GitHub").is_some());
+    h.key("escape").frame(&mut shell).wait(400).frame(&mut shell);
+    let names: Vec<_> = h.ui().all_commands().iter().map(|c| c.0.name.clone()).collect();
+    assert!(names.iter().any(|n| n == "Report an issue") && names.iter().any(|n| n == "innards on GitHub"), "{names:?}");
+}
+
+#[test]
+fn following_is_switched_beside_the_transport() {
+    for (w, h) in [(1440, 900), (1000, 640)] {
+        let mut desk = Desk::offline();
+        desk.open(fixture::song(), None);
+        let clip = desk.p.tracks[0].clips[0].id;
+        let mut shell = Shell::new(desk);
+        let mut h = Headless::new(w, h, 1.0).expect("headless");
+        h.frame(&mut shell).wait(400).frame(&mut shell);
+        for place in [Place::Song, Place::Clip(clip)] {
+            shell.desk.go_straight(&place);
+            h.wait(400).frame(&mut shell).wait(400).frame(&mut shell);
+            h.click_on("Follow the playhead").frame(&mut shell).wait(100).frame(&mut shell);
+            assert!(!shell.desk.follow, "{w} {place:?}");
+            h.key("f").frame(&mut shell).wait(100).frame(&mut shell);
+            assert!(shell.desk.follow, "{w} {place:?}");
+        }
+    }
+}
+
+#[test]
 fn unsaved_work_of_a_crashed_run_is_offered() {
     let lib = library("crashed", 0);
     let mut before = Desk::offline_at(lib.clone());

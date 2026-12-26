@@ -25,6 +25,8 @@ extern "C" {
     #[wasm_bindgen(method)]
     fn copy(this: &Services, text: &str);
     #[wasm_bindgen(method)]
+    fn visit(this: &Services, url: &str);
+    #[wasm_bindgen(method)]
     fn width(this: &Services, weight: &str, families: &str, text: &str) -> f32;
     #[wasm_bindgen(method)]
     fn capitals(this: &Services, weight: &str, families: &str) -> f32;
@@ -85,6 +87,10 @@ impl Page for Served {
 
     fn copy(&self, text: &str) {
         self.0.copy(text);
+    }
+
+    fn visit(&self, url: &str) {
+        self.0.visit(url);
     }
 
     fn text_width(&self, weight: &str, families: &str, text: &str) -> f32 {

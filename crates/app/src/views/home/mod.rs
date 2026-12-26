@@ -472,7 +472,7 @@ impl Home {
     fn start_card(&self, ui: &mut Ui, desk: &Desk, r: Rect, item: Item, resp: &Response, lit: f32, opening: bool, faded: f32) {
         let (name, what, icon) = match item {
             Item::Start(i) => (STARTS[i].name, STARTS[i].what.to_string(), STARTS[i].icon),
-            Item::Back => ("Keep going", format!("“{}” is still open.", desk.p.name), Icon::DiveIn),
+            Item::Back => ("Back to your song", format!("“{}” is still open.", desk.p.name), Icon::DiveIn),
             Item::Install => ("Install", "A window of its own, like any other program.".to_string(), Icon::Install),
             _ => ("Open…", if innards_host::WEB { "A song you saved here, or a file." } else { "A song you saved." }.to_string(), Icon::Folder),
         };

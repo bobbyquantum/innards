@@ -17,6 +17,7 @@ use super::kept::Kept;
 use super::panels::{self, Panel as Kind};
 use crate::desk::{Desk, Wish, title_of};
 use crate::handover;
+use crate::links;
 use crate::parts::miniature::duration;
 use crate::parts::thumb;
 
@@ -498,7 +499,7 @@ impl Shell {
         let (mut sheet, mut again, mut news) = (false, false, false);
         // Nobody has letter keys on a phone.
         let letters = self.shape == super::small::Shape::Full;
-        ui.modal("Settings", vec2(560.0, if letters { 552.0 } else { 348.0 } + if innards_host::WEB { 28.0 } else { 0.0 }), &mut open, |ui, mut r| {
+        ui.modal("Settings", vec2(560.0, if letters { 580.0 } else { 376.0 } + if innards_host::WEB { 28.0 } else { 0.0 }), &mut open, |ui, mut r| {
             again = ui.command(Command::new("Close settings").shortcut("cmd+,").hidden());
             heading(ui, &mut r, "Sound");
             let ms = |frames: usize| frames as f32 / desk.studio.sample_rate() * 1000.0;
@@ -555,6 +556,15 @@ impl Shell {
             let mut row = r.take_top(28.0);
             news = Button::new("What's new").id("news").show(ui, row.take_right(96.0)).clicked;
             line(ui, &mut row, "innards", &crate::news::version());
+            let mut row = r.take_top(28.0);
+            if Button::new("Report an issue").tip("Say what is wrong", "Opens a form on GitHub with this version filled in. Nothing is sent before you send it.").show(ui, row.take_right(120.0)).clicked {
+                desk.visit(&links::report());
+            }
+            row.take_right(8.0);
+            if Button::new("GitHub").tip("innards on GitHub", links::HOME_IS).show(ui, row.take_right(72.0)).clicked {
+                desk.visit(links::HOME);
+            }
+            line(ui, &mut row, "Source code", "");
             let mut row = r.take_bottom(28.0);
             let name = if ui.is_touch() { "What fingers do" } else { "Keyboard shortcuts" };
             sheet = Button::new(name).tip_key("Keyboard shortcuts", "", "?").show(ui, row.take_left(150.0)).clicked;

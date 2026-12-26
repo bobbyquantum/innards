@@ -33,6 +33,9 @@ pub trait Page {
     fn make(&self, what: &[String]);
     /// Put text on the clipboard.
     fn copy(&self, text: &str);
+    /// Open another page beside this one. Only works shortly after a click or
+    /// a key.
+    fn visit(&self, url: &str);
     /// How wide the text is, in em.
     fn text_width(&self, weight: &str, families: &str, text: &str) -> f32;
     /// Height of a capital letter, in em.
@@ -154,6 +157,10 @@ fn ask<R: Default>(f: impl FnOnce(&dyn Page) -> R) -> R {
 
 pub fn copy(text: &str) {
     ask(|p| p.copy(text));
+}
+
+pub fn visit(url: &str) {
+    ask(|p| p.visit(url));
 }
 
 pub fn text_width(weight: &str, families: &str, text: &str) -> f32 {

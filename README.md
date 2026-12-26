@@ -9,6 +9,9 @@ part of more wired parts, until you reach a single multiplication or a single
 transistor. Every level is a place you can go, look at while it plays, and
 change. Double-click anything to go in, `esc` or **Back** to come out.
 
+Something is wrong, or missing? [Report an issue](https://github.com/BobbyQuantum/innards/issues/new);
+the settings in innards have a button for it that fills in your version.
+
 ## Getting it
 
 **In a browser**: [innards.quantum.observer](https://innards.quantum.observer).

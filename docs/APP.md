@@ -129,7 +129,8 @@ A view never opens another one directly; it calls `desk.dive(Place::…)`,
 
 * **Depth rail** (left, 52 px): one tile per level from Home down to here; each
   tile is a tiny live drawing of that level (arrangement as coloured strips,
-  device in its hue, patch as dots and lines). Click to surface.
+  device in its hue, patch as dots and lines). Click to surface. On Home it
+  stays as long as a song is open, with the song and its pins as ways back.
 * **Pins** (bottom of the rail, `shell/pins.rs`): places kept at hand: the
   mixer, a track's devices, a clip, any wiring or circuit, a sound. The small
   pin at the corner of the tile one is at pins it, and so do the menus of

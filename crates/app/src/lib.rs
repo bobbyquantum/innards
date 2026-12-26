@@ -13,6 +13,7 @@ pub mod gm;
 mod handover;
 pub mod history;
 pub mod library;
+pub mod links;
 pub mod midi;
 #[cfg(not(target_family = "wasm"))]
 pub mod mishap;

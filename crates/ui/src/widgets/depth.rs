@@ -237,12 +237,14 @@ fn tile(
 }
 
 /// Where you are, from the song at the top down to the current depth: a
-/// stack of thumbnails on a wire. `thumb` may draw a tiny picture into the
+/// stack of thumbnails on a wire. `here` is the level one is at; levels below
+/// it are a way back in. `thumb` may draw a tiny picture into the
 /// given rectangle; return false to show the icon.
 pub fn depth_rail(
     ui: &mut Ui,
     r: Rect,
     levels: &[Depth],
+    here: usize,
     mut thumb: impl FnMut(&mut Ui, usize, Rect) -> bool,
 ) -> Rail {
     const STEP: f32 = 58.0;
@@ -277,7 +279,8 @@ pub fn depth_rail(
     rail.end = y;
     for (i, l) in levels.iter().enumerate() {
         let id = ui.id(("rail", i));
-        let here = i == last;
+        let below = i > here;
+        let here = i == here;
         let box_ = rect(cx - 20.0, tops[i], 40.0, H);
         let hit = rect(r.x, box_.y, r.w, tops[i + 1] - box_.y - 6.0);
         let resp = ui.interact(id, hit, Sense::CLICK | Sense::TAB);
@@ -290,7 +293,7 @@ pub fn depth_rail(
         if resp.hovered {
             ui.set_cursor(Cursor::Pointer);
         }
-        ui.tooltip(&resp, || Tip::new(l.label).text("Go back up to here."));
+        ui.tooltip(&resp, || Tip::new(l.label).text(if below { "Go back in." } else { "Go back up to here." }));
         if resp.clicked || ui.activated(&resp) {
             rail.picked = Some(i);
         }

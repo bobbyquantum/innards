@@ -58,6 +58,28 @@ pub fn process_id() -> u32 {
     if WEB { 1 } else { std::process::id() }
 }
 
+/// Show a page in the user's browser. False if there is nothing to do that.
+pub fn visit(url: &str) -> bool {
+    #[cfg(target_family = "wasm")]
+    {
+        web::visit(url);
+        true
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let program = if cfg!(target_os = "macos") {
+            "open"
+        } else if cfg!(windows) {
+            "explorer"
+        } else {
+            "xdg-open"
+        };
+        let child = std::process::Command::new(program).arg(url).spawn();
+        // Somebody has to see it end, or the system keeps it on its list.
+        child.map(|mut c| work::spawn(move || _ = c.wait())).is_ok()
+    }
+}
+
 /// A keyboard with ⌘ and ⌥.
 pub fn has_command_key() -> bool {
     #[cfg(target_family = "wasm")]

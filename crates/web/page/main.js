@@ -57,6 +57,16 @@ function stop(title, more, button, press) {
   say(title, more, button, press);
 }
 
+// Offers to tell others about it. They see all of it before they send it.
+function report(e) {
+  const a = document.createElement('a');
+  const version = import.meta.url.split('/').at(-2);
+  const about = `What I did just before:\n\n\n---\n${e?.stack || e || document.getElementById('words').textContent}\ninnards in a browser (which one?), version ${version}\n`;
+  a.href = `https://github.com/BobbyQuantum/innards/issues/new?body=${encodeURIComponent(about.slice(0, 3000))}`;
+  [a.target, a.rel, a.textContent] = ['_blank', 'noopener', 'Report an issue'];
+  cover.append(a);
+}
+
 const progress = (x) => ($('signal').style.strokeDashoffset = 1 - x);
 
 // ---- what a browser has to have ----
@@ -392,11 +402,12 @@ class Program {
     });
   }
 
-  end(title, more) {
+  end(title, more, why) {
     this.broken = true;
     this.sound.context.suspend();
     this.store.save();
     stop(title, more, 'Start again', () => location.reload());
+    report(why);
   }
 
   // The program can't go on after a mistake of its own.
@@ -406,7 +417,7 @@ class Program {
       f();
     } catch (e) {
       console.error(e);
-      this.end('Something went wrong', 'innards has stopped. A copy of your work was made not long ago; it will be offered when you start again.');
+      this.end('Something went wrong', 'innards has stopped. A copy of your work was made not long ago; it will be offered when you start again.', e);
     }
   }
 
@@ -628,4 +639,5 @@ async function start() {
 start().catch((e) => {
   console.error(e);
   stop('innards couldn’t start', String(e.message ?? e), 'Try again', () => location.reload());
+  report(e);
 });

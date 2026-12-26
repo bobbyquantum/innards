@@ -325,6 +325,28 @@ mod tests {
     }
 
     #[test]
+    fn home_keeps_the_way_back_to_the_song_and_its_pins() {
+        let mut b = Bar::new(1440, 900);
+        b.shell.desk.toggle_pin(&Place::Mixer);
+        b.click("depth Home");
+        assert_eq!(b.shell.desk.place(), &Place::Home);
+        b.picture("pins-home.png");
+        b.click("depth Song");
+        assert_eq!(b.shell.desk.depth(), [Place::Home, Place::Song]);
+        b.click("depth Home");
+        b.click("pinned Mixer");
+        assert_eq!(b.shell.desk.depth(), [Place::Home, Place::Song, Place::Mixer]);
+        b.click("depth Home");
+        b.h.key("alt+1");
+        b.go();
+        assert_eq!(b.shell.desk.place(), &Place::Mixer);
+        // Nothing to go back to: nothing there.
+        let mut fresh = Shell::new(Desk::offline());
+        b.h.wait(400).frame(&mut fresh).wait(400).frame(&mut fresh);
+        assert!(b.h.find("depth Home").is_none());
+    }
+
+    #[test]
     fn menus_pin_what_they_are_about() {
         let mut b = Bar::new(1440, 900);
         let head = b.h.find("head Bass").unwrap();

@@ -143,6 +143,10 @@ impl Shell {
         if looping.tip_key("Loop", "Drag over the ruler to set the range.", "l").show(ui, cell(30.0)).clicked {
             self.desk.toggle_loop();
         }
+        let b = Button::icon(Icon::Follow).on(self.desk.follow);
+        if b.tip_key("Follow the playhead", "The view moves along while playing.", "f").show(ui, cell(30.0)).clicked {
+            self.desk.follow = !self.desk.follow;
+        }
         let b = Button::icon(Icon::Metronome).on(self.desk.metronome).tip_key("Metronome", "", "k");
         if b.show(ui, cell(30.0)).clicked {
             self.desk.set_metronome(!self.desk.metronome);
@@ -509,7 +513,7 @@ pub(super) fn readout_w(n: usize) -> f32 {
     CELLS[..n].iter().sum()
 }
 /// Its buttons, the count-in and the readout.
-const TRANSPORT_W: f32 = 5.0 * 33.0 + COUNT_W + 15.0 + CELLS[0] + CELLS[1] + CELLS[2] + CELLS[3];
+const TRANSPORT_W: f32 = 6.0 * 33.0 + COUNT_W + 15.0 + CELLS[0] + CELLS[1] + CELLS[2] + CELLS[3];
 fn transport_w(cells: usize) -> f32 {
     TRANSPORT_W - readout_w(CELLS.len()) + readout_w(cells)
 }

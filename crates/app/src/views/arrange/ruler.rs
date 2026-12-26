@@ -105,14 +105,6 @@ impl Arrange {
         if r.w >= 200.0 && fit.show(ui, next(24.0)).clicked {
             self.run(ui, desk, Act::ZoomAll);
         }
-        let on = desk.follow;
-        let at = next(24.0);
-        let follow = Button::new("").id("follow").ghost().on(on).hue(theme::NEUTRAL);
-        if follow.tip_key("Follow the playhead", "The view moves along while playing", "f").show(ui, at).clicked {
-            desk.follow = !on;
-        }
-        ui.name("follow", at);
-        follow_glyph(ui, at, if on { theme::BONE } else { theme::BONE_DIM });
         let on = Self::shows_automation(&desk.p);
         let at = next(24.0);
         let all = Button::icon(Icon::Automation).id("all automation").on(on).hue(theme::NEUTRAL);
@@ -614,14 +606,6 @@ impl Arrange {
 /// How much further than a mouse fingers reach on a time axis.
 pub(crate) fn time_slack(ui: &Ui) -> f32 {
     ui.reach(7.0) - 7.0
-}
-
-/// A playhead with an arrow in front of it.
-fn follow_glyph(ui: &mut Ui, r: Rect, c: innards_ui::Color) {
-    let m = r.center();
-    ui.p.vline(m.x - 4.5, m.y - 5.5, m.y + 5.5, 1.5, c);
-    ui.p.line(m + vec2(-1.0, 0.0), m + vec2(6.0, 0.0), (1.5, c));
-    ui.p.polyline(&[m + vec2(3.0, -3.0), m + vec2(6.0, 0.0), m + vec2(3.0, 3.0)], (1.5, c));
 }
 
 pub(crate) fn add_tempo(desk: &mut Desk, at: Tick) {

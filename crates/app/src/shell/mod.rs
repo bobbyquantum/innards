@@ -337,9 +337,14 @@ impl Shell {
     }
 
     fn rail(&mut self, ui: &mut Ui, r: Rect) {
-        let depth: Vec<Place> = self.desk.depth().to_vec();
-        if depth.len() < 2 {
-            return;
+        let mut depth: Vec<Place> = self.desk.depth().to_vec();
+        let here = depth.len() - 1;
+        if here == 0 {
+            if !self.desk.has_song() {
+                return;
+            }
+            // The song is still open, and the way back to it is where it was.
+            depth.push(Place::Song);
         }
         let names: Vec<String> = depth.iter().map(|p| crate::parts::place_name(&self.desk, p)).collect();
         let levels: Vec<Depth> = depth
@@ -353,8 +358,12 @@ impl Shell {
             .collect();
         let inner = Rect { y: r.y + 14.0, h: r.h - 14.0, ..r };
         let desk = &self.desk;
-        let rail = depth_rail(ui, inner, &levels, |ui, i, r| crate::parts::thumb::place(ui, desk, &depth[i], r));
+        let rail = depth_rail(ui, inner, &levels, here, |ui, i, r| crate::parts::thumb::place(ui, desk, &depth[i], r));
         match rail.picked {
+            Some(i) if i > here => {
+                self.desk.dive_from = Some(ui.p.to_window().apply_rect(rail.tiles[i].1));
+                self.desk.go([]);
+            }
             Some(i) => self.desk.surface_to(i),
             None => ui.scope("pins", |ui| self.pins(ui, r, &rail, &depth)),
         }

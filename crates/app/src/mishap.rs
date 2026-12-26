@@ -41,7 +41,7 @@ pub fn watched(studio: impl FnOnce() -> Result<()>) -> Result<()> {
         Err(_) => anyhow!("Something in innards broke. Unsaved work was copied not long ago; it will be offered when you start again"),
     };
     if in_bundle(&env::current_exe().unwrap_or_default()) {
-        let more = format!("{e:#}.\n\nMore about it is in Library/Logs/innards.log in your home folder.");
+        let more = format!("{e:#}.\n\nMore about it is in Library/Logs/innards.log in your home folder. Please report it: {}/issues", crate::links::HOME_IS);
         rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("innards had to stop").set_description(more).show();
     }
     Err(e)

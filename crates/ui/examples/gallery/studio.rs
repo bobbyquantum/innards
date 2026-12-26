@@ -111,6 +111,7 @@ pub fn sheet(ui: &mut Ui, w: Rect, s: &mut State) {
         ui,
         rail.inset_xy(4.0, 12.0),
         &levels[..depth],
+        depth - 1,
         |ui, i, r| {
             if i == 0 {
                 song_thumb(ui, r);

@@ -113,6 +113,14 @@ export class Services {
     }, LONG);
   }
 
+  // ---- other pages ----
+
+  visit(url) {
+    const a = document.createElement('a');
+    [a.href, a.target, a.rel] = [url, '_blank', 'noopener'];
+    a.click();
+  }
+
   // ---- text ----
 
   // LibreWolf and others give noise to whoever reads what was drawn, since

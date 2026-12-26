@@ -7,6 +7,7 @@ use innards_ui::{Command, Icon, Key, Ui};
 use super::{SHOW_KEY, Shell};
 use super::dialogs::Ask;
 use crate::desk::{Dock, Place, Wish};
+use crate::links;
 
 impl Shell {
     pub(super) fn commands(&mut self, ui: &mut Ui) {
@@ -44,6 +45,12 @@ impl Shell {
         }
         if ui.command(app("What's new").icon(Icon::Bell)) {
             self.desk.news.read();
+        }
+        if ui.command(app("Report an issue").icon(Icon::Warning)) {
+            self.desk.visit(&links::report());
+        }
+        if ui.command(app("innards on GitHub").icon(Icon::Export)) {
+            self.desk.visit(links::HOME);
         }
         if self.desk.depth().len() < 2 {
             return;
@@ -153,7 +160,7 @@ impl Shell {
         if ui.command(t("Change tempo here").icon(Icon::Tempo)) {
             self.change_tempo_here(ui);
         }
-        if ui.command(t("Follow playhead").shortcut("f").icon(Icon::Automation)) {
+        if ui.command(t("Follow playhead").shortcut("f").icon(Icon::Follow)) {
             self.desk.follow = !self.desk.follow;
         }
         if ui.command(t("All sound off").shortcut("cmd+.").icon(Icon::Mute)) {
@@ -168,6 +175,7 @@ impl Shell {
         if ui.command(Command::new("Command palette").shortcut("cmd+k").hidden()) {
             Palette::open(ui);
         }
+        self.pin_commands(ui);
         if self.desk.depth().len() < 2 {
             return;
         }
@@ -199,7 +207,6 @@ impl Shell {
         if ui.command(v("Up one level").shortcut("cmd+up").icon(Icon::ChevronUp)) {
             self.desk.surface();
         }
-        self.pin_commands(ui);
         // Views use Esc first, to let go of a selection.
         let deep = self.desk.depth().len() > 2;
         if deep && !ui.any_popup_open() && !ui.is_typing() && ui.key_pressed(Key::Escape) && !self.views.wants_escape(&self.desk) {
