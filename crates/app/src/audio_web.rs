@@ -8,9 +8,11 @@ use std::sync::Arc;
 
 use anyhow::{Result, bail};
 use crossbeam_queue::SegQueue;
+use innards_host::time::Instant;
 use innards_song::{AudioSide, EarSender, LiveSender, MAX_FRAMES, Studio};
 
 use crate::chirps;
+use crate::delay::Delay;
 use crate::library::Library;
 use crate::midi::{Access, Hub, Plugs, Sockets};
 use crate::tape::{Head, Heard, Tape};
@@ -194,8 +196,11 @@ struct Line {
     ear: Option<EarSender>,
     works: bool,
     measuring: Measuring,
-    /// Told about measuring, since the page was opened.
-    told: bool,
+    /// Of the page's sound: see [`sound_is`].
+    out: f32,
+    ahead: f32,
+    counted: Option<u32>,
+    gaps: Vec<Instant>,
 }
 
 thread_local! {
@@ -233,6 +238,7 @@ pub fn microphone_is(way: Way, name: String, guess: f32, library: &Library) -> O
             (l.late, l.sure) = known.map_or((guess, false), |ms| (ms / 1000.0, true));
             l.name = name;
             l.works = false;
+            l.counted = None;
         }
         if matches!(way, Way::Asking | Way::On) {
             return None;
@@ -338,11 +344,28 @@ pub fn nudge(by: f32, library: &Library) {
     });
 }
 
-/// What to say after a take, once.
-pub fn after_take() -> Option<&'static str> {
+/// What the page finds out about its sound while the microphone is open:
+/// seconds to the ear, seconds made ahead, and how many gaps there were.
+pub fn sound_is(out: f32, ahead: f32, gaps: u32) {
     LINE.with_borrow_mut(|l| {
-        let say = !l.sure && !std::mem::replace(&mut l.told, true);
-        say.then_some("Is the take a little late? “Measure” in the settings finds out by how much, once for this microphone")
+        (l.out, l.ahead) = (out, ahead);
+        // It counts from the start again when the sound is opened anew.
+        match l.counted {
+            Some(before) if gaps > before => l.gaps.push(Instant::now()),
+            Some(before) if gaps < before => l.gaps.clear(),
+            _ => {}
+        }
+        l.counted = Some(gaps);
+        l.gaps.retain(|g| g.elapsed().as_secs() < 60);
+    });
+}
+
+/// All of that together, once there was a microphone.
+pub fn delay() -> Option<Delay> {
+    LINE.with_borrow(|l| {
+        let devices = SELF.get() == Myself::Devices;
+        let gaps = l.gaps.iter().filter(|g| g.elapsed().as_secs() < 60).count();
+        l.counted.map(|_| Delay { out: l.out, late: l.late, sure: l.sure, ahead: l.ahead, devices, gaps })
     })
 }
 

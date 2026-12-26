@@ -57,6 +57,14 @@ impl Desk {
         self.ears = OwnEars::default();
     }
 
+    /// Find out how late the microphone is, in silence.
+    #[cfg(any(test, target_family = "wasm"))]
+    pub fn measure_microphone(&mut self) {
+        self.stop_recording();
+        self.stop();
+        audio::measure();
+    }
+
     /// Another engine: open the microphone again for it.
     pub(super) fn hear_again(&mut self) {
         if let Some(track) = self.singer() {

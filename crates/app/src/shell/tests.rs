@@ -1474,3 +1474,36 @@ fn a_sampler_takes_sounds_and_leaves_packs_and_tunes_to_others() {
     assert!(h.ui().any_popup_open(), "a pack is looked into");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A card tells how late a microphone is in a browser: by itself once, and
+/// again when something is wrong.
+#[test]
+fn a_card_tells_how_late_the_microphone_is() {
+    use crate::audio;
+    use crate::delay::Delay;
+    let (mut shell, mut h) = home("check", 0);
+    shell.desk.new_song();
+    arrive(&mut shell, &mut h);
+    let t = shell.desk.edit("track", |p| p.add_track("Voice", innards_song::TrackKind::Audio, 0.0));
+    let quiet = |shell: &mut Shell, h: &mut Headless| {
+        for _ in 0..3 {
+            h.wait(300).frame(shell);
+        }
+        h.find("microphone check").is_none()
+    };
+    let wire = Delay { out: 0.01, late: 0.02, ahead: 0.1, ..Default::default() };
+    audio::DELAY.set(Some(wire));
+    assert!(quiet(&mut shell, &mut h), "nobody uses it");
+    shell.desk.hear_live(t);
+    assert!(!quiet(&mut shell, &mut h), "nobody has measured");
+    let card = at(&h, "microphone check");
+    assert!(card.h > 150.0 && card.right() < 1440.0 && card.bottom() < 900.0);
+    h.click_on("Measure").frame(&mut shell);
+    assert!(audio::is_measuring());
+    (h.click_on("Close").frame(&mut shell), audio::DELAY.set(Some(Delay { sure: true, ..wire })));
+    assert!(quiet(&mut shell, &mut h), "once is enough");
+    audio::DELAY.set(Some(Delay { sure: true, gaps: 4, ..wire }));
+    assert!(!quiet(&mut shell, &mut h), "it can't keep up");
+    h.click_on("Close").frame(&mut shell);
+    assert!(quiet(&mut shell, &mut h), "it was told");
+}

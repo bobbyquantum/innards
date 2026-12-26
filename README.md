@@ -184,7 +184,8 @@ innards switches it off. Recording keeps your voice as it was, and the devices
 stay changeable. In a browser you hear yourself without the devices, since they would
 take too long there; the settings have the choice.
 
-In a browser, let innards *Measure* your microphone once, in the settings. Browsers
+In a browser a card tells how late you hear yourself and whether your computer keeps
+up. Let innards *Measure* your microphone once, there or in the settings. Browsers
 don't tell how late it is, and takes land beside the beat without that.
 
 ## MIDI

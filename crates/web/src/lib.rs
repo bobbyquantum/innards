@@ -463,6 +463,11 @@ impl Studio {
         audio::microphone_heard(when, rate, left, right);
     }
 
+    /// While it is open. See [`audio::sound_is`].
+    pub fn mic_sound(&mut self, out: f32, ahead: f32, gaps: u32) {
+        audio::sound_is(out, ahead, gaps);
+    }
+
     /// The speakers feed it.
     pub fn mic_howls(&mut self) {
         audio::microphone_howls();

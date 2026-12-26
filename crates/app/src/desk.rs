@@ -1348,9 +1348,6 @@ impl Desk {
         if rounds > 1 {
             self.notice(format!("{rounds} rounds recorded; the last whole one is on the track"));
         }
-        if let Some(more) = audio::after_take() {
-            self.notice(more);
-        }
     }
 
     pub fn fresh_sample_name(&self, stem: &str) -> String {

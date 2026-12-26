@@ -2,6 +2,8 @@
 //! transition, dock, browser drawer, dialogs.
 
 mod about;
+#[cfg(any(test, target_family = "wasm"))]
+mod check;
 mod commands;
 mod dialogs;
 mod donor;
@@ -49,6 +51,8 @@ pub struct Shell {
     strip: strip::Strip,
     dialogs: dialogs::Dialogs,
     about: about::About,
+    #[cfg(any(test, target_family = "wasm"))]
+    check: check::Check,
     donor: donor::Donor,
     /// The field of the tempo, to type into.
     tempo_id: Option<innards_ui::Id>,
@@ -169,6 +173,8 @@ impl Shell {
             strip: Default::default(),
             dialogs: dialogs::Dialogs::default(),
             about: about::About::default(),
+            #[cfg(any(test, target_family = "wasm"))]
+            check: Default::default(),
             donor: donor::Donor::default(),
             tempo_id: None,
             picker: Default::default(),
@@ -463,7 +469,11 @@ impl App for Shell {
         self.palette(ui);
         self.about(ui);
         // One thing at a time.
-        if !self.show.is_on(&self.desk) && !self.story(ui, self.story_at) {
+        #[cfg(any(test, target_family = "wasm"))]
+        let checks = !self.show.is_on(&self.desk) && self.check(ui, self.story_at);
+        #[cfg(not(any(test, target_family = "wasm")))]
+        let checks = false;
+        if !checks && !self.show.is_on(&self.desk) && !self.story(ui, self.story_at) {
             self.first_steps(ui, self.stage_at);
         }
         if let Some(at) = self.piano_at.filter(|_| self.desk.has_song()) {

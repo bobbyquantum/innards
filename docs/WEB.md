@@ -199,6 +199,12 @@ browser says itself is taken off every take from then on. It is kept for each
 microphone by name (`/library/microphones.txt`); other headphones may need another go,
 as the browser doesn't tell which ones they are.
 
+**The card.** Nobody can know beforehand how late it all is, so a card tells
+(`delay.rs`, `shell/check.rs`): how late whoever sings hears themselves, whether takes are
+moved, and how the computer keeps up, by the load of the engine and the gaps of the last
+minute. It comes by itself when the microphone is used and nobody has measured yet, and once
+more if there is trouble. *Details* in the settings brings it back.
+
 **Hearing yourself.** Through the devices of the track it takes as long as everything
 else here, a tenth of a second and more, too long to sing to. So the page passes the
 microphone straight to the speakers, plain, unless the settings say “With devices”.

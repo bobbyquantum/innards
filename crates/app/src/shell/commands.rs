@@ -67,6 +67,10 @@ impl Shell {
         if innards_host::WEB && ui.command(file("Download song").icon(Icon::Export)) {
             crate::handover::download_song(&mut self.desk);
         }
+        #[cfg(target_family = "wasm")]
+        if ui.command(app("Microphone check").icon(Icon::Info)) {
+            self.check.open = true;
+        }
         if ui.command(file("Export audio…").shortcut("cmd+e").icon(Icon::Export)) {
             self.dialogs.export_open = true;
         }

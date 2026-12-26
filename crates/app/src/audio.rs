@@ -223,10 +223,32 @@ pub struct Ears {
     works: Arc<AtomicBool>,
 }
 
-/// In a browser there may be something to say after a take.
-pub fn after_take() -> Option<&'static str> {
-    None
+/// What only a browser has, for tests of what it shows.
+#[cfg(test)]
+mod pretend {
+    use std::cell::Cell;
+
+    use crate::delay::Delay;
+
+    thread_local! {
+        pub static DELAY: Cell<Option<Delay>> = const { Cell::new(None) };
+        pub static MEASURING: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub fn delay() -> Option<Delay> {
+        DELAY.get()
+    }
+
+    pub fn measure() {
+        MEASURING.set(true);
+    }
+
+    pub fn is_measuring() -> bool {
+        MEASURING.get()
+    }
 }
+#[cfg(test)]
+pub use pretend::*;
 
 /// Frames at a time: as few as is sensible, since every one is heard later.
 const SOON: u32 = 128;

@@ -8,6 +8,8 @@ pub mod audio;
 pub mod cli;
 #[cfg(any(test, target_family = "wasm"))]
 mod chirps;
+#[cfg(any(test, target_family = "wasm"))]
+mod delay;
 pub mod desk;
 pub mod early;
 pub mod fixture;

@@ -26,7 +26,12 @@ export class Microphone {
 
   // After every frame: does the program want it?
   wish() {
-    if (this.is === MISSING) return;
+    // Not into a context that is about to close.
+    if (this.is === MISSING || this.page.reopening) return;
+    if (this.is === ON) {
+      const { maker } = this.page.sound;
+      this.page.studio.mic_sound(late(this.context), maker.ahead, maker.late);
+    }
     const wish = this.page.studio.mic_wish(); // 1: hear, 2: and pass it on
     const plain = wish === 2;
     if (wish) {
