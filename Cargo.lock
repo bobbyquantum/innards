@@ -1287,7 +1287,7 @@ dependencies = [
 
 [[package]]
 name = "innards"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "core-foundation 0.10.1",
@@ -1310,14 +1310,14 @@ dependencies = [
 
 [[package]]
 name = "innards-circuit"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "innards-content"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "innards-circuit",
  "innards-devices",
@@ -1329,7 +1329,7 @@ dependencies = [
 
 [[package]]
 name = "innards-devices"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "innards-circuit",
  "innards-dsp",
@@ -1338,7 +1338,7 @@ dependencies = [
 
 [[package]]
 name = "innards-dsp"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "hound",
  "innards-circuit",
@@ -1348,7 +1348,7 @@ dependencies = [
 
 [[package]]
 name = "innards-engine"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "crossbeam-queue",
  "innards-circuit",
@@ -1359,7 +1359,7 @@ dependencies = [
 
 [[package]]
 name = "innards-host"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "web-sys",
  "web-time",
@@ -1367,7 +1367,7 @@ dependencies = [
 
 [[package]]
 name = "innards-pack"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "innards",
@@ -1378,7 +1378,7 @@ dependencies = [
 
 [[package]]
 name = "innards-song"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "crossbeam-queue",
  "hound",
@@ -1392,7 +1392,7 @@ dependencies = [
 
 [[package]]
 name = "innards-ui"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -1407,7 +1407,7 @@ dependencies = [
 
 [[package]]
 name = "innards-web"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "innards",
  "innards-content",

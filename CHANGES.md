@@ -3,6 +3,17 @@
 innards shows this file under “What's new”: a heading for each version, its
 date, and one line for each thing worth knowing. Newest first.
 
+## 0.9.1
+
+26 December 2026
+
+- **A new demo.** “Moths at the Transformer” is slow electronics, played on five copies of one synth that is an electrical circuit from its oscillators to its amplifier.
+- **Follow, beside the transport.** The button between loop and metronome decides whether the view moves along while playing. It is there inside a clip, too.
+- **Home keeps the side bar.** While a song is open, it and your pins are one click away from the start page.
+- **Something wrong?** “Report an issue” in the settings opens a form on GitHub with your version filled in. The source code is one click away there, too.
+- **More browsers.** innards draws with WebGL where there is no WebGPU, so it runs in LibreWolf once you allow WebGL for the page.
+- **No more stops in slow browsers.** Songs that were too much for a browser made the page stop with “Something went wrong”. Now it changes to the light sound and plays on. Songs also open on the very first visit in Firefox.
+
 ## 0.9.0
 
 24 December 2026
