@@ -48,17 +48,20 @@ export class Sound {
       processorOptions: { silent: this.silent },
     });
     context.onstatechange = () => this.tell();
-    this.tell();
     const { port1, port2 } = new MessageChannel();
     this.node.port.postMessage(port1, [port1]);
     maker.connect(port2, () => this.onneed());
+    this.tell();
     this.node.connect(context.destination);
   }
 
   // Whether it plays, and how long the sound takes from here to the ear. That
   // is only known once it plays, and changes with the headphones.
+  // Nothing runs before it is connected: a clock on the page asks as well, and
+  // sound.js may take its time to come.
   tell() {
     const { context, maker } = this;
+    if (!maker.port) return;
     const delay = Math.min(1, (context.baseLatency || 0) + (context.outputLatency || 0));
     const running = context.state === 'running';
     if (running !== maker.running || Math.abs(delay - (maker.delay ?? -1)) > 0.004) maker.tell(running, delay);
@@ -71,8 +74,6 @@ export class Sound {
   }
 
   async close() {
-    // It says that it closed only later, when there may be the next one, which
-    // would take that for its own start and make sound with nowhere to go.
     this.context.onstatechange = null;
     this.node?.disconnect();
     await this.context.close();
