@@ -76,6 +76,10 @@ browser that comes back throws away what it kept. Songs stay where they are.
     git push origin main v1.2.3
     gh release create v1.2.3 out/mac/innards-1.2.3.dmg --title "innards 1.2.3" --notes-file notes.md
 
+*Check for updates* in the Mac app asks where `releases/latest` on GitHub leads to, and
+compares the number in the tag. So the tag is always `v1.2.3`, and a version that not
+everybody should get is marked as a pre-release.
+
 `notes.md` is the new part of `CHANGES.md`. If `cargo mac` said that the app is only
 for Apple silicon, the notes have to say so, too: “For Macs with Apple silicon (M1 or
 later)”, or people with an Intel Mac download something that doesn't start. If the image isn't signed by Apple's rules,

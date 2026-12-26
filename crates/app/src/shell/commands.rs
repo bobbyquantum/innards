@@ -46,6 +46,10 @@ impl Shell {
         if ui.command(app("What's new").icon(Icon::Bell)) {
             self.desk.news.read();
         }
+        if !innards_host::WEB && ui.command(app("Check for updates").icon(Icon::Bell)) {
+            self.desk.check_for_updates(ui.waker());
+            self.dialogs.settings_open = true;
+        }
         if ui.command(app("Report an issue").icon(Icon::Warning)) {
             self.desk.visit(&links::report());
         }

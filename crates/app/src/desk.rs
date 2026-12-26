@@ -320,6 +320,7 @@ pub struct Desk {
     pub leftovers: Vec<Leftover>,
     /// What this version brought.
     pub news: crate::news::News,
+    pub updates: crate::updates::Updates,
     /// Goes last.
     scratch: Option<Scratch>,
     /// Seconds since looking for an output in vain.
@@ -400,6 +401,7 @@ impl Desk {
             brought: HashMap::new(),
             leftovers: Vec::new(),
             news: crate::news::News::look(&library),
+            updates: Default::default(),
             scratch: None,
             searched: 0.0,
             p: Project::default(),

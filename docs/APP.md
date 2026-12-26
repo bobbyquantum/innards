@@ -47,6 +47,7 @@ isn't urgent goes through `innards_host::work`, in pieces of some milliseconds.
   and the number for each device. A file joins an open song at the playhead (or
   where it was dropped) as one undo step and leaves its tempo alone; the notes
   then follow the song's bars.
+* `updates.rs` — whether there is a newer version, when somebody presses the button.
 * `take.rs` — from recorded events or sound to clips: latency, loops, count-in.
   Notes know their tick, but a microphone hears everything in one go, and its
   sound is laid along the song as that was heard. So its take ends (and is kept)

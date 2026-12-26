@@ -58,6 +58,22 @@ pub fn process_id() -> u32 {
     if WEB { 1 } else { std::process::id() }
 }
 
+/// Where an address sends whoever opens it, without going there. Takes up to ten
+/// seconds, so not for the thread that draws. Every Mac has `curl`.
+#[cfg(not(target_family = "wasm"))]
+pub fn leads_to(url: &str) -> Option<String> {
+    let program = if cfg!(target_os = "macos") { "/usr/bin/curl" } else { "curl" };
+    // `-q` first: without the user's own settings for it.
+    let args = ["-q", "-sS", "--proto", "=https", "--max-time", "10", "-o", if cfg!(windows) { "NUL" } else { "/dev/null" }];
+    let out = std::process::Command::new(program).args(args).args(["-w", "%{redirect_url}", url]).output().ok()?;
+    let to = String::from_utf8(out.stdout).ok()?;
+    (out.status.success() && !to.trim().is_empty()).then(|| to.trim().into())
+}
+#[cfg(target_family = "wasm")]
+pub fn leads_to(_url: &str) -> Option<String> {
+    None
+}
+
 /// Show a page in the user's browser. False if there is nothing to do that.
 pub fn visit(url: &str) -> bool {
     #[cfg(target_family = "wasm")]

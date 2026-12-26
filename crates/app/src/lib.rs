@@ -35,6 +35,7 @@ pub mod sung;
 mod stress;
 mod take;
 pub mod tape;
+pub mod updates;
 pub mod versions;
 pub mod views;
 

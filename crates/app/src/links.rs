@@ -7,6 +7,9 @@ pub const HOME: &str = "https://github.com/BobbyQuantum/innards";
 /// The same for people.
 pub const HOME_IS: &str = "github.com/BobbyQuantum/innards";
 
+/// Leads to the newest release.
+pub const LATEST: &str = "https://github.com/BobbyQuantum/innards/releases/latest";
+
 /// The form for a new issue, with what one is always asked for filled in.
 /// Everybody sees it there before they send it, and can take it out.
 pub fn report() -> String {

@@ -3,6 +3,16 @@
 innards shows this file under “What's new”: a heading for each version, its
 date, and one line for each thing worth knowing. Newest first.
 
+## 0.9.2
+
+26 December 2026
+
+- **Record where you see it.** The record button is red now, and lights up while it records. On a phone it is beside play, no longer hidden in the menu.
+- **Your microphone in a browser.** Record your voice in the page, or sing through the devices of a track with “Hear me”, as in the Mac app.
+- **How late is it?** In a browser, a card tells how late you hear yourself and whether your computer keeps up. “Measure” there puts your takes on the beat.
+- **Quicker against howling.** If the speakers feed the microphone, innards switches it off sooner, also when the sound has gaps.
+- **Check for updates.** The settings of the Mac app have a button that asks GitHub for a newer version. innards never asks by itself.
+
 ## 0.9.1
 
 26 December 2026

@@ -20,6 +20,7 @@ use crate::handover;
 use crate::links;
 use crate::parts::miniature::duration;
 use crate::parts::thumb;
+use crate::updates::Updates;
 
 /// What to do once unsaved work is safe.
 #[derive(Clone)]
@@ -501,7 +502,7 @@ impl Shell {
         let mut details = false;
         // Nobody has letter keys on a phone.
         let letters = self.shape == super::small::Shape::Full;
-        ui.modal("Settings", vec2(560.0, if letters { 580.0 } else { 376.0 } + if innards_host::WEB { 84.0 } else { 0.0 }), &mut open, |ui, mut r| {
+        ui.modal("Settings", vec2(560.0, if letters { 580.0 } else { 376.0 } + if innards_host::WEB { 84.0 } else { 28.0 }), &mut open, |ui, mut r| {
             again = ui.command(Command::new("Close settings").shortcut("cmd+,").hidden());
             heading(ui, &mut r, "Sound");
             let ms = |frames: usize| frames as f32 / desk.studio.sample_rate() * 1000.0;
@@ -562,6 +563,9 @@ impl Shell {
             let mut row = r.take_top(28.0);
             news = Button::new("What's new").id("news").show(ui, row.take_right(96.0)).clicked;
             line(ui, &mut row, "innards", &crate::news::version());
+            if !innards_host::WEB {
+                updates(ui, r.take_top(28.0), desk);
+            }
             let mut row = r.take_top(28.0);
             if Button::new("Report an issue").tip("Say what is wrong", "Opens a form on GitHub with this version filled in. Nothing is sent before you send it.").show(ui, row.take_right(120.0)).clicked {
                 desk.visit(&links::report());
@@ -720,6 +724,26 @@ fn myself(ui: &mut Ui, mut row: Rect, desk: &crate::Desk) -> bool {
     let text = crate::audio::delay().map_or(if new == Myself::Plain { "to sing along".into() } else { "to try things out".into() }, |d| d.ms());
     ui.p.text_in(row.inset_xy(12.0, 0.0), Align::Left, &text, &theme::small().color(theme::BONE_DIM));
     details
+}
+
+/// Asks for a newer version, and where there is one, leads to it.
+fn updates(ui: &mut Ui, mut row: Rect, desk: &mut crate::Desk) {
+    desk.updates.follow();
+    let at = row.take_right(150.0);
+    if let Updates::Newer(v) = &desk.updates {
+        let b = Button::new("Download").id("download update").primary();
+        let tip = format!("Opens the page of {v} on GitHub, with the disk image and what is new. Your songs stay where they are.");
+        if b.tip("Get the new version", &tip).show(ui, at).clicked {
+            desk.visit(links::LATEST);
+        }
+    } else {
+        let b = Button::new("Check for updates").enabled(!matches!(desk.updates, Updates::Asking(_)));
+        let tip = "Asks GitHub for the number of the newest version. innards never does that by itself.";
+        if b.tip("Is there a newer version?", tip).show(ui, at).clicked {
+            desk.check_for_updates(ui.waker());
+        }
+    }
+    line(ui, &mut row, "Updates", &desk.updates.text());
 }
 
 fn heading(ui: &mut Ui, r: &mut Rect, text: &str) {

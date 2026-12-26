@@ -409,6 +409,39 @@ fn issues_can_be_reported_from_the_settings_and_by_searching() {
 }
 
 #[test]
+fn a_newer_version_is_looked_for_when_somebody_asks() {
+    let (mut shell, mut h) = home("updates", 0);
+    h.key("cmd+,").frame(&mut shell).wait(400).frame(&mut shell);
+    assert_eq!(shell.desk.updates.text(), "", "nobody has asked yet");
+    let until = |shell: &mut Shell, h: &mut Headless, text: &str| {
+        for _ in 0..200 {
+            h.wait(20).frame(shell);
+            if shell.desk.updates.text() == text {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("{}, not {text}", shell.desk.updates.text());
+    };
+    // Tests have no network.
+    h.click_on("Check for updates").frame(&mut shell);
+    until(&mut shell, &mut h, "GitHub didn't answer");
+    assert!(h.find("Check for updates").is_some(), "one can try again");
+    let page = |v: &str| Some(format!("{}/releases/tag/v{v}", crate::links::HOME));
+    let same = page(crate::news::VERSION);
+    shell.desk.updates.ask(h.ui().waker(), || same);
+    until(&mut shell, &mut h, "You have the newest version");
+    let newer = page("99.0.0");
+    shell.desk.updates.ask(h.ui().waker(), || newer);
+    until(&mut shell, &mut h, "99.0.0 is ready");
+    h.wait(200).frame(&mut shell);
+    assert!(h.find("Download").is_some() && h.find("Check for updates").is_none());
+    // Everything has its place, and nothing is on top of something else.
+    let (a, b) = (at(&h, "Download"), at(&h, "Report an issue"));
+    assert!(b.y >= a.bottom() && at(&h, "Keyboard shortcuts").y >= b.bottom(), "{a:?} {b:?}");
+}
+
+#[test]
 fn following_is_switched_beside_the_transport() {
     for (w, h) in [(1440, 900), (1000, 640)] {
         let mut desk = Desk::offline();

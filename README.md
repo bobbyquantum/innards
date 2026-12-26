@@ -21,7 +21,7 @@ What it can't do there is in [docs/WEB.md](docs/WEB.md#what-is-different-from-th
 **On a Mac** with Apple silicon (M1 or later) and macOS 11 or later. On an Intel
 Mac, use the page in a browser.
 
-1. Download `innards-0.9.1.dmg` from the
+1. Download `innards-0.9.2.dmg` from the
    [latest release](https://github.com/BobbyQuantum/innards/releases/latest), open it and drag innards into Applications.
 2. Open innards. If the image wasn't signed with a paid Apple account, macOS says
    that it can't check it, and only offers to throw it away. Press *Done*.
@@ -30,6 +30,9 @@ Mac, use the page in a browser.
 
 After that a double-click on a song or a transplant opens it, and so does dropping
 it on the icon in the Dock. If innards ever fails to start, `Library/Logs/innards.log` says why.
+
+*Check for updates* in the settings asks GitHub whether there is a newer version, and
+leads to it. innards never asks by itself.
 
 **From the source**, with [Rust](https://rustup.rs):
 
