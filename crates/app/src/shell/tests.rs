@@ -1500,7 +1500,8 @@ fn a_card_tells_how_late_the_microphone_is() {
     assert!(card.h > 150.0 && card.right() < 1440.0 && card.bottom() < 900.0);
     h.click_on("Measure").frame(&mut shell);
     assert!(audio::is_measuring());
-    (h.click_on("Close").frame(&mut shell), audio::DELAY.set(Some(Delay { sure: true, ..wire })));
+    h.click_on("Close").frame(&mut shell);
+    audio::DELAY.set(Some(Delay { sure: true, ..wire }));
     assert!(quiet(&mut shell, &mut h), "once is enough");
     audio::DELAY.set(Some(Delay { sure: true, gaps: 4, ..wire }));
     assert!(!quiet(&mut shell, &mut h), "it can't keep up");
