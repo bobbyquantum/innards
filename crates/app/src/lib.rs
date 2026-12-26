@@ -6,6 +6,8 @@
 pub mod audio;
 #[cfg(not(target_family = "wasm"))]
 pub mod cli;
+#[cfg(any(test, target_family = "wasm"))]
+mod chirps;
 pub mod desk;
 pub mod early;
 pub mod fixture;

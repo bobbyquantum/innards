@@ -22,7 +22,11 @@ fn icon_of(t: &Track) -> Icon {
     if t.id == MASTER { Icon::Speaker } else { track_icon(t) }
 }
 
-const HEAR: &str = "Your microphone, live through the devices of this track. Wear headphones.";
+pub(crate) const HEAR: &str = if innards_host::WEB {
+    "Your microphone, live. Wear headphones, or it hears the speakers too. The settings say whether it goes through the devices of the track."
+} else {
+    "Your microphone, live through the devices of this track. Wear headphones, or it hears the speakers too."
+};
 
 impl Arrange {
     pub(super) fn heads(&mut self, ui: &mut Ui, desk: &mut Desk, p: &Project, lay: &Layout) {

@@ -29,6 +29,9 @@ pub fn add_spare(after: Duration, f: Task) {
     QUEUE.with_borrow_mut(|q| q.spare.push_back((at, f)));
 }
 
+/// Nobody waits for them, but whatever is so late has its turn anyway.
+const TOO_LATE: Duration = Duration::from_secs(2);
+
 /// Do one thing. With `all`, also what nobody waits for. False if there was
 /// nothing to do.
 pub fn one(all: bool) -> bool {
@@ -39,8 +42,8 @@ pub fn one(all: bool) -> bool {
     let task = QUEUE.with_borrow_mut(|q| {
         q.soon.pop_front().or_else(|| {
             let now = Instant::now();
-            let due = |t: &(Option<Instant>, Task)| t.0.is_none_or(|t| t <= now);
-            let i = q.spare.iter().position(due).filter(|_| all)?;
+            let due = |t: &(Option<Instant>, Task)| if all { t.0.is_none_or(|t| t <= now) } else { t.0.is_some_and(|t| t + TOO_LATE <= now) };
+            let i = q.spare.iter().position(due)?;
             q.spare.remove(i).map(|t| t.1)
         })
     });
@@ -102,6 +105,13 @@ mod tests {
         go_on(Instant::now() + Duration::from_secs(5), true);
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), [2, 3]);
         assert!(is_idle());
+        // What is much too late is done when time is short, too.
+        QUEUE.with_borrow_mut(|q| q.spare.push_back((Instant::now().checked_sub(TOO_LATE), say(5))));
+        add_spare(Duration::ZERO, say(6));
+        assert!(one(false) && !one(false));
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [5]);
+        one(true);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [6]);
         assert_eq!(work_for(&rx, Duration::MAX), Err(RecvTimeoutError::Timeout));
     }
 }

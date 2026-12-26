@@ -499,7 +499,7 @@ impl Shell {
         let (mut sheet, mut again, mut news) = (false, false, false);
         // Nobody has letter keys on a phone.
         let letters = self.shape == super::small::Shape::Full;
-        ui.modal("Settings", vec2(560.0, if letters { 580.0 } else { 376.0 } + if innards_host::WEB { 28.0 } else { 0.0 }), &mut open, |ui, mut r| {
+        ui.modal("Settings", vec2(560.0, if letters { 580.0 } else { 376.0 } + if innards_host::WEB { 84.0 } else { 0.0 }), &mut open, |ui, mut r| {
             again = ui.command(Command::new("Close settings").shortcut("cmd+,").hidden());
             heading(ui, &mut r, "Sound");
             let ms = |frames: usize| frames as f32 / desk.studio.sample_rate() * 1000.0;
@@ -520,7 +520,11 @@ impl Shell {
                 line(ui, &mut row, "MIDI inputs", if midi.is_empty() { "none connected" } else { &midi });
             }
             #[cfg(target_family = "wasm")]
-            keyboards(ui, r.take_top(28.0), desk);
+            {
+                keyboards(ui, r.take_top(28.0), desk);
+                microphone(ui, r.take_top(28.0), desk);
+                myself(ui, r.take_top(28.0), &desk.library);
+            }
             r.take_top(14.0);
             if letters {
                 heading(ui, &mut r, "Letter keys");
@@ -657,6 +661,55 @@ fn keyboards(ui: &mut Ui, mut r: Rect, desk: &mut crate::Desk) {
         }
     }
     line(ui, &mut r, "MIDI inputs", text);
+}
+
+/// The microphone, and by how much its takes are moved.
+#[cfg(target_family = "wasm")]
+fn microphone(ui: &mut Ui, mut r: Rect, desk: &mut crate::Desk) {
+    use crate::audio;
+    let (text, late) = audio::microphone();
+    let busy = audio::is_measuring();
+    let b = Button::new(if busy { "Listening…" } else { "Measure" }).id("measure microphone").enabled(!busy);
+    let how = "Plays six chirps and listens for them, so that takes land where you sang them. Turn the speakers up, or hold one side of your headphones to the microphone. Once for each pair of microphone and headphones.";
+    if b.tip("How late is the microphone?", how).show(ui, r.take_right(84.0)).clicked {
+        desk.stop_recording();
+        desk.stop();
+        audio::measure();
+    }
+    if let Some((ms, sure)) = late {
+        r.take_right(6.0);
+        let mut by = 0.0;
+        if Button::new("+").id("takes sooner").tip("Move takes forward", "One millisecond more.").show(ui, r.take_right(26.0)).clicked {
+            by = 1.0;
+        }
+        let small = theme::small().color(if sure { theme::BONE } else { theme::BONE_DIM });
+        ui.p.text_in(r.take_right(58.0), Align::Center, &format!("{ms:.0} ms{}", if sure { "" } else { "?" }), &small);
+        if Button::new("−").id("takes later").tip("Move takes back", "One millisecond less.").show(ui, r.take_right(26.0)).clicked {
+            by = -1.0;
+        }
+        if by != 0.0 {
+            audio::nudge(by, &desk.library);
+        }
+    }
+    line(ui, &mut r, "Microphone", &text);
+}
+
+/// Whether whoever sings is heard at once or through the devices.
+#[cfg(target_family = "wasm")]
+fn myself(ui: &mut Ui, mut row: Rect, library: &crate::library::Library) {
+    use crate::audio::Myself;
+    ui.p.text_in(row.take_left(104.0), Align::Left, "“Hear me”", &theme::small().color(theme::BONE_DIM));
+    let now = Myself::wanted(library);
+    let mut which = Myself::ALL.iter().position(|m| m.0 == now).unwrap_or(0);
+    Segmented::new("myself").show(ui, row.take_left(200.0), &mut which, &Myself::ALL.map(|m| m.1));
+    let (new, _) = Myself::ALL[which];
+    let text = if new == Myself::Plain { "At once, to sing along" } else { "A moment late, to try things out" };
+    if row.w > 200.0 {
+        ui.p.text_in(row.inset_xy(12.0, 0.0), Align::Left, text, &theme::small().color(theme::BONE_DIM));
+    }
+    if new != now {
+        new.want(library);
+    }
 }
 
 fn heading(ui: &mut Ui, r: &mut Rect, text: &str) {

@@ -6,9 +6,8 @@ const FADE = 256; // frames from what was made before an edit to the new
 const AGAIN = 0.1; // seconds that have to be there after a gap
 
 class Player extends AudioWorkletProcessor {
-  constructor({ processorOptions: { silent } }) {
+  constructor() {
     super();
-    this.silent = silent;
     this.pieces = [];
     this.at = 0; // in the first of them
     this.got = 0;
@@ -69,12 +68,13 @@ class Player extends AudioWorkletProcessor {
       this.dry = true;
       this.level = 0;
     }
-    if (++this.calls % TELL_EVERY === 0) this.maker?.postMessage([this.played, this.late, this.missing, currentTime]);
+    // So much was played when this block is over.
+    const then = currentTime + n / sampleRate;
+    if (++this.calls % TELL_EVERY === 0) this.maker?.postMessage([this.played, this.late, this.missing, then]);
     return true;
   }
 
   play(out, piece, to, n) {
-    if (this.silent) return;
     const from = this.level;
     for (let c = 0; c < out.length; c++) {
       const x = piece[c].subarray(this.at, this.at + n);
@@ -88,7 +88,7 @@ class Player extends AudioWorkletProcessor {
   // Into a gap without a click.
   sink(out, from) {
     for (let c = 0; c < out.length; c++) {
-      let x = this.silent ? 0 : this.last[c];
+      let x = this.last[c];
       for (let i = from; i < out[c].length; i++) out[c][i] = x *= 0.97;
       this.last[c] = Math.abs(x) < 1e-5 ? 0 : x;
     }

@@ -19,8 +19,17 @@ use innards_song::Tick;
 use innards_song::file::write_text;
 use serde::{Deserialize, Serialize};
 
-/// Left and right of every frame, 32-bit floats with the low byte first.
+/// Left and right of every frame, 32-bit floats with the low byte first. If a
+/// take is in several files, these are the first frames.
 const FILE: &str = "take.sound";
+/// Frames in each of them. A browser stores a file as a whole whenever it has
+/// changed, so there it never changes.
+const PART: usize = if innards_host::WEB { 2 * 48_000 } else { usize::MAX };
+
+fn part(dir: &Path, i: usize) -> PathBuf {
+    dir.join(if i == 0 { FILE.to_string() } else { format!("take.{i}.sound") })
+}
+
 /// [`Memo`] as text.
 const MEMO: &str = "take.ron";
 
@@ -292,7 +301,8 @@ pub struct Tape {
     pub head: Head,
     pub sample_rate: f32,
     /// Frames that fit into a file when both sides differ: three hours at
-    /// 48 kHz. What doesn't fit can't be saved with the song.
+    /// 48 kHz. What doesn't fit can't be saved with the song. A browser has
+    /// less room, and keeps several copies on the way.
     most: usize,
     orders: Option<Sender<Order>>,
     worker: Option<Turning<(Reel, Receiver<Order>)>>,
@@ -303,9 +313,9 @@ impl Tape {
     pub fn new(sample_rate: f32) -> Self {
         let head = Head::new(sample_rate);
         let (orders, rx) = channel();
-        let reel = Reel { head: head.clone(), sample_rate, take: Sound::default(), spot: None, safe: None, copy: None, told: None };
+        let reel = Reel { head: head.clone(), sample_rate, take: Sound::default(), spot: None, safe: None, copy: None, told: None, part: PART };
         let worker = Turning::start((reel, rx), |(reel, rx)| reel.turn(rx), EVERY);
-        let most = innards_dsp::MOST_WAV as usize / 8 - 60 * sample_rate as usize;
+        let most = if innards_host::WEB { 600 } else { innards_dsp::MOST_WAV as usize / 8 / sample_rate as usize - 60 } * sample_rate as usize;
         Self { head, sample_rate, most, orders: Some(orders), worker: Some(worker), spot: None }
     }
 
@@ -372,12 +382,15 @@ struct Reel {
     copy: Option<Backup>,
     /// The memo on the disk.
     told: Option<Memo>,
+    /// See [`PART`].
+    part: usize,
 }
 
-/// The file with the sound.
+/// The files with the sound.
 struct Backup {
     dir: PathBuf,
-    file: File,
+    /// The one that grows.
+    file: Option<File>,
     /// Frames of the take that are in it.
     written: usize,
     synced: Instant,
@@ -404,7 +417,7 @@ impl Reel {
         }
         drop(outline);
         self.head.long.store(self.take.len(), Ordering::Relaxed);
-        if let Err(e) = self.save() {
+        if let Err(e) = self.save(!on) {
             // Once is enough; the recording itself goes on.
             if let Some(safe) = self.safe.take() {
                 let _ = safe.trouble.send(plain(&e));
@@ -414,12 +427,12 @@ impl Reel {
         on
     }
 
-    fn save(&mut self) -> std::io::Result<()> {
+    /// `over`: nothing more will come.
+    fn save(&mut self, over: bool) -> std::io::Result<()> {
         let Some(safe) = &self.safe else { return Ok(()) };
         if self.copy.is_none() {
             let Ok(dir) = safe.folder.try_recv() else { return Ok(()) };
-            let file = File::create(dir.join(FILE))?;
-            self.copy = Some(Backup { dir, file, written: 0, synced: Instant::now() });
+            self.copy = Some(Backup { dir, file: None, written: 0, synced: Instant::now() });
         }
         let Some(c) = &mut self.copy else { return Ok(()) };
         if let Some(spot) = &self.spot {
@@ -431,14 +444,24 @@ impl Reel {
             }
         }
         // What is written is safe from a crash of this program at once.
-        while c.written < self.take.len() {
-            let to = self.take.len().min(c.written + 4096);
+        // In parts only whole ones, and at the end what is left.
+        let ready = if over || self.part == usize::MAX { self.take.len() } else { self.take.len() / self.part * self.part };
+        while c.written < ready {
+            let (i, done) = (c.written / self.part, c.written % self.part);
+            if done == 0 {
+                c.file = None;
+            }
+            let file = match &mut c.file {
+                Some(f) => f,
+                None => c.file.insert(File::create(part(&c.dir, i))?),
+            };
+            let to = ready.min(c.written + (self.part - done).min(4096));
             let bytes: Vec<u8> = (c.written..to).flat_map(|i| self.take.frame(i)).flat_map(f32::to_le_bytes).collect();
-            c.file.write_all(&bytes)?;
+            file.write_all(&bytes)?;
             c.written = to;
         }
-        if c.synced.elapsed() > SYNC {
-            c.file.sync_data()?;
+        if let Some(f) = c.file.as_ref().filter(|_| c.synced.elapsed() > SYNC) {
+            f.sync_data()?;
             c.synced = Instant::now();
         }
         Ok(())
@@ -448,7 +471,12 @@ impl Reel {
 /// The take that a crash has left in `dir`.
 pub fn read(dir: &Path) -> Option<(Heard, Spot)> {
     let memo: Memo = ron::from_str(&fs::read_to_string(dir.join(MEMO)).ok()?).ok()?;
-    let mut file = std::io::BufReader::new(File::open(dir.join(FILE)).ok()?);
+    let mut file: Box<dyn Read> = Box::new(File::open(dir.join(FILE)).ok()?);
+    for i in 1.. {
+        let Ok(more) = File::open(part(dir, i)) else { break };
+        file = Box::new(file.chain(more));
+    }
+    let mut file = std::io::BufReader::new(file);
     let number = |b: &[u8]| b.try_into().map_or(0.0, f32::from_le_bytes);
     let clean = |x: f32| if x.is_finite() { x } else { 0.0 };
     let mut b = [0; 8];
@@ -465,8 +493,13 @@ pub fn is_in(dir: &Path) -> bool {
 
 /// Remove the take in `dir`: it is part of the project now, or not wanted.
 pub fn forget(dir: &Path) {
-    for f in [MEMO, FILE] {
-        let _ = fs::remove_file(dir.join(f));
+    let _ = fs::remove_file(dir.join(MEMO));
+    // One that couldn't be written may be missing.
+    let _ = fs::remove_file(part(dir, 0));
+    for i in 1.. {
+        if fs::remove_file(part(dir, i)).is_err() {
+            break;
+        }
     }
 }
 
@@ -494,6 +527,34 @@ mod tests {
         assert_eq!(sound.len(), 210 * block);
         let at = sound.iter().position(|x| *x == 151.0).unwrap();
         assert!(at.abs_diff(160 * block) < 50, "{at}");
+    }
+
+    #[test]
+    fn a_take_in_several_files_is_one() {
+        let dir = std::env::temp_dir().join(format!("innards-parts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let head = Head::new(48_000.0);
+        let ((tx, folder), (trouble, _keep)) = (channel(), channel());
+        tx.send(dir.clone()).unwrap();
+        let spot = Spot { track: 1, from: 0, heard_from: None, count: 0.0, looped: None, slips: Vec::new() };
+        let safe = Some(Safe { folder, trouble });
+        let mut reel = Reel { head, sample_rate: 48_000.0, take: Sound::default(), spot: Some(spot), safe, copy: None, told: None, part: 5000 };
+        let files = || std::fs::read_dir(&dir).unwrap().filter(|f| f.as_ref().unwrap().path().extension().is_some_and(|e| e == "sound")).count();
+        for n in 1..=4 {
+            (0..4500).for_each(|i| reel.take.push([(n * 10_000 + i) as f32; 2]));
+            reel.save(false).unwrap();
+            assert_eq!(files(), 4500 * n / 5000, "only whole ones");
+        }
+        // After a crash the last part is missing, and otherwise nothing.
+        let now = read(&dir).unwrap().0.sound;
+        assert_eq!(now.left, reel.take.left[..15_000]);
+        reel.save(true).unwrap();
+        assert_eq!((files(), read(&dir).unwrap().0.sound.left == reel.take.left), (4, true));
+        assert!(is_in(&dir));
+        forget(&dir);
+        assert!(!is_in(&dir) && files() == 0);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

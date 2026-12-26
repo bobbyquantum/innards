@@ -67,7 +67,8 @@ isn't urgent goes through `innards_host::work`, in pieces of some milliseconds.
   when that was asked for. Quitting and opening wait for it. Before the project
   file is replaced it has to be the one that was read or written last;
   otherwise, or if the folder is gone, nothing is written and the shell asks.
-* `audio.rs` — speakers, microphone, MIDI inputs. A thread looks for
+* `audio.rs` — speakers, microphone, MIDI inputs; `audio_web.rs` is the same for a page,
+  where a recording may have to wait for its microphone (`Desk::follow_coming`). A thread looks for
   keyboards that come and go, and lets go of the keys of those that went.
 * `desk/ears.rs` — hearing yourself. `audio::Ears` opens the microphone a second
   time, with short buffers, and fills the queue of `innards_song::ear`. The

@@ -91,7 +91,7 @@ export class Store {
     await Promise.all(paths.map(async (path, i) => {
       const { size, modified } = all[i];
       let data;
-      if (size <= SMALL || !path.endsWith('.wav')) {
+      if (size <= SMALL || !/\.(wav|sound)$/.test(path)) {
         data = await this.contents(path).catch((e) => {
           // It stays in the list, so that nothing takes its place.
           console.warn(`can’t read ${path}:`, e);

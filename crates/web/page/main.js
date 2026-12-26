@@ -15,6 +15,7 @@ import { Pace } from './pace.js';
 import { Store } from './store.js';
 import { Fingers } from './touch.js';
 import { Keyboards } from './midi.js';
+import { Microphone } from './mic.js';
 import { Versions, isFull } from './versions.js';
 
 const $ = (id) => document.getElementById(id);
@@ -178,6 +179,7 @@ class Program {
       this.turn();
     };
     this.keyboards = new Keyboards(this);
+    this.microphone = new Microphone(this);
     this.listen();
     setInterval(() => this.keep(), 1000);
     setInterval(() => this.sound.tell(), 250);
@@ -260,7 +262,8 @@ class Program {
 
   // Too much for this device: first try with less, then say it once.
   strain() {
-    if (this.sound.maker.behind < 40 || this.strained) return;
+    // Another quality would end a take: the gaps are not on it.
+    if (this.sound.maker.behind < 40 || this.strained || this.studio.is_taping()) return;
     if (this.sound.quality === 0 && !this.sound.light) {
       this.sound.admit();
       this.studio.notice('Light sound from now on, to keep up. The settings have the choice');
@@ -274,6 +277,7 @@ class Program {
   async reopen() {
     if (this.reopening) return;
     this.reopening = true;
+    this.microphone.close();
     await this.sound.close();
     this.sound.choose(innards.quality());
     this.guard(() => this.studio.change_rate(this.sound.rate));
@@ -334,6 +338,7 @@ class Program {
     }
     this.light(this.studio.stay_awake());
     this.keyboards.wish();
+    this.microphone.wish();
     const title = this.studio.title();
     if (title !== undefined) document.title = title === 'innards' ? title : `${title} – innards`;
     const at = this.studio.typing();

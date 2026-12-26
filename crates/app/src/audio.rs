@@ -192,6 +192,16 @@ impl Microphone {
         Microphone { stream: None, tape: Tape::new(sample_rate), gone: Arc::default() }
     }
 
+    /// Here it hears at once; in a browser somebody may have to allow it.
+    pub fn is_ready(&self) -> bool {
+        true
+    }
+
+    /// Why it won't be ready.
+    pub fn trouble(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Nothing more will come from it: it was unplugged.
     pub fn is_gone(&self) -> bool {
         self.gone.load(Ordering::Relaxed)
@@ -213,11 +223,16 @@ pub struct Ears {
     works: Arc<AtomicBool>,
 }
 
+/// In a browser there may be something to say after a take.
+pub fn after_take() -> Option<&'static str> {
+    None
+}
+
 /// Frames at a time: as few as is sensible, since every one is heard later.
 const SOON: u32 = 128;
 
 impl Ears {
-    pub fn open(to: EarSender) -> Result<Ears> {
+    pub fn open(to: EarSender, _: &crate::library::Library) -> Result<Ears> {
         let device = cpal::default_host().default_input_device().context("there is no microphone")?;
         let supported = device.default_input_config()?;
         if supported.sample_format() != cpal::SampleFormat::F32 {
@@ -248,6 +263,11 @@ impl Ears {
         let stream = open(cpal::BufferSize::Fixed(SOON)).or_else(|_| open(cpal::BufferSize::Default))?;
         stream.play()?;
         Ok(Ears { _stream: stream, gone, works })
+    }
+
+    /// Why nobody can be heard, where there is more to say than that it is gone.
+    pub fn trouble(&self) -> Option<&'static str> {
+        None
     }
 
     pub fn is_gone(&self) -> bool {

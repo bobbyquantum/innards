@@ -28,6 +28,11 @@ impl Ear {
     pub fn new() -> Self {
         Self { queue: ArrayQueue::new(1 << 14), rate: AtomicU32::new(48000f32.to_bits()), track: AtomicU64::new(0), howled: AtomicBool::new(false) }
     }
+
+    fn howl(&self) {
+        self.track.store(0, Ordering::Relaxed);
+        self.howled.store(true, Ordering::Relaxed);
+    }
 }
 
 /// Where a microphone puts what it hears; made to be used on its thread.
@@ -37,6 +42,11 @@ pub struct EarSender {
 }
 
 impl EarSender {
+    /// Whoever hears the speakers feed the microphone says so.
+    pub fn howl(&self) {
+        self.link.ear.howl();
+    }
+
     pub fn put(&self, rate: f32, frames: impl Iterator<Item = [f32; 2]>) {
         let e = &self.link.ear;
         e.rate.store(rate.to_bits(), Ordering::Relaxed);
@@ -193,8 +203,7 @@ impl Listener {
         let loud = level > HOWL || self.made.sqrt() > HOWL_MADE && level > 0.01;
         self.loud_for = if loud && self.peak < HOWL_CREST * level { self.loud_for + n / sr } else { 0.0 };
         if self.loud_for > HOWL_FOR {
-            ear.track.store(0, Ordering::Relaxed);
-            ear.howled.store(true, Ordering::Relaxed);
+            ear.howl();
         }
     }
 }

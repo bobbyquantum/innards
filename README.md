@@ -181,7 +181,11 @@ so it never needs the pack again.
 them while you sing: tuning, an amp, or `puppet`, which makes another singer do
 what you do. Wear headphones. If the speakers feed the microphone and it howls,
 innards switches it off. Recording keeps your voice as it was, and the devices
-stay changeable. The browser version has no microphone.
+stay changeable. In a browser you hear yourself without the devices, since they would
+take too long there; the settings have the choice.
+
+In a browser, let innards *Measure* your microphone once, in the settings. Browsers
+don't tell how late it is, and takes land beside the beat without that.
 
 ## MIDI
 
@@ -200,7 +204,7 @@ song loses its sounds, audio clips and the automation of devices.
 
 * A recording is held in memory: an hour at 48 kHz takes 0.7 GB in mono and
   1.4 GB in stereo. It ends by itself after three hours, when no WAV file could
-  hold more.
+  hold more. In a browser that is ten minutes.
 * A microphone and an output that are different devices have clocks of their
   own, which drift apart by some milliseconds per minute at worst. A long take
   is lined up at its start and not corrected after that. One device for both,

@@ -1,6 +1,7 @@
 // The browser's side of the sound: maker.js makes it, sound.js plays it.
 
 import { FarMaker, Maker } from './maker.js';
+import { late } from './mic.js';
 
 const LIGHT = 32000;
 const FULL = 48000; // more is only more work
@@ -45,14 +46,17 @@ export class Sound {
     this.node = new AudioWorkletNode(context, 'player', {
       numberOfInputs: 0,
       outputChannelCount: [2],
-      processorOptions: { silent: this.silent },
     });
     context.onstatechange = () => this.tell();
     const { port1, port2 } = new MessageChannel();
     this.node.port.postMessage(port1, [port1]);
     maker.connect(port2, () => this.onneed());
     this.tell();
-    this.node.connect(context.destination);
+    // All that is heard goes through here.
+    this.out = context.createGain();
+    this.out.gain.value = this.silent ? 0 : 1;
+    this.out.connect(context.destination);
+    this.node.connect(this.out);
   }
 
   // Whether it plays, and how long the sound takes from here to the ear. That
@@ -62,7 +66,7 @@ export class Sound {
   tell() {
     const { context, maker } = this;
     if (!maker.port) return;
-    const delay = Math.min(1, (context.baseLatency || 0) + (context.outputLatency || 0));
+    const delay = late(context);
     const running = context.state === 'running';
     if (running !== maker.running || Math.abs(delay - (maker.delay ?? -1)) > 0.004) maker.tell(running, delay);
   }

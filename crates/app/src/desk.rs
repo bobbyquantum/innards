@@ -205,6 +205,10 @@ enum Sound {
 
 /// The user's choice of [`Desk::count_in`].
 const COUNT_IN: &str = "count-in.txt";
+/// Seconds until somebody is told what a recording waits for, and until it
+/// is better not to begin by itself any more.
+const TELL: u64 = 1;
+const PATIENCE: u64 = 30;
 /// Seconds between two copies of unsaved work.
 const AUTOSAVE: u64 = 15;
 /// Seconds that an exported song may go on after its end.
@@ -300,6 +304,8 @@ pub struct Desk {
     now: f64,
 
     recording: Option<Take>,
+    /// One that begins as soon as its microphone is there.
+    coming: Option<Coming>,
     /// Who is heard through a track.
     ears: ears::OwnEars,
     /// Controls in somebody's hand, and what a recording makes of that.
@@ -319,6 +325,14 @@ pub struct Desk {
     /// Seconds since looking for an output in vain.
     searched: f32,
     versions: Versions,
+}
+
+/// Somebody wants to record, but a browser has to let them first.
+struct Coming {
+    track: u64,
+    mic: Microphone,
+    since: Instant,
+    told: bool,
 }
 
 /// A note played by the interface, with the seconds it still has.
@@ -429,6 +443,7 @@ impl Desk {
             auditions: Vec::new(),
             now: 0.0,
             recording: None,
+            coming: None,
             ears: Default::default(),
             moves_held: moves::Moves::default(),
             notices: Vec::new(),
@@ -514,6 +529,7 @@ impl Desk {
         self.check_listening();
         self.listen();
         self.end_auditions(dt);
+        self.follow_coming();
         self.follow_recording();
         self.follow_controllers(dt);
         self.follow_moves(dt);
@@ -1089,8 +1105,13 @@ impl Desk {
         self.recording.is_some()
     }
 
+    /// The next recording waits for its microphone.
+    pub fn is_about_to_record(&self) -> bool {
+        self.coming.is_some()
+    }
+
     /// A microphone is being recorded, and the count-in is over.
-    fn is_taping(&self) -> bool {
+    pub fn is_taping(&self) -> bool {
         self.recording.as_ref().is_some_and(|t| t.mic.is_some() && t.begun)
     }
 
@@ -1118,6 +1139,9 @@ impl Desk {
         if self.recording.is_some() {
             return self.stop_recording();
         }
+        if self.coming.take().is_some() {
+            return self.notice("Not recording");
+        }
         let Some(t) = self.sel.track.and_then(|t| self.p.track(t)).cloned() else {
             return self.complain("Select a track to record on");
         };
@@ -1126,11 +1150,39 @@ impl Desk {
             TrackKind::Bus => return self.complain("Buses can't record; select an instrument or audio track"),
             TrackKind::Audio if self.is_offline() => return self.complain("Can't record: no microphone"),
             TrackKind::Audio => match Microphone::open() {
-                Ok(m) => Some(m),
+                Ok(m) if m.is_ready() => Some(m),
+                Ok(mic) => {
+                    self.coming = Some(Coming { track: t.id, mic, since: Instant::now(), told: false });
+                    return;
+                }
                 Err(e) => return self.complain(format!("Can't record: {}", audio::plain(&e))),
             },
         };
         self.record_on(t.id, mic);
+    }
+
+    fn follow_coming(&mut self) {
+        let Some(c) = &mut self.coming else { return };
+        let (track, waited) = (c.track, c.since.elapsed().as_secs());
+        if let Some(why) = c.mic.trouble() {
+            self.coming = None;
+            self.complain(format!("Can't record: {why}"));
+        } else if c.mic.is_ready() {
+            // What it is like is only known now, so another one is opened
+            // before this one goes.
+            let mic = Microphone::open();
+            self.coming = None;
+            if waited > PATIENCE {
+                self.notice("The microphone is ready: press record");
+            } else if let Ok(mic) = mic
+                && self.p.track(track).is_some_and(|t| t.kind == TrackKind::Audio)
+            {
+                self.record_on(track, Some(mic));
+            }
+        } else if waited >= TELL && !c.told {
+            c.told = true;
+            self.notice("Allow the microphone where the browser asks, and the recording begins");
+        }
     }
 
     fn record_on(&mut self, track: u64, mic: Option<Microphone>) {
@@ -1195,11 +1247,12 @@ impl Desk {
             && t.mic.as_ref().is_some_and(|m| m.tape.is_silent_for(ears::PATIENCE))
         {
             t.warned = true;
-            self.complain(ears::NOTHING);
+            self.complain(format!("Nothing comes from the microphone. {}", ears::ALLOWED));
         }
         if self.recording.as_ref().and_then(|t| t.mic.as_ref()).is_some_and(|m| m.tape.is_full()) {
             self.stop_recording();
-            self.complain("The recording has ended, since no file can be longer. All of it is on the track");
+            let why = if innards_host::WEB { "a browser has no room for longer ones" } else { "no file can be longer" };
+            self.complain(format!("The recording has ended, since {why}. All of it is on the track"));
         }
         if self.recording.as_ref().and_then(|t| t.mic.as_ref()).is_some_and(Microphone::is_gone) {
             self.stop_recording();
@@ -1208,6 +1261,7 @@ impl Desk {
     }
 
     pub fn stop_recording(&mut self) {
+        self.coming = None;
         let end = self.studio.position() as Tick;
         // It ends anyway.
         let _ = self.take_in();
@@ -1284,7 +1338,7 @@ impl Desk {
 
     fn keep_sound(&mut self, h: Heard, spot: &Spot, tempo: &TempoMap) {
         if h.is_nothing() {
-            return self.complain("Nothing was recorded. Is the microphone allowed in System Settings?");
+            return self.complain(format!("Nothing was recorded. {}", ears::ALLOWED));
         }
         let name = self.fresh_sample_name("take");
         let hue = self.next_hue();
@@ -1293,6 +1347,9 @@ impl Desk {
         self.sel.clips = clips;
         if rounds > 1 {
             self.notice(format!("{rounds} rounds recorded; the last whole one is on the track"));
+        }
+        if let Some(more) = audio::after_take() {
+            self.notice(more);
         }
     }
 

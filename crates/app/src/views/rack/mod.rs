@@ -566,8 +566,7 @@ fn source(ui: &mut Ui, desk: &mut Desk, t: &Track, r: Rect) {
     let on = desk.singer() == Some(t.id);
     let at = rect(r.x + 6.0, r.y + 64.0, r.w - 12.0, 24.0);
     let b = Button::new(if on { "Hearing you" } else { "Hear me" }).id((t.id, "hear me")).solid().on(on).hue(hue);
-    let text = "Your microphone, live through these devices. Wear headphones, or it hears the speakers too.";
-    if b.tip_key("Hear yourself", text, "shift+h").show(ui, at).clicked {
+    if b.tip_key("Hear yourself", crate::views::arrange::heads::HEAR, "shift+h").show(ui, at).clicked {
         desk.hear_live(t.id);
     }
     ui.name("hear me", at);

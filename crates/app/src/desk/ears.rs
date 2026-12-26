@@ -9,7 +9,11 @@ use crate::audio::{self, Ears};
 
 /// Seconds of nothing but zeros after which something must be wrong.
 pub(super) const PATIENCE: f32 = 3.0;
-pub(super) const NOTHING: &str = "Nothing comes from the microphone. Is it allowed in System Settings, under Privacy?";
+pub(super) const ALLOWED: &str = if innards_host::WEB {
+    "Is the right one chosen in the browser, and allowed in the settings of the system?"
+} else {
+    "Is it allowed in System Settings, under Privacy?"
+};
 
 #[derive(Default)]
 pub(super) struct OwnEars {
@@ -35,14 +39,15 @@ impl Desk {
         let ears = match self.ears.on.take() {
             Some((_, ears)) => ears,
             None if self.is_offline() => None,
-            None => match Ears::open(self.studio.ear()) {
+            None => match Ears::open(self.studio.ear(), &self.library) {
                 Ok(e) => Some(e),
                 Err(e) => return self.complain(format!("Can't hear you: {}", audio::plain(&e))),
             },
         };
         self.ears = OwnEars { on: Some((track, ears)), waited: 0.0 };
         self.studio.hear(track);
-        if self.is_live() && self.output_name().to_lowercase().contains("speaker") {
+        // A browser doesn't say what it plays through.
+        if self.is_live() && (innards_host::WEB || self.output_name().to_lowercase().contains("speaker")) {
             self.notice("You are heard. Use headphones: the microphone also hears these speakers, and they can start to howl");
         }
     }
@@ -63,6 +68,7 @@ impl Desk {
     pub(super) fn follow_ears(&mut self, dt: f32) {
         let Some((track, ears)) = &self.ears.on else { return };
         let (track, gone) = (*track, ears.as_ref().is_some_and(Ears::is_gone));
+        let why = ears.as_ref().and_then(Ears::trouble).unwrap_or("the microphone is gone");
         let quiet = ears.as_ref().is_some_and(Ears::is_deaf);
         if self.p.track(track).is_none_or(|t| t.kind != TrackKind::Audio) {
             self.hear_nobody();
@@ -71,12 +77,12 @@ impl Desk {
             self.complain("The microphone was switched off, since it heard the speakers and began to howl. With headphones it can't");
         } else if gone {
             self.hear_nobody();
-            self.complain("The microphone is gone");
+            self.complain(format!("Can't hear you any more: {why}"));
         } else if quiet {
             let before = self.ears.waited;
             self.ears.waited += dt;
             if before < PATIENCE && self.ears.waited >= PATIENCE {
-                self.complain(NOTHING);
+                self.complain(format!("Nothing comes from the microphone. {ALLOWED}"));
             }
         }
     }

@@ -13,7 +13,7 @@ mod acts;
 mod blocks;
 mod clips;
 mod gesture;
-mod heads;
+pub(crate) mod heads;
 mod input;
 mod layout;
 mod light;

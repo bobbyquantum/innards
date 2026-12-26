@@ -21,7 +21,7 @@ use crate::time::{Duration, SystemTime, UNIX_EPOCH};
 pub const SMALL: u64 = 1 << 18;
 
 fn may_leave(p: &Path, len: u64) -> bool {
-    len > SMALL && p.extension().is_some_and(|e| e == "wav")
+    len > SMALL && p.extension().is_some_and(|e| e == "wav" || e == "sound")
 }
 
 /// What is below these is never stored: files on their way in or out.

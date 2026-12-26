@@ -176,6 +176,42 @@ fingers if its main pointer is coarse. What the page does itself:
   There is no browser zoom and no pull-to-refresh. Swipes from the edge belong
   to the system.
 
+## The microphone
+
+Nobody is asked before they record or press *Hear me* for the first time. Then
+`page/mic.js` asks the browser, and the recording begins by itself once there is a
+microphone, if that takes less than half a minute. It stays open for half a minute
+after the last use, since some browsers ask every time. All the processing that
+browsers have for telephone calls is switched off.
+
+`page/ear.js` runs on the audio thread, in the same context as the player, and sends
+pieces of 512 frames to the page with the time of the first one on the clock of the
+sound. From there on it is as on a Mac (`tape.rs`, `take.rs`): `fill` knows when each
+frame of the song will be heard, on the same clock, however far ahead it was made. Firefox
+can't join a microphone to a context with another sample rate, as with the light
+quality; then the microphone gets a context of its own, and the two clocks are compared.
+
+**The delay.** A browser says how long its sound takes to the ear, but hardly how long
+the microphone takes, and some say neither. The page assumes what `getSettings()`
+says, or 20 ms. *Measure* in the settings plays six chirps, listens for them, and finds
+the one delay that fits them all (`crates/app/src/chirps.rs`). What is more than the
+browser says itself is taken off every take from then on. It is kept for each
+microphone by name (`/library/microphones.txt`); other headphones may need another go,
+as the browser doesn't tell which ones they are.
+
+**Hearing yourself.** Through the devices of the track it takes as long as everything
+else here, a tenth of a second and more, too long to sing to. So the page passes the
+microphone straight to the speakers, plain, unless the settings say “With devices”.
+A howl is noticed in both cases.
+
+**Files.** The storage writes whole files, so a take is kept in parts of two seconds
+that never change once they are there. After a crash the last two or three seconds are
+missing.
+
+To try it without one, replace `navigator.mediaDevices.getUserMedia` before the page
+starts, by a stream that carries what the player puts out, some time later. With `?silent`
+the last gain before the speakers is 0, and everything before it is as always.
+
 ## Without a network
 
 Three seconds after the program runs, the page puts it aside in the browser's
@@ -253,7 +289,8 @@ build stops if the home folder is named anywhere in `dist/`.
   that innards on a Mac saves, too. “Open song” takes such a file, also in a
   zip file, and so does dropping it, or a folder with a song, on the page.
 * Exported audio is a download, with stems in one zip.
-* No microphone.
+* The microphone has to be allowed first, comes with a delay that nobody knows, and a
+  recording ends after ten minutes: see [The microphone](#the-microphone).
 * MIDI keyboards and controllers have to be allowed once: “Use MIDI keyboards” in
   the settings, or the same question when a knob is linked with a controller. The
   browser asks only then, and never for system exclusive messages. After that

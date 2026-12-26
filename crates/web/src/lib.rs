@@ -439,6 +439,55 @@ impl Studio {
         }
     }
 
+    // ---- the microphone ----
+
+    /// See `Way`: what has become of it, what it is called and how many
+    /// seconds the browser thinks that it is late.
+    pub fn mic_is(&mut self, what: u8, name: String, guess: f32) {
+        let way = audio::Way::ALL[(what as usize).min(audio::Way::ALL.len() - 1)];
+        let desk = &mut self.page.app.desk;
+        if let Some(why) = audio::microphone_is(way, name, guess, &desk.library) {
+            desk.complain(why);
+        }
+    }
+
+    /// Nobody wants it (0), somebody does (1), and wants to be heard by the
+    /// page (2).
+    pub fn mic_wish(&self) -> u8 {
+        let (wanted, plain) = audio::microphone_wish();
+        wanted as u8 + (wanted && plain) as u8
+    }
+
+    /// `when` is the time of the first frame, on the clock of [`fill`].
+    pub fn mic_heard(&mut self, when: f64, rate: f32, left: &[f32], right: &[f32]) {
+        audio::microphone_heard(when, rate, left, right);
+    }
+
+    /// The speakers feed it.
+    pub fn mic_howls(&mut self) {
+        audio::microphone_howls();
+    }
+
+    /// Something to play while it listens, once.
+    pub fn mic_chirps(&mut self) -> Option<Vec<f32>> {
+        audio::chirps()
+    }
+
+    /// What it heard, from the moment on when that began. `known`: seconds
+    /// from the page to the ear.
+    pub fn mic_measured(&mut self, heard: &[f32], rate: f32, known: f32) {
+        let desk = &mut self.page.app.desk;
+        match audio::measured(heard, rate, known, &desk.library) {
+            Ok(text) => desk.notice(text),
+            Err(why) => desk.complain(why),
+        }
+    }
+
+    /// A take of it goes on.
+    pub fn is_taping(&self) -> bool {
+        self.page.app.desk.is_taping()
+    }
+
     // ---- the page is going away ----
 
     pub fn is_dirty(&self) -> bool {
