@@ -216,18 +216,23 @@ impl Shell {
             self.desk.toggle_play();
         }
         ui.name("Play / stop", at);
+        let at = square(x.take_left(42.0));
+        self.record_button(ui, at);
         self.clock(ui, x.take_left(92.0));
 
         let at = square(x.take_right(42.0));
         let b = Button::icon(Icon::Menu).id("small menu button").tip("More", "");
         let more = b.show(ui, at);
         ui.name("Menu", at);
-        let undo = self.desk.can_undo().is_some();
-        let at = square(x.take_right(42.0));
-        if Button::icon(Icon::Undo).enabled(undo).tip("Undo", "Also a tap with two fingers.").show(ui, at).clicked {
-            self.desk.undo();
+        // The narrowest phones do without: a tap with two fingers does it too.
+        if x.w > 42.0 + 56.0 {
+            let undo = self.desk.can_undo().is_some();
+            let at = square(x.take_right(42.0));
+            if Button::icon(Icon::Undo).enabled(undo).tip("Undo", "Also a tap with two fingers.").show(ui, at).clicked {
+                self.desk.undo();
+            }
+            ui.name("Undo", at);
         }
-        ui.name("Undo", at);
         x = x.inset_xy(6.0, 0.0);
         let name = match self.desk.place() {
             Place::Song => self.desk.p.name.clone(),

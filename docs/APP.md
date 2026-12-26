@@ -179,8 +179,9 @@ toasts turn "Double-click" into "Double-tap" by themselves, others do with
 
 `shell/small.rs` is the frame on phones, for windows below 640 by 480: one thing
 at a time (song, devices, clip, mixer, home) with a bar at the bottom, or at the
-side when the phone lies. The arrangement has narrow heads there; a tap brings
-out the controls of a track. Anything larger has the full frame.
+side when the phone lies. Its top bar keeps play, record, the clock, the name and
+undo; the rest of the transport is in the menu. The arrangement has narrow heads
+there; a tap brings out the controls of a track. Anything larger has the full frame.
 
 `innards shot … --touch --size 412x915` shows it, with `--do tap:NAME`,
 `taps:NAME` (twice), `hold:NAME`, `finger:A>B` (a swipe), `pull:A>B` (hold, then

@@ -1307,7 +1307,7 @@ impl Desk {
     /// `on`: in the undo step just made, which has the moves of the take.
     fn keep_notes(&mut self, track: u64, notes: Vec<Note>, from: Tick, on: bool) {
         if notes.is_empty() {
-            return self.notice("No notes were played");
+            return self.notice("No notes were played. For your voice, select an audio track first");
         }
         let (start, len, mut notes) = take::whole_bars(notes, from, self.p.bar());
         let hue = self.next_hue();

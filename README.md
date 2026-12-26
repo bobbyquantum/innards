@@ -181,8 +181,10 @@ so it never needs the pack again.
 them while you sing: tuning, an amp, or `puppet`, which makes another singer do
 what you do. Wear headphones. If the speakers feed the microphone and it howls,
 innards switches it off. Recording keeps your voice as it was, and the devices
-stay changeable. In a browser you hear yourself without the devices, since they would
-take too long there; the settings have the choice.
+stay changeable. The red button beside play records: your voice on an audio
+track, the notes you play on an instrument. In a browser you hear yourself
+without the devices, since they would take too long there; the settings have the
+choice.
 
 In a browser a card tells how late you hear yourself and whether your computer keeps
 up. Let innards *Measure* your microphone once, there or in the settings. Browsers

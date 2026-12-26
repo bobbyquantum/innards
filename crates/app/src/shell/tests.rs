@@ -80,6 +80,29 @@ fn counting_in_is_chosen_and_seen_in_the_top_bar() {
 }
 
 #[test]
+fn the_record_button_is_beside_play_on_every_screen() {
+    let (mut shell, mut h) = home("record", 0);
+    shell.desk.open(fixture::song(), None);
+    let t = shell.desk.p.tracks[0].id;
+    shell.desk.select_track(t);
+    for (w, tall) in [(1440, 900), (820, 1100), (390, 800), (320, 600), (800, 360)] {
+        h.resize(w, tall);
+        settle(&mut shell, &mut h);
+        let (play, record) = (at(&h, "Play / stop"), at(&h, "Record"));
+        assert!(record.x >= play.right() && record.x < play.right() + 12.0, "{w}: {play:?} {record:?}");
+        assert!(at(&h, "song name").w >= 40.0, "{w}");
+        // A click starts it, another one ends it.
+        h.click(record.center()).frame(&mut shell);
+        assert!(shell.desk.is_recording(), "{w}");
+        shell.desk.run(0.2);
+        h.wait(200).frame(&mut shell);
+        h.click(record.center()).frame(&mut shell);
+        assert!(!shell.desk.is_recording(), "{w}");
+        shell.desk.stop();
+    }
+}
+
+#[test]
 fn the_keyboard_reaches_everything_at_home() {
     let (mut shell, mut h) = home("keys", 3);
     // The first arrow goes to the first film, then one to the right.

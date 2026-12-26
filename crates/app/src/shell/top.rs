@@ -1,7 +1,7 @@
 //! The bar at the top: song, transport, clock, levels.
 
-use innards_song::{MASTER, PPQ, SCALES};
-use innards_ui::theme::{self, NEUTRAL};
+use innards_song::{MASTER, PPQ, SCALES, TrackKind};
+use innards_ui::theme;
 use innards_ui::widgets::{Button, Level, Meter, NumberField, Palette, Unit, ValueRange};
 use innards_ui::{Align, Icon, Rect, Response, Sense, Tip, Ui, rect, vec2};
 
@@ -115,8 +115,7 @@ impl Shell {
 
     /// `cell` gives the next place, so wide.
     pub(super) fn transport_buttons(&mut self, ui: &mut Ui, cell: &mut dyn FnMut(f32) -> Rect) {
-        let (playing, recording) = (self.desk.playing(), self.desk.is_recording());
-
+        let playing = self.desk.playing();
         let b = Button::icon(Icon::Rewind).tip_key("To the start", "", "enter");
         if b.show(ui, cell(30.0)).clicked {
             self.desk.locate(0);
@@ -128,18 +127,7 @@ impl Shell {
         if play.show(ui, at).clicked {
             self.desk.toggle_play();
         }
-        let at = cell(30.0);
-        let red = theme::Hue { base: theme::DYE, ..NEUTRAL };
-        let tip = "Notes on an instrument track, the microphone on an audio track, and every knob, fader and wheel you move meanwhile.";
-        let waits = self.desk.is_about_to_record();
-        if Button::icon(Icon::Record).on(recording || waits).hue(red).tip_key("Record", tip, "r").show(ui, at).clicked {
-            self.desk.record();
-        }
-        if recording {
-            let at_beat = self.desk.counting().map_or(self.desk.now(), |left| -left);
-            let beat = (at_beat / PPQ as f64).rem_euclid(1.0) as f32;
-            ui.p.with_glow(1.5, |p| p.ring(at.center(), 9.0 + beat * 5.0, 1.2, theme::DYE.alpha(0.8 * (1.0 - beat))));
-        }
+        self.record_button(ui, cell(34.0));
         let looping = Button::icon(Icon::Loop).on(self.desk.p.loop_on);
         if looping.tip_key("Loop", "Drag over the ruler to set the range.", "l").show(ui, cell(30.0)).clicked {
             self.desk.toggle_loop();
@@ -154,6 +142,36 @@ impl Shell {
         }
         let at = cell(COUNT_W - 3.0);
         self.count_in(ui, Rect { x: at.x - 3.0, ..at });
+    }
+
+    /// Red at all times, so that nobody has to look for it. Filled while it
+    /// records, with a ring on every beat.
+    pub(super) fn record_button(&mut self, ui: &mut Ui, at: Rect) {
+        let recording = self.desk.is_recording();
+        let on = recording || self.desk.is_about_to_record();
+        let track = self.desk.sel.track.and_then(|t| self.desk.p.track(t));
+        let what = match track.map(|t| (t.kind, &t.name)) {
+            _ if on => "Once more ends it. What was recorded stays on the track.".into(),
+            Some((TrackKind::Instrument, name)) => format!("The notes you play, on \u{201c}{name}\u{201d}, and every knob you move meanwhile."),
+            Some((TrackKind::Audio, name)) => format!("The microphone, on \u{201c}{name}\u{201d}, and every knob you move meanwhile."),
+            _ => "First select a track: an instrument for notes, an audio track for the microphone.".into(),
+        };
+        let b = Button::icon(Icon::Record).on(on).solid().hue(theme::DYE_HUE);
+        let resp = b.tip_key("Record", &what, "r").show(ui, at);
+        ui.name("Record", at);
+        if !on {
+            let size = if at.h < 34.0 { 20.0 } else { 24.0 };
+            let c = ui.hover_mix(&resp, theme::DYE.alpha(0.9), theme::DYE);
+            ui.p.icon(Icon::Record, at.center(), size, c);
+        }
+        if resp.clicked {
+            self.desk.record();
+        }
+        if recording {
+            let at_beat = self.desk.counting().map_or(self.desk.now(), |left| -left);
+            let beat = (at_beat / PPQ as f64).rem_euclid(1.0) as f32;
+            ui.p.with_glow(1.5, |p| p.ring(at.center(), at.h * 0.5 + beat * 6.0, 1.2, theme::DYE.alpha(0.8 * (1.0 - beat))));
+        }
     }
 
     /// Beside the metronome: how many bars of it come before a recording.
@@ -514,7 +532,7 @@ pub(super) fn readout_w(n: usize) -> f32 {
     CELLS[..n].iter().sum()
 }
 /// Its buttons, the count-in and the readout.
-const TRANSPORT_W: f32 = 6.0 * 33.0 + COUNT_W + 15.0 + CELLS[0] + CELLS[1] + CELLS[2] + CELLS[3];
+const TRANSPORT_W: f32 = 6.0 * 33.0 + 4.0 + COUNT_W + 15.0 + CELLS[0] + CELLS[1] + CELLS[2] + CELLS[3];
 fn transport_w(cells: usize) -> f32 {
     TRANSPORT_W - readout_w(CELLS.len()) + readout_w(cells)
 }
