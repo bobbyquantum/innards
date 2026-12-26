@@ -21,7 +21,7 @@ const LOADED = 15000;
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 addEventListener('install', () => skipWaiting());
-addEventListener('activate', (e) => e.waitUntil(OFF ? leave() : clients.claim()));
+addEventListener('activate', (e) => e.waitUntil(OFF ? leave() : claim()));
 
 addEventListener('fetch', (e) => {
   const at = new URL(e.request.url);
@@ -36,6 +36,10 @@ addEventListener('fetch', (e) => {
   const version = at.pathname.startsWith(HOME.pathname) && /^([0-9a-f]{16})\//.exec(at.pathname.slice(HOME.pathname.length))?.[1];
   if (version) e.respondWith(file(e.request, version));
 });
+
+// Firefox asks every thread of a page whether it has heard, and those that make
+// sound never answer. Until this is over, all that the page wants has to wait.
+const claim = () => Promise.race([clients.claim(), pause(500)]);
 
 // The page as the server has it now, or else the last one that is whole.
 async function page(at) {
