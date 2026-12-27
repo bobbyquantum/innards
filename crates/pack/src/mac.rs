@@ -65,7 +65,9 @@ pub fn build(root: &Path) -> Result<()> {
     ensure!(said.status.success(), "it doesn't start: {}", String::from_utf8_lossy(&said.stderr));
 
     let image = out.join(format!("innards-{version}.dmg"));
-    pack(&app, &image, &work)?;
+    // Apple's rules are met only with a login there, see `notarise`.
+    let trusted = signer.is_some() && env::var(NOTARY).is_ok_and(|s| !s.is_empty());
+    pack(&app, &image, &work, !trusted)?;
     let mut known = false;
     if let Some(s) = &signer {
         run("codesign", &["--force", "--timestamp", "--sign", s], &[&image])?;
@@ -159,8 +161,11 @@ fn notarise(image: &Path) -> Result<bool> {
     Ok(true)
 }
 
+/// What helps where macOS refuses to open it.
+const HELP: &str = "If it won't open.txt";
+
 /// The image with the app and the way to Applications.
-fn pack(app: &Path, image: &Path, work: &Path) -> Result<()> {
+fn pack(app: &Path, image: &Path, work: &Path, help: bool) -> Result<()> {
     let folder = work.join("image");
     fs::create_dir_all(&folder)?;
     // Keeps all that belongs to a Mac file.
@@ -169,7 +174,13 @@ fn pack(app: &Path, image: &Path, work: &Path) -> Result<()> {
     std::os::unix::fs::symlink("/Applications", folder.join("Applications"))?;
     let (w, h) = finder::WINDOW;
     let y = h / 2 - 20;
-    fs::write(folder.join(".DS_Store"), finder::layout(&[("innards.app", (w / 4, y)), ("Applications", (w * 3 / 4, y))])?)?;
+    let mut things = vec![("innards.app", (w / 4, y)), ("Applications", (w * 3 / 4, y))];
+    if help {
+        fs::write(folder.join(HELP), include_str!("wont-open.txt"))?;
+        things.push((HELP, (w / 2, h - 10 + finder::ICON / 2)));
+    }
+    let room = if help { finder::ICON + 40 } else { 0 };
+    fs::write(folder.join(".DS_Store"), finder::layout(h + room, &things)?)?;
     let _ = fs::remove_file(image);
     let args = ["create", "-quiet", "-volname", "innards", "-fs", "HFS+", "-format", "ULMO", "-srcfolder"];
     run("hdiutil", &args, &[&folder, image])?;

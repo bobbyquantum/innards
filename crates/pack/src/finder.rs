@@ -51,9 +51,9 @@ impl Record {
     }
 }
 
-/// A window with these things in it, each with the middle of its icon.
-pub fn layout(things: &[(&str, (u32, u32))]) -> Result<Vec<u8>> {
-    let (w, h) = WINDOW;
+/// A window of this height with these things in it, each with the middle of its icon.
+pub fn layout(h: u32, things: &[(&str, (u32, u32))]) -> Result<Vec<u8>> {
+    let w = WINDOW.0;
     let window = format!(
         "<dict><key>ContainerShowSidebar</key><false/><key>ShowSidebar</key><false/><key>ShowStatusBar</key><false/>\
          <key>ShowTabView</key><false/><key>ShowToolbar</key><false/><key>ShowPathbar</key><false/>\
@@ -180,7 +180,7 @@ mod tests {
     #[test]
     #[cfg(target_os = "macos")]
     fn a_window_can_be_read_back() {
-        let d = layout(&[("innards.app", (150, 160)), ("Applications", (410, 160))]).unwrap();
+        let d = layout(360, &[("innards.app", (150, 160)), ("Applications", (410, 160))]).unwrap();
         assert_eq!((number(&d, 0), &d[4..8]), (1, &b"Bud1"[..]));
         let d = &d[4..];
         let list = number(d, 4);

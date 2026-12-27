@@ -83,5 +83,5 @@ everybody should get is marked as a pre-release.
 `notes.md` is the new part of `CHANGES.md`. If `cargo mac` said that the app is only
 for Apple silicon, the notes have to say so, too: “For Macs with Apple silicon (M1 or
 later)”, or people with an Intel Mac download something that doesn't start. If the image isn't signed by Apple's rules,
-add how to open it (from the README), or people will think it is broken. Change the
+add how to open it (from the README; the image has it as a text file, too), or people will think it is broken. Change the
 name of the image in the README.

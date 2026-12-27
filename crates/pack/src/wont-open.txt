@@ -1,0 +1,19 @@
+If macOS won't open innards
+===========================
+
+macOS can't check innards, because it isn't signed with a paid Apple account.
+So the first time, it only offers to throw it away. Nothing is broken.
+
+1. Drag innards into Applications, and open it there.
+2. macOS says that it can't check it. Press "Done", not "Move to Bin".
+3. Open System Settings, then Privacy & Security. Scroll down to where innards
+   is named, and press "Open Anyway". macOS may ask once more, and for your
+   password.
+
+That is needed once for each version. After that it opens like anything else.
+
+If you'd rather not, innards runs in a browser, too, with nothing to install:
+https://innards.quantum.observer
+
+Where it comes from, with all of its source code:
+https://github.com/BobbyQuantum/innards

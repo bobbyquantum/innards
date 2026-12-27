@@ -26,7 +26,8 @@ Mac, use the page in a browser.
 2. Open innards. If the image wasn't signed with a paid Apple account, macOS says
    that it can't check it, and only offers to throw it away. Press *Done*.
 3. Go to *System Settings → Privacy & Security*, scroll down to where innards is
-   named, and press *Open Anyway*. That is needed once for each version.
+   named, and press *Open Anyway*. That is needed once for each version. The image
+   has these steps in it, too.
 
 After that a double-click on a song or a transplant opens it, and so does dropping
 it on the icon in the Dock. If innards ever fails to start, `Library/Logs/innards.log` says why.
