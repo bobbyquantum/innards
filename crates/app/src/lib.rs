@@ -29,6 +29,8 @@ pub mod recovery;
 mod saving;
 pub mod shell;
 #[cfg(not(target_family = "wasm"))]
+pub mod film;
+#[cfg(not(target_family = "wasm"))]
 pub mod shot;
 pub mod sung;
 #[cfg(test)]

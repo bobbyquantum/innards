@@ -324,6 +324,10 @@ place headlessly with audio running so that signals are alive. Look at the
 pictures. `--do "cc:21>40,41,42"` turns a knob on a controller that isn't there.
 Drive interactions with `innards_ui::Headless` in tests.
 
+`innards film SONG OUT.mp4 [--from S --seconds S]` films the visualiser: every
+picture takes as long as it needs, and shows what is heard at its moment. So
+nothing on the stage may go by the real time, only by `ui.time()` and `ui.dt()`.
+
 ## Rules for views
 
 * Everything needed is on `Desk`: `desk.p` (project), `desk.now()` (smooth

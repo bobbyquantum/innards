@@ -107,11 +107,9 @@ impl Offscreen {
         );
         self.renderer.queue.submit([enc.finish()]);
         let data = read_buffer(device, &buf)?;
-        Ok(data
-            .chunks(row as usize)
-            .flat_map(|r| &r[..(w * 4) as usize])
-            .copied()
-            .collect())
+        let mut out = Vec::with_capacity((w * h * 4) as usize);
+        data.chunks(row as usize).for_each(|r| out.extend_from_slice(&r[..(w * 4) as usize]));
+        Ok(out)
     }
 }
 

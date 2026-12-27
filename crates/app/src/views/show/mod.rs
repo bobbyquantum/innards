@@ -35,6 +35,8 @@ const WAVE: usize = 64;
 #[derive(Default)]
 pub struct Show {
     on: bool,
+    /// It is being filmed: nobody is there to need the controls.
+    filmed: bool,
     /// Where the desk was; whoever goes elsewhere leaves.
     moves: u64,
     /// The window filled the screen before us.
@@ -59,6 +61,10 @@ pub struct Show {
 impl Show {
     pub fn open(&mut self) {
         *self = Self { on: true, ..Self::default() };
+    }
+
+    pub fn film(&mut self) {
+        *self = Self { on: true, filmed: true, ..Self::default() };
     }
 
     pub fn toggle(&mut self, ui: &mut Ui) {
@@ -290,6 +296,9 @@ impl Show {
     }
 
     fn controls(&mut self, ui: &mut Ui, desk: &mut Desk, r: Rect, tapped: bool, map: &innards_song::TempoMap) {
+        if self.filmed {
+            return;
+        }
         let time = ui.time();
         let pointer = ui.pointer();
         let moved = pointer.is_some_and(|a| self.was.is_none_or(|b| a.distance(b) > 1.5));

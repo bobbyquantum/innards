@@ -229,7 +229,11 @@ song loses its sounds, audio clips and the automation of devices.
 ./target/release/innards midi synthwave out.mid
 ./target/release/innards devices prism
 ./target/release/innards shot song out.png --demo funk --at 30
+./target/release/innards film mouths out.mp4
 ```
+
+`film` makes a video of the visualiser with the song's sound, and needs
+[ffmpeg](https://ffmpeg.org) for it.
 
 `innards help` explains the rest.
 

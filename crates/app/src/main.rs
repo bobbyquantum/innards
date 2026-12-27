@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use innards::parts::nodeface;
-use innards::{Desk, Shell, cli, mishap, shot};
+use innards::{Desk, Shell, cli, film, mishap, shot};
 use innards_ui::{App, WindowOptions, run_window};
 
 fn main() -> std::process::ExitCode {
@@ -32,6 +32,7 @@ fn start() -> Result<()> {
         ["midi", ..] => cli::midi(&args[1..]),
         ["rehearse", ..] => cli::rehearse(&args[1..]),
         ["shot", ..] => shot::command(&args[1..]),
+        ["film", ..] => film::command(&args[1..]),
         [_, ..] if args.iter().all(|a| Path::new(a).exists()) => {
             // They are remembered, and the next start may be from elsewhere.
             window(&args.iter().map(std::path::absolute).collect::<Result<Vec<_>, _>>()?)

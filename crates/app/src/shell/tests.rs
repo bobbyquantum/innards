@@ -1035,6 +1035,18 @@ fn the_visualiser_opens_plays_and_lets_go() {
     assert_eq!((shell.show.is_on(&shell.desk), shell.desk.place()), (false, &Place::Mixer));
 }
 
+/// No controls in a video, not even at its beginning.
+#[test]
+fn a_filmed_song_plays_without_controls() {
+    let (mut shell, mut h) = on_stage("film", 1280, 720, false);
+    shell.show.film();
+    for _ in 0..5 {
+        play(&mut shell, &mut h, 0.2);
+        assert!(shell.show.is_on(&shell.desk) && shell.desk.playing());
+        assert!(h.find("Leave visualiser").is_none() && h.find("song position").is_none());
+    }
+}
+
 #[test]
 fn a_tap_brings_the_controls_of_the_visualiser() {
     let (mut shell, mut h) = on_stage("stage-touch", 412, 880, true);

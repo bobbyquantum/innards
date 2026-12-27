@@ -33,6 +33,7 @@ innards — music studio with guts
                                    tell how close it comes to dropouts
       --bars FROM TO               as above
   innards shot PLACE OUT.png       picture of the interface (see innards shot --help)
+  innards film SONG OUT.mp4        video of the visualiser (see innards film --help)
 ";
 
 /// What to say to arguments that make no sense.
