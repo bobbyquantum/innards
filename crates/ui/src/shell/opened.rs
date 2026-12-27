@@ -26,7 +26,7 @@ unsafe extern "C" {
 ///
 /// # Safety
 /// `R` has to be what that method returns, and no larger than a pointer.
-unsafe fn ask<R>(of: *mut c_void, name: &CStr) -> R {
+pub(super) unsafe fn ask<R>(of: *mut c_void, name: &CStr) -> R {
     // SAFETY: the caller vouches for the signature.
     unsafe {
         let send: extern "C" fn(*mut c_void, *const c_void) -> R = std::mem::transmute(objc_msgSend as *const c_void);

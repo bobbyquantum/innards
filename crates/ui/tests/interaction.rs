@@ -455,3 +455,30 @@ fn text_of_several_lines() {
     show(&mut h, &mut text);
     assert!(text.ends_with("Three"));
 }
+
+/// Whatever is dragged in the title bar, the window doesn't come along.
+#[test]
+fn only_the_empty_part_of_the_bar_moves_the_window() {
+    let mut bpm = 120.0;
+    let mut h = headless();
+    let mut app = View(|ui: &mut Ui| {
+        ui.window_drag_area(rect(0.0, 0.0, 800.0, 44.0));
+        NumberField::new("Tempo").show(ui, rect(100.0, 8.0, 80.0, 28.0), &mut bpm);
+    });
+    let mut at = |x: f32, y: f32| {
+        h.move_to((x, y)).frame(&mut app);
+        while h.wants_redraw() {
+            h.wait(20).frame(&mut app);
+        }
+        h.holds_window()
+    };
+    assert!(!at(400.0, 20.0), "the empty bar");
+    assert!(at(140.0, 20.0), "the tempo");
+    assert!(!at(400.0, 20.0), "back on the bar");
+    assert!(!at(140.0, 300.0), "below");
+    // Still held while it is dragged.
+    at(140.0, 20.0);
+    h.press(MouseButton::Primary);
+    h.move_to((170.0, 10.0)).frame(&mut app);
+    assert!(h.holds_window());
+}

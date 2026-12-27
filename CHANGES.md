@@ -11,6 +11,7 @@ date, and one line for each thing worth knowing. Newest first.
 - **Save, beside the name.** The top bar has a Save button, and an arrow next to it for “Save as…”, exporting and the name of the song.
 - **Recent songs have their new names.** A renamed song kept its old name on the start page.
 - **Wide devices fit.** An instrument wider than the window is shown whole where possible, and scrolls sideways where not.
+- **The window stays put.** Dragging the tempo, or anything else in the top bar, no longer moves the window on a Mac.
 - **Stricter with files from others.** The wiring of a song is checked more closely before it makes a sound.
 
 ## 0.9.3

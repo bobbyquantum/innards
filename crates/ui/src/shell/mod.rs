@@ -5,6 +5,9 @@
 mod awake;
 #[cfg(not(target_family = "wasm"))]
 mod headless;
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub mod handle;
 #[cfg(target_family = "wasm")]
 pub mod page;
 #[cfg(target_os = "macos")]

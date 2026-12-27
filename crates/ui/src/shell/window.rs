@@ -63,6 +63,9 @@ struct Shell<'a> {
     mods: ModifiersState,
     wake_at: Option<Instant>,
     ime_on: bool,
+    /// It stays where it is, see `handle.rs`.
+    #[cfg(target_os = "macos")]
+    held: bool,
     title: String,
     cursor: Cursor,
     awake: Awake,
@@ -98,6 +101,8 @@ pub fn run_window(app: &mut dyn App, options: WindowOptions) -> Result<()> {
         mods: ModifiersState::empty(),
         wake_at: None,
         ime_on: false,
+        #[cfg(target_os = "macos")]
+        held: false,
         cursor: Cursor::Default,
         awake: Awake::default(),
         dropped: Vec::new(),
@@ -178,6 +183,12 @@ impl Shell<'_> {
 
     /// Carry out what the frame asked of the window.
     fn obey(&mut self, el: &ActiveEventLoop, window: &Window) {
+        // Not while a button is down: what has begun goes on.
+        #[cfg(target_os = "macos")]
+        if self.driver.ui.out.hold_window != self.held && !self.driver.ui.pointer_down() {
+            self.held = !self.held;
+            crate::shell::handle::set_movable(window, !self.held);
+        }
         let out = &mut self.driver.ui.out;
         if out.quit {
             el.exit();

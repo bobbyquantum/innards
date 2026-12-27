@@ -1,6 +1,6 @@
 //! "Quit" must ask the app instead of ending the program, and files that the
-//! system wants opened must arrive. No window opens: the event loop is made
-//! but never runs.
+//! system wants opened must arrive, and a window must hold still when told to.
+//! None is ever seen: the event loop is made but never runs.
 
 #[cfg(target_os = "macos")]
 fn main() {
@@ -9,7 +9,7 @@ fn main() {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use innards_ui::Waker;
-    use innards_ui::shell::{opened, quit};
+    use innards_ui::shell::{handle, opened, quit};
 
     #[link(name = "objc")]
     unsafe extern "C" {
@@ -18,7 +18,7 @@ fn main() {
         fn objc_msgSend();
     }
 
-    let _loop = winit::event_loop::EventLoop::<()>::with_user_event().build().expect("event loop");
+    let events = winit::event_loop::EventLoop::<()>::with_user_event().build().expect("event loop");
     let woken = Arc::new(AtomicBool::new(false));
     let w = woken.clone();
     assert!(quit::catch(Waker::new(move || w.store(true, Ordering::Relaxed))), "can't catch quitting");
@@ -57,6 +57,19 @@ fn main() {
         assert_eq!(opened::take(), [std::path::PathBuf::from("/tmp/Größe 5 %.innards")]);
         assert!(opened::take().is_empty());
         println!("files arrive: ok");
+
+        #[allow(deprecated)]
+        let window = events.create_window(winit::window::Window::default_attributes().with_visible(false)).expect("window");
+        let all = get(app, sel_registerName(c"windows".as_ptr()));
+        let first = get(all, sel_registerName(c"firstObject".as_ptr()));
+        let is: extern "C" fn(*mut c_void, *const c_void) -> bool = std::mem::transmute(objc_msgSend as *const c_void);
+        let movable = || is(first, sel_registerName(c"isMovable".as_ptr()));
+        assert!(!first.is_null() && movable());
+        handle::set_movable(&window, false);
+        assert!(!movable());
+        handle::set_movable(&window, true);
+        assert!(movable());
+        println!("the window holds still: ok");
 
         send(app, sel_registerName(c"terminate:".as_ptr()), std::ptr::null_mut());
         assert!(quit::wanted() && woken.load(Ordering::Relaxed) && !quit::wanted());

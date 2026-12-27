@@ -97,6 +97,9 @@ pub(crate) struct Output {
     pub title: Option<String>,
     pub quit: bool,
     pub drag_window: bool,
+    /// The pointer is on something in the title bar that is no handle for the
+    /// window.
+    pub hold_window: bool,
     pub zoom_window: bool,
     /// Fill the screen, or no longer.
     pub full_screen: Option<bool>,
@@ -578,6 +581,8 @@ impl Ui {
     pub fn window_drag_area(&mut self, r: Rect) {
         let id = self.id("window drag area");
         let resp = self.interact(id, r, Sense::CLICK);
+        let free = resp.hovered || self.pointer().is_none_or(|p| !r.contains(p) || self.titlebar.contains(p));
+        self.out.hold_window = !free;
         if resp.double_clicked {
             self.out.zoom_window = true;
         } else if resp.pressed {

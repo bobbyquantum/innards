@@ -323,6 +323,10 @@ impl Headless {
     pub fn wants_full_screen(&self) -> Option<bool> {
         self.driver.ui.out.full_screen
     }
+    /// Would the window stay where it is if something were dragged now?
+    pub fn holds_window(&self) -> bool {
+        self.driver.ui.out.hold_window
+    }
     /// As in a browser that offers to install the page.
     pub fn can_install(&mut self, yes: bool) {
         self.driver.ui.set_can_install(yes);
