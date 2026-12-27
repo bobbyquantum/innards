@@ -524,6 +524,44 @@ impl Program {
                     if l.slots as usize * MAX_VOICES > self.scratch.len() {
                         return Err("loop scratch too small".into());
                     }
+                    self.validate_loop(l)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Nothing in a loop may name a slot, a memory or a kernel it doesn't
+    /// have: that would stop the sound in the middle of a song.
+    fn validate_loop(&self, l: &LoopBlock) -> Result<(), String> {
+        let slot = |s: u32, n: u32| if s as u64 + n as u64 > l.slots as u64 { Err("loop slot out of range".to_string()) } else { Ok(()) };
+        let named = l.loads.iter().chain(&l.stores).chain(&l.views).map(|x| x.0);
+        for s in named.chain(l.consts.iter().map(|x| x.0)) {
+            slot(s, 1)?;
+        }
+        for d in &l.delays {
+            slot(d.out, 1)?;
+            slot(d.input, 1)?;
+            if l.chained {
+                slot(d.tmp, 1)?;
+            }
+            if d.state as usize + if d.poly { self.voices } else { 1 } > self.state.len() {
+                return Err("loop delay state out of range".into());
+            }
+        }
+        for op in &l.ops {
+            match op {
+                LoopOp::Op { dst, a, b, c, .. } => [dst, a, b, c].into_iter().try_for_each(|s| slot(*s, 1))?,
+                LoopOp::Sum { dst, src } => [dst, src].into_iter().try_for_each(|s| slot(*s, 1))?,
+                LoopOp::Kernel { node, ins, dst, nouts, .. } => {
+                    ins.iter().try_for_each(|s| slot(*s, 1))?;
+                    slot(*dst, *nouts)?;
+                    if ins.len() > MAX_INPUTS || *nouts as usize > MAX_OUTPUTS {
+                        return Err("too many kernel ports in a loop".into());
+                    }
+                    if *node as usize >= self.kernels.len() {
+                        return Err("loop kernel out of range".into());
+                    }
                 }
             }
         }

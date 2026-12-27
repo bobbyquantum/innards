@@ -5,22 +5,25 @@
 //! waveforms, and what the singers' mouths do.
 
 mod cast;
+mod insides;
+mod machine;
 mod score;
 mod stage;
+mod tour;
 mod words;
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use innards_engine::Patch;
 use innards_song::PPQ;
 use innards_ui::widgets::Button;
-use innards_ui::{Align, Cursor, Icon, Key, Paint, Rect, Sense, Transform, Ui, Vec2, rect, smoothstep, theme, vec2};
+use innards_ui::{Align, Cursor, Icon, Key, Paint, Rect, Sense, Ui, Vec2, lerp, rect, smoothstep, theme, vec2};
 
 use crate::desk::Desk;
 use crate::parts::ear::Ear;
 use crate::parts::peaks::PeakCache;
-use crate::parts::plate::wiring::{Wiring, level as normal};
+use crate::parts::plate::wiring::level as normal;
+use insides::Insides;
 use score::Score;
 use stage::{Eye, Floor, Live};
 
@@ -40,8 +43,10 @@ pub struct Show {
     songs: Option<u64>,
     cast: cast::Cast,
     beams: HashMap<u64, [f32; 2]>,
-    /// The leading instrument opened up, and those before it on their way out.
-    insides: Vec<Inside>,
+    /// The instruments, opened up.
+    insides: Insides,
+    /// The beams make room for them, 0..1.
+    low: f32,
     peaks: PeakCache,
     /// When somebody last touched anything.
     awake: f64,
@@ -49,17 +54,6 @@ pub struct Show {
     light: Option<theme::Hue>,
     since: Option<f64>,
     was: Option<Vec2>,
-}
-
-/// Size of a wiring before it is made larger.
-const BOARD: Vec2 = vec2(430.0, 200.0);
-
-struct Inside {
-    device: u64,
-    patch: Arc<Patch>,
-    wiring: Wiring,
-    at: Vec<Vec2>,
-    seen: f32,
 }
 
 impl Show {
@@ -134,7 +128,9 @@ impl Show {
         let simple = r.w.min(r.h) < 480.0;
 
         // Where everything is. The words need two rows on a narrow screen.
-        let front = r.y + r.h * if tall { 0.80 } else { 0.885 };
+        // Without any, there is more room for everything else.
+        let bare = !tall && self.score.lines.is_empty();
+        let front = r.y + r.h * if tall { 0.80 } else if bare { 0.95 } else { 0.885 };
         let eye = Eye::new(r, front, r.h * if tall { 0.30 } else { 0.38 });
         let bar = map.seconds(desk.p.bar() as f64) as f32;
         let mut ahead = bar * 2.0;
@@ -145,7 +141,7 @@ impl Show {
             ahead *= 2.0;
         }
         let score = std::mem::take(&mut self.score);
-        let floor = Floor { eye, score: &score, now, ahead: ahead.max(1.0), tall: r.h * if tall { 0.22 } else { 0.36 }, simple };
+        let floor = Floor { eye, score: &score, now, ahead: ahead.max(1.0), tall: r.h * lerp(if tall { 0.22 } else { 0.36 }, if tall { 0.16 } else { 0.21 }, self.low), simple };
 
         // What is heard of every lane.
         let dt = ui.dt();
@@ -166,7 +162,8 @@ impl Show {
                 let of = l.device.zip(desk.p.track(l.track).and_then(|t| t.instrument.as_ref()).and_then(|d| output(&d.patch)));
                 if let Some((device, signal)) = of {
                     let mut x = [0.0f32; WAVE * 6];
-                    has[i] = desk.probe(device, signal, &mut x);
+                    // The engine takes one list per device.
+                    has[i] = if self.insides.has(device) { self.insides.wave(device, &mut x) } else { desk.probe(device, signal, &mut x) };
                     if has[i] {
                         normal(&mut x);
                         for (w, x) in waves[i].iter_mut().zip(x.iter().step_by(6)) {
@@ -185,7 +182,8 @@ impl Show {
 
         ui.p.film(r);
         let singer = cast::front(&score, now);
-        if let Some(to) = singer.or_else(|| score.leader(now)).map(|i| score.lanes[i].hue) {
+        let tick = map.tick(now as f64);
+        if let Some(to) = singer.or_else(|| score.turn(tick).map(|t| t.lane)).map(|i| score.lanes[i].hue) {
             let k = 1.0 - (-2.5 * dt).exp();
             let was = self.light.unwrap_or(to);
             self.light = Some(theme::Hue { base: was.base.mix(to.base, k), ..to });
@@ -210,9 +208,12 @@ impl Show {
         }
         floor.notes(&mut ui.p);
 
-        self.insides(ui, desk, &score, now, singer.is_some(), r, tall);
+        let scene = insides::Scene { score: &score, live: &live, now, tick, shot: map.seconds(score.shot as f64) as f32, sung: singer.is_some() };
+        let room = insides::Room::new(r, tall, simple, bare);
+        let shown = self.insides.show(ui, desk, &scene, &room);
+        self.low += (if shown { 1.0 } else { 0.0 } - self.low) * (1.0 - (-3.0 * dt).exp());
         floor.beams(&mut ui.p, &live);
-        if !simple {
+        if !simple && !shown {
             floor.names(&mut ui.p, r.right());
         }
 
@@ -257,45 +258,6 @@ impl Show {
             ui.request_redraw();
         }
         self.controls(ui, desk, r, ground.clicked, &map);
-    }
-
-    /// When nobody sings, the instrument that has the tune stands in the
-    /// middle, with its insides alive.
-    #[allow(clippy::too_many_arguments)]
-    fn insides(&mut self, ui: &mut Ui, desk: &mut Desk, score: &Score, now: f32, sung: bool, r: Rect, tall: bool) {
-        let leader = score.leader(now).filter(|_| !sung).map(|i| &score.lanes[i]);
-        if let Some(l) = leader
-            && let Some(d) = l.device
-            && let Some((_, dev)) = desk.p.device(d)
-            && !self.insides.iter().any(|i| i.device == d && Arc::ptr_eq(&i.patch, &dev.patch))
-        {
-            let wiring = Wiring::of(&dev.patch, &dev.param_specs());
-            let at = wiring.arrange(BOARD, &[]);
-            self.insides.push(Inside { device: d, patch: dev.patch.clone(), wiring, at, seen: 0.0 });
-        }
-        let k = 1.0 - (-3.5 * ui.dt()).exp();
-        let w = (r.w * if tall { 0.92 } else { 0.50 }).min(r.h * 1.0);
-        let c = vec2(r.center().x, r.y + r.h * if tall { 0.36 } else { 0.32 });
-        let place = Rect::from_center(c, w, w * BOARD.y / BOARD.x);
-        for i in &mut self.insides {
-            let on = leader.is_some_and(|l| l.device == Some(i.device));
-            i.seen += (if on { 1.0 } else { 0.0 } - i.seen) * k;
-            if i.seen < 0.01 {
-                continue;
-            }
-            let Some(lane) = score.lanes.iter().find(|l| l.device == Some(i.device)) else { continue };
-            let plate = rect(0.0, 0.0, BOARD.x, BOARD.y);
-            // It opens towards us, and goes away backwards.
-            let place = place.centered(place.w * (0.9 + 0.1 * i.seen), place.h * (0.9 + 0.1 * i.seen));
-            ui.opacity(i.seen, |ui| {
-                let glow = place.w * 0.6;
-                ui.p.circle(place.center(), glow, Paint::radial(lane.hue.base.alpha(0.07), lane.hue.base.alpha(0.0), glow));
-                ui.transform(Transform::map_rect(plate, place), |ui| i.wiring.draw(ui, desk, i.device, plate, BOARD.y * 0.5, &i.at, &[], lane.hue));
-                let label = rect(place.x, place.bottom() + 4.0, place.w, 16.0);
-                ui.p.text_in(label, Align::Center, &lane.name, &theme::engraved().size(theme::T_SMALL).color(lane.hue.base));
-            });
-        }
-        self.insides.retain(|i| i.seen >= 0.01 || leader.is_some_and(|l| l.device == Some(i.device)));
     }
 
     /// The name of the song at its beginning, unless somebody sings already;
@@ -418,4 +380,33 @@ fn output(p: &Patch) -> Option<(u64, usize)> {
     let out = p.nodes.iter().find(|n| matches!(n.kind, innards_engine::NodeKind::Output(0)))?;
     let e = p.edges.iter().find(|e| e.to.node == out.id)?;
     Some((innards_engine::node_key(innards_engine::level_key(&[]), e.from.node), e.from.port))
+}
+
+#[cfg(test)]
+mod tests {
+    use innards_ui::Headless;
+
+    use crate::Shell;
+    use crate::desk::Desk;
+
+    /// Instruments are opened up, but nobody who sings has to share the stage.
+    #[test]
+    fn instrumentals_show_their_insides() {
+        for (id, sung, w, h) in [("jungle", false, 1280, 800), ("jungle", false, 412, 915), ("moths", false, 915, 412), ("mouths", true, 1280, 800)] {
+            let song = innards_content::songs::SONGS.iter().find(|s| s.id == id).expect("a demo");
+            let mut desk = Desk::offline();
+            desk.open((song.build)(), None);
+            let mut shell = Shell::new(desk);
+            shell.show.open();
+            let mut view = Headless::new(w, h, 1.0).expect("headless");
+            let bar = shell.desk.p.bar();
+            let mut shown = 0;
+            for i in 0..16 {
+                shell.desk.locate(bar * (16 + i * 2));
+                (0..3).for_each(|_| _ = view.wait(200).frame(&mut shell));
+                shown += (shell.show.low > 0.3) as usize;
+            }
+            assert!(if sung { shown < 8 } else { shown > 8 }, "{id} {w}x{h}: {shown} of 16");
+        }
+    }
 }

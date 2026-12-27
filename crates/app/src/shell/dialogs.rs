@@ -89,7 +89,7 @@ impl Dialogs {
         if !desk.is_live() {
             let _ = tx.send(self.answers.pop_front());
         } else if innards_host::WEB {
-            self.kept.ask(panel, desk.path.clone(), tx);
+            self.kept.ask(panel, desk.path.clone(), &desk.library.names(), tx);
         } else {
             panels::open(panel, tx, waker);
         }

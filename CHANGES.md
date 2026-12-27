@@ -3,6 +3,16 @@
 innards shows this file under “What's new”: a heading for each version, its
 date, and one line for each thing worth knowing. Newest first.
 
+## 0.9.4
+
+27 December 2026
+
+- **See the innards play.** When nobody sings, the visualiser flies into the instruments: through the wiring, into what is inside, with the sound running through the cables.
+- **Save, beside the name.** The top bar has a Save button, and an arrow next to it for “Save as…”, exporting and the name of the song.
+- **Recent songs have their new names.** A renamed song kept its old name on the start page.
+- **Wide devices fit.** An instrument wider than the window is shown whole where possible, and scrolls sideways where not.
+- **Stricter with files from others.** The wiring of a song is checked more closely before it makes a sound.
+
 ## 0.9.3
 
 27 December 2026

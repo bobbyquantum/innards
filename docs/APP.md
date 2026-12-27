@@ -297,6 +297,11 @@ drag); tests are in `shell/fingers.rs`.
   as a head in space (`parts/bust.rs`) whose mouth follows its chip; whoever has
   the words stands in the middle and turns to another angle with every line. From
   the side the cut through the mouth (`parts/head.rs`) shines through.
+  While nobody sings, `insides.rs` opens up what plays instead: the camera
+  (`tour.rs`) flies from the device into its wiring and on into what is in there,
+  with the real signals in the cables; the others play in small pictures at the
+  sides. `machine.rs` lays all of it out on a thread of its own, since a big
+  instrument takes longer than a frame.
   `cargo run --release -p innards --example heads OUT.png` draws heads from all
   sides. `words.rs` sets the lyrics. When nobody sings, the
   instrument with the tune is there with its live wiring. The controls go away

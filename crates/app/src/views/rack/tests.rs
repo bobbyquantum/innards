@@ -1042,3 +1042,26 @@ fn a_dropped_sound_goes_where_the_sampler_shows_it() {
     assert_eq!(names(&s), ["low", "door"]);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The singer's plate is wider than many windows.
+#[test]
+fn every_end_of_a_wide_device_can_be_reached() {
+    for (w, h) in [(1445, 900), (1100, 900), (760, 760)] {
+        let (mut desk, devices) = everything(&["singer"]);
+        let track = desk.p.device(devices[0]).expect("singer").0.id;
+        desk.go([Place::Track(track)]);
+        let mut shell = Shell::new(desk);
+        let mut view = Headless::new(w, h, 1.0).expect("gpu");
+        view.settle(&mut shell, 900);
+        let singer = format!("plate {}", devices[0]);
+        let over = view.find("rack").expect("rack");
+        view.move_to(vec2(over.center().x, over.y - 200.0));
+        let mut seen = 0.0f32;
+        for (dx, dy) in [(0.0, 0.0), (-3000.0, 0.0), (0.0, -3000.0)] {
+            view.scroll(dx, dy).frame(&mut shell);
+            view.settle(&mut shell, 900);
+            seen = seen.max(over.right() - view.find(&singer).map_or(f32::MAX, |r| r.right()));
+        }
+        assert!(seen > 0.0, "{w} x {h}: {seen}");
+    }
+}

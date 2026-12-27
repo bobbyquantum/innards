@@ -42,6 +42,7 @@ pub struct Button<'a> {
     align: Align,
     menu_arrow: bool,
     tip: Option<(&'a str, &'a str, &'a str)>,
+    name: Option<&'a str>,
 }
 
 impl<'a> Button<'a> {
@@ -58,7 +59,12 @@ impl<'a> Button<'a> {
             align: Align::Center,
             menu_arrow: false,
             tip: None,
+            name: None,
         }
+    }
+    /// What it is called if its text is on other buttons, too.
+    pub fn named(self, name: &'a str) -> Self {
+        Self { name: Some(name), ..self }
     }
     /// Only an icon, without a frame. Give it a [`Button::tip`].
     pub fn icon(icon: Icon) -> Self {
@@ -193,7 +199,7 @@ impl<'a> Button<'a> {
             (Some((t, ..)), "") => t,
             (_, t) => t,
         };
-        ui.name(name, r);
+        ui.name(self.name.unwrap_or(name), r);
         if resp.hovered {
             ui.set_cursor(Cursor::Pointer);
         }

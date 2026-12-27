@@ -15,6 +15,9 @@ pub fn lane_height(tracks: usize) -> f32 {
     (H as f32 / tracks.max(1) as f32).min(40.0)
 }
 
+/// Stands for a `|` in a name.
+const BAR: char = '\u{1f}';
+
 /// A clip on its lane; x in thousandths of the song's length.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Strip {
@@ -29,6 +32,8 @@ pub struct Strip {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Miniature {
+    /// What the song calls itself; its file may be called otherwise.
+    pub name: String,
     pub hues: Vec<f32>,
     pub strips: Vec<Strip>,
     pub seconds: f32,
@@ -44,6 +49,7 @@ impl Miniature {
         let x = |t: i64| t.clamp(0, end) as f64 / end as f64;
         let lanes: Vec<_> = p.tracks.iter().filter(|t| !t.clips.is_empty()).collect();
         let mut m = Self {
+            name: p.name.clone(),
             hues: lanes.iter().map(|t| t.hue).collect(),
             seconds: map.seconds(end as f64) as f32,
             bpm: p.tempo.first().map_or(120.0, |t| t.bpm as f32),
@@ -91,7 +97,9 @@ impl Miniature {
 
     /// One line of text for keeping.
     pub fn to_text(&self) -> String {
-        let mut s = format!("{}|{}|{}|{}|", self.seconds, self.bpm, self.key, self.devices);
+        // It must not end the field or the line.
+        let name: String = self.name.chars().filter(|c| !c.is_control()).map(|c| if c == '|' { BAR } else { c }).collect();
+        let mut s = format!("{name}|{}|{}|{}|{}|", self.seconds, self.bpm, self.key, self.devices);
         for h in &self.hues {
             let _ = write!(s, "{h} ");
         }
@@ -114,6 +122,7 @@ impl Miniature {
         }
         let mut f = s.split('|');
         let mut m = Self {
+            name: f.next()?.replace(BAR, "|"),
             seconds: f.next()?.parse().ok()?,
             bpm: f.next()?.parse().ok()?,
             key: f.next()?.into(),

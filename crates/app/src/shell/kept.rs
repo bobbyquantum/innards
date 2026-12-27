@@ -2,6 +2,7 @@
 //! so choosing a name and choosing a song happen in dialogs of our own, and
 //! files of the user's computer come and go through the page.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 
@@ -50,7 +51,7 @@ struct Song {
 impl Kept {
     /// Does what a file panel does, for the song at `own`. The answer may
     /// come at once.
-    pub fn ask(&mut self, p: Panel, own: Option<PathBuf>, tell: Tell) {
+    pub fn ask(&mut self, p: Panel, own: Option<PathBuf>, names: &HashMap<PathBuf, String>, tell: Tell) {
         self.asked = Some(match p {
             Panel::SaveSong { dir, name } => {
                 let mut name = clean(name.trim_end_matches(&format!(".{EXTENSION}")));
@@ -61,7 +62,7 @@ impl Kept {
                 }
                 Asked::Name(Naming { dir, name, own, tell, fresh: true })
             }
-            Panel::OpenSong { dir } => Asked::Song { songs: songs_in(&dir), chosen: 0, leaving: None, tell },
+            Panel::OpenSong { dir } => Asked::Song { songs: songs_in(&dir, names), chosen: 0, leaving: None, tell },
             Panel::OpenAudio => return handover::choose_audio(tell),
             Panel::OpenPack => return handover::choose_song(tell),
             Panel::OpenMidi => return handover::choose_midi(tell),
@@ -83,14 +84,15 @@ fn song_at(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{}.{EXTENSION}", clean(name)))
 }
 
-fn songs_in(dir: &Path) -> Vec<Song> {
+/// `names`: what they call themselves, as far as that is known.
+fn songs_in(dir: &Path, names: &HashMap<PathBuf, String>) -> Vec<Song> {
     let mut all: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| file::is_song(p)).collect();
     all.sort_by_key(|p| std::cmp::Reverse(file::saved(p)));
     let song = |path: PathBuf| {
         let size = file::size(&path) as f32 / 1e6;
         let when = file::saved(&path).and_then(|t| t.elapsed().ok()).map_or(String::new(), ago);
         let detail = if size < 0.1 { when } else { format!("{when}, {size:.1} MB") };
-        Song { name: title_of(&path), path, detail }
+        Song { name: names.get(&path).cloned().unwrap_or_else(|| title_of(&path)), path, detail }
     };
     all.into_iter().map(song).collect()
 }
@@ -234,7 +236,7 @@ mod tests {
     fn save(dir: &Path, name: &str, own: Option<PathBuf>) -> (Asking, Headless, Receiver<Option<PathBuf>>) {
         let (tx, rx) = channel();
         let mut a = Asking(Kept::default());
-        a.0.ask(Panel::SaveSong { dir: dir.into(), name: format!("{name}.innards") }, own, tx);
+        a.0.ask(Panel::SaveSong { dir: dir.into(), name: format!("{name}.innards") }, own, &HashMap::new(), tx);
         let mut h = Headless::new(500, 300, 1.0).expect("headless");
         h.frame(&mut a).wait(300).frame(&mut a);
         (a, h, rx)

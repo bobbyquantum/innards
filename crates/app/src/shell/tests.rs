@@ -1564,3 +1564,36 @@ fn a_card_tells_how_late_the_microphone_is() {
     h.click_on("Close").frame(&mut shell);
     assert!(quiet(&mut shell, &mut h), "it was told");
 }
+
+#[test]
+fn a_song_is_saved_beside_its_name_and_the_start_screen_calls_it_that() {
+    let (mut shell, mut h, dir) = kept("save-button");
+    let song = dir.join("Mine.innards");
+    shell.desk.rename("Another | name");
+    h.frame(&mut shell).click_on("Save song").frame(&mut shell).frame(&mut shell);
+    saved(&mut shell, &mut h);
+    assert!(!shell.desk.is_dirty());
+    assert_eq!(title_in(&song), "Another | name");
+    assert_eq!(shell.desk.library.names()[&song], "Another | name");
+    h.click_on("depth Home").frame(&mut shell);
+    // Its file is still the one it was.
+    for _ in 0..1000 {
+        h.wait(300).frame(&mut shell);
+        if h.find("Another | name").is_some() {
+            assert!(h.find("Mine").is_none());
+            let _ = std::fs::remove_dir_all(dir);
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("still called by its file");
+}
+
+#[test]
+fn the_song_menu_offers_what_can_be_done_with_the_whole_song() {
+    let (mut shell, mut h, dir) = kept("song-menu");
+    h.frame(&mut shell).click_on("Song menu").frame(&mut shell).wait(300).frame(&mut shell);
+    h.click_on("Export audio…").frame(&mut shell).wait(300).frame(&mut shell);
+    assert!(shell.dialogs.export_open);
+    let _ = std::fs::remove_dir_all(dir);
+}

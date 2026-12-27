@@ -95,7 +95,8 @@ impl Rack {
         let to = self.reveal.and_then(|id| placed.iter().find(|p| p.item == Item::Device(id))).map(|p| p.r.inset(-MARGIN));
         self.reveal = None;
         let area = ScrollArea::new(("rack", track, full)).scroll_to(to);
-        let area = if full { area } else { area.horizontal() };
+        // The plate of a singer is wider than many windows.
+        let area = if !full { area.horizontal() } else if total.x > r.w { area.both() } else { area };
         let mut act = None;
         area.show(ui, r, |ui, content| {
             let at = content.min();
@@ -158,13 +159,17 @@ impl Rack {
                 widest = widest.max(x - GAP + MARGIN);
             }
             let total = vec2(widest, y + h + MARGIN);
-            let fits = total.y <= size.y;
-            best = Some((out, total));
-            if fits {
+            let (wide, high) = (total.x > size.x, total.y > size.y);
+            // Rather further down than a plate that is cut off at the side.
+            let far = if wide { 1.5 * total.x / size.x } else { 0.0 } + if high { total.y / size.y } else { 0.0 };
+            if best.as_ref().is_none_or(|b: &(f32, _)| far <= b.0) {
+                best = Some((far, (out, total)));
+            }
+            if !wide && !high {
                 break;
             }
         }
-        best.unwrap_or_default()
+        best.unwrap_or_default().1
     }
 
     fn cables(&mut self, ui: &mut Ui, desk: &mut Desk, t: &Track, placed: &[Placed], view: Rect) {

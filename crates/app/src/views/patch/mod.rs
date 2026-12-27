@@ -10,7 +10,6 @@ mod front;
 mod hints;
 pub mod inside;
 mod inspector;
-mod probes;
 pub mod problems;
 mod words;
 #[cfg(test)]
@@ -31,12 +30,12 @@ use innards_ui::{Cable, Command, Icon, Key, Lane, Rect, Ui, Vec2, rect, vec2};
 
 use crate::desk::{Desk, Place};
 use crate::parts::nodeface::{self, Scene, Wire};
+use crate::parts::probes::{self, Probes};
 use crate::parts::{self, place_hue};
 
 use actions::Do;
 use finder::Finder;
 use hints::Hint;
-use probes::Probes;
 
 type Address = (u64, Vec<NodeId>);
 

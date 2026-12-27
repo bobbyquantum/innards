@@ -1,6 +1,7 @@
 //! What the user keeps between songs: their own devices, and which projects
 //! were open lately. Plain text files in the user's app support folder.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -14,6 +15,9 @@ use innards_dsp::words::plain;
 use innards_song::file::write_text;
 
 const RECENT: usize = 12;
+/// The names of songs, of so many at most.
+const NAMES: &str = "names.txt";
+const MOST_NAMES: usize = 500;
 
 #[derive(Clone, Debug)]
 pub struct Library {
@@ -173,7 +177,8 @@ impl Library {
         text.lines().map(PathBuf::from).filter(|p| innards_song::file::is_song(p)).take(RECENT).collect()
     }
 
-    pub fn remember(&self, project: &Path) {
+    /// `name`: what the song calls itself, which its file need not.
+    pub fn remember(&self, project: &Path, name: &str) {
         let mut v = self.recent();
         v.retain(|p| p != project);
         v.insert(0, project.into());
@@ -182,6 +187,20 @@ impl Library {
         // Losing this list is harmless.
         let _ = fs::create_dir_all(&self.root);
         let _ = write_text(&self.root.join("recent.txt"), &text.join("\n"));
+        let line = |p: &str, n: &str| format!("{p}\t{n}");
+        let me = project.display().to_string();
+        let name: String = name.chars().filter(|c| !c.is_control()).collect();
+        let old = self.read(NAMES);
+        let others = old.lines().filter(|l| l.split('\t').next() != Some(&me)).take(MOST_NAMES - 1).map(str::to_string);
+        self.write(NAMES, &std::iter::once(line(&me, &name)).chain(others).collect::<Vec<_>>().join("\n"));
+    }
+
+    /// What the songs at these places called themselves when they were last
+    /// opened or saved here.
+    pub fn names(&self) -> HashMap<PathBuf, String> {
+        let text = self.read(NAMES);
+        let name = |l: &str| l.split_once('\t').filter(|(_, n)| !n.trim().is_empty()).map(|(p, n)| (p.into(), n.into()));
+        text.lines().filter_map(name).collect()
     }
 }
 
@@ -248,8 +267,11 @@ mod tests {
 
         std::fs::create_dir_all(dir.join("a")).unwrap();
         std::fs::write(dir.join("a/project.ron"), "").unwrap();
-        lib.remember(&dir.join("a"));
-        lib.remember(&dir.join("gone"));
+        lib.remember(&dir.join("a"), "A new\tname");
+        lib.remember(&dir.join("gone"), "Gone");
+        assert_eq!(lib.names()[&dir.join("a")], "A newname");
+        lib.remember(&dir.join("a"), "Another");
+        assert_eq!((lib.names()[&dir.join("a")].as_str(), lib.names().len()), ("Another", 2));
         assert_eq!(lib.recent(), [dir.join("a")]);
         std::fs::remove_dir_all(&dir).unwrap();
     }

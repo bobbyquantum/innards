@@ -41,6 +41,11 @@ pub fn held_back() -> std::sync::mpsc::Sender<()> {
     go
 }
 
+/// Does somebody wait until things are laid out?
+pub fn are_waited_for() -> bool {
+    WORKER.with_borrow(Option::is_none)
+}
+
 fn start(first: impl FnOnce() + Send + 'static) {
     let (tx, done) = channel();
     let jobs = work::Worker::after(first, move |(key, p): (Key, Patch)| tx.send((key, find(&p))).is_ok());

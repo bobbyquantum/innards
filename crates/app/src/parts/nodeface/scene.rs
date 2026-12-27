@@ -308,22 +308,18 @@ pub fn outline(p: &Patch) -> Rc<Outline> {
 
 fn outline_at(p: &Patch, mut places: HashMap<NodeId, [f32; 2]>) -> Rc<Outline> {
     OUTLINES.with_borrow_mut(|all| {
-        if all.len() > 300 {
+        if all.len() > 2000 {
             all.clear();
         }
         all.entry(key(p))
-            .or_insert_with(|| {
-                let s = Scene::new(p, &mut places);
-                let boxes = s.items.iter().map(|i| (i.rect(), i.face.shape.is_plate())).collect();
-                let line = |w: &Wire| {
-                    let c = s.cable(w);
-                    let n = if c.lane.is_some() { 90 } else { 16 };
-                    Line { points: (0..=n).map(|i| c.point(i as f32 / n as f32)).collect(), from: w.edge.from }
-                };
-                Rc::new(Outline { bounds: s.bounds, boxes, lines: s.wires.iter().map(line).collect() })
-            })
+            .or_insert_with(|| Rc::new(Outline::of(&Scene::new(p, &mut places))))
             .clone()
     })
+}
+
+/// Use this one for `p` from now on.
+pub fn keep_outline(p: &Patch, o: Outline) {
+    OUTLINES.with_borrow_mut(|all| all.insert(key(p), Rc::new(o)));
 }
 
 /// The inside of a patch, faintly: as if seen through its case. `light` is
@@ -340,6 +336,16 @@ pub fn outline_scale(world: Rect, r: Rect) -> f32 {
 }
 
 impl Outline {
+    pub fn of(s: &Scene) -> Self {
+        let boxes = s.items.iter().map(|i| (i.rect(), i.face.shape.is_plate())).collect();
+        let line = |w: &Wire| {
+            let c = s.cable(w);
+            let n = if c.lane.is_some() { 90 } else { 16 };
+            Line { points: (0..=n).map(|i| c.point(i as f32 / n as f32)).collect(), from: w.edge.from }
+        };
+        Self { bounds: s.bounds, boxes, lines: s.wires.iter().map(line).collect() }
+    }
+
     /// The outputs its cables come from.
     pub fn signals(&self) -> impl Iterator<Item = Port> + '_ {
         self.lines.iter().map(|l| l.from)

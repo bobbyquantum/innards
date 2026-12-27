@@ -233,6 +233,14 @@ impl Shell {
             }
             ui.name("Undo", at);
         }
+        // Lying on its side a phone has room for it; else it is in the menu.
+        if x.w > 360.0 {
+            let at = square(x.take_right(42.0));
+            if Button::icon(Icon::Save).id("save song").tip("Save the song", "").show(ui, at).clicked {
+                self.dialogs.save(&mut self.desk, ui.waker());
+            }
+            ui.name("Save song", at);
+        }
         x = x.inset_xy(6.0, 0.0);
         let name = match self.desk.place() {
             Place::Song => self.desk.p.name.clone(),

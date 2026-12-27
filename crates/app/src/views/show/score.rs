@@ -9,6 +9,8 @@ use innards_engine::{NodeKind, Patch, Prim, level_key, node_key};
 use innards_song::{AudioClip, Content, Project, TempoMap, TempoPoint, Tick, Track, TrackKind};
 use innards_ui::theme::{self, Hue};
 
+use super::tour::SHOTS;
+
 /// A sound on a lane, in seconds of the song.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hit {
@@ -76,6 +78,16 @@ impl Line {
     }
 }
 
+/// An instrument's time in the middle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Turn {
+    pub start: Tick,
+    /// Index into [`Score::lanes`].
+    pub lane: usize,
+    /// How often it was there before.
+    pub visit: usize,
+}
+
 #[derive(Default)]
 pub struct Score {
     /// What it was made from, to notice changes.
@@ -88,8 +100,10 @@ pub struct Score {
     /// One after the other, and what is sung at the same time.
     pub lines: Vec<Line>,
     pub others: Vec<Line>,
-    /// Which instrument carries the tune, from when on.
-    pub leaders: Vec<(f32, usize)>,
+    /// Which instrument stands in the middle while nobody sings.
+    pub turns: Vec<Turn>,
+    /// How long the camera looks at one thing.
+    pub shot: Tick,
     pub end: f32,
 }
 
@@ -101,8 +115,6 @@ const BREATH: f32 = 0.42;
 const MOST: usize = 44;
 /// And of what may stand alone.
 const LEAST: usize = 10;
-/// How long somebody carries the tune at least.
-const TURN: f32 = 6.0;
 
 impl Score {
     pub fn is_of(&self, p: &Project) -> bool {
@@ -144,17 +156,33 @@ impl Score {
         s.lines.sort_by(|a, b| a.start.total_cmp(&b.start));
         s.others.sort_by(|a, b| a.start.total_cmp(&b.start));
         s.lanes = lanes;
-        s.leaders = s.lead();
+        // Whole bars, or beats where they are long.
+        s.shot = p.bar().max(1);
+        let seconds = |t: Tick| map.seconds(t as f64);
+        while seconds(s.shot) < 2.8 {
+            s.shot *= 2;
+        }
+        while seconds(s.shot) > 6.5 && s.shot % 2 == 0 {
+            s.shot /= 2;
+        }
+        s.turns = s.lead(&map);
         s
     }
 
-    /// Who has the tune: the one that plays most of a while, and high, with
-    /// some patience.
-    fn lead(&self) -> Vec<(f32, usize)> {
-        let mut out: Vec<(f32, usize)> = Vec::new();
-        for turn in 0..(self.end / TURN).ceil() as usize {
-            let (from, to) = (turn as f32 * TURN, (turn + 1) as f32 * TURN);
-            let before = out.last().map(|l| l.1);
+    /// Who stands in the middle: whoever plays most of a while, and high;
+    /// but those who were there lately step back for the others.
+    fn lead(&self, map: &TempoMap) -> Vec<Turn> {
+        let mut out: Vec<Turn> = Vec::new();
+        let long = self.shot * SHOTS as Tick;
+        // Turns since a lane was in the middle, and how often it was.
+        let mut rest = vec![f32::MAX; self.lanes.len()];
+        let mut visits = vec![0; self.lanes.len()];
+        for turn in 0.. {
+            let start = turn * long;
+            let (from, to) = (map.seconds(start as f64) as f32, map.seconds((start + long) as f64) as f32);
+            if from >= self.end || long <= 0 {
+                break;
+            }
             let score = |i: usize| {
                 let l = &self.lanes[i];
                 if l.device.is_none() || l.mouth.is_some() {
@@ -170,23 +198,32 @@ impl Score {
                         last = h.start;
                     }
                 }
-                let long = moves.min(TURN * 0.6);
+                let much = (moves / (to - from).max(0.1)).min(0.6);
                 // Inner lanes are higher.
                 let place = 1.0 - 0.6 * i as f32 / self.lanes.len() as f32;
-                long * place * if l.drums { 0.15 } else { 1.0 } * if before == Some(i) { 1.7 } else { 1.0 }
+                let fresh = 1.0 - 0.85 * (-0.45 * (rest[i] - 1.0)).exp();
+                much * place * fresh * if l.drums { 0.45 } else { 1.0 }
             };
             let best = (0..self.lanes.len()).map(|i| (score(i), i)).filter(|s| s.0 > 0.0).max_by(|a, b| a.0.total_cmp(&b.0));
-            if let Some((_, i)) = best
-                && before != Some(i)
-            {
-                out.push((if out.is_empty() { 0.0 } else { from }, i));
+            rest.iter_mut().for_each(|r| *r += 1.0);
+            if let Some((_, lane)) = best {
+                out.push(Turn { start: if out.is_empty() { 0 } else { start }, lane, visit: visits[lane] });
+                visits[lane] += 1;
+                rest[lane] = 1.0;
             }
         }
         out
     }
 
-    pub fn leader(&self, now: f32) -> Option<usize> {
-        self.leaders.iter().rev().find(|l| l.0 <= now).map(|l| l.1)
+    /// Whose turn it is at a tick.
+    pub fn turn(&self, tick: f64) -> Option<&Turn> {
+        self.turns.iter().rev().find(|t| t.start as f64 <= tick)
+    }
+
+    /// The shot of a turn, and how far into it (0..1).
+    pub fn shot(&self, turn: &Turn, tick: f64) -> (usize, f64) {
+        let shots = (tick - turn.start as f64).max(0.0) / self.shot.max(1) as f64;
+        (shots as usize, shots.fract())
     }
 }
 
@@ -444,7 +481,7 @@ mod tests {
             let s = Score::of(&p);
             assert!(s.is_of(&p));
             assert!(s.lanes.len() > 3, "{}", song.id);
-            assert!(!s.leaders.is_empty() || s.lanes.iter().all(|l| l.mouth.is_some()), "{} has nobody in the middle", song.id);
+            assert!(!s.turns.is_empty() || s.lanes.iter().all(|l| l.mouth.is_some()), "{} has nobody in the middle", song.id);
             for l in &s.lanes {
                 assert!(l.hits.iter().all(|h| (-0.01..=1.01).contains(&h.up) && h.end >= h.start), "{} {}", song.id, l.name);
             }

@@ -19,6 +19,7 @@ pub mod peaks;
 pub mod pick;
 pub mod schematic;
 pub mod plate;
+pub mod probes;
 pub mod supply;
 pub mod synonyms;
 pub mod thumb;

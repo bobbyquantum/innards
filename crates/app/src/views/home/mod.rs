@@ -17,7 +17,7 @@ use innards_ui::theme::{self, Hue, NEUTRAL};
 use innards_ui::widgets::{Button, ScrollArea, progress};
 use innards_ui::{Align, Cursor, Icon, Id, Key, Rect, Response, Sense, Tip, Ui, Vec2, rect, smoothstep, vec2};
 
-use crate::desk::{Desk, Wish};
+use crate::desk::{Desk, Wish, title_of};
 use crate::news::{self, News};
 use crate::parts::catalogue;
 use crate::parts::miniature::{Miniature, duration};
@@ -78,6 +78,7 @@ struct Recent {
 #[derive(Clone)]
 struct Known {
     path: PathBuf,
+    /// Its own name, or that of its file until it is known.
     name: String,
     stamp: u64,
 }
@@ -293,6 +294,11 @@ impl Home {
             let build: fn() -> Project = s.build;
             self.minis.want(ui, s.id, stamp, None, move || Some(build()));
         }
+        for k in &mut self.recent.songs {
+            if let Some(n) = self.minis.name(&k.path.to_string_lossy()) {
+                k.name.clone_from(n);
+            }
+        }
     }
 
     /// Let time pass; slower when nobody is there.
@@ -378,7 +384,10 @@ impl Home {
                 ui.request_redraw();
             }
             let chosen = resp.clicked || resp.focused && (ui.key_pressed(Key::Enter) || ui.key_pressed(Key::Space));
-            let mine = opening.as_deref().is_some_and(|t| t == self.title(*item));
+            let mine = opening.as_deref().is_some_and(|t| match item {
+                Item::Recent(i) => t == title_of(&self.recent.songs[*i].path),
+                _ => t == self.title(*item),
+            });
             if mine {
                 desk.dive_from = Some(ui.p.to_window().apply_rect(r));
             }

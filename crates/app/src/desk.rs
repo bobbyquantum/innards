@@ -1697,7 +1697,7 @@ impl Desk {
         self.brought.clear();
         self.songs += 1;
         if let Some(dir) = &path {
-            self.library.remember(dir);
+            self.library.remember(dir, &self.p.name);
         }
         self.path = path;
         self.stamp = None;
@@ -1954,7 +1954,7 @@ impl Desk {
         let o = done.order;
         match done.result {
             Ok(stamp) => {
-                self.library.remember(&o.to);
+                self.library.remember(&o.to, &o.p.name);
                 self.notice(format!("Saved {}", shown(&o.to)));
                 if o.song == self.songs {
                     self.path = Some(o.to);

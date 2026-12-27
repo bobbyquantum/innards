@@ -2,10 +2,12 @@
 
 use innards_song::{MASTER, PPQ, SCALES, TrackKind};
 use innards_ui::theme;
-use innards_ui::widgets::{Button, Level, Meter, NumberField, Palette, Unit, ValueRange};
+use innards_ui::widgets::{Button, Level, Menu, Meter, NumberField, Palette, Unit, ValueRange};
 use innards_ui::{Align, Icon, Rect, Response, Sense, Tip, Ui, rect, vec2};
 
+use super::dialogs::Ask;
 use super::{SHOW_KEY, Shell};
+use crate::desk::Wish;
 
 impl Shell {
     pub(super) fn top(&mut self, ui: &mut Ui, r: Rect) {
@@ -67,7 +69,9 @@ impl Shell {
         let left = r.x;
         // Beside it: undo and redo, the transport, and the load with its buttons.
         let free = r.w - if ui.is_touch() { 30.0 } else { 88.0 } - TRANSPORT_W - 190.0;
-        let room = (r.w * 0.15).min(free).max(60.0);
+        let wish = r.w * 0.15;
+        let save = [SAVE_W, SAVE_W - 34.0, 0.0].into_iter().zip([wish, 90.0, 0.0]).find(|(w, name)| free >= w + name).map_or(0.0, |s| s.0);
+        let room = wish.min(free - save).max(60.0);
         let shown = ui.p.ellipsize(&name, &theme::strong(), room);
         let w = ui.p.text_width(&shown, &theme::strong());
         let at = rect(r.x - 6.0, r.center().y - 14.0, w + 12.0, 28.0);
@@ -87,6 +91,10 @@ impl Shell {
             ui.tooltip(&hover, || Tip::new("Not saved yet").shortcut("cmd+s"));
         }
         r.skip_left(w + 20.0);
+        if save > 0.0 {
+            self.save_buttons(ui, r.take_left(save));
+            r.skip_left(6.0);
+        }
         // For fingers they are in the strip.
         if ui.is_touch() {
             return r.x - left;
@@ -103,6 +111,64 @@ impl Shell {
             self.desk.redo();
         }
         r.x - left
+    }
+
+    /// Save, and beside it what else can be done with the whole song.
+    fn save_buttons(&mut self, ui: &mut Ui, r: Rect) {
+        let waker = ui.waker();
+        let mut x = r.centered(r.w, 28.0);
+        let more = x.take_right(16.0);
+        let b = match r.w < SAVE_W {
+            true => Button::icon(Icon::Save).id("save song"),
+            false => Button::new("Save").with_icon(Icon::Save).id("save song"),
+        };
+        let text = match (self.desk.is_dirty(), self.desk.has_place()) {
+            (true, true) => "There are changes that aren't saved.",
+            (_, false) => "It has no file of its own yet.",
+            _ => "Everything is saved.",
+        };
+        // Only what is worth a click stands out.
+        let b = if self.desk.is_dirty() { b } else { b.ghost() };
+        let resp = b.named("Save song").tip_key("Save the song", text, "cmd+s").show(ui, x);
+        if resp.clicked {
+            self.dialogs.save(&mut self.desk, waker.clone());
+        }
+        let resp = ui.interact(ui.id("song menu button"), more, Sense::CLICK | Sense::TAB);
+        ui.name("Song menu", more);
+        let c = ui.hover_mix(&resp, theme::BONE_DIM, theme::BONE);
+        ui.p.icon(Icon::ChevronDown, more.center(), 9.0, c);
+        ui.focus_ring(&resp, more, theme::R_CONTROL);
+        ui.tooltip(&resp, || Tip::new("Save as, export, open"));
+        let id = ui.id("song menu");
+        if resp.clicked || (resp.focused && ui.key_pressed(innards_ui::Key::Enter)) {
+            ui.toggle_popup(id, r.centered(r.w, 28.0));
+        }
+        let mut chosen = None;
+        ui.menu(id, |m| {
+            let mut item = |m: &mut Menu, icon, text, key, what| {
+                if m.item_with(icon, text, key) {
+                    chosen = Some(what);
+                }
+            };
+            item(m, Icon::Save, "Save", "cmd+s", Do::Save);
+            item(m, Icon::Save, "Save as…", "cmd+shift+s", Do::SaveAs);
+            if innards_host::WEB {
+                item(m, Icon::File, "Download song", "", Do::Download);
+            }
+            item(m, Icon::Export, "Export audio…", "cmd+e", Do::Export);
+            m.separator();
+            item(m, Icon::File, "Open a song…", "cmd+o", Do::Open);
+            item(m, Icon::Info, "Name, artist and notes", "", Do::About);
+        });
+        match chosen {
+            Some(Do::Save) => self.dialogs.save(&mut self.desk, waker),
+            Some(Do::SaveAs) => self.dialogs.save_as(&self.desk, waker),
+            Some(Do::Download) => crate::handover::download_song(&mut self.desk),
+            Some(Do::Export) => self.dialogs.export_open = true,
+            Some(Do::Open) => self.dialogs.guard(&mut self.desk, Ask::Open(Wish::Browse)),
+            Some(Do::About) => self.about.open = true,
+            None => {}
+        }
     }
 
     fn transport(&mut self, ui: &mut Ui, r: Rect, cells: usize) {
@@ -523,6 +589,19 @@ impl Shell {
 
 /// The choices of bars to count in, from 0.
 const COUNTS: [&str; 3] = ["None", "1 bar", "2 bars"];
+/// The save button with its word, and the arrow beside it.
+const SAVE_W: f32 = 84.0;
+
+/// What the menu beside the save button offers.
+enum Do {
+    Save,
+    SaveAs,
+    Download,
+    Export,
+    Open,
+    About,
+}
+
 const COUNT_W: f32 = 25.0;
 
 /// Clock, tempo, signature, key.

@@ -255,7 +255,7 @@ pub fn library(dir: &std::path::Path, n: usize) -> crate::library::Library {
         p.name = name.to_string();
         let at = dir.join("songs").join(name);
         if file::save(&p, &at).is_ok() {
-            lib.remember(&at);
+            lib.remember(&at, name);
         }
     }
     lib

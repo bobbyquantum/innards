@@ -53,6 +53,8 @@ pub struct Minis {
     asked: HashSet<(String, u64)>,
     waiting: usize,
     done: HashMap<String, Shown>,
+    /// What the songs call themselves, as far as that is known.
+    names: HashMap<String, String>,
     /// From earlier runs: key → (stamp, picture).
     kept: Option<HashMap<String, (u64, String)>>,
 }
@@ -83,6 +85,7 @@ impl Minis {
                 let line = (m.stamp, mini.to_text());
                 fresh |= k.insert(m.key.clone(), line.clone()) != Some(line);
             }
+            self.names.insert(m.key.clone(), mini.name.clone());
             let shown = Shown { mini, texture, since: ui.time() };
             if let Some(old) = self.done.insert(m.key, shown) {
                 ui.p.free_texture(old.texture);
@@ -102,6 +105,9 @@ impl Minis {
         }
         let kept = self.kept.as_ref().and_then(|k| k.get(key)).filter(|k| k.0 == stamp).map(|k| k.1.clone());
         let known = kept.as_deref().and_then(Miniature::from_text);
+        if let Some(m) = &known {
+            self.names.insert(key.into(), m.name.clone());
+        }
         let (tx, _) = self.news.get_or_insert_with(channel);
         self.waiting += 1;
         let Ok(mut q) = self.queue.lock() else { return };
@@ -117,6 +123,11 @@ impl Minis {
             let (queue, tx, waker) = (self.queue.clone(), tx.clone(), ui.waker());
             work::repeat(move || make_one(&queue, &tx, &waker));
         }
+    }
+
+    /// The name in the song at `key`, if it has one.
+    pub fn name(&self, key: &str) -> Option<&String> {
+        self.names.get(key).filter(|n| !n.trim().is_empty())
     }
 
     pub fn get(&self, key: &str) -> Option<&Shown> {
