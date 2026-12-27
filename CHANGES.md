@@ -3,6 +3,17 @@
 innards shows this file under “What's new”: a heading for each version, its
 date, and one line for each thing worth knowing. Newest first.
 
+## 0.9.3
+
+27 December 2026
+
+- **Groups that fold.** Pick tracks with ⇧ or ⌘ and press ⌘G. A group folds into one strip that still shows what is played, and ⇧G folds them all. In the mixer it folds, too. The sound stays as it is; buses are still there for that.
+- **Where the song ends.** Drag the END flag above the bars, and an export stops there. What still rings by then is faded out.
+- **Knobs that move.** Faders and knobs follow their automation while the song plays, so you see what you hear.
+- **To the ends of the loop.** `1` goes to where the loop starts, `2` to where it ends.
+- **Downloads keep their name.** Some phones saved songs as `.txt`. They no longer do, and innards opens the ones that were.
+- **A calmer pedal steel.** A string picked again while it still rang could be far too loud.
+
 ## 0.9.2
 
 26 December 2026
