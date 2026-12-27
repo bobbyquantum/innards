@@ -3,7 +3,7 @@
 mod analyser;
 pub mod strip;
 
-use innards_song::{Device, MASTER, Track, TrackKind};
+use innards_song::{Device, Group, MASTER, Project, Track, TrackKind};
 use innards_ui::theme;
 use innards_ui::widgets::*;
 use innards_ui::{Command, Cursor, Icon, Rect, Sense, Tip, Ui, rect, vec2};
@@ -16,7 +16,7 @@ use crate::desk::{Desk, Place};
 use crate::parts::hand::Hand;
 use crate::parts::payload::DevicePayload;
 use crate::parts::plate::DeviceMove;
-use crate::parts::{dive, hue_of, tight_name, title, track_icon};
+use crate::parts::{dive, groups, hue_of, tight_name, title, track_icon};
 use analyser::Analyser;
 
 const GAP: f32 = 6.0;
@@ -26,6 +26,13 @@ const TALL: f32 = 420.0;
 
 /// Width of a strip in two columns.
 const OPEN: f32 = 172.0;
+/// The card of a group.
+const CARD: f32 = 76.0;
+
+enum Item<'a> {
+    Channel(&'a Track, Look),
+    Group(&'a Group),
+}
 
 /// How much a channel strip shows.
 #[derive(Clone, Copy, PartialEq)]
@@ -80,7 +87,8 @@ impl Mixer {
         let tall = r.h >= TALL;
         let mut r = r.inset_xy(12.0, if tall { 12.0 } else { 8.0 });
         // Channels come first: with many of them everything gets narrower.
-        let strips = |w: f32| (p.tracks.len() + 1) as f32 * (w + GAP);
+        let seen = p.tracks.iter().filter(|t| !p.is_hidden(t)).count();
+        let strips = |w: f32| (seen + 1) as f32 * (w + GAP) + p.groups.len() as f32 * (CARD + GAP);
         let wide = if tall { 300.0 } else { 420.0 };
         let (look, w, side) = match tall {
             true if strips(112.0) + wide < r.w => (Look::Tall, 112.0, wide),
@@ -97,43 +105,102 @@ impl Mixer {
         let fixed = r.take_right(w);
         r.take_right(GAP * 2.0);
         self.channel(ui, desk, &master, fixed, look);
-        self.strips(ui, desk, &p.tracks, r, w, look);
+        self.strips(ui, desk, &p, r, w, look);
         self.adder.show(ui, desk);
         self.commands(ui, desk);
     }
 
-    fn strips(&mut self, ui: &mut Ui, desk: &mut Desk, tracks: &[std::sync::Arc<Track>], r: Rect, w: f32, look: Look) {
-        if tracks.is_empty() {
+    fn strips(&mut self, ui: &mut Ui, desk: &mut Desk, p: &Project, r: Rect, w: f32, look: Look) {
+        if p.tracks.is_empty() {
             return super::hint(ui, r, "Add a track in the song and its channel appears here.");
         }
         // Buses stand together at the end.
-        let (buses, others): (Vec<_>, Vec<_>) = tracks.iter().partition(|t| t.kind == TrackKind::Bus);
+        let (buses, others): (Vec<_>, Vec<_>) = p.tracks.iter().partition(|t| t.kind == TrackKind::Bus);
         let mut x = 0.0;
         let mut places = Vec::new();
-        for (k, group) in [others, buses].into_iter().enumerate() {
-            if k == 1 && !group.is_empty() && x > 0.0 {
+        // Behind the channels of open groups, from where to where.
+        let mut fields: Vec<(&Group, f32, f32)> = Vec::new();
+        for (k, part) in [others, buses].into_iter().enumerate() {
+            if k == 1 && !part.is_empty() && x > 0.0 {
                 x += GAP * 2.0;
             }
-            for t in group {
+            for t in part {
+                if let Some(g) = t.group.and_then(|g| p.group(g)) {
+                    if fields.last().is_none_or(|f| f.0.id != g.id) {
+                        places.push((Item::Group(g), x, CARD));
+                        x += CARD + GAP;
+                        fields.push((g, x - CARD - GAP, x));
+                    }
+                    if g.folded {
+                        continue;
+                    }
+                }
                 // Slim ones unfold when they are selected: there are the
                 // devices, the sends and the width.
                 let (w, look) = if look == Look::Slim && desk.sel.track == Some(t.id) { (OPEN, Look::Low) } else { (w, look) };
-                places.push((t, x, w, look));
+                places.push((Item::Channel(t, look), x, w));
                 x += w + GAP;
+                if let Some(f) = fields.last_mut().filter(|f| Some(f.0.id) == t.group) {
+                    f.2 = x;
+                }
             }
         }
-        let to = desk.sel.track.and_then(|id| places.iter().find(|p| p.0.id == id)).map(|p| rect(p.1, 0.0, p.2, 1.0));
+        let to = desk.sel.track.and_then(|id| places.iter().find(|p| matches!(p.0, Item::Channel(t, _) if t.id == id))).map(|p| rect(p.1, 0.0, p.2, 1.0));
         let last = ui.id("shown");
         let moved = *ui.state::<Option<u64>>(last) != desk.sel.track;
         *ui.state::<Option<u64>>(last) = desk.sel.track;
         ScrollArea::new("strips").horizontal().scroll_to(to.filter(|_| moved)).show(ui, r, |ui, content| {
-            for (t, x, w, look) in &places {
+            for (g, from, to) in fields.iter().filter(|f| !f.0.folded) {
+                let field = rect(content.x + from, content.y, to - from - GAP, content.h);
+                ui.p.fill(field, theme::R_PLATE, theme::hue(g.hue).base.alpha(0.1));
+            }
+            for (item, x, w) in &places {
                 let c = rect(content.x + x, content.y, *w, content.h);
-                if !c.intersect(r).is_empty() {
-                    self.channel(ui, desk, t, c, *look);
+                if c.intersect(r).is_empty() {
+                    continue;
+                }
+                match item {
+                    Item::Channel(t, look) => self.channel(ui, desk, t, c, *look),
+                    Item::Group(g) => self.card(ui, desk, g, c),
                 }
             }
             vec2(x - GAP, r.h)
+        });
+    }
+
+    /// A group: its name, how loud it is, and what goes for all its channels.
+    fn card(&mut self, ui: &mut Ui, desk: &mut Desk, g: &Group, r: Rect) {
+        ui.scope(("group", g.id), |ui| {
+            let hue = theme::hue(g.hue);
+            let resp = ui.interact(ui.id("ground"), r, Sense::CLICK);
+            ui.name(&format!("group {}", g.name), rect(r.x, r.bottom() - 4.0, r.w, 4.0));
+            let all: Vec<u64> = desk.p.members(g.id).map(|t| t.id).collect();
+            let lit = ui.animate_bool(resp.id.with("on"), all.len() > 1 && all == self.chosen);
+            let hair = ui.p.hair();
+            ui.p.plate(r, theme::R_PLATE, theme::PLATE.mix(hue.base, 0.12).alpha(0.9), hair.max(0.75), theme::EDGE.mix(theme::BONE, 0.7 * lit));
+            ui.p.fill(rect(r.x + 10.0, r.y + 1.0, r.w - 20.0, 2.0), 1.0, hue.base);
+            let mut x = r.inset_xy(8.0, 6.0);
+            tight_name(ui, x.take_top(24.0), &g.name, &theme::strong().size(12.5));
+            let at = x.take_top(22.0);
+            let icon = if g.folded { Icon::ChevronRight } else { Icon::ChevronLeft };
+            let tip = if g.folded { "Show its channels" } else { "Fold its channels away" };
+            let fold = Button::new(&all.len().to_string()).id("fold").with_icon(icon).tip(tip, "").show(ui, at);
+            ui.name(&format!("fold group {}", g.name), at);
+            if fold.clicked || resp.double_clicked {
+                desk.fold_group(g.id, !g.folded);
+            }
+            let mut line = x.take_bottom(22.0);
+            line.take_right((line.w - 47.0).max(0.0) * 0.5);
+            groups::buttons(ui, desk, g, &mut line, 22.0);
+            x.take_bottom(6.0);
+            x.take_top(8.0);
+            Meter::new(ui.id("level")).hue(hue).show(ui, x.centered(14.0, x.h), &groups::level(desk, g.id));
+            if resp.clicked && !g.folded && let Some(first) = all.first() {
+                desk.select_track(*first);
+                self.anchor = Some(*first);
+                self.chosen = all;
+            }
+            ui.tooltip(&resp, || Tip::new(&g.name).text(if g.folded { "Double-click to unfold." } else { "Click to choose all its channels: then their faders move together. Double-click to fold." }));
         });
     }
 
@@ -174,7 +241,7 @@ impl Mixer {
         let m = ui.mods();
         let order: Vec<u64> = {
             let (b, a): (Vec<_>, Vec<_>) = desk.p.tracks.iter().partition(|t| t.kind == TrackKind::Bus);
-            a.into_iter().chain(b).map(|t| t.id).chain([MASTER]).collect()
+            a.into_iter().chain(b).filter(|t| !desk.p.is_hidden(t)).map(|t| t.id).chain([MASTER]).collect()
         };
         let at = |id: Option<u64>| order.iter().position(|o| Some(*o) == id);
         if m.shift

@@ -790,6 +790,7 @@ impl Desk {
     fn change<R>(&mut self, f: impl FnOnce(&mut Project) -> R) -> R {
         let before = self.p.clone();
         let r = f(&mut self.p);
+        self.p.tidy_groups();
         ops::keep_ends(&before, &before, &mut self.p);
         self.sync();
         r
@@ -800,6 +801,11 @@ impl Desk {
     /// it as it is.
     pub fn look(&mut self, tracks: &[u64], f: impl Fn(&mut Track)) {
         self.history.look(&mut self.p, tracks, &f);
+    }
+
+    /// The same for groups of tracks: whether they are folded.
+    pub fn fold_group(&mut self, group: u64, on: bool) {
+        self.history.look_group(&mut self.p, group, &|g| g.folded = on);
     }
 
     /// Change something more as part of the undo step just made.
@@ -2029,7 +2035,7 @@ impl Desk {
     pub fn export(&mut self, to: PathBuf, range: Option<(Tick, Tick)>, stems: bool) {
         let mut p = self.p.clone();
         let sample_rate = self.export_rate();
-        let ((from, end), map) = (range.unwrap_or((0, p.end())), p.tempo_map());
+        let ((from, end), map) = (range.unwrap_or((0, p.finish())), p.tempo_map());
         let frames = (map.seconds(end as f64) - map.seconds(from as f64)) * sample_rate as f64;
         let files = if stems { 1 + p.tracks.len() } else { 1 };
         // Rather now than after minutes of work. Six bytes a frame.

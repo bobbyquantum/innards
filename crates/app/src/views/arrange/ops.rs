@@ -635,7 +635,8 @@ pub fn keep_ends(first: &Project, was: &Project, p: &mut Project) {
 pub fn make_loop(p: &mut Project, ids: &BTreeSet<u64>) {
     let map = p.tempo_map();
     for (_, c) in clips(p, ids) {
-        if c.loop_len.is_some_and(|l| l > 0) {
+        // What is shorter than this is no loop to `Clip::repair` either.
+        if c.loop_len.is_some_and(|l| l > 0) || c.len < PPQ / 64 {
             continue;
         }
         let Some(m) = p.clip_mut(c.id) else { continue };
@@ -747,16 +748,64 @@ pub fn is_bus(t: &Track) -> bool {
     t.kind == TrackKind::Bus
 }
 
-/// Move a track so that it is number `to` among its like (tracks or buses).
-pub fn reorder(p: &mut Project, id: u64, to: usize) {
+/// Move a track so that it is number `to` among its like (tracks or buses),
+/// into a group or out of all.
+pub fn reorder(p: &mut Project, id: u64, to: usize, group: Option<u64>) {
     let Some(i) = p.tracks.iter().position(|t| t.id == id) else { return };
-    let t = p.tracks.remove(i);
+    let mut t = p.tracks.remove(i);
+    if t.group != group {
+        Arc::make_mut(&mut t).group = group;
+    }
     let like: Vec<usize> = (0..p.tracks.len()).filter(|i| is_bus(&p.tracks[*i]) == is_bus(&t)).collect();
     let at = match like.get(to) {
         Some(i) => *i,
         None => like.last().map_or(p.tracks.len(), |i| i + 1),
     };
     p.tracks.insert(at, t);
+    p.tidy_groups();
+}
+
+/// Put tracks into a new group, where the first of them is.
+pub fn make_group(p: &mut Project, tracks: &[u64]) -> Option<u64> {
+    let all: Vec<_> = p.tracks.iter().filter(|t| tracks.contains(&t.id) && !is_bus(t)).cloned().collect();
+    let first = all.first()?;
+    let drums = |t: &Arc<Track>| t.instrument.as_ref().is_some_and(|d| d.patch.meta.category == "drums");
+    let taken = |name: &str| p.groups.iter().any(|g| g.name == name);
+    let name = if all.iter().all(drums) && !taken("Drums") {
+        "Drums".to_string()
+    } else {
+        (1..).map(|i| format!("Group {i}")).find(|n| !taken(n))?
+    };
+    let (id, hue) = (p.fresh_id(), first.hue);
+    p.groups.push(Group { id, name, hue, folded: false });
+    for t in all {
+        p.track_mut(t.id)?.group = Some(id);
+    }
+    p.tidy_groups();
+    Some(id)
+}
+
+/// Put tracks at the end of a group, or right below the one they are in.
+pub fn into_group(p: &mut Project, tracks: &[u64], group: Option<u64>) {
+    for id in tracks {
+        let Some(i) = p.tracks.iter().position(|t| t.id == *id && t.group != group && !is_bus(t)) else { continue };
+        let mut t = p.tracks.remove(i);
+        let beside = group.or(t.group);
+        Arc::make_mut(&mut t).group = group;
+        let last = p.tracks.iter().rposition(|o| o.group == beside);
+        p.tracks.insert(last.map_or(i, |l| l + 1), t);
+    }
+    p.tidy_groups();
+}
+
+/// Move a whole group so that `to` of the other tracks are above it.
+pub fn move_group(p: &mut Project, group: u64, to: usize) {
+    let (mine, mut rest): (Vec<_>, Vec<_>) = std::mem::take(&mut p.tracks).into_iter().partition(|t| t.group == Some(group));
+    let like: Vec<usize> = (0..rest.len()).filter(|i| !is_bus(&rest[*i])).collect();
+    let at = like.get(to).copied().unwrap_or(like.last().map_or(0, |i| i + 1));
+    rest.splice(at..at, mine);
+    p.tracks = rest;
+    p.tidy_groups();
 }
 
 /// Open a gap of `len` ticks in the whole song.
@@ -791,6 +840,7 @@ fn move_after(p: &mut Project, at: Tick, by: Tick) {
     for m in &mut p.markers {
         m.tick = later(m.tick);
     }
+    p.ends_at = p.ends_at.map(later);
     for q in p.tempo.iter_mut().filter(|q| q.tick > 0) {
         q.tick = later(q.tick);
     }
@@ -822,6 +872,7 @@ pub fn delete_time(p: &mut Project, from: Tick, to: Tick) {
     }
     each_track(p, |t| blocks::close_time(t, from, to));
     p.markers.retain(|m| !within(m.tick));
+    p.ends_at = p.ends_at.map(|t| if within(t) { from } else { t }).filter(|t| *t > 0);
     p.tempo.retain(|q| q.tick <= 0 || !within(q.tick));
     move_after(p, to, from - to);
     if (p.tempo_map().bpm_at(from as f64) - bpm).abs() > 1e-9 {
@@ -1071,17 +1122,77 @@ mod tests {
         p.markers = vec![Marker { tick: 8 * PPQ, name: "x".into() }];
         set_tempo(&mut p, 6 * PPQ, 90.0);
         p.track_mut(t).unwrap().lane_mut(Target::Gain).points = vec![Point::new(2.0, 0.0), Point::new(9.0, -6.0)];
+        p.ends_at = Some(20 * PPQ);
         insert_time(&mut p, 4 * PPQ, 4 * PPQ);
-        assert_eq!(p.markers[0].tick, 12 * PPQ);
+        assert_eq!((p.markers[0].tick, p.ends_at), (12 * PPQ, Some(24 * PPQ)));
         assert_eq!(p.tempo[1].tick, 10 * PPQ);
         assert_eq!(heard(&p)[4].0, 8);
         delete_time(&mut p, 4 * PPQ, 8 * PPQ);
         assert_eq!(heard(&p), before);
-        assert_eq!(p.markers[0].tick, 8 * PPQ);
+        assert_eq!((p.markers[0].tick, p.ends_at), (8 * PPQ, Some(20 * PPQ)));
         assert_eq!(p.tracks[0].automation[0].points[1].tick, 9 * PPQ);
         // Deleting a tempo change keeps the tempo that follows.
         delete_time(&mut p, 5 * PPQ, 7 * PPQ);
         assert_eq!(p.tempo_map().bpm_at(5.0 * PPQ as f64), 90.0);
+    }
+
+    /// Whatever is done with groups: no track is lost, those of a group are
+    /// next to each other, and there is none without tracks.
+    #[test]
+    fn groups_stay_together() {
+        let mut x = 7u64;
+        let mut dice = |n: usize| {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (x >> 33) as usize % n
+        };
+        let mut p = Project::new("t", 120.0);
+        for i in 0..9 {
+            p.add_track(&format!("{i}"), if i % 4 == 3 { TrackKind::Bus } else { TrackKind::Instrument }, 0.0);
+        }
+        let mut ids: Vec<u64> = p.tracks.iter().map(|t| t.id).collect();
+        for step in 0..3000 {
+            let t = ids[dice(ids.len())];
+            let g = p.groups.get(dice(4)).map(|g| g.id);
+            match dice(7) {
+                0 => _ = make_group(&mut p, &[t, ids[dice(ids.len())], ids[dice(ids.len())]]),
+                1 => into_group(&mut p, &[t, ids[dice(ids.len())]], g),
+                2 => reorder(&mut p, t, dice(10), g),
+                3 => g.into_iter().for_each(|g| move_group(&mut p, g, dice(10))),
+                4 if ids.len() < 14 => ids.extend(duplicate_track(&mut p, t)),
+                5 if ids.len() > 5 => {
+                    p.remove_track(t);
+                    ids.retain(|o| *o != t);
+                }
+                _ => p.groups.retain(|o| Some(o.id) != g),
+            }
+            p.tidy_groups();
+            let mut now: Vec<u64> = p.tracks.iter().map(|t| t.id).collect();
+            now.sort();
+            ids.sort();
+            assert_eq!(now, ids, "step {step}");
+            for g in &p.groups {
+                let at: Vec<usize> = p.tracks.iter().enumerate().filter(|(_, t)| t.group == Some(g.id)).map(|x| x.0).collect();
+                assert!(!at.is_empty() && at[at.len() - 1] - at[0] + 1 == at.len(), "step {step}: {at:?}");
+            }
+            assert!(p.tracks.iter().all(|t| t.group.is_none_or(|g| p.group(g).is_some() && !is_bus(t))));
+        }
+    }
+
+    /// A track that joins a group goes there, and not the group to it.
+    #[test]
+    fn a_group_stays_where_it_is_when_it_grows() {
+        let mut p = Project::new("t", 120.0);
+        let ids: Vec<u64> = (0..6).map(|i| p.add_track(&format!("{i}"), TrackKind::Instrument, 0.0)).collect();
+        let order = |p: &Project| p.tracks.iter().map(|t| t.name.clone()).collect::<String>();
+        let g = make_group(&mut p, &ids[2..4]).unwrap();
+        into_group(&mut p, &[ids[0]], Some(g));
+        assert_eq!(order(&p), "123045");
+        into_group(&mut p, &[ids[2]], None);
+        assert_eq!(order(&p), "130245");
+        move_group(&mut p, g, 0);
+        assert_eq!(order(&p), "301245");
+        move_group(&mut p, g, 4);
+        assert_eq!(order(&p), "124530");
     }
 
     #[test]
@@ -1097,9 +1208,9 @@ mod tests {
         assert_ne!(mine, d);
         assert_eq!(t.automation[0].target, Target::Param { device: mine, name: "cutoff".into() });
         assert_ne!(t.clips[0].id, p.tracks[0].clips[0].id);
-        reorder(&mut p, new, 3);
+        reorder(&mut p, new, 3, None);
         assert_eq!(p.tracks[3].id, new);
-        reorder(&mut p, new, 0);
+        reorder(&mut p, new, 0, None);
         assert_eq!(p.tracks[0].id, new);
     }
 

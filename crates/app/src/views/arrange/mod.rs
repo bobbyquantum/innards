@@ -13,6 +13,7 @@ mod acts;
 mod blocks;
 mod clips;
 mod gesture;
+mod groups;
 pub(crate) mod heads;
 mod input;
 mod layout;
@@ -91,6 +92,7 @@ pub fn new_clip(desk: &mut Desk) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Named {
     Track(u64),
+    Group(u64),
     Clip(u64),
     Marker(usize),
 }
@@ -107,6 +109,8 @@ pub struct Arrange {
     /// Heads with only a name, for narrow screens; the width of others.
     narrow: bool,
     wide_w: f32,
+    /// Tracks picked with ⇧ or ⌘ besides the selected one.
+    picked: Vec<u64>,
     /// The track whose controls are out, beside its narrow head.
     out: Option<u64>,
     /// The grid follows the zoom.
@@ -175,6 +179,7 @@ impl Default for Arrange {
             head_w: 236.0,
             narrow: false,
             wide_w: 236.0,
+            picked: Vec::new(),
             out: None,
             adaptive: true,
             song: None,
@@ -213,7 +218,7 @@ impl Default for Arrange {
 fn song_end(p: &Project) -> Tick {
     let marks = p.markers.iter().map(|m| m.tick).max().unwrap_or(0);
     let points = p.all_tracks().flat_map(|t| &t.automation).filter_map(|l| l.points.last()).map(|q| q.tick).max();
-    p.end().max(marks).max(points.unwrap_or(0)).max(p.bar() * 8)
+    p.finish().max(p.end()).max(marks).max(points.unwrap_or(0)).max(p.bar() * 8)
 }
 
 impl Arrange {
@@ -271,6 +276,7 @@ impl Arrange {
         let time = self.now_shown(ui, lay.lanes);
         ui.p.fill(lay.stage(), 0.0, theme::FILM.alpha(0.25));
         self.draw_stage(ui, desk, &p, &lay, &time, &selected);
+        self.group_strips(ui, desk, &p, &lay, &time);
         self.heads(ui, desk, &p, &lay);
         self.ruler(ui, desk, &p, top, &time);
         self.rename_clip(ui, desk, &p, &lay, &time);
@@ -300,7 +306,8 @@ impl Arrange {
         let n = desk.p.tracks.len();
         if n > 0 {
             // Few tracks fill the height, many are made lower.
-            let fixed = lay.add.h + lay.buses.map_or(0.0, |b| b.h);
+            let titles: f32 = lay.groups.iter().filter(|g| !g.folded).map(|g| g.main.h).sum();
+            let fixed = lay.add.h + lay.buses.map_or(0.0, |b| b.h) + titles;
             self.zoom = ((lay.lanes.h - fixed) / (lay.height - fixed).max(1.0)).clamp(0.62, 1.35);
         }
         self.axis.fit(lay.lanes.w - 24.0, 0.0, song_end(&desk.p) as f64 / PPQ as f64);
@@ -494,7 +501,7 @@ impl Arrange {
 
     /// Tracks changing places glide there.
     fn slide(&mut self, ui: &mut Ui, lay: &mut Layout) {
-        if matches!(self.gesture, Some(Gesture::Reorder { .. })) {
+        if matches!(self.gesture, Some(Gesture::Reorder { .. } | Gesture::MoveGroup { .. })) {
             self.sliding = ui.time() + 0.4;
         }
         let on = ui.time() < self.sliding;
@@ -509,6 +516,17 @@ impl Arrange {
             let by = vec2(0.0, ui.animate(id, to) - to);
             row.main = row.main.translate(by);
             row.lanes.iter_mut().for_each(|l| *l = l.translate(by));
+        }
+        for g in &mut lay.groups {
+            let id = track_id(ui, g.id, "y");
+            let to = g.main.y - origin;
+            if !on {
+                ui.set_animation(id, to);
+                continue;
+            }
+            let by = ui.animate(id, to) - to;
+            g.main = g.main.translate(vec2(0.0, by));
+            g.bottom += by;
         }
     }
 
@@ -538,6 +556,7 @@ impl Arrange {
         let any_solo = p.tracks.iter().any(|t| t.strip.solo);
         ui.clip(lay.lanes, 0.0, |ui| {
             self.grid_lines(ui, desk, lay.lanes, time);
+            self.draw_groups(ui, &scene, lay, any_solo);
             for row in lay.rows.iter().filter(|r| r.class != Class::Master) {
                 if row.all().intersects(lay.lanes) {
                     self.draw_row(ui, desk, &scene, row, selected, any_solo);
@@ -860,6 +879,12 @@ impl Arrange {
             for t in [p.loop_range.0, p.loop_range.1] {
                 ui.p.vline(time.px(t), r.y, r.bottom(), hair, theme::BONE.alpha(0.28));
             }
+        }
+        if let Some(end) = p.ends_at {
+            // What comes after it isn't in the export.
+            let x = time.px(end).max(r.x);
+            ui.p.fill(rect(x, r.y, (r.right() - x).max(0.0), r.h), 0.0, theme::FILM.alpha(0.45));
+            ui.p.vline(time.px(end), r.y, r.bottom(), hair, theme::BONE.alpha(0.45));
         }
         for m in &p.markers {
             ui.p.line(vec2(time.px(m.tick), r.y), vec2(time.px(m.tick), r.bottom()), Stroke::new(hair, theme::BONE.alpha(0.2)).dashed(2.0, 4.0));

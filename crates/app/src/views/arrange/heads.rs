@@ -10,7 +10,7 @@ use super::acts::{self, Act};
 use super::gesture::{Gesture, sort_markers};
 use super::lanes::{self, Grab, LaneAct};
 use super::input::Hit;
-use super::layout::{Class, DEFAULT_H, Layout, Row};
+use super::layout::{Class, DEFAULT_H, INDENT, Layout, Row};
 use super::{Arrange, Named, track_id};
 use crate::desk::{Desk, Dock, id_of};
 use crate::parts::{hue_of, track_icon};
@@ -39,6 +39,7 @@ impl Arrange {
                     self.head(ui, desk, p, lay, row);
                 }
             }
+            self.group_heads(ui, desk, p, lay);
             self.add_row(ui, desk, lay);
             if let Some(r) = lay.buses {
                 let line = Rect { w: lay.heads.w, ..r }.inset_xy(12.0, 0.0);
@@ -78,7 +79,10 @@ impl Arrange {
 
     fn head(&mut self, ui: &mut Ui, desk: &mut Desk, p: &Project, lay: &Layout, row: &Row) {
         let Some(t) = p.track(row.track).cloned() else { return };
-        let r = rect(lay.heads.x, row.main.y, lay.heads.w, row.main.h);
+        let mut r = rect(lay.heads.x, row.main.y, lay.heads.w, row.main.h);
+        if t.group.is_some() {
+            r.take_left(if self.narrow { INDENT * 0.5 } else { INDENT });
+        }
         let resp = ui.interact(track_id(ui, t.id, "head"), r, Sense::CLICK | Sense::DRAG);
         ui.name(&format!("head {}", t.name), r);
         self.head_ground(ui, desk, &t, r, row, &resp);
@@ -96,7 +100,7 @@ impl Arrange {
 
     fn head_ground(&self, ui: &mut Ui, desk: &Desk, t: &Track, r: Rect, row: &Row, resp: &Response) {
         let hue = hue_of(t);
-        let chosen = desk.sel.track == Some(t.id);
+        let chosen = desk.sel.track == Some(t.id) || self.picked(desk).contains(&t.id);
         let held = matches!(self.gesture, Some(Gesture::Reorder { track, .. }) if track == t.id);
         let c = ui.animate_bool(track_id(ui, t.id, "chosen"), chosen);
         let h = ui.animate_bool(track_id(ui, t.id, "over"), resp.hovered);
@@ -350,7 +354,7 @@ impl Arrange {
     }
 
     fn head_input(&mut self, ui: &mut Ui, desk: &mut Desk, t: &Track, row: &Row, resp: &Response) {
-        if resp.pressed {
+        if resp.pressed && !self.pick(ui.mods(), desk, t) {
             desk.select_track(t.id);
             // Clips elsewhere are not what the next key is meant for.
             let here = |c: &u64| t.clips.iter().any(|k| k.id == *c);
@@ -360,6 +364,10 @@ impl Arrange {
             desk.dock = Dock::Devices;
         }
         if resp.secondary_clicked {
+            // The menu is about all that are picked.
+            if !self.picked(desk).contains(&t.id) {
+                self.picked.clear();
+            }
             desk.select_track(t.id);
         }
         if resp.double_clicked {
@@ -368,7 +376,7 @@ impl Arrange {
         }
         if resp.drag_started && row.class != Class::Master && self.gesture.is_none() {
             let to = super::gesture::place_of(&desk.p, t.id).unwrap_or(0);
-            self.gesture = Some(Gesture::Reorder { track: t.id, to });
+            self.gesture = Some(Gesture::Reorder { track: t.id, to, group: t.group });
         }
         if matches!(self.gesture, Some(Gesture::Reorder { .. })) && resp.held {
             ui.set_cursor(Cursor::Grabbing);
@@ -406,7 +414,7 @@ impl Arrange {
     /// Popover with the colours.
     fn dye(&mut self, ui: &mut Ui, desk: &mut Desk) {
         let id = self.dyeing;
-        let Some(mut h) = desk.p.track(id).map(|t| t.hue) else { return };
+        let Some(mut h) = desk.p.track(id).map(|t| t.hue).or(desk.p.group(id).map(|g| g.hue)) else { return };
         ui.popover(dye_id(), vec2(252.0, 80.0), Placement::At, |ui, r| {
             let resp = HuePicker::new("track").show(ui, r, &mut h);
             if resp.edit.changed {
@@ -414,6 +422,7 @@ impl Arrange {
                     if let Some(t) = p.track_mut(id) {
                         t.hue = h;
                     }
+                    p.groups.iter_mut().filter(|g| g.id == id).for_each(|g| g.hue = h);
                 });
             }
             if resp.edit.ended {
@@ -581,7 +590,7 @@ impl Arrange {
     /// The text field for `what`, if it is being renamed. Returns whether it is.
     pub(super) fn rename_here(&mut self, ui: &mut Ui, desk: &mut Desk, what: Named, r: Rect) -> bool {
         let Some((_, text)) = self.rename.as_mut().filter(|n| n.0 == what) else { return false };
-        let st = if matches!(what, Named::Track(_)) { theme::strong().size(12.5) } else { theme::small().size(10.5).color(theme::BONE) };
+        let st = if matches!(what, Named::Track(_) | Named::Group(_)) { theme::strong().size(12.5) } else { theme::small().size(10.5).color(theme::BONE) };
         ui.p.plate(r.inset_xy(-3.0, 0.0), 2.0, theme::FILM.alpha(0.9), 1.0, theme::BONE_FAINT);
         let status = TextField::with_id(rename_id()).bare().style(st).show(ui, r, text).status;
         let text = text.trim().to_string();
@@ -610,13 +619,14 @@ fn out_id() -> Id {
     Id::new("controls of a track")
 }
 
-fn dye_id() -> Id {
+pub(super) fn dye_id() -> Id {
     Id::new("track colour")
 }
 
 fn rename(desk: &mut Desk, what: Named, text: &str) {
     let old = match what {
         Named::Track(t) => desk.p.track(t).map(|t| t.name.clone()),
+        Named::Group(g) => desk.p.group(g).map(|g| g.name.clone()),
         Named::Clip(c) => desk.p.clip(c).map(|c| c.1.name.clone()),
         Named::Marker(i) => desk.p.markers.get(i).map(|m| m.name.clone()),
     };
@@ -625,6 +635,7 @@ fn rename(desk: &mut Desk, what: Named, text: &str) {
     }
     desk.edit("Rename", |p| match what {
         Named::Track(t) => p.track_mut(t).into_iter().for_each(|t| t.name = text.into()),
+        Named::Group(g) => p.groups.iter_mut().filter(|o| o.id == g).for_each(|g| g.name = text.into()),
         Named::Clip(c) => p.clip_mut(c).into_iter().for_each(|c| c.name = text.into()),
         Named::Marker(i) => {
             p.markers.get_mut(i).into_iter().for_each(|m| m.name = text.into());

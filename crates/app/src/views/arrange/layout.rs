@@ -38,7 +38,21 @@ impl Row {
     }
 }
 
+/// The title of a group of tracks. Folded, it stands for all of them.
+#[derive(Clone, Copy, Debug)]
+pub struct GroupRow {
+    pub id: u64,
+    pub main: Rect,
+    /// Where its last track ends.
+    pub bottom: f32,
+    pub folded: bool,
+}
+
 pub const DEFAULT_H: f32 = 72.0;
+/// Title of a group that is open.
+const GROUP_H: f32 = 28.0;
+/// Heads of tracks in a group stand this much further right.
+pub const INDENT: f32 = 7.0;
 const MASTER_H: f32 = 52.0;
 /// Height of the row that adds tracks.
 pub const ADD_H: f32 = 40.0;
@@ -57,6 +71,7 @@ pub struct Layout {
     pub floor: Rect,
     /// Tracks, buses, then the master.
     pub rows: Vec<Row>,
+    pub groups: Vec<GroupRow>,
     /// The row that adds tracks.
     pub add: Rect,
     /// The title of the buses, if there are any.
@@ -119,9 +134,25 @@ impl Layout {
         };
         let top = r.y - scroll;
         let mut y = top;
+        let mut groups: Vec<GroupRow> = Vec::new();
         for t in p.tracks.iter().filter(|t| !is_bus(t)) {
+            if let Some(g) = t.group.and_then(|g| p.group(g)) {
+                if groups.last().is_none_or(|l| l.id != g.id) {
+                    // Folded, each track in it still needs a line of its own.
+                    let least = (p.members(g.id).count() as f32 * 5.0 + 8.0).clamp(34.0, 68.0);
+                    let h = if g.folded { (DEFAULT_H * 0.75 * zoom).round().max(least) } else { GROUP_H };
+                    groups.push(GroupRow { id: g.id, main: rect(lanes.x, y, lanes.w, h), bottom: y + h, folded: g.folded });
+                    y += h;
+                }
+                if g.folded {
+                    continue;
+                }
+            }
             let r = row(t.id, Class::Track, y, lanes.x, lanes.w);
             y = r.bottom();
+            if let Some(g) = groups.last_mut().filter(|g| Some(g.id) == t.group) {
+                g.bottom = y;
+            }
             rows.push(r);
         }
         let add = rect(r.x, y, r.w, ADD_H);
@@ -141,7 +172,7 @@ impl Layout {
             }
         }
         rows.push(row(MASTER, Class::Master, floor.y, lanes.x, lanes.w));
-        Self { heads, lanes, floor, rows, add, buses, height: y - top }
+        Self { heads, lanes, floor, rows, groups, add, buses, height: y - top }
     }
 
     pub fn row(&self, track: u64) -> Option<&Row> {

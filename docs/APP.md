@@ -198,6 +198,11 @@ drag); tests are in `shell/fingers.rs`.
   with markers, tempo and loop range, playhead with afterglow. Everything you
   expect: move, copy (⌥-drag), resize, loop-extend, split, join, duplicate, mute,
   rename, transpose, rubber band, snap, zoom to pointer, follow.
+  The flag "END" in the ruler says where an export stops (`Project::ends_at`).
+  Until somebody drags it, it stands faintly after the last clip, and the export
+  goes on until nothing is heard any more. Then it stops there to the sample; what
+  still sounds fades out before, over half the time since the last clip, but no
+  more than four seconds.
   Clips of notes cover what they are put on. The ends of two sounds that overlap
   go over into each other (`ops::lay`), as long as the overlap is; sounds that
   someone laid on top of each other before leave each other alone.
@@ -211,6 +216,13 @@ drag); tests are in `shell/fingers.rs`.
   chevron of a lane folds it to a strip, with ⌥ all lanes of the track; a track
   with more than four opens with those that move the most. "⋯" and a right-click
   have the rest, also removing.
+  Tracks picked with ⇧ or ⌘ become a group with ⌘G (`arrange/groups.rs`): a title
+  above them that folds them to one strip, in which the clips and hits of all are
+  still to be seen; `⇧g` folds all groups. Tracks are dragged into groups and out
+  of them, or put there with the menus. A group is only for the eye and for muting,
+  soloing and choosing faders together: what one hears goes through buses as
+  before. `Project::tidy_groups`, after every edit, keeps the tracks of a group next
+  to each other. Folding is a look, and no step to undo.
   Where a curve moves it is a block with a header, which is used like a clip:
   drag, ⌥-drag, ⌘D, ⌘C/⌘V (also onto another lane), arrows, ⌫, ⌘-click or `s` to
   cut, `j` to join. Its right end stretches it, with ⌥ it repeats. Below the
@@ -235,6 +247,8 @@ drag); tests are in `shell/fingers.rs`.
 * **mixer** — channel strips with inserts, sends, pan, width, fader, meters with
   peak hold, goniometer/spectrum of the selected or master channel.
   With many channels in the dock the strips get slim; the selected one unfolds.
+  Groups of tracks have a card before their channels, which folds them away. A
+  click on it chooses them all, so that their faders move together.
   Here and everywhere, faders and knobs stand where their curves have them right
   now (`lanes::shown`), and a hand goes on from there. Let go of, they follow
   their curves again, and a message offers “Keep my setting”, which switches the

@@ -119,6 +119,10 @@ pub(crate) fn check(p: &Project, what: &str) {
         places.sort();
         assert!(places.windows(2).all(|w| w[0].1 <= w[1].0), "{what}: clips overlap on {}: {places:?}", t.name);
     }
+    for g in &p.groups {
+        assert!(ids.insert(g.id), "{what}: group id twice");
+        assert!(p.members(g.id).count() > 0, "{what}: an empty group");
+    }
     assert!(ids.iter().all(|i| *i < p.next_id), "{what}: ids will be used twice");
     for t in &p.tracks {
         assert!(!p.valid_outputs(t.id).contains(&t.id));
@@ -140,7 +144,8 @@ const NAMES: [&str; 6] = ["Bass", "", "Ænglisc 音楽 🎹", "a/b:c\\d\"e", "�
 
 fn change_tracks(d: &mut Desk, r: &mut Dice, all: &[u64]) -> &'static str {
     let any = r.pick(all).unwrap_or(MASTER);
-    match r.below(12) {
+    let group = r.pick(&d.p.groups).map(|g| g.id);
+    match r.below(16) {
         0 | 1 if all.len() < 14 => {
             let kind = r.pick(&[TrackKind::Instrument, TrackKind::Instrument, TrackKind::Audio, TrackKind::Bus]);
             let id = d.edit("Add track", |p| p.add_track("new", kind.unwrap_or_default(), 0.3));
@@ -157,7 +162,8 @@ fn change_tracks(d: &mut Desk, r: &mut Dice, all: &[u64]) -> &'static str {
         }
         4 => {
             let to = r.below(all.len());
-            d.edit("Move track", |p| ops::reorder(p, any, to));
+            let group = r.pick(&d.p.groups).map(|g| g.id).filter(|_| r.chance(2));
+            d.edit("Move track", |p| ops::reorder(p, any, to, group));
             "reorder"
         }
         5 => {
@@ -180,6 +186,28 @@ fn change_tracks(d: &mut Desk, r: &mut Dice, all: &[u64]) -> &'static str {
             let name = r.pick(&NAMES).unwrap_or("").repeat(1 + r.below(3) * r.below(200));
             d.edit("Rename", |p| p.track_mut(any).map(|t| t.name = name));
             "rename"
+        }
+        10 => {
+            let some: Vec<u64> = (0..1 + r.below(4)).filter_map(|_| r.pick(all)).collect();
+            d.edit("Group", |p| ops::make_group(p, &some));
+            "group"
+        }
+        11 => {
+            let group = group.filter(|_| r.chance(2));
+            d.edit("Into group", |p| ops::into_group(p, &[any], group));
+            "into group"
+        }
+        12 => {
+            let to = r.below(all.len() + 1);
+            if let Some(g) = group {
+                d.edit("Move group", |p| ops::move_group(p, g, to));
+            }
+            "move group"
+        }
+        13 => {
+            let end = Some(r.tick(64)).filter(|t| *t > 0);
+            d.edit("End", |p| p.ends_at = end);
+            "end"
         }
         _ => {
             let (which, x) = (r.below(5), r.unit());

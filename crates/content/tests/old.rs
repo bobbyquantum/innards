@@ -144,6 +144,22 @@ fn nothing_in_old_songs_and_packs_is_passed_over() {
     }
 }
 
+/// The same for what came later: once a version that has it is kept, from its
+/// folder, and now already from the file it would write.
+#[test]
+fn nothing_newer_is_passed_over() {
+    let all = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/old")).expect("old files");
+    let kept = all.flatten().map(|d| d.path().join("newer.innards")).filter(|f| f.is_file());
+    let kept = kept.map(|f| file::load(&f, factory::get));
+    let now = file::from_text(&file::to_text(&promise::newer()).expect("text"), |_, _| None);
+    for p in kept.chain([now]) {
+        let p = p.unwrap_or_else(|e| panic!("{e}"));
+        let q = promise::newer();
+        assert_eq!((p.ends_at, &p.groups), (q.ends_at, &q.groups));
+        assert_eq!(p.tracks.iter().map(|t| t.group).collect::<Vec<_>>(), q.tracks.iter().map(|t| t.group).collect::<Vec<_>>());
+    }
+}
+
 /// They were left out of the files, being large.
 fn recordings(id: &str, p: &mut Project) {
     let missing = std::mem::take(&mut p.missing);

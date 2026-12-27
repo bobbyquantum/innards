@@ -56,9 +56,9 @@ impl Shell {
         ui.p.text_in(head, Align::Left, "About this song", &theme::title());
         r.take_top(2.0);
         let p = &self.desk.p;
-        let bars = (p.end() + p.bar() - 1) / p.bar();
+        let bars = (p.finish() + p.bar() - 1) / p.bar();
         let count = |n: i64, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
-        let long = duration(p.tempo_map().seconds(p.end() as f64) as f32);
+        let long = duration(p.tempo_map().seconds(p.finish() as f64) as f32);
         let facts = format!("{}, {}, {long}", count(p.tracks.len() as i64, "track"), count(bars, "bar"));
         ui.p.text_in(r.take_top(18.0), Align::Left, &facts, &theme::small().color(theme::BONE_DIM));
         r.take_top(12.0);

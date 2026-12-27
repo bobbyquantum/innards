@@ -39,7 +39,14 @@ pub struct Project {
     pub loop_on: bool,
     pub loop_range: (Tick, Tick),
     pub markers: Vec<Marker>,
+    /// Where an export ends, if not as soon as nothing is heard any more after
+    /// the last clip.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ends_at: Option<Tick>,
     pub tracks: Vec<Arc<Track>>,
+    /// See [`Track::group`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<Group>,
     /// The master channel: a bus with no output.
     pub master: Arc<Track>,
     /// Places kept at hand; see [`crate::pins`].
@@ -192,6 +199,20 @@ pub struct Track {
     /// Volume, pan and sends that a controller moves; see [`crate::links`].
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<(Target, Control)>,
+    /// The [`Group`] it is shown in. Those of a group are next to each other.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<u64>,
+}
+
+/// Tracks that are shown together under one name, and can be folded away.
+/// What one hears doesn't go by it: that is what buses are for.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Group {
+    pub id: u64,
+    pub name: String,
+    pub hue: f32,
+    pub folded: bool,
 }
 
 impl Track {
@@ -454,7 +475,9 @@ impl Default for Project {
             loop_on: false,
             loop_range: (0, 16 * PPQ),
             markers: Vec::new(),
+            ends_at: None,
             tracks: Vec::new(),
+            groups: Vec::new(),
             master: Arc::new(Track {
                 id: MASTER,
                 name: "Master".into(),
@@ -519,6 +542,49 @@ impl Project {
         self.tracks.iter().flat_map(|t| &t.clips).map(|c| c.end()).max().unwrap_or(0)
     }
 
+    /// The end that somebody has set, or else that of the last clip.
+    pub fn finish(&self) -> Tick {
+        self.ends_at.unwrap_or(self.end())
+    }
+
+    pub fn group(&self, id: u64) -> Option<&Group> {
+        self.groups.iter().find(|g| g.id == id)
+    }
+
+    /// The tracks of a group, from top to bottom.
+    pub fn members(&self, group: u64) -> impl Iterator<Item = &Arc<Track>> {
+        self.tracks.iter().filter(move |t| t.group == Some(group))
+    }
+
+    /// Is it out of sight, in a group that is folded?
+    pub fn is_hidden(&self, t: &Track) -> bool {
+        t.group.and_then(|g| self.group(g)).is_some_and(|g| g.folded)
+    }
+
+    /// Bring the tracks of each group together, where its first one is, and
+    /// forget groups without any. Buses are in none.
+    pub fn tidy_groups(&mut self) {
+        if self.groups.is_empty() && self.tracks.iter().all(|t| t.group.is_none()) {
+            return;
+        }
+        let known: Vec<u64> = self.groups.iter().map(|g| g.id).collect();
+        for t in &mut self.tracks {
+            if t.group.is_some_and(|g| t.kind == TrackKind::Bus || !known.contains(&g)) {
+                Arc::make_mut(t).group = None;
+            }
+        }
+        let mut done: Vec<Arc<Track>> = Vec::with_capacity(self.tracks.len());
+        for t in std::mem::take(&mut self.tracks) {
+            match done.iter().rposition(|o| t.group.is_some() && o.group == t.group) {
+                Some(i) => done.insert(i + 1, t),
+                None => done.push(t),
+            }
+        }
+        self.tracks = done;
+        let tracks = &self.tracks;
+        self.groups.retain(|g| tracks.iter().any(|t| t.group == Some(g.id)));
+    }
+
     pub fn add_track(&mut self, name: &str, kind: TrackKind, hue: f32) -> u64 {
         let id = self.fresh_id();
         self.tracks.push(Arc::new(Track {
@@ -564,15 +630,22 @@ impl Project {
         fix(&mut self.loop_range.0);
         fix(&mut self.loop_range.1);
         self.markers.iter_mut().for_each(|m| fix(&mut m.tick));
+        self.ends_at = self.ends_at.filter(|t| *t > 0).map(|t| t.min(FAR));
         Arc::make_mut(&mut self.master).id = MASTER;
         let mut seen = std::collections::HashSet::from([MASTER]);
         self.tracks.retain(|t| seen.insert(t.id));
         for t in self.tracks.iter_mut().chain([&mut self.master]) {
             Arc::make_mut(t).repair();
         }
+        self.groups.retain(|g| seen.insert(g.id));
+        for g in self.groups.iter_mut().filter(|g| !g.hue.is_finite()) {
+            g.hue = 0.0;
+        }
+        self.tidy_groups();
         let ids = self.all_tracks().flat_map(|t| {
             [t.id].into_iter().chain(t.devices().map(|d| d.id)).chain(t.clips.iter().map(|c| c.id))
         });
+        let ids = ids.chain(self.groups.iter().map(|g| g.id));
         let last = ids.max().unwrap_or(MASTER);
         self.next_id = self.next_id.max(last.saturating_add(1));
     }

@@ -69,6 +69,39 @@ fn faders_move_alone_and_together() {
     assert_eq!(*s.shell.desk.place(), Place::Song);
 }
 
+/// The card of a group chooses its channels, and folds them away.
+#[test]
+fn groups_have_a_card() {
+    let mut s = Stage::new();
+    let ids: Vec<u64> = s.shell.desk.p.tracks.iter().take(3).map(|t| t.id).collect();
+    let g = s.shell.desk.edit("Group", |p| {
+        let g = crate::views::arrange::ops::make_group(p, &ids).unwrap();
+        p.groups[0].name = "Kit".into();
+        g
+    });
+    s.settle();
+    let was: Vec<f32> = (0..4).map(|i| s.gain(i)).collect();
+    let card = s.at("group Kit");
+    s.h.click(card);
+    s.settle();
+    let fader = s.h.find("Chords volume").expect("fader");
+    let travel = Fader::travel(fader);
+    let from = vec2(fader.center().x + 9.0, travel.bottom() - travel.h * ValueRange::FADER.position(was[1]));
+    s.h.drag(from, from + vec2(0.0, 40.0));
+    s.settle();
+    let by = s.gain(1) - was[1];
+    assert!(by < -1.0 && s.gain(3) == was[3]);
+    assert!((s.gain(0) - was[0] - by).abs() < 0.01 && (s.gain(2) - was[2] - by).abs() < 0.01);
+    let solo = s.at("solo group Kit");
+    s.h.click(solo);
+    s.settle();
+    assert!(s.shell.desk.p.tracks.iter().all(|t| t.strip.solo == (t.group == Some(g))));
+    let fold = s.at("fold group Kit");
+    s.h.click(fold);
+    s.settle();
+    assert!(s.shell.desk.p.groups[0].folded && s.h.find("Chords volume").is_none());
+}
+
 #[test]
 fn faders_stand_where_their_curves_are() {
     let mut s = Stage::new();

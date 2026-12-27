@@ -4,6 +4,7 @@ pub mod bounce;
 pub mod catalogue;
 pub mod drums;
 pub mod ear;
+pub mod groups;
 pub mod hand;
 pub mod bust;
 pub mod head;

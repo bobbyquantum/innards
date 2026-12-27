@@ -23,6 +23,7 @@ fn main() {
         println!("{:>9}  {}", data.len(), at.display());
     };
     write("song.innards", &file::pack(&promise::song()).expect("packed"));
+    write("newer.innards", &file::pack(&promise::newer()).expect("packed"));
     for (name, p) in promise::packs() {
         write(name, &p.bytes().expect("packed"));
     }

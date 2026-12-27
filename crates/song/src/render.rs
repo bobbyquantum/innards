@@ -14,7 +14,8 @@ use crate::studio::Studio;
 #[derive(Clone, Debug)]
 pub struct RenderOptions {
     pub sample_rate: f32,
-    /// Range in ticks; `None` = whole song.
+    /// Range in ticks; `None` = whole song. If somebody has set its end
+    /// ([`Project::ends_at`]), there is no tail after that.
     pub range: Option<(Tick, Tick)>,
     /// Longest tail after the end, in seconds; stops earlier once silent, and
     /// fades out if something still sounds then.
@@ -66,6 +67,8 @@ pub struct Outcome {
 
 /// Seconds in which a tail without end fades out.
 const MOST_FADE: f32 = 4.0;
+/// And one that is cut off in the middle of the music.
+const NO_CLICK: f32 = 0.02;
 
 /// Render a project into memory. `progress` receives 0..=1 and may return
 /// `false` to stop early.
@@ -190,16 +193,19 @@ impl Rendering {
             .filter_map(|d| studio.error(d.id).map(|e| (d.id, e.to_string())))
             .collect();
 
-        let (from, to) = o.range.unwrap_or((0, p.end()));
+        let (from, to) = o.range.unwrap_or((0, p.finish()));
         let map = p.tempo_map();
         let sr = o.sample_rate as f64;
         let body = ((map.seconds(to as f64) - map.seconds(from as f64)).max(0.0) * sr).ceil() as usize;
-        let tail = (o.tail.max(0.0) as f64 * sr) as usize;
+        // Time to ring out: after the end, or before one that somebody has set.
+        let set = o.range.is_none() && p.ends_at.is_some();
+        let tail = if set { 0 } else { (o.tail.max(0.0) as f64 * sr) as usize };
+        let ring = if set { (map.seconds(to as f64) - map.seconds(p.end() as f64)).max(NO_CLICK as f64 * 2.0) as f32 } else { o.tail };
         let skip = studio.latency();
         let doze = p.all_tracks().flat_map(|t| t.devices()).filter_map(|d| studio.device(d.id)).map(|h| h.info().doze);
         let pause = (doze.fold(0.5, f32::max).min(10.0) as f64 * sr) as usize;
         let total = body + tail + skip;
-        let fade = (((o.tail * 0.5).min(MOST_FADE) * o.sample_rate) as usize).min(total - skip);
+        let fade = (((ring * 0.5).min(MOST_FADE) * o.sample_rate) as usize).min(total - skip);
 
         let lane = |part, late| Lane { part, late, wait: Default::default(), sent: 0 };
         let mut lanes = vec![lane(Part::Mix, skip)];
@@ -569,5 +575,27 @@ mod tests {
         assert!((most(&stems.join("01 a.wav")) - 2.0).abs() < 0.05);
         assert!(most(&wav) <= 1.0);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Where somebody has set the end it is, to the sample, and what still
+    /// sounds there has faded out.
+    #[test]
+    fn a_song_ends_where_it_is_told_to() {
+        let mut p = echoed(2.0);
+        let last = p.end();
+        let map = p.tempo_map();
+        let long = |t: Tick| (map.seconds(t as f64) * 48_000.0).ceil() as usize;
+        let make = |p: &Project| render(p, &RenderOptions { tail: 30.0, stems: true, ..Default::default() }, |_| true);
+        let loud = |x: &[f32]| x.iter().fold(0.0f32, |m, y| m.max(y.abs()));
+        for ends in [last + 4 * crate::PPQ, last + 90 * crate::PPQ, last / 2] {
+            p.ends_at = Some(ends);
+            let r = make(&p);
+            assert_eq!(r.left.len(), long(ends));
+            assert!(r.stems.iter().all(|s| s.1.len() == long(ends)));
+            assert!(loud(&r.left[long(ends) - 8..]) < 0.02, "a click at {ends}");
+        }
+        // A part of the song goes by its own end.
+        let o = RenderOptions { tail: 0.0, range: Some((0, last)), ..Default::default() };
+        assert_eq!(render(&p, &o, |_| true).left.len(), long(last));
     }
 }

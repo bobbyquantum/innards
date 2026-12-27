@@ -78,7 +78,7 @@ impl Arrange {
     }
 
     fn corner(&mut self, ui: &mut Ui, desk: &mut Desk, r: Rect) {
-        let end = desk.p.end();
+        let end = desk.p.finish();
         if end > 0 {
             let seconds = desk.p.tempo_map().seconds(end as f64).round() as u32;
             let line = if self.narrow { rect(r.x + 8.0, r.y + 8.0, r.w - 14.0, 14.0) } else { rect(r.x + 14.0, r.y + 8.0, r.w - 24.0, 14.0) };
@@ -550,6 +550,7 @@ impl Arrange {
             self.menu_on.1 = snapped;
         }
         self.bars_menu(ui, desk, &resp);
+        self.end_flag(ui, desk, p, rect(r.x, r.y + LOOP, r.w, r.h - LOOP), time);
         if let Some(Gesture::Loop { now: (a, b), .. }) = self.gesture
             && b > a
         {
@@ -563,12 +564,13 @@ impl Arrange {
     fn bars_menu(&mut self, ui: &mut Ui, desk: &mut Desk, resp: &innards_ui::Response) {
         let at = self.menu_on.1;
         let mut act = None;
-        let mut tempo = false;
+        let (mut tempo, mut ends) = (false, false);
         ui.context_menu(resp, |m| {
             if m.item_with(Icon::Marker, "Add marker here", "") {
                 act = Some(Act::MarkerAt(at));
             }
             tempo = m.item_with(Icon::Tempo, "Change tempo here", "");
+            ends = m.item_with(Icon::Export, "End the song here", "");
             m.separator();
             if m.check("Loop", desk.p.loop_on) {
                 act = Some(Act::Shell("Loop on / off"));
@@ -580,8 +582,67 @@ impl Arrange {
         if tempo {
             add_tempo(desk, at);
         }
+        if ends && at > 0 {
+            desk.edit("Set the end", |p| p.ends_at = Some(at));
+        }
         if let Some(a) = act {
             self.run(ui, desk, a);
+        }
+    }
+
+    /// Where an export ends: faint as long as that is up to the last clip and
+    /// its echoes, and to be dragged where somebody wants it.
+    fn end_flag(&mut self, ui: &mut Ui, desk: &mut Desk, p: &Project, r: Rect, time: &Time) {
+        let (at, set) = (p.finish(), p.ends_at.is_some());
+        let x = time.px(at);
+        if at <= 0 || x < r.x || x > r.right() + 1.0 {
+            return;
+        }
+        let st = theme::engraved().size(8.5);
+        let w = ui.p.text_width("END", &st) + 10.0;
+        // Before its line: after it is the number of a bar.
+        let left = if x - w < r.x { x } else { x - w };
+        let tag = rect(left, r.y + 1.0, w, r.h - 3.0);
+        let drag = if ui.is_touch() { Sense::GRIP } else { Sense::DRAG };
+        let resp = ui.interact(ui.id("song end"), tag, Sense::CLICK | drag);
+        ui.name("song end", tag);
+        let held = matches!(self.gesture, Some(Gesture::End { .. }));
+        let lit = ui.animate_bool(resp.id.with("lit"), resp.hovered || held);
+        let c = theme::BONE.alpha(if set { 1.0 } else { 0.55 + 0.3 * lit });
+        ui.p.fill(tag, 1.5, theme::PLATE);
+        ui.p.fill(tag, 1.5, theme::BONE.alpha(if set { 0.2 } else { 0.06 } + 0.12 * lit));
+        ui.p.vline(x, r.y, r.bottom(), 1.25, c);
+        ui.p.text_in(tag, Align::Center, "END", &st.color(c));
+        if resp.hovered || resp.held {
+            ui.set_cursor(Cursor::ResizeX);
+        }
+        if resp.drag_started && self.gesture.is_none() {
+            self.gesture = Some(Gesture::End { start: at, from: time.tick(resp.drag_origin().x), tick: at });
+        }
+        if resp.clicked {
+            desk.locate(at);
+        }
+        let text = if set {
+            "An export stops here. Drag to move it; right-click to let the song ring out by itself again."
+        } else {
+            "An export goes on until nothing is heard any more. Drag this to say where it stops."
+        };
+        ui.tooltip(&resp, || Tip::new("End of the song").text(text));
+        let mut free = false;
+        ui.context_menu(&resp, |m| {
+            free = m.row(MenuRow { text: "End when it has rung out", checked: Some(!set), disabled: !set, ..Default::default() });
+        });
+        if free {
+            desk.edit("End when it has rung out", |p| p.ends_at = None);
+        }
+        if held {
+            let map = p.tempo_map();
+            let (now, last) = (map.seconds(at as f64), map.seconds(p.end() as f64));
+            let whole = now.round() as u32;
+            let by = now - last;
+            let side = if by < 0.0 { "before" } else { "after" };
+            let text = format!("{}:{:02}, {:.1} s {side} the end of the last clip", whole / 60, whole % 60, by.abs());
+            value_flag(ui, vec2(x.clamp(r.x + 110.0, (r.right() - 110.0).max(r.x + 110.0)), r.y - LOOP - 1.0), &text);
         }
     }
 

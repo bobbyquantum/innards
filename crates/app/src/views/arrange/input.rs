@@ -13,6 +13,7 @@ use innards_ui::widgets::value_flag;
 use innards_ui::{Align, Cursor, Icon, Key, Mods, Rect, Response, Stroke, Ui, Vec2, rect, vec2};
 
 use super::clips::{self, Zone};
+use super::groups;
 use super::gesture::{Gesture, Part, PointEdit, Press};
 use super::lanes::{self, Chosen, Grab, Seat, blocks, settle};
 use super::layout::{BUS_SHARE, Class, Layout, Row, Time};
@@ -500,12 +501,12 @@ impl Arrange {
     fn pull_view(&mut self, ui: &mut Ui, lay: &Layout, at: Vec2, g: &Gesture) {
         let speed = |low: f32, high: f32, v: f32| (v - high).max(0.0) + (v - low).min(0.0);
         let dt = ui.dt() * 9.0;
-        let sideways = !matches!(g, Gesture::Height { .. } | Gesture::Reorder { .. });
+        let sideways = !matches!(g, Gesture::Height { .. } | Gesture::Reorder { .. } | Gesture::MoveGroup { .. });
         if sideways {
             let dx = speed(lay.lanes.x, lay.lanes.right() - 4.0, at.x).clamp(-120.0, 120.0);
             self.axis.scroll(-dx * dt);
         }
-        if matches!(g, Gesture::Move { .. } | Gesture::Band { .. } | Gesture::Reorder { .. }) {
+        if matches!(g, Gesture::Move { .. } | Gesture::Band { .. } | Gesture::Reorder { .. } | Gesture::MoveGroup { .. }) {
             let dy = speed(lay.lanes.y, lay.lanes.bottom(), at.y).clamp(-60.0, 60.0);
             self.scroll += dy * dt;
         }
@@ -579,11 +580,13 @@ impl Arrange {
                 let Some(m) = p.markers.get(*index) else { return };
                 *tick = (m.tick + settle(grid, free, m.tick, now - *from)).max(0);
             }
+            Gesture::End { start, from, tick } => *tick = (*start + settle(grid, free, *start, now - *from)).max(1),
             Gesture::Tempo { index, from, tick } => {
                 let Some(q) = p.tempo.get(*index) else { return };
                 *tick = (q.tick + settle(grid, free, q.tick, now - *from)).max(1);
             }
-            Gesture::Reorder { track, to } => *to = place_at(lay, *track, at.y),
+            Gesture::Reorder { track, to, group } => (*to, *group) = place_at(p, lay, *track, at.y),
+            Gesture::MoveGroup { group, to } => *to = groups::place_for(p, lay, *group, at.y),
             Gesture::Height { track, start, from, h } => {
                 let k = match lay.row(*track).map(|r| r.class) {
                     Some(Class::Master) => 1.0,
@@ -896,9 +899,13 @@ fn across_to(p: &Project, lay: &Layout, home: u64, y: f32) -> Across {
     }
 }
 
-/// Number among its like that a dragged track gets at height `y`.
-fn place_at(lay: &Layout, track: u64, y: f32) -> usize {
-    let Some(class) = lay.row(track).map(|r| r.class) else { return 0 };
+/// Number among its like that a dragged track gets at height `y`, and the
+/// group it comes into.
+fn place_at(p: &Project, lay: &Layout, track: u64, y: f32) -> (usize, Option<u64>) {
+    let Some(class) = lay.row(track).map(|r| r.class) else { return (0, None) };
+    if class == Class::Track {
+        return groups::place_at(p, lay, track, y);
+    }
     let others = lay.rows.iter().filter(|r| r.class == class && r.track != track);
-    others.filter(|r| y > (r.main.y + r.bottom()) * 0.5).count()
+    (others.filter(|r| y > (r.main.y + r.bottom()) * 0.5).count(), None)
 }

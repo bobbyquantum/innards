@@ -114,9 +114,9 @@ impl Test {
 fn shape(p: &Project) -> String {
     let tracks = p.all_tracks().map(|t| {
         let clips: Vec<_> = t.clips.iter().map(|c| (c.id, c.start, c.len, c.offset, c.loop_len, c.transpose, c.muted)).collect();
-        format!("{} {} {:?} {:?} {:?} {}", t.id, t.name, clips, t.automation, t.strip, t.height)
+        format!("{} {} {:?} {:?} {:?} {} {:?}", t.id, t.name, clips, t.automation, t.strip, t.height, t.group)
     });
-    let song = format!("{:?} {:?} {:?}", p.markers, p.loop_range, p.tempo.iter().map(|q| (q.tick, q.bpm)).collect::<Vec<_>>());
+    let song = format!("{:?} {:?} {:?} {:?} {:?}", p.groups, p.ends_at, p.markers, p.loop_range, p.tempo.iter().map(|q| (q.tick, q.bpm)).collect::<Vec<_>>());
     tracks.chain([song]).collect::<Vec<_>>().join("\n")
 }
 
@@ -486,6 +486,108 @@ fn the_ruler() {
     t.h.click_on("Delete marker");
     t.go();
     assert_eq!(t.p().markers.len(), 2);
+}
+
+/// The flag at the end of the song: moved, put somewhere, and let go again.
+#[test]
+fn the_end_can_be_set() {
+    let mut t = Test::new(fixture::song());
+    let (bar, last) = (t.p().bar(), t.p().end());
+    assert_eq!((t.p().ends_at, t.p().finish()), (None, last));
+    let before = t.p().clone();
+    let flag = t.rect("song end").center();
+    t.drag(flag, flag - vec2(t.bars(2.0), 0.0));
+    assert_eq!(t.p().ends_at, Some(last - 2 * bar));
+    t.undoes_to(&before);
+    t.go();
+    let bars = t.rect("bars");
+    t.h.right_click(vec2(t.at(0, 3.0).x + 1.0, bars.bottom() - 5.0));
+    t.go();
+    t.h.click_on("End the song here");
+    t.go();
+    assert_eq!(t.p().ends_at, Some(3 * bar));
+    let flag = t.rect("song end").center();
+    t.h.right_click(flag);
+    t.go();
+    t.h.click_on("End when it has rung out");
+    t.go();
+    assert_eq!(t.p().ends_at, None);
+}
+
+/// Tracks picked by hand become a group, which is folded, filled, emptied,
+/// moved and taken apart again.
+#[test]
+fn tracks_are_grouped() {
+    let mut t = Test::new(fixture::song());
+    // On its icon, away from the controls.
+    let grip = |r: Rect| vec2(r.x + 16.0, r.y + 14.0);
+    let head = |t: &Test, i: usize| grip(t.rect(&format!("head {}", t.p().tracks[i].name)));
+    let order = |t: &Test| t.p().tracks.iter().filter(|t| t.kind != TrackKind::Bus).map(|t| t.id).collect::<Vec<_>>();
+    let was = t.p().clone();
+    let ids = order(&t);
+    let (a, c) = (head(&t, 0), head(&t, 2));
+    t.click(a);
+    t.with(SHIFT, |t| t.click(c));
+    assert_eq!(t.page.view.picked(&t.page.desk), ids[..3]);
+    // Without the one in the middle, and with it again.
+    let b = head(&t, 1);
+    t.with(CMD, |t| t.click(b));
+    assert_eq!(t.page.view.picked(&t.page.desk), [ids[0], ids[2]]);
+    t.key("cmd+g");
+    t.h.type_text("Kit").key("enter");
+    t.go();
+    let g = t.p().groups[0].id;
+    let members = |t: &Test| t.p().members(g).map(|t| t.id).collect::<Vec<_>>();
+    assert_eq!((t.p().groups[0].name.as_str(), members(&t)), ("Kit", vec![ids[0], ids[2]]));
+    assert_eq!(order(&t)[..3], [ids[0], ids[2], ids[1]], "those of a group are together");
+    t.page.desk.undo();
+    t.undoes_to(&was);
+    t.page.desk.redo();
+    t.page.desk.redo();
+    t.go();
+
+    // Folded: one strip, no rows, and nothing to undo.
+    let fold = t.rect("fold group Kit").center();
+    let open = t.page.view.layout.height;
+    t.click(fold);
+    assert!(t.p().groups[0].folded && t.page.view.layout.row(ids[0]).is_none());
+    assert!(t.page.view.layout.height < open);
+    assert!(t.h.find(&format!("head {}", t.p().track(ids[0]).unwrap().name)).is_none());
+    // A track dropped on it is in it.
+    let (from, onto) = (head(&t, 2), t.rect("group Kit").center());
+    t.drag(from, onto);
+    assert_eq!(members(&t), [ids[0], ids[2], ids[1]]);
+    // All at once.
+    let mute = t.rect("mute group Kit").center();
+    t.click(mute);
+    assert!(t.p().members(g).all(|t| t.strip.mute));
+    t.page.desk.undo();
+    assert!(t.p().members(g).all(|t| !t.strip.mute) && t.p().groups[0].folded, "folding is no step");
+    t.go();
+
+    // As a whole below the next track.
+    let next = t.p().tracks.iter().find(|t| t.group.is_none() && t.kind != TrackKind::Bus).unwrap().id;
+    let below = t.page.view.layout.row(next).unwrap().bottom() - 4.0;
+    let from = t.rect("group Kit").center() + vec2(-40.0, 0.0);
+    t.drag(from, vec2(from.x, below));
+    assert_eq!(order(&t)[0], next);
+    assert_eq!(members(&t), [ids[0], ids[2], ids[1]]);
+    t.key("shift+g");
+    assert!(!t.p().groups[0].folded);
+
+    // Out of it over the title, which is the place above.
+    let title = t.rect("group Kit");
+    let name = t.p().track(ids[1]).unwrap().name.clone();
+    let from = grip(t.rect(&format!("head {name}")));
+    t.drag(from, vec2(from.x, title.y + 4.0));
+    assert_eq!(members(&t), [ids[0], ids[2]]);
+    assert_eq!(order(&t)[..2], [next, ids[1]]);
+    let title = t.rect("group Kit").center() + vec2(-40.0, 0.0);
+    t.h.right_click(title);
+    t.go();
+    t.h.click_on("Ungroup");
+    t.go();
+    assert!(t.p().groups.is_empty() && t.p().tracks.iter().all(|t| t.group.is_none()));
 }
 
 #[test]

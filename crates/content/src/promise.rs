@@ -15,7 +15,7 @@ use innards_song::model::{Lane, SCALES, Strip};
 use innards_song::pack::{Card, Organ, Pack};
 use innards_song::pins::Pin;
 use innards_song::{
-    AudioClip, Clip, Content, Control, Device, Key, Marker, Note, Point, Project, RenderOptions, Send, Sends, Target, TempoPoint, TrackKind,
+    AudioClip, Clip, Content, Control, Device, Group, Key, Marker, Note, Point, Project, RenderOptions, Send, Sends, Target, TempoPoint, TrackKind,
     render,
 };
 
@@ -169,6 +169,19 @@ pub fn song() -> Project {
         Pin::Circuit { device: of_synth, path: vec![], node: inside },
         Pin::Keys { device: of_synth, path: vec![], node: inside },
     ];
+    p
+}
+
+/// What songs can have since 0.9.3, beside [`song`].
+pub fn newer() -> Project {
+    let mut p = Project::new("Grouped", 100.0);
+    let ids = ["Kick", "Snare", "Bass"].map(|n| p.add_track(n, TrackKind::Instrument, 0.5));
+    let id = p.fresh_id();
+    p.groups.push(Group { id, name: "Kit".into(), hue: 0.75, folded: true });
+    for t in &ids[..2] {
+        p.track_mut(*t).expect("a track").group = Some(id);
+    }
+    p.ends_at = Some(12_345);
     p
 }
 

@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use innards_song::{Project, Track};
+use innards_song::{Group, Project, Track};
 
 use crate::versions;
 
@@ -71,6 +71,12 @@ impl History {
                 *t = pair.1.clone();
             }
         }
+    }
+
+    /// The same for a group of tracks.
+    pub fn look_group(&mut self, p: &mut Project, group: u64, f: &dyn Fn(&mut Group)) {
+        let steps = self.undo.iter_mut().chain(&mut self.redo).map(|s| &mut s.before);
+        steps.chain([p]).flat_map(|p| &mut p.groups).filter(|g| g.id == group).for_each(f);
     }
 
     /// Something came to light that was true all the time.

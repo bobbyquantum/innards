@@ -462,7 +462,7 @@ impl Shell {
         let (from, to) = p.loop_range;
         let can_loop = to > from;
         let mut cancel = false;
-        let go = ui.modal("Export audio", vec2(460.0, 312.0), &mut open, |ui, mut r| {
+        let go = ui.modal("Export audio", vec2(460.0, 332.0), &mut open, |ui, mut r| {
             d.only_loop &= can_loop;
             let mut buttons = r.take_bottom(30.0);
             let part = d.only_loop.then_some((from, to));
@@ -478,10 +478,16 @@ impl Shell {
             Switch::new("Also one file per track").tip(if innards_host::WEB { "All in one zip file, for mixing elsewhere. 32 bit, so that nothing is cut off." } else { "In a folder beside it, for mixing elsewhere. 32 bit, so that nothing is cut off." }).show(ui, r.take_top(28.0), &mut d.stems);
             r.take_top(6.0);
             let map = p.tempo_map();
-            let (a, b) = part.unwrap_or((0, p.end()));
+            let (a, b) = part.unwrap_or((0, p.finish()));
             let seconds = map.seconds(b as f64) - map.seconds(a as f64);
             let text = format!("{} of audio, WAV, 24 bit, {} kHz.", duration(seconds as f32), self.desk.export_rate() / 1000.0);
             ui.p.text_in(r.take_top(18.0), Align::Left, &text, &theme::small().color(theme::BONE_DIM));
+            let text = match (part, p.ends_at) {
+                (None, Some(_)) => "It stops at the END flag above the bars.",
+                (None, None) => "Then it rings out. To choose where it stops, drag the END flag above the bars.",
+                _ => "Then it rings out.",
+            };
+            ui.p.text_in(r.take_top(18.0), Align::Left, text, &theme::small().color(theme::BONE_DIM));
             let go = Button::new(if innards_host::WEB { "Export" } else { "Choose file…" }).primary().show(ui, buttons.take_right(122.0)).clicked;
             buttons.take_right(8.0);
             cancel = Button::new("Cancel").show(ui, buttons.take_right(88.0)).clicked;
@@ -783,6 +789,7 @@ fn film(ui: &mut Ui, p: &Project, r: Rect, part: Option<(i64, i64)>) {
     ui.p.plate(r, theme::R_CONTROL, theme::FILM.alpha(0.8), hair, theme::EDGE);
     let inner = r.inset(6.0);
     let end = p.end().max(1) as f32;
+    let part = part.or(p.ends_at.map(|t| (0, t)));
     let dim = part.map_or(1.0, |_| 0.22);
     ui.opacity(dim, |ui| thumb::song(ui, p, inner));
     if let Some((a, b)) = part {

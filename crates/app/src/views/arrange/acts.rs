@@ -55,6 +55,9 @@ pub enum Act {
     TrackToAudio,
     ClipsToAudio,
     DeleteTrack,
+    GroupTracks,
+    /// Of all groups, or of none.
+    FoldGroups,
     AddMarker,
     StepMarker(i32),
     ToggleGrid,
@@ -74,6 +77,12 @@ pub enum Act {
     PinClip(u64),
     PinTrack,
     Output(Option<u64>),
+    IntoGroup(Option<u64>),
+    /// Put a track into a group, or take it out of it.
+    Member(u64, u64),
+    FoldGroup(u64),
+    RenameGroup(u64),
+    Ungroup(u64),
     Shell(&'static str),
     /// A first track with this device and an empty clip.
     Begin(&'static str),
@@ -121,6 +130,8 @@ const ACTS: &[Row] = &[
     (Act::DuplicateTrack, "Duplicate track", "Track", "cmd+shift+d", Icon::Duplicate, false),
     (Act::TrackToAudio, "Turn track into audio", "Track", "", Icon::Waveform, false),
     (Act::DeleteTrack, "Delete track", "Track", "cmd+backspace", Icon::Trash, false),
+    (Act::GroupTracks, "Group tracks", "Track", "cmd+g", Icon::Layers, false),
+    (Act::FoldGroups, "Fold or unfold all groups", "View", "shift+g", Icon::Layers, false),
     (Act::AddMarker, "Add marker", "Song", "n", Icon::Marker, false),
     (Act::StepMarker(-1), "Previous marker", "Transport", "[", Icon::ChevronLeft, true),
     (Act::StepMarker(1), "Next marker", "Transport", "]", Icon::ChevronRight, true),
@@ -146,7 +157,7 @@ pub(super) fn row(m: &mut Menu, out: &mut Option<Act>, act: Act, text: &str, ena
     }
 }
 
-fn check(m: &mut Menu, out: &mut Option<Act>, act: Act, text: &str, on: bool) {
+pub(super) fn check(m: &mut Menu, out: &mut Option<Act>, act: Act, text: &str, on: bool) {
     let shortcut = keys_of(&act);
     if m.row(MenuRow { text, shortcut, checked: Some(on), ..Default::default() }) {
         *out = Some(act);
@@ -183,6 +194,8 @@ impl Arrange {
             Act::LoopSelection => clips || desk.sel.range.is_some(),
             Act::MuteTrack | Act::ShowAutomation => track.is_some(),
             Act::RenameTrack | Act::SoloTrack | Act::DuplicateTrack | Act::DeleteTrack => track.is_some_and(|t| t.id != MASTER),
+            Act::GroupTracks | Act::IntoGroup(_) => !self.picked(desk).is_empty(),
+            Act::FoldGroups => !desk.p.groups.is_empty(),
             Act::HearMe => track.is_some_and(|t| t.kind == TrackKind::Audio),
             Act::StepMarker(_) => !desk.p.markers.is_empty(),
             Act::StepTrack(_) => !desk.p.tracks.is_empty(),
@@ -224,6 +237,8 @@ impl Arrange {
             self.chosen.ticks.clear();
         } else if !self.blocks.is_empty() {
             self.blocks.clear();
+        } else if !self.picked.is_empty() {
+            self.picked.clear();
         } else if desk.sel.range.is_some() || !desk.sel.clips.is_empty() {
             desk.sel.range = None;
             desk.sel.clips.clear();
@@ -417,6 +432,9 @@ impl Arrange {
                     desk.select_track(t);
                 }
             }
+            Act::GroupTracks | Act::IntoGroup(_) | Act::Member(..) | Act::FoldGroup(_) | Act::FoldGroups | Act::RenameGroup(_) | Act::Ungroup(_) => {
+                self.group_act(ui, desk, act);
+            }
             Act::StepTrack(by) => {
                 let first = self.layout.rows.first().map(|r| r.track);
                 if let Some(t) = beside(&self.layout, track, by).or(first.filter(|_| track == 0)) {
@@ -608,6 +626,9 @@ impl Arrange {
     pub(super) fn show_lane(&mut self, ui: &Ui, desk: &mut Desk, lay: &Layout) {
         let Some((track, target)) = desk.show_lane.take() else { return };
         self.tidy_lanes(desk, track);
+        if let Some(g) = desk.p.track(track).and_then(|t| t.group) {
+            desk.fold_group(g, false);
+        }
         if let Some(target) = &target {
             desk.look(&[track], |t| t.automation.iter_mut().filter(|l| l.target == *target).for_each(|l| l.folded = false));
         }
@@ -752,6 +773,9 @@ impl Arrange {
                 row(m, out, Act::TrackToAudio, "Turn into audio", !t.clips.is_empty());
             }
             row(m, out, Act::DeleteTrack, "Delete", true);
+            if t.kind != TrackKind::Bus {
+                self.grouping_rows(m, desk, t, out);
+            }
         }
         m.separator();
         check(m, out, Act::MuteTrack, "Mute", t.strip.mute);

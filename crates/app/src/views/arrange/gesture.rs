@@ -35,8 +35,13 @@ pub enum Gesture {
     Loop { part: Part, start: (Tick, Tick), from: f64, now: (Tick, Tick) },
     /// `from` is where the pointer took hold.
     Marker { index: usize, from: f64, tick: Tick },
+    /// The end of the song, which was at `start`.
+    End { start: Tick, from: f64, tick: Tick },
     Tempo { index: usize, from: f64, tick: Tick },
-    Reorder { track: u64, to: usize },
+    /// `group` is the one it comes into.
+    Reorder { track: u64, to: usize, group: Option<u64> },
+    /// A whole group; `to` tracks will be above it.
+    MoveGroup { group: u64, to: usize },
     Height { track: u64, start: f32, from: f32, h: f32 },
     Points { track: u64, lane: usize, edit: PointEdit },
 }
@@ -64,8 +69,10 @@ impl Gesture {
             Gesture::Draw { .. } => "Draw clip",
             Gesture::Loop { .. } => "Set loop range",
             Gesture::Marker { .. } => "Move marker",
+            Gesture::End { .. } => "Set the end",
             Gesture::Tempo { .. } => "Move tempo change",
             Gesture::Reorder { .. } => "Move track",
+            Gesture::MoveGroup { .. } => "Move group",
             Gesture::Height { .. } => "Track height",
             Gesture::Points { edit, .. } => return edit.name(),
             Gesture::Blocks { end, again, .. } => match (end, again) {
@@ -88,8 +95,10 @@ impl Gesture {
             Gesture::Level { start, db, .. } => start != db,
             Gesture::Loop { now, start, .. } => now != start && now.1 > now.0,
             Gesture::Marker { index, tick, .. } => p.markers.get(*index).is_some_and(|m| m.tick != *tick),
+            Gesture::End { start, tick, .. } => start != tick,
             Gesture::Tempo { index, tick, .. } => p.tempo.get(*index).is_some_and(|m| m.tick != *tick),
-            Gesture::Reorder { track, to } => place_of(p, *track) != Some(*to),
+            Gesture::Reorder { track, to, group } => (place_of(p, *track), p.track(*track).and_then(|t| t.group)) != (Some(*to), *group),
+            Gesture::MoveGroup { group, to } => place_of_group(p, *group) != *to,
             Gesture::Height { start, h, .. } => start != h,
             Gesture::Points { edit, .. } => edit.matters(),
             Gesture::Band { .. } => false,
@@ -124,13 +133,15 @@ impl Gesture {
                     m.tick = *tick;
                 }
             }
+            Gesture::End { start, tick, .. } if start != tick => p.ends_at = Some(*tick),
             Gesture::Tempo { index, tick, .. } if *index < p.tempo.len() => {
                 let q = p.tempo.remove(*index);
                 p.tempo.retain(|o| o.tick != *tick);
                 p.tempo.push(innards_song::TempoPoint { tick: *tick, ..q });
                 p.tempo.sort_by_key(|q| q.tick);
             }
-            Gesture::Reorder { track, to } => ops::reorder(p, *track, *to),
+            Gesture::Reorder { track, to, group } => ops::reorder(p, *track, *to, *group),
+            Gesture::MoveGroup { group, to } => ops::move_group(p, *group, *to),
             Gesture::Height { track, h, .. } => {
                 if let Some(t) = p.track_mut(*track) {
                     t.height = *h;
@@ -170,6 +181,11 @@ impl Gesture {
 pub fn place_of(p: &Project, track: u64) -> Option<usize> {
     let bus = ops::is_bus(p.track(track).filter(|t| t.id != MASTER)?);
     p.tracks.iter().filter(|t| ops::is_bus(t) == bus).position(|t| t.id == track)
+}
+
+/// How many tracks are above a group.
+pub fn place_of_group(p: &Project, group: u64) -> usize {
+    p.tracks.iter().filter(|t| !ops::is_bus(t)).take_while(|t| t.group != Some(group)).count()
 }
 
 /// Sort markers after an edit.

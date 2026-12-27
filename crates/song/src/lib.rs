@@ -30,7 +30,7 @@ mod trail;
 pub mod zip;
 
 pub use model::{
-    AudioClip, Clip, Content, Device, Key, Lane, Marker, Note, PPQ, Point, Project, SCALES, Send,
+    AudioClip, Clip, Content, Device, Group, Key, Lane, Marker, Note, PPQ, Point, Project, SCALES, Send,
     Strip, Target, Tick, Track, TrackKind, beats,
 };
 pub use ear::EarSender;

@@ -138,7 +138,8 @@ pub fn put(p: &mut Project, of: &Recording, s: &Singing, wanted: Wanted, hue: f3
     let title = of.title();
     let track = p.add_track(&title, TrackKind::Instrument, hue);
     if let Some(i) = below.and_then(|b| p.tracks.iter().position(|t| t.id == b)) {
-        let new = p.tracks.pop()?;
+        let mut new = p.tracks.pop()?;
+        std::sync::Arc::make_mut(&mut new).group = p.tracks[i].group;
         p.tracks.insert(i + 1, new);
     }
     let notes = s.notes.iter().map(|n| {
