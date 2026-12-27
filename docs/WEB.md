@@ -294,7 +294,9 @@ build stops if the home folder is named anywhere in `dist/`.
 * “Save” keeps a song in the browser. “Download this one” makes the one file
   that innards on a Mac saves, too. “Open song” takes such a file, also in a
   zip file, and so does dropping it, or a folder with a song, on the page.
-* Exported audio is a download, with stems in one zip.
+* Exported audio is a download, with stems in one zip. Everything is handed over
+  as `application/octet-stream`: Android gives files of another type, or of none,
+  an ending of its own (“Song.innards.txt”). Files that got one are opened, too.
 * The microphone has to be allowed first, comes with a delay that nobody knows, and a
   recording ends after ten minutes: see [The microphone](#the-microphone).
 * MIDI keyboards and controllers have to be allowed once: “Use MIDI keyboards” in

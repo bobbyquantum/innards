@@ -3,6 +3,10 @@
 const DRAWN = 4; // characters are drawn that much larger, and then averaged
 const LONG = 20000; // ms after which helpers without work leave
 
+// Android adds an ending to files that it takes for text: "Song.innards.txt",
+// and "Song.innards (1).txt" for the next one.
+const own_name = (name) => name.replace(/\.(innards|organ|transplant)( ?\(\d+\))?\.(txt|zip|bin)$/i, '$2.$1');
+
 export class Services {
   constructor(api, program, ondone) {
     this.api = api;
@@ -29,7 +33,9 @@ export class Services {
   hand_over(name) {
     const parts = this.parts.splice(0);
     if (name === undefined) return;
-    const url = URL.createObjectURL(new Blob(parts));
+    // With this type, Android leaves the ending of the name alone. Without one it
+    // adds ".txt" to songs, and with their own type ".rtx" to MIDI files.
+    const url = URL.createObjectURL(new Blob(parts, { type: 'application/octet-stream' }));
     const a = document.createElement('a');
     a.href = url;
     a.download = name;
@@ -56,7 +62,7 @@ export class Services {
   async bring(file) {
     const top = `/in/${++this.incoming}`;
     const copy = async (entry, dir) => {
-      const path = `${dir}/${entry.name}`;
+      const path = `${dir}/${own_name(entry.name)}`;
       if (entry.isDirectory) {
         const reader = entry.createReader();
         for (;;) {
