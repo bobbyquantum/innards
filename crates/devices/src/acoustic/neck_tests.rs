@@ -237,3 +237,32 @@ fn slides_need_not_touch_exactly() {
         }
     }
 }
+
+/// A note picked on a string that still rings starts like any other. The
+/// volume pedal used to stand open then, and the pick burst out through it, up
+/// to 18 dB too loud.
+#[test]
+fn a_pick_on_a_ringing_string_is_no_louder() {
+    use innards_dsp::testkit::{peak, rms};
+    // The knobs need a moment to arrive.
+    const ON: f32 = 0.3;
+    for p in (find("steel").presets)() {
+        let name = p.name;
+        let p = Player::new(find("steel")).preset(p).dry().set(&[("springs", 0.0), ("vibrato", 0.0), ("settle", 0.0)]);
+        let alone = p.mono(&note(64, 0.6, ON, ON + 1.0), ON + 1.0);
+        let first = |x: &[f32], t: f32| dbs(peak(at(x, t, t + 0.25)));
+        let stands = |x: &[f32], t: f32| dbs(rms(at(x, t + 0.5, t + 1.0)));
+        for long in [0.4, 2.0, 7.0] {
+            let again = ON + long;
+            let mut score = note(60, 0.6, ON, again);
+            score.extend(note(64, 0.6, again, again + 1.0));
+            let x = p.mono(&score, again + 1.0);
+            let before = dbs(peak(at(&x, again - 0.1, again)));
+            let pick = [first(&x, again), first(&alone, ON)];
+            let level = [stands(&x, again), stands(&alone, ON)];
+            println!("{name:<26} after {long} s: {before:.1} before; pick {pick:.1?}, level {level:.1?}");
+            assert!(pick[0] < pick[1].max(before) + 2.0, "{name}: the pick after {long} s is at {pick:.1?} dB");
+            assert!((level[0] - level[1]).abs() < 4.0, "{name}: after {long} s the note stands at {level:.1?} dB");
+        }
+    }
+}

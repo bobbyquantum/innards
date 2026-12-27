@@ -62,6 +62,8 @@ fn string() -> Arc<Patch> {
     let shorter = b.ratio(from_low, 1.0, 0.982);
     let ring = b.mul(decay, shorter);
     let gate = b.voice_gate();
+    let foot = b.instance("foot", &foot(), &[pluck]);
+    let [open, more, pluck] = foot[..] else { unreachable!("three outputs") };
     let release = b.knob(secs("release", 0.3, 0.03, 3.0, "How the note ends: hand down on the strings, or left to fade."));
     let string = b.part(
         "string",
@@ -72,7 +74,8 @@ fn string() -> Arc<Patch> {
     );
     let noise = b.instance1("bar noise", &bar_noise(), &[speed, vel]);
     let y = b.add(string.first(), noise);
-    let y = b.instance1("foot", &foot(), &[y, pluck]);
+    let y = b.mul(y, open);
+    let y = b.mul(y, more);
     let y = b.instance1("key balance", &parts::key_balance(0.0, 1.0), &[y]);
     let width = b.konst(0.2);
     let seat = b.instance("seat", &parts::seat(true), &[y, y, width]);
@@ -121,28 +124,58 @@ fn bar_noise() -> Arc<Patch> {
     b.build()
 }
 
+/// How long the foot takes back to where a pick finds it, seconds.
+const FOOT_BACK: f32 = 0.007;
+
 /// The volume pedal. It is nearly closed when the string is picked and opens
-/// afterwards; then it goes on opening while the string dies away.
+/// afterwards; then it goes on opening while the string dies away. If a string
+/// is picked again while it still rings, the foot goes back first and the pick
+/// waits for it: otherwise it would burst out through an open pedal.
 fn foot() -> Arc<Patch> {
     let mut b = B::new("foot");
-    let (x, pluck) = (b.input("in"), b.input("pluck"));
+    let picked = b.input("pluck");
     let gate = b.voice_gate();
     let swell = b.knob(secs("swell", 0.05, 0.002, 1.5, "How slowly the pedal opens after the pick: right away, or so late that nobody hears a pick at all."));
     let sustain = b.knob(pct("sustain", 0.5, "How far the pedal follows a dying note to hold it up."));
-    let open = b.part("pedal", "adsr", 0, &[("gate", gate), ("trig", pluck), ("attack", swell)], &[("decay", 0.1), ("sustain", 1.0), ("release", 2.5), ("curve", 0.2)]);
-    // Starting anew on every note would be a step: a foot is slower than that.
+    let (zero, one, little, half, quick) = (b.konst(0.0), b.konst(1.0), b.konst(0.02), b.konst(0.5), b.konst(0.01));
+
     let push = b.kernel(
         "follow",
         "env.points",
         innards_dsp::Config { points: vec![[0.0, 0.0], [0.3, 0.0], [3.0, 0.55], [7.0, 1.0]], mode: 4, ..Default::default() },
-        &[("gate", gate), ("trig", pluck)],
+        &[("gate", gate), ("trig", picked)],
     );
-    let push = b.part("ankle", "slew", 0, &[("in", push.first())], &[("up", 0.05), ("down", 0.05)]);
+    // Starting anew on every note would be a step: a foot is slower than that.
+    let push = b.part("ankle", "slew", 0, &[("in", push.first())], &[("up", 0.05), ("down", 0.25 * FOOT_BACK)]);
     let more = b.mul(push.first(), sustain);
+
+    // How far the pedal was open when the pick came. Who opens it at once
+    // doesn't use it, and only what was added for a dying note counts.
+    let was = b.part("where it was", "adsr", 0, &[("gate", gate), ("trig", picked), ("attack", swell)], &[("decay", 0.1), ("sustain", 1.0), ("release", 2.5), ("curve", 0.2)]);
+    let used = b.gt(swell, quick);
+    let was = b.mul(was.first(), used);
+    let far = b.max(was, more);
+    let far = b.gt(far, little);
+    let wait = b.mul(picked, far);
+    let back = b.part("foot back", "ahd", 0, &[("trig", wait)], &[("attack", FOOT_BACK), ("decay", 0.001)]);
+    let arrived = b.konst(0.9999);
+    let arrived = b.gt(back.first(), arrived);
+    let at_once = b.sub(picked, wait);
+    let pluck = b.max(at_once, arrived);
+
+    let moving = b.gt(back.first(), zero);
+    let moving = b.mul(moving, used);
+    let still = b.sub(one, moving);
+    let down = b.mul(gate, still);
+    let fast = b.konst(0.8 * FOOT_BACK);
+    let slow = b.konst(2.5);
+    let release = b.gt(moving, half);
+    let release = b.select(release, fast, slow);
+    let open = b.part("pedal", "adsr", 0, &[("gate", down), ("trig", pluck), ("attack", swell), ("release", release)], &[("decay", 0.1), ("sustain", 1.0), ("curve", 0.2)]);
     let gain = b.ratio(more, 1.0, 16.0);
-    let y = b.mul(x, open.first());
-    let y = b.mul(y, gain);
-    b.output("out", y);
+    b.output("open", open.first());
+    b.output("more", gain);
+    b.output("pluck", pluck);
     b.build()
 }
 
