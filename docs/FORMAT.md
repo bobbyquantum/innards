@@ -36,6 +36,9 @@ The text of a song or pack begins with
   out of reach. If one can't be taken along, the file isn't replaced.
 * Only a folder or a file called `.innards` is a song's own place. A song that came
   in another zip file has none until it is saved: there may be more in that file.
+* Such a zip file has the text and `samples/` in it, or one whole `.innards`,
+  `.organ` or `.transplant`: some places, GitHub's comments among them, take zip
+  files and nothing else. A song renamed to `.zip` opens as well.
 * What is written is on the disk before it takes the place of the old file, as far
   as the disk can tell. Some, such as servers, can't: there it has at least been
   handed over without an error.

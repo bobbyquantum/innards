@@ -131,13 +131,20 @@ mod web {
         if !named("zip") && !named(EXTENSION) {
             return Ok(file.into());
         }
-        let all = zip::read(&fs::read(file).map_err(|e| plain(&e))?)?;
+        let mut all = zip::read(&fs::read(file).map_err(|e| plain(&e))?)?;
         let _ = fs::remove_file(file);
+        let mut file = file.to_path_buf();
         // The folder may be in others, or the file may have only its insides.
         let is_project = |p: &Path| p.file_name().is_some_and(|n| n == "project.ron");
+        if !all.iter().any(|f| is_project(Path::new(&f.0)))
+            && let Some(i) = file::wrapped(all.iter().map(|f| f.0.as_str()))
+        {
+            let (name, one) = all.swap_remove(i);
+            (file, all) = (name.into(), zip::read(&one)?);
+        }
         let root = all.iter().map(|f| Path::new(&f.0)).find(|p| is_project(p)).and_then(Path::parent);
         let root = root.ok_or("there is no song in it")?;
-        let to = free(&title_of(if root.as_os_str().is_empty() { file } else { root }));
+        let to = free(&title_of(if root.as_os_str().is_empty() { &file } else { root }));
         for (name, data) in &all {
             let Ok(inside) = Path::new(name).strip_prefix(root) else { continue };
             let place = to.join(inside);

@@ -13,7 +13,7 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::io::{BufReader, BufWriter, Cursor};
+use std::io::{BufReader, BufWriter, Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -26,6 +26,7 @@ use innards_engine::tree::{self, Step, Tree};
 use serde::{Deserialize, Serialize};
 
 use crate::model::{Device, Project};
+use crate::pack::{ORGAN, TRANSPLANT};
 use crate::zip;
 
 /// The first version that anybody outside has songs of.
@@ -109,12 +110,36 @@ fn is_one(at: &Path) -> bool {
     }
 }
 
+/// Some places take zip files and nothing else, so songs are zipped once more.
+/// Which of the files in there is the song or the pack? None if there are
+/// several to choose from.
+pub fn wrapped<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<usize> {
+    let ours = |n: &str| {
+        let n = Path::new(n);
+        // The Finder adds a shadow to everything: `__MACOSX/._Song.innards`.
+        let shadow = n.file_name().is_none_or(|f| f.to_string_lossy().starts_with("._"));
+        !shadow && n.extension().is_some_and(|e| [EXTENSION, ORGAN, TRANSPLANT].iter().any(|o| e.eq_ignore_ascii_case(o)))
+    };
+    let mut all = names.into_iter().enumerate().filter(|n| ours(n.1));
+    all.next().map(|n| n.0).filter(|_| all.next().is_none())
+}
+
+/// What a zip file is read from: the disk, or another zip file.
+pub(crate) trait Source: Read + Seek + Send {}
+impl<T: Read + Seek + Send> Source for T {}
+
 /// A song that is one file.
 pub(crate) struct Packed {
-    zip: zip::Reader<BufReader<fs::File>>,
+    zip: zip::Reader<Box<dyn Source>>,
     /// Folders in the file that the song is in: whoever packs a folder by
     /// hand gets one.
     above: String,
+}
+
+/// The folder that `main` is in; the outermost if there are several.
+fn above(names: &[String], main: &str) -> Option<String> {
+    let all = names.iter().filter_map(|n| n.strip_suffix(main)).filter(|a| a.is_empty() || a.ends_with('/'));
+    all.min_by_key(|a| a.len()).map(str::to_string)
 }
 
 impl Packed {
@@ -122,11 +147,20 @@ impl Packed {
         Self::with(at, FILE)?.ok_or("there is no song in it".into())
     }
 
-    /// A zip file with a file called `main` in it.
+    /// A zip file with a file called `main` in it, or with one such zip file.
     pub(crate) fn with(at: &Path, main: &str) -> Result<Option<Self>, String> {
-        let zip = zip::Reader::new(BufReader::new(fs::File::open(at).map_err(|e| plain(&e))?))?;
-        let above = zip.names().iter().filter_map(|n| n.strip_suffix(main)).filter(|a| a.is_empty() || a.ends_with('/'));
-        let above = above.min_by_key(|a| a.len()).map(str::to_string);
+        let open = |from: Box<dyn Source>| zip::Reader::new(from);
+        let mut zip = open(Box::new(BufReader::new(fs::File::open(at).map_err(|e| plain(&e))?)))?;
+        let mut above = above(zip.names(), main);
+        if above.is_none()
+            && let Some(i) = wrapped(zip.names().iter().map(String::as_str))
+        {
+            if zip.size(i) as u64 > zip::most(fs::metadata(at).map_or(0, |m| m.len())) {
+                return Err(DAMAGED.into());
+            }
+            zip = open(Box::new(Cursor::new(zip.get(i)?)))?;
+            above = self::above(zip.names(), main);
+        }
         Ok(above.map(|above| Self { zip, above }))
     }
 
@@ -743,6 +777,31 @@ mod tests {
 
     fn tone(level: f32) -> Arc<Sample> {
         Arc::new(Sample::mono("x", 48_000.0, vec![level; 1000]))
+    }
+
+    /// Compressed once more, as the Finder does it, for places that take
+    /// nothing but zip files.
+    #[test]
+    fn a_song_in_a_zip_file_opens() {
+        let dir = Folder::new("wrapped");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let (one, shadow) = (pack(&song(0.5)).unwrap(), b"nothing".to_vec());
+        let at = dir.0.join("Song.zip");
+        let put = |all: &[(&str, &Vec<u8>)]| {
+            let all: Vec<_> = all.iter().map(|(n, b)| (n.to_string(), b.to_vec())).collect();
+            std::fs::write(&at, zip::write(&all).unwrap()).unwrap();
+        };
+        put(&[("Song.innards", &one), ("__MACOSX/._Song.innards", &shadow)]);
+        assert!(is_song(&at) && !has_place(&at));
+        let p = load(&at, |_| None).unwrap();
+        assert_eq!(p.samples.get("take").map(|s| s.len()), Some(1000));
+        // Only a name for one, one of several, and too deep.
+        put(&[("Song.innards", &one)]);
+        let twice = std::fs::read(&at).unwrap();
+        for all in [&[("a.innards", &shadow)][..], &[("a.innards", &one), ("b.innards", &one)], &[("a.innards", &twice)]] {
+            put(all);
+            assert!(!is_song(&at) && load(&at, |_| None).is_err());
+        }
     }
 
     /// One audio clip that plays the sample `take`.
