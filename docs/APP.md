@@ -235,6 +235,10 @@ drag); tests are in `shell/fingers.rs`.
 * **mixer** — channel strips with inserts, sends, pan, width, fader, meters with
   peak hold, goniometer/spectrum of the selected or master channel.
   With many channels in the dock the strips get slim; the selected one unfolds.
+  Here and everywhere, faders and knobs stand where their curves have them right
+  now (`lanes::shown`), and a hand goes on from there. Let go of, they follow
+  their curves again, and a message offers “Keep my setting”, which switches the
+  curves off (`desk/moves.rs`).
 * **rack** (dock "devices" and Place::Track) — faceplates in a row, each a
   translucent plate over its living wiring. Presets, bypass, reorder by drag,
   side chain picker, dive.

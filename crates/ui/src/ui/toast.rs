@@ -47,6 +47,8 @@ impl Toast {
         let id = Id::new(("command", category, command));
         Self {
             action: Some((label.into(), id)),
+            // Time to decide.
+            seconds: self.seconds.max(7.0),
             ..self
         }
     }
@@ -179,6 +181,7 @@ fn draw(ui: &mut Ui, id: Id, t: &Toast, win: Rect, bottom: f32) -> (bool, f32) {
             theme::BONE_FAINT,
         );
         let hit = ui.interact(id.with("action"), b, Sense::CLICK);
+        ui.name(label, b);
         let style = if hit.hovered {
             action.color(theme::DYE)
         } else {

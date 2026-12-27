@@ -305,28 +305,20 @@ impl Arrange {
         // Large where there is room: beside a narrow head.
         let large = r.h > 40.0;
         let pan = if large { r.take_right(38.0).centered(36.0, 36.0) } else { r.take_right(20.0).centered(18.0, 18.0f32.min(r.h)) };
-        let mut v = t.strip.pan;
+        let mut v = lanes::shown(desk, t, &Target::Pan, t.strip.pan);
         let range = ValueRange::linear(-1.0, 1.0);
         let k = Knob::new("").id((t.id, "pan")).range(range).unit(Unit::Pan).default(0.0).hue(hue);
         let k = k.tip(if t.lane(&Target::Pan).is_some() { "Pan, moved by automation" } else { "Pan. Right-click to automate it." });
-        let k = match lanes::moved(desk, t, &Target::Pan) {
-            Some(now) => k.modulated(now),
-            None => k,
-        };
         self.edit_strip(ui, desk, t.id, Target::Pan, |ui, v| k.show(ui, pan, v), &mut v, |s, v| s.pan = v);
         ui.name(&format!("pan {}", t.name), pan);
         r.take_right(8.0);
         let value = r.take_right(32.0);
-        let text = Unit::Db.format(t.strip.gain_db).replace(" dB", "");
+        let mut v = lanes::shown(desk, t, &Target::Gain, t.strip.gain_db);
+        let text = Unit::Db.format(v).replace(" dB", "");
         ui.p.text_in(value, Align::Right, &text, &theme::number().size(10.5).color(theme::BONE_DIM));
         r.take_right(4.0);
-        let mut v = t.strip.gain_db;
         let s = Slider::new("").id((t.id, "gain")).range(ValueRange::FADER).unit(Unit::Db).default(0.0).hue(hue);
         let s = s.tip(if t.lane(&Target::Gain).is_some() { "Volume, moved by automation" } else { "Volume. Right-click to automate it." });
-        let s = match lanes::moved(desk, t, &Target::Gain) {
-            Some(now) => s.modulated(now),
-            None => s,
-        };
         self.edit_strip(ui, desk, t.id, Target::Gain, |ui, v| s.show(ui, r, v), &mut v, |s, v| s.gain_db = v);
         ui.name(&format!("volume {}", t.name), r);
     }

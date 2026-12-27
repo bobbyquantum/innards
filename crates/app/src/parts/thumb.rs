@@ -2,11 +2,11 @@
 
 use innards_circuit::Circuit;
 use innards_engine::{NodeKind, Patch, Prim, patch_at};
-use innards_song::{Clip, Content, Project, Track};
+use innards_song::{Clip, Content, Project, Target, Track};
 use innards_ui::theme::{self, Hue};
 use innards_ui::{Rect, Ui, Vec2, rect, vec2};
 
-use super::{hue_of, nodeface, xray};
+use super::{hue_of, lanes, nodeface, xray};
 use crate::desk::{Desk, Place};
 
 /// Picture for the depth rail; false if there is none.
@@ -103,7 +103,7 @@ fn mixer(ui: &mut Ui, desk: &Desk, r: Rect) {
         let level = desk.level(t.id).peak[0].max(1e-4).log10() * 20.0;
         let up = |db: f32| r.bottom() - r.h * ((db + 48.0) / 60.0).clamp(0.0, 1.0);
         ui.p.line(vec2(x, r.bottom()), vec2(x, up(level)), (1.4, hue.base));
-        let y = up(t.strip.gain_db);
+        let y = up(lanes::shown(desk, t, &Target::Gain, t.strip.gain_db));
         let w = (step * 0.36).max(1.0);
         ui.p.line(vec2(x - w, y), vec2(x + w, y), (1.4, theme::BONE));
     }

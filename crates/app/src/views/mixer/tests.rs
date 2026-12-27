@@ -1,6 +1,9 @@
 use innards_ui::{Headless, Mods, MouseButton, Vec2, vec2};
 
+use innards_song::Target;
+
 use super::*;
+use crate::parts::lanes;
 use crate::{Shell, fixture};
 
 struct Stage {
@@ -64,6 +67,67 @@ fn faders_move_alone_and_together() {
     s.h.key("escape");
     s.settle();
     assert_eq!(*s.shell.desk.place(), Place::Song);
+}
+
+#[test]
+fn faders_stand_where_their_curves_are() {
+    let mut s = Stage::new();
+    let bar = s.shell.desk.p.bar();
+    let id = s.shell.desk.p.tracks[1].id;
+    s.shell.desk.edit("Curve", |p| {
+        let t = p.track_mut(id).expect("track");
+        t.strip.gain_db = -60.0;
+        t.lane_mut(Target::Gain).points = [(0, -20.0), (bar, -20.0), (2 * bar, 0.0)].map(|(tick, value)| innards_song::Point { tick, value, bend: 0.0, hold: false }).into();
+    });
+    let shown = |s: &Stage| lanes::shown(&s.shell.desk, &s.shell.desk.p.tracks[1], &Target::Gain, s.gain(1));
+    s.shell.desk.locate(0);
+    s.settle();
+    assert!((shown(&s) + 20.0).abs() < 0.1);
+    s.shell.desk.locate(2 * bar);
+    s.settle();
+    assert!(shown(&s).abs() < 0.1);
+    // Its cap is where one sees it, and a hand goes on from there. The others
+    // that are selected move by as much.
+    let was = s.gain(0);
+    let title = s.at("title Bass");
+    s.h.click(title);
+    s.settle();
+    let title = s.at("title Chords");
+    s.h.mods(Mods { shift: true, ..Default::default() }).click(title).mods(Mods::default());
+    s.settle();
+    let r = s.h.find("Chords volume").expect("fader");
+    let way = Fader::travel(r);
+    let from = vec2(r.center().x + 9.0, way.bottom() - way.h * ValueRange::FADER.position(0.0));
+    s.h.drag_hold(from, from + vec2(0.0, 40.0));
+    s.h.frame(&mut s.shell);
+    let by = s.gain(1);
+    assert!((-30.0..-1.0).contains(&by), "{by}");
+    assert!((s.gain(0) - was - by).abs() < 0.01, "{} {was} {by}", s.gain(0));
+    assert_eq!(shown(&s), by, "in the hand");
+    s.h.release(MouseButton::Primary);
+    s.settle();
+    assert!(shown(&s).abs() < 0.1, "with its curve again");
+    // Unless one says so.
+    s.h.click_on("Keep my setting");
+    s.settle();
+    assert_eq!(shown(&s), by);
+    assert!(s.shell.desk.p.tracks[1].lane(&Target::Gain).expect("lane").off);
+}
+
+#[test]
+fn one_and_two_go_to_the_ends_of_the_loop() {
+    let mut s = Stage::new();
+    s.shell.desk.go([]);
+    let bar = s.shell.desk.p.bar();
+    s.shell.desk.edit("Loop", |p| p.loop_range = (bar, 3 * bar));
+    s.h.event(innards_ui::Event::PointerLeft);
+    s.settle();
+    s.h.key("2");
+    s.settle();
+    assert_eq!(s.shell.desk.cursor, 3 * bar);
+    s.h.key("1");
+    s.settle();
+    assert_eq!(s.shell.desk.cursor, bar);
 }
 
 #[test]

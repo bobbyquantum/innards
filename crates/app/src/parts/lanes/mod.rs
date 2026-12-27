@@ -18,7 +18,7 @@ use innards_ui::{Rect, Stroke, Ui, Vec2, rect, vec2};
 
 pub use edit::{LaneAct, PointEdit, Press, Seat, act, delete, rows, settle};
 use edit::sort_points;
-pub use knob::{knob_act, knob_rows, mark, moved, note, offer};
+pub use knob::{knob_act, knob_rows, mark, moved, note, offer, shown};
 pub use picker::Picker;
 
 /// The horizontal axis on screen. The axis itself counts quarter notes.

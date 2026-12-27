@@ -129,7 +129,7 @@ fn head(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut State, 
     let (tongue, jaw) = (find("tongue"), find("jaw"));
     if level < 0.01 {
         // Nobody sings: show what the knobs do to the mouth at rest.
-        to = Pose { tongue: 0.55 + 0.6 * tongue.map_or(0.0, |i| cx.now(i)), jaw: 0.3 + 0.6 * jaw.map_or(0.0, |i| cx.now(i)), ..Pose::default() };
+        to = Pose { tongue: 0.55 + 0.6 * tongue.map_or(0.0, |i| cx.values[i]), jaw: 0.3 + 0.6 * jaw.map_or(0.0, |i| cx.values[i]), ..Pose::default() };
     }
     let resp = ui.interact(ui.id("head"), place, Sense::CLICK | Sense::DRAG_NOW);
     let edit = Edit { began: resp.drag_started, changed: resp.dragging && resp.drag != Vec2::ZERO, ended: resp.drag_stopped };

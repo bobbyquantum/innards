@@ -153,9 +153,7 @@ impl Here<'_> {
             return set;
         }
         // Drawn in the song: what it is right now.
-        let lane = t.lane(&innards_song::Target::Param { device: self.device, name: name.into() });
-        let spec = || d.param_specs().into_iter().find(|s| s.name == name);
-        lane.and_then(|l| parts::plate::automated(l, &spec()?, desk.now(), desk.playing())).unwrap_or(set)
+        parts::lanes::shown(desk, t, &innards_song::Target::Param { device: self.device, name: name.into() }, set)
     }
     /// After an edit of this patch: pictures on the front go on looking at
     /// the same parts. See [`edits::follow`].

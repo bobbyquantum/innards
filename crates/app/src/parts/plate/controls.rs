@@ -101,9 +101,6 @@ pub fn show(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, item: &Item, r: Rect) {
             k = k.display(read(s, v)).waiting(waiting.map(|w| w.value));
             if let Some(a) = &cx.lanes[i] {
                 k = k.mod_range(a.lo, a.hi);
-                if let Some(now) = a.now {
-                    k = k.modulated(now);
-                }
             }
             let resp = k.show(ui, cell, &mut v);
             (resp, resp.edit)

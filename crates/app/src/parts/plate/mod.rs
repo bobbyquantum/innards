@@ -96,7 +96,8 @@ pub struct Cx<'a> {
     /// Not bypassed.
     pub on: bool,
     pub a: &'a Anatomy,
-    /// Knob positions, by index into the specs.
+    /// Knob positions as they are right now, by index into the specs: with
+    /// their curves, or where a hand has put them.
     pub values: Vec<f32>,
     pub lanes: Vec<Option<Automation>>,
     pub voice: VoiceMode,
@@ -108,11 +109,6 @@ impl Cx<'_> {
         if edit.changed || edit.ended {
             self.hand.turn(desk, self.id, &self.a.specs[i].name, v, edit);
         }
-    }
-
-    /// Where the knob is right now: moved by automation or by hand.
-    pub fn now(&self, i: usize) -> f32 {
-        self.lanes[i].as_ref().and_then(|a| a.now).unwrap_or(self.values[i])
     }
 
     pub fn find(&self, name: &str) -> Option<usize> {
@@ -186,24 +182,25 @@ impl Plate {
         let (track, d) = desk.p.device(id)?;
         let hue = theme::hue(track.hue);
         let now = desk.now();
-        let playing = desk.playing();
         let lanes = a.specs.iter().map(|s| {
             let target = Target::Param { device: id, name: s.name.clone() };
             // Most devices have no automation at all.
             if track.automation.is_empty() { None } else { track.lane(&target) }.filter(|l| !l.points.is_empty()).map(|l| {
                 let ends = l.points.iter().fold((f32::MAX, f32::MIN), |m, p| (m.0.min(p.value), m.1.max(p.value)));
-                let now = automated(l, s, now, playing).filter(|_| !desk.holds(track.id, &target));
+                let now = automated(l, s, now).filter(|_| !desk.holds(track.id, &target));
                 Automation { now, lo: ends.0, hi: ends.1 }
             })
         });
+        let lanes: Vec<Option<Automation>> = lanes.collect();
+        let set = |s: &innards_engine::ParamSpec| d.params.get(&s.name).copied().unwrap_or(s.default);
         let mut cx = Cx {
             id,
             track: track.id,
             hue,
             full,
             on: !d.bypass,
-            values: a.specs.iter().map(|s| d.params.get(&s.name).copied().unwrap_or(s.default)).collect(),
-            lanes: lanes.collect(),
+            values: a.specs.iter().zip(&lanes).map(|(s, l)| l.as_ref().and_then(|l| l.now).unwrap_or(set(s))).collect(),
+            lanes,
             voice: d.voice,
             a: &a,
             hand,
@@ -382,7 +379,6 @@ pub fn exchange(p: &mut Project, id: u64, patch: &Arc<Patch>, preset: Option<&in
 }
 
 /// What a lane makes of its knob right now, if it does anything.
-pub fn automated(l: &innards_song::Lane, s: &innards_engine::ParamSpec, tick: f64, playing: bool) -> Option<f32> {
-    let first = l.points.first()?.value;
-    (!l.off && (playing || l.points.iter().any(|p| p.value != first))).then(|| curves::lane_value(l, s, tick))
+pub fn automated(l: &innards_song::Lane, s: &innards_engine::ParamSpec, tick: f64) -> Option<f32> {
+    (!l.off && !l.points.is_empty()).then(|| curves::lane_value(l, s, tick))
 }

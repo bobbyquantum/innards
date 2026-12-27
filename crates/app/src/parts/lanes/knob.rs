@@ -19,11 +19,14 @@ pub enum KnobAct {
 /// Where automation has a control right now, if it is in charge.
 pub fn moved(desk: &Desk, t: &Track, target: &Target) -> Option<f32> {
     let l = t.lane(target).filter(|l| !l.off && !desk.holds(t.id, target))?;
-    let (tick, playing) = (desk.now(), desk.playing());
-    let first = l.points.first()?.value;
     let spec = spec(t, target)?;
-    let moves = playing || l.points.iter().any(|q| q.value != first);
-    moves.then(|| position(&l.points, &spec, tick).map(|u| spec.from_unit(u)))?
+    position(&l.points, &spec, desk.now()).map(|u| spec.from_unit(u))
+}
+
+/// Where a control stands: with its curve, or where a hand has put it. Faders
+/// and knobs show this, and whoever grabs one goes on from there.
+pub fn shown(desk: &Desk, t: &Track, target: &Target, rest: f32) -> f32 {
+    moved(desk, t, target).unwrap_or(rest)
 }
 
 /// The last sentence of a control's tooltip.

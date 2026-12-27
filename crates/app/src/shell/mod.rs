@@ -39,6 +39,8 @@ use crate::views::show::Show;
 const TOP_H: f32 = 44.0;
 /// Opens and closes the visualiser.
 const SHOW_KEY: &str = "cmd+shift+f";
+/// The command for what a hand has put against its curve.
+const KEEP: &str = "Keep my setting";
 const DIVE_SECONDS: f64 = 0.34;
 
 pub struct Shell {
@@ -427,6 +429,9 @@ impl Shell {
         for n in std::mem::take(&mut self.desk.notices) {
             let kind = if n.bad { ToastKind::Error } else { ToastKind::Ok };
             ui.toast(Toast::new(n.text).kind(kind));
+        }
+        if let Some(text) = self.desk.went_back() {
+            ui.toast(Toast::new(text).action(KEEP, "Edit", KEEP));
         }
     }
 

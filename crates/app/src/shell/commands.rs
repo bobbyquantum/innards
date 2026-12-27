@@ -4,7 +4,7 @@ use innards_song::TrackKind;
 use innards_ui::widgets::Palette;
 use innards_ui::{Command, Icon, Key, Ui};
 
-use super::{SHOW_KEY, Shell};
+use super::{KEEP, SHOW_KEY, Shell};
 use super::dialogs::Ask;
 use crate::desk::{Dock, Place, Wish};
 use crate::links;
@@ -150,6 +150,16 @@ impl Shell {
         }
         if ui.command(t("Go to start").shortcut("enter").icon(Icon::Rewind).enabled(!busy)) {
             self.desk.locate(0);
+        }
+        let (from, to) = self.desk.p.loop_range;
+        if ui.command(t("Go to loop start").shortcut("1").icon(Icon::Loop).enabled(from < to)) {
+            self.desk.locate(from);
+        }
+        if ui.command(t("Go to loop end").shortcut("2").icon(Icon::Loop).enabled(from < to)) {
+            self.desk.locate(to);
+        }
+        if ui.command(Command::new(KEEP).category("Edit").icon(Icon::Automation).enabled(self.desk.can_keep())) {
+            self.desk.keep_setting();
         }
         if ui.command(t("Loop on / off").shortcut("l").icon(Icon::Loop)) {
             self.desk.toggle_loop();

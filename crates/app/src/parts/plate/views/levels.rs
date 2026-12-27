@@ -18,7 +18,7 @@ const LOW: f32 = -60.0;
 fn transfer(cx: &Cx, s: &Section) -> Option<Transfer> {
     let chip = s.source.as_ref()?.chip.as_ref()?;
     let port = |p: &str, or: f32| match cx.a.drive(chip, p) {
-        Some(Drive::Knob(i)) => cx.now(i),
+        Some(Drive::Knob(i)) => cx.values[i],
         Some(Drive::Fixed(v)) => v,
         _ => or,
     };

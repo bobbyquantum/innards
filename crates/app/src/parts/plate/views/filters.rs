@@ -105,11 +105,11 @@ struct Say {
 fn say(cx: &Cx, s: &Section, chip: Option<&Chip>, names: &[&str], ports: &[&str], is: fn(&ParamSpec) -> bool) -> Option<Say> {
     let named = |i: &&usize| names.iter().any(|n| cx.a.specs[**i].name.contains(n)) && is(&cx.a.specs[**i]);
     if let Some(i) = s.params.iter().find(named) {
-        return Some(Say { knob: Some(*i), steady: cx.now(*i), own: true });
+        return Some(Say { knob: Some(*i), steady: cx.values[*i], own: true });
     }
     let chip = chip?;
     let port = ports.iter().find(|p| cx.a.drive(chip, p).is_some())?;
-    let steady = cx.a.at_rest(chip, port, &|i| cx.now(i))?;
+    let steady = cx.a.at_rest(chip, port, &|i| cx.values[i])?;
     Some(Say { knob: cx.a.behind(chip, port, &s.params).first().copied(), steady, own: false })
 }
 
@@ -302,7 +302,7 @@ fn bands(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, st: &mut State,
         })
         .collect();
     let value = |d: &Option<Drive>, desk: &mut Desk| match d {
-        Some(Drive::Knob(i)) => cx.now(*i),
+        Some(Drive::Knob(i)) => cx.values[*i],
         Some(Drive::Fixed(v)) => *v,
         Some(Drive::Moving(s)) => {
             let mut x = [0.0; 4];

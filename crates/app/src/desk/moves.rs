@@ -1,5 +1,5 @@
 //! Hands on knobs while the song runs. Whoever holds an automated knob is
-//! heard until letting go; during a recording the move is written into the
+//! heard until letting go, and can then have it stay so; during a recording the move is written into the
 //! knob's lane, in place of what was there for as long as it is held.
 
 use std::collections::BTreeMap;
@@ -32,6 +32,10 @@ pub struct Moves {
     fresh: Vec<(u64, Target)>,
     /// What was moved during this recording, in plain words.
     names: Vec<String>,
+    /// What was let go of last, and moves with its curves again.
+    back: Vec<(u64, Target)>,
+    /// The user has yet to hear of that.
+    untold: bool,
 }
 
 struct Held {
@@ -311,6 +315,11 @@ impl Desk {
         self.write_moves();
         let (gone, kept) = std::mem::take(&mut self.moves_held.held).into_iter().partition(which);
         self.moves_held.held = kept;
+        // Whoever turned something down and hears it all the same wants to know.
+        let back: Vec<_> = gone.iter().filter(|h| self.goes_back(h)).map(|h| (h.track, h.target.clone())).collect();
+        if !back.is_empty() {
+            (self.moves_held.back, self.moves_held.untold) = (back, true);
+        }
         for mut h in gone {
             if let Some(s) = &mut h.stroke
                 && let [(_, unit)] = s.drawn.iter().map(|(t, u)| (*t, *u)).collect::<Vec<_>>()[..]
@@ -326,6 +335,51 @@ impl Desk {
             self.put(&h);
         }
         self.sync();
+    }
+
+    /// Its curve takes over from where a hand has put it.
+    fn goes_back(&self, h: &Held) -> bool {
+        let wheel = matches!(h.target, Target::Wheel | Target::Bend | Target::Pressure);
+        let lane = self.p.track(h.track).and_then(|t| t.lane(&h.target));
+        h.stroke.is_none() && !wheel && lane.is_some_and(|l| !l.off && !l.points.is_empty())
+    }
+
+    /// Once for each time: which controls went back to their curves.
+    pub fn went_back(&mut self) -> Option<String> {
+        if !std::mem::take(&mut self.moves_held.untold) {
+            return None;
+        }
+        match &self.moves_held.back[..] {
+            [(track, target)] => {
+                let t = self.p.track(*track)?;
+                let (name, on) = lanes::target_name(&self.p, t, target);
+                let on = if matches!(target, Target::Param { .. }) { &on } else { &t.name };
+                Some(format!("{name} of “{on}” follows its curve again."))
+            }
+            all => Some(format!("{} controls follow their curves again.", all.len())),
+        }
+    }
+
+    pub fn can_keep(&self) -> bool {
+        !self.moves_held.back.is_empty()
+    }
+
+    /// The hand was right: what it let go of last stays where it was put, and
+    /// the curves are switched off.
+    pub fn keep_setting(&mut self) {
+        let back = std::mem::take(&mut self.moves_held.back);
+        if back.is_empty() {
+            return;
+        }
+        self.edit("Keep my setting", |p| {
+            for (track, target) in back {
+                if let Some(t) = p.track_mut(track)
+                    && t.lane(&target).is_some()
+                {
+                    t.lane_mut(target).off = true;
+                }
+            }
+        });
     }
 
     /// The button came up.
@@ -372,6 +426,8 @@ impl Desk {
     /// Undo and other songs: nothing is held any more.
     pub(super) fn forget_hands(&mut self) {
         self.moves_held.held.clear();
+        self.moves_held.back.clear();
+        self.moves_held.untold = false;
     }
 
     pub(super) fn begin_moves(&mut self) {
@@ -490,6 +546,34 @@ mod tests {
             assert_eq!(lane(&d, t).points.len(), 1);
             d.undo();
         }
+    }
+
+    #[test]
+    fn what_a_hand_has_let_go_of_can_stay_there() {
+        let (mut d, t) = desk(&[(0.0, -20.0)]);
+        let settle = |d: &mut Desk| (0..20).for_each(|_| go(d));
+        assert!(!d.can_keep() && d.went_back().is_none());
+        gain(&mut d, t, -3.0);
+        assert!(d.went_back().is_none(), "still held");
+        d.seal();
+        // It is said once.
+        let said = d.went_back().expect("it is said");
+        assert!(said.starts_with("Volume of “") && d.went_back().is_none(), "{said}");
+        d.keep_setting();
+        settle(&mut d);
+        assert!(lane(&d, t).off && !d.can_keep());
+        assert!((volume(&d, t) + 3.0).abs() < 0.5, "{}", volume(&d, t));
+        // The curve is still there, and one step back it counts again.
+        d.undo();
+        settle(&mut d);
+        assert!(!lane(&d, t).off && (volume(&d, t) + 20.0).abs() < 0.5);
+        // With the curve switched off there is nothing to say.
+        d.keep_setting();
+        assert!(!lane(&d, t).off);
+        d.edit("Off", |p| p.track_mut(t).unwrap().lane_mut(Target::Gain).off = true);
+        gain(&mut d, t, -6.0);
+        d.seal();
+        assert!(d.went_back().is_none() && !d.can_keep());
     }
 
     #[test]

@@ -131,7 +131,7 @@ fn peak(x: &[f32]) -> f32 {
 /// Value of the first knob of the section whose name contains one of these.
 fn knob(cx: &Cx, s: &Section, names: &[&str]) -> Option<f32> {
     let i = names.iter().find_map(|n| s.params.iter().find(|i| cx.a.specs[**i].name.contains(n)))?;
-    Some(cx.now(*i))
+    Some(cx.values[*i])
 }
 
 fn envelope(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, r: Rect) {
@@ -142,7 +142,7 @@ fn envelope(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, s: &Section, r: Rect) {
         screen(ui, r);
         return name(ui, r, &s.title);
     };
-    let v = |i: usize| cx.now(i);
+    let v = |i: usize| cx.values[i];
     let before = Adsr { attack: v(a), decay: v(d), sustain: v(su), release: v(re) };
     let mut now = before;
     ui.p.fill(r, theme::R_CONTROL, theme::FILM.alpha(0.85));
