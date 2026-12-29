@@ -2,6 +2,11 @@
 
 Music studio with guts. You can open it all the way down.
 
+[![Somewhere Magic, played by the innards visualiser](https://img.youtube.com/vi/o30yrTLavuo/maxresdefault.jpg)](https://www.youtube.com/watch?v=o30yrTLavuo)
+
+*Somewhere Magic*, a song made in innards. Click the picture to
+[watch it on YouTube](https://www.youtube.com/watch?v=o30yrTLavuo).
+
 ![The start screen](docs/pictures/home.jpg)
 
 A song is made of tracks, a track of devices, a device of wired parts, and a
