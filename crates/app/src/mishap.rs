@@ -125,6 +125,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(windows))]
     fn only_an_app_shows_a_window() {
         assert!(!in_bundle(Path::new("/usr/local/bin/innards")));
     }

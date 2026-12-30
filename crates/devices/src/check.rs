@@ -25,8 +25,9 @@ pub struct Report {
     pub problems: Vec<String>,
 }
 
-/// Percent of one core a device may need.
-const CPU_LIMIT: f32 = 12.0;
+/// Percent of one core a device may need, of a Mac with Apple silicon. Nobody
+/// knows which computer the tests run on elsewhere, and who else is using it.
+const CPU_LIMIT: f32 = if cfg!(target_os = "macos") { 12.0 } else { 40.0 };
 
 /// Check one family. Use from its test module:
 /// `check::check(DEVICES, &pool)`; prints a table and panics on problems.

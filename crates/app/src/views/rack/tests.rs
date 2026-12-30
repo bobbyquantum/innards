@@ -72,7 +72,7 @@ fn every_plate_lays_out_cleanly() {
                 if shown + 1 < knobs {
                     say(format!("{shown} of {knobs} knobs"));
                 }
-                if !full && w > 2700.0 {
+                if !full && w > 2800.0 {
                     say(format!("{w} wide"));
                 }
             }

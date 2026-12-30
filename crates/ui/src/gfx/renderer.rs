@@ -682,7 +682,7 @@ impl Renderer {
             upload(&self.queue, &self.atlas, [0, lo], extent, 1, rows);
         }
         // Not every system has them.
-        #[allow(unreachable_code)]
+        #[allow(unreachable_code, clippy::never_loop)]
         for (picture, at) in p.fonts.pictures.drain(..) {
             place(&self.queue, &self.atlas, picture, at);
         }

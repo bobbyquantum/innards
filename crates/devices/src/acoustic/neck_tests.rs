@@ -92,8 +92,10 @@ fn neck_page() {
 }
 
 /// What these presets sounded like before the guitar learned to play alone.
-/// Songs rest on them.
+/// Songs rest on them. Other processors round differently in the last digit;
+/// what songs sound like there is compared in `old.rs` of innards-content.
 #[test]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn old_presets_have_not_moved() {
     let was = [
         ("", 0xa5dda1749887bb22u64),

@@ -3,7 +3,8 @@
 use std::io;
 use std::path::Path;
 
-#[cfg(any(test, target_family = "wasm"))]
+// Its paths are those of a browser, which Windows writes differently.
+#[cfg(any(all(test, not(windows)), target_family = "wasm"))]
 #[path = "disk.rs"]
 pub mod disk;
 
@@ -36,7 +37,16 @@ pub fn want(p: &Path) {
 /// keeps the file can tell: many network drives don't know what a Mac asks
 /// for, and some don't know anything of the kind. Real trouble, such as a full
 /// disk or a lost connection, is an error.
-pub fn settle(file: &File) -> io::Result<()> {
+pub fn settle(path: &Path) -> io::Result<()> {
+    #[cfg(not(windows))]
+    let file = File::open(path)?;
+    // Windows only does it for somebody who may write.
+    #[cfg(windows)]
+    let file = OpenOptions::new().write(true).open(path)?;
+    settle_file(&file)
+}
+
+fn settle_file(file: &File) -> io::Result<()> {
     settle_by(|| file.sync_all(), || plainly(file))
 }
 
@@ -53,10 +63,16 @@ fn settle_by(mut whole: impl FnMut() -> io::Result<()>, mut plain: impl FnMut() 
 /// Does the error say that the drive doesn't know what was asked?
 fn is_unknown(e: &io::Error) -> bool {
     // ENOTTY, EINVAL, ENOTSUP and EOPNOTSUPP; Linux has other numbers for
-    // the last two.
-    let known: &[i32] = if cfg!(target_os = "linux") { &[25, 22, 95] } else { &[25, 22, 45, 102] };
+    // the last two. On Windows a function that is invalid or not supported.
+    let known: &[i32] = if cfg!(windows) {
+        &[1, 50]
+    } else if cfg!(target_os = "linux") {
+        &[25, 22, 95]
+    } else {
+        &[25, 22, 45, 102]
+    };
     let number = e.raw_os_error();
-    e.kind() == io::ErrorKind::Unsupported || cfg!(unix) && number.is_some_and(|n| known.contains(&n))
+    e.kind() == io::ErrorKind::Unsupported || number.is_some_and(|n| known.contains(&n))
 }
 
 /// On a Mac `sync_all` asks the disk itself to empty its cache. This only
@@ -109,7 +125,7 @@ mod tests {
     #[test]
     fn drives_that_cannot_wait_for_the_disk_can_be_written_to() {
         let no = |number: i32| move || Err(io::Error::from_raw_os_error(number));
-        let unknown = if cfg!(target_os = "linux") { 95 } else { 45 };
+        let unknown = if cfg!(windows) { 50 } else if cfg!(target_os = "linux") { 95 } else { 45 };
         assert!(settle_by(no(unknown), no(unknown)).is_ok());
         assert!(settle_by(no(unknown), || Ok(())).is_ok());
         // A full disk, a broken one.
@@ -119,8 +135,9 @@ mod tests {
         }
         let path = std::env::temp_dir().join(format!("innards-settle-{}", std::process::id()));
         std::fs::write(&path, "x").unwrap();
-        let file = std::fs::File::open(&path).unwrap();
-        assert!(settle(&file).is_ok() && plainly(&file).is_ok());
+        assert!(settle(&path).is_ok());
+        #[cfg(unix)]
+        assert!(plainly(&std::fs::File::open(&path).unwrap()).is_ok());
         std::fs::remove_file(&path).unwrap();
     }
 }
