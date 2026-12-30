@@ -17,6 +17,7 @@ pub mod file;
 mod joints;
 pub mod links;
 pub mod model;
+pub mod pedal;
 pub mod pins;
 mod pool;
 pub mod pack;
@@ -38,6 +39,7 @@ pub use links::{Control, Sends};
 pub use render::{Files, Outcome, Part, RenderOptions, Rendered, Rendering, render, render_into};
 #[cfg(target_family = "wasm")]
 pub use pool::help;
+pub use pool::Flush;
 pub use rig::{AudioSide, MAX_FRAMES};
 pub use innards_engine::Event;
 pub use model::{MASTER, NOTE_NAMES, note_name, proper_name};

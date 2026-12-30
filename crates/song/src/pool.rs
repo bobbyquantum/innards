@@ -217,7 +217,7 @@ fn meet_deadlines() -> bool {
 /// While this lives, the thread treats numbers too small to matter as zero.
 /// Decaying filters and tails end up there, and processors may take a
 /// hundred times longer for them.
-pub(crate) struct Flush {
+pub struct Flush {
     before: u64,
 }
 

@@ -10,13 +10,13 @@ use anyhow::{Result, ensure};
 use crate::{build_name, files, finder, icon, licences, remap, run, says_nothing_of_home};
 
 /// The oldest macOS it runs on: the first one for Apple's own processors.
-const OLDEST: &str = "11.0";
+pub const OLDEST: &str = "11.0";
 /// Whose signature: the name of a "Developer ID Application" identity in the
 /// keychain.
-const SIGN: &str = "INNARDS_SIGN";
+pub const SIGN: &str = "INNARDS_SIGN";
 /// What `notarytool store-credentials` called the login at Apple.
 const NOTARY: &str = "INNARDS_NOTARY";
-const ID: &str = "observer.quantum.innards";
+pub const ID: &str = "observer.quantum.innards";
 /// Only asked for with a signature that Apple knows; without it no program
 /// signed like that may listen.
 const ENTITLEMENTS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -126,7 +126,7 @@ fn compile(root: &Path, target: &str, name: &str) -> Result<PathBuf> {
 }
 
 /// What the program needs of macOS is what Info.plist will promise.
-fn runs_where_it_says(program: &Path) -> Result<()> {
+pub fn runs_where_it_says(program: &Path) -> Result<()> {
     let built = run("vtool", &["-show-build"], &[program])?;
     let oldest: Vec<&str> = built.lines().filter_map(|l| l.trim().strip_prefix("minos ")).collect();
     ensure!(!oldest.is_empty() && oldest.iter().all(|o| *o == OLDEST), "built for macOS {oldest:?} instead of {OLDEST}");
@@ -137,7 +137,7 @@ fn runs_where_it_says(program: &Path) -> Result<()> {
     Ok(())
 }
 
-fn sign(app: &Path, signer: Option<&str>, work: &Path) -> Result<()> {
+pub fn sign(app: &Path, signer: Option<&str>, work: &Path) -> Result<()> {
     let Some(s) = signer else {
         run("codesign", &["--force", "--sign", "-"], &[app])?;
         return Ok(());

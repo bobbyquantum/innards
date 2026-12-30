@@ -1,0 +1,21 @@
+[package]
+name = "innards-plugin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+# Other programs load the first; the tests use the second.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+innards-devices.workspace = true
+innards-engine.workspace = true
+innards-song.workspace = true
+crossbeam-queue.workspace = true
+ron.workspace = true
+serde.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+core-foundation-sys = "0.8.7"

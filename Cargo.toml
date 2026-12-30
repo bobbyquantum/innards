@@ -12,6 +12,7 @@ members = [
     "crates/app",
     "crates/web",
     "crates/pack",
+    "crates/plugin",
 ]
 # The page is for `cargo web`.
 default-members = [

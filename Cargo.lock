@@ -1377,6 +1377,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "innards-plugin"
+version = "0.9.4"
+dependencies = [
+ "core-foundation 0.10.1",
+ "core-foundation-sys",
+ "crossbeam-queue",
+ "innards-devices",
+ "innards-engine",
+ "innards-song",
+ "ron",
+ "serde",
+]
+
+[[package]]
 name = "innards-song"
 version = "0.9.4"
 dependencies = [

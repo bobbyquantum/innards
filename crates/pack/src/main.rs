@@ -7,6 +7,7 @@ mod finder;
 mod icon;
 mod licences;
 mod mac;
+mod plugin;
 mod serve;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -31,7 +32,8 @@ fn main() -> Result<()> {
         ["serve", "only"] => serve::serve(&dist, PORT),
         ["serve", "only", port] => serve::serve(&dist, port.parse().context("a port is a number")?),
         ["mac"] => mac::build(&root),
-        _ => bail!("cargo mac                     build the app and its disk image into out/mac/\ncargo web                     build the page into dist/\ncargo web serve               build it and serve it on this computer\ncargo web serve only [port]   serve what was built before"),
+        ["mac", "plugin"] => plugin::build(&root),
+        _ => bail!("cargo mac                     build the app and its disk image into out/mac/\ncargo mac plugin              build the trial plugin into out/plugin/\ncargo web                     build the page into dist/\ncargo web serve               build it and serve it on this computer\ncargo web serve only [port]   serve what was built before"),
     }
 }
 
