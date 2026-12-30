@@ -573,7 +573,7 @@ impl Ui {
     pub fn titlebar_buttons(&self) -> Rect {
         self.titlebar
     }
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(target_os = "macos")]
     pub(crate) fn set_titlebar(&mut self, r: Rect) {
         self.titlebar = r;
     }

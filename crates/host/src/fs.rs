@@ -75,6 +75,24 @@ fn plainly(file: &File) -> io::Result<()> {
     file.sync_all()
 }
 
+/// For tests: a folder in which nothing can be written, or can be again.
+#[cfg(not(target_family = "wasm"))]
+#[doc(hidden)]
+pub fn forbid(folder: &Path, on: bool) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        set_permissions(folder, Permissions::from_mode(if on { 0o555 } else { 0o755 })).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        // New files and folders in it, for everybody.
+        let how: &[&str] = if on { &["/deny", "*S-1-1-0:(WD,AD)"] } else { &["/remove:d", "*S-1-1-0"] };
+        let done = crate::helper("icacls").arg(folder).args(how).output().unwrap();
+        assert!(done.status.success(), "{done:?}");
+    }
+}
+
 /// Are files on their way?
 #[cfg(any(test, target_family = "wasm"))]
 pub(crate) fn is_fetching() -> bool {

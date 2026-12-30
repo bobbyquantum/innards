@@ -285,6 +285,7 @@ impl Fonts {
                 self.overflow = true;
                 return None;
             };
+            #[allow(unreachable_code)]
             if let Some(p) = bitmap.picture {
                 self.pictures.push((p, [x, y]));
             } else {

@@ -681,6 +681,8 @@ impl Renderer {
             let extent = [ATLAS, hi.min(ATLAS) - lo];
             upload(&self.queue, &self.atlas, [0, lo], extent, 1, rows);
         }
+        // Not every system has them.
+        #[allow(unreachable_code)]
         for (picture, at) in p.fonts.pictures.drain(..) {
             place(&self.queue, &self.atlas, picture, at);
         }

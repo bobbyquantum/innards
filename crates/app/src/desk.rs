@@ -2874,11 +2874,7 @@ pub mod tests {
         let mut d = restart(&dir);
         d.open(crate::fixture::song(), None);
         let l = d.leftovers.pop().unwrap();
-        let locked = |on: bool| {
-            let mut may = std::fs::metadata(&root).unwrap().permissions();
-            std::os::unix::fs::PermissionsExt::set_mode(&mut may, if on { 0o555 } else { 0o755 });
-            std::fs::set_permissions(&root, may).unwrap();
-        };
+        let locked = |on| innards_host::fs::forbid(&root, on);
         locked(true);
         d.rename("x");
         d.autosave_now();
@@ -3188,8 +3184,8 @@ pub mod tests {
         std::fs::create_dir_all(dir.join("Bad")).unwrap();
         std::fs::write(dir.join("Bad/project.ron"), "(version: 1, devices: {").unwrap();
         std::fs::write(dir.join("bad.ron"), "(").unwrap();
-        let mode = |m| std::fs::set_permissions(dir.join("closed"), std::os::unix::fs::PermissionsExt::from_mode(m)).unwrap();
-        mode(0o555);
+        let closed = |on| innards_host::fs::forbid(&dir.join("closed"), on);
+        closed(true);
         d.save(&dir.join("closed/Song"));
         d.finish_jobs();
         d.save(&dir.join("file/Song"));
@@ -3208,7 +3204,7 @@ pub mod tests {
         for path in ["none.ron", "bad.ron"] {
             d.add_own(&crate::library::Saved { name: "Mine".into(), path: dir.join(path) });
         }
-        mode(0o755);
+        closed(false);
         let texts: Vec<&str> = d.notices.iter().map(|n| n.text.as_str()).collect();
         println!("{texts:#?}");
         assert_eq!(texts.len(), 11);

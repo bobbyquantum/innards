@@ -13,7 +13,7 @@ use winit::keyboard::{KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::{CursorIcon, Fullscreen, Theme, Window, WindowId};
 
-use crate::geom::{Rect, Vec2, vec2};
+use crate::geom::{Vec2, vec2};
 use crate::shell::awake::Awake;
 use crate::shell::surface::{Shown, Surface};
 use crate::shell::{App, Driver};
@@ -123,6 +123,12 @@ impl Shell<'_> {
             .with_theme(Some(Theme::Dark))
             .with_inner_size(size(o.size))
             .with_min_inner_size(size(o.min_size));
+        #[cfg(windows)]
+        {
+            use winit::platform::windows::IconExtWindows;
+            // The one that Explorer shows, see build.rs of the app. Tests have none.
+            attrs = attrs.with_window_icon(winit::window::Icon::from_resource(1, None).ok());
+        }
         #[cfg(target_os = "macos")]
         if o.full_size_content {
             use winit::platform::macos::WindowAttributesExtMacOS;
@@ -131,7 +137,7 @@ impl Shell<'_> {
                 .with_title_hidden(true)
                 .with_fullsize_content_view(true);
             // The three buttons with their margins.
-            self.driver.ui.set_titlebar(Rect::new(0.0, 0.0, 78.0, 28.0));
+            self.driver.ui.set_titlebar(crate::Rect::new(0.0, 0.0, 78.0, 28.0));
         }
         let window = Arc::new(el.create_window(attrs)?);
         let px = window.inner_size();
@@ -366,6 +372,7 @@ impl ApplicationHandler for Shell<'_> {
         }
     }
 
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
     fn user_event(&mut self, el: &ActiveEventLoop, _: ()) {
         #[cfg(target_os = "macos")]
         {

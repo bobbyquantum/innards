@@ -18,7 +18,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - run: cargo clippy --locked --all-targets
+      # That one is newer than the Rust we use.
+      - run: cargo clippy --locked --all-targets -- -A clippy::chunks_exact_to_as_chunks
 
   test:
     runs-on: windows-latest
@@ -37,6 +38,30 @@ jobs:
           mkdir out/innards
           copy target/release/innards.exe out/innards/
           copy LICENSE out/innards/LICENSE.txt
+      - name: What Explorer sees
+        run: |
+          $exe = Resolve-Path out/innards/innards.exe
+          (Get-Item $exe).VersionInfo | Format-List
+          Add-Type -AssemblyName System.Drawing
+          [System.Drawing.Icon]::ExtractAssociatedIcon($exe).ToBitmap().Save("$pwd/out/icon.png")
+      - name: Pictures and a song
+        run: |
+          mkdir out/look
+          move out/icon.png out/look/
+          $exe = "target/release/innards.exe"
+          # It has no terminal of its own, so PowerShell only waits if it is asked to.
+          function Try-It { $p = Start-Process $exe -ArgumentList $args -Wait -PassThru -NoNewWindow -RedirectStandardError out/look/said.txt; Get-Content out/look/said.txt; "$args -> $($p.ExitCode)"; if ($p.ExitCode) { $script:bad = 1 } }
+          Try-It shot home out/look/home.png --size 1200x750
+          Try-It shot song out/look/song.png --demo mouths --size 1200x750
+          Try-It shot patch out/look/patch.png --demo synthwave --size 1200x750
+          Try-It render synthwave out/look/synthwave.wav
+          exit $bad
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: look
+          path: out/look
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
           name: innards-windows

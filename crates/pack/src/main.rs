@@ -31,7 +31,11 @@ fn main() -> Result<()> {
         ["serve", "only"] => serve::serve(&dist, PORT),
         ["serve", "only", port] => serve::serve(&dist, port.parse().context("a port is a number")?),
         ["mac"] => mac::build(&root),
-        _ => bail!("cargo mac                     build the app and its disk image into out/mac/\ncargo web                     build the page into dist/\ncargo web serve               build it and serve it on this computer\ncargo web serve only [port]   serve what was built before"),
+        ["mac", "icon"] => {
+            let svg = fs::read_to_string(root.join("crates/web/page/icon.svg"))?;
+            icon::write_for_windows(&svg, &root.join("crates/app/innards.ico"))
+        }
+        _ => bail!("cargo mac                     build the app and its disk image into out/mac/\ncargo mac icon                draw the icon for Windows again, after changing icon.svg\ncargo web                     build the page into dist/\ncargo web serve               build it and serve it on this computer\ncargo web serve only [port]   serve what was built before"),
     }
 }
 
