@@ -13,6 +13,19 @@ const DEJAVU: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
 const DEJAVU_BOLD: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf";
 const DEJAVU_MONO: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf";
 
+/// Wine has none of the good ones of Windows, but it shows us those of the
+/// Linux around it as drive Z. What comes last here, both have.
+macro_rules! windows {
+    ($file:literal) => {
+        (concat!("C:\\Windows\\Fonts\\", $file), 0)
+    };
+}
+macro_rules! wine {
+    ($file:literal) => {
+        (concat!("Z:\\usr\\share\\fonts\\", $file), 0)
+    };
+}
+
 /// There is none: these characters are always `data`.
 pub type Picture = std::convert::Infallible;
 
@@ -26,31 +39,51 @@ pub const SOURCES: [&[Source]; FACES] = [
         (AVENIR, 7),
         (HELVETICA, 0),
         (DEJAVU, 0),
-        ("C:\\Windows\\Fonts\\segoeui.ttf", 0),
+        windows!("segoeui.ttf"),
+        wine!("noto\\NotoSans-Regular.ttf"),
+        wine!("TTF\\DejaVuSans.ttf"),
+        wine!("truetype\\dejavu\\DejaVuSans.ttf"),
+        windows!("arial.ttf"),
     ],
     &[
         (AVENIR, 5),
         (HELVETICA, 10),
         (DEJAVU, 0),
-        ("C:\\Windows\\Fonts\\segoeui.ttf", 0),
+        windows!("segoeui.ttf"),
+        wine!("noto\\NotoSans-Medium.ttf"),
+        wine!("TTF\\DejaVuSans.ttf"),
+        wine!("truetype\\dejavu\\DejaVuSans.ttf"),
+        windows!("arial.ttf"),
     ],
     &[
         (AVENIR, 2),
         (HELVETICA, 1),
         (DEJAVU_BOLD, 0),
-        ("C:\\Windows\\Fonts\\seguisb.ttf", 0),
+        windows!("seguisb.ttf"),
+        wine!("noto\\NotoSans-Bold.ttf"),
+        wine!("TTF\\DejaVuSans-Bold.ttf"),
+        wine!("truetype\\dejavu\\DejaVuSans-Bold.ttf"),
+        windows!("arialbd.ttf"),
     ],
     &[
         (SUPPLEMENTAL_DIN, 0),
         (HELVETICA, 1),
         (DEJAVU_BOLD, 0),
-        ("C:\\Windows\\Fonts\\bahnschrift.ttf", 0),
+        windows!("bahnschrift.ttf"),
+        wine!("noto\\NotoSans-Bold.ttf"),
+        wine!("TTF\\DejaVuSans-Bold.ttf"),
+        wine!("truetype\\dejavu\\DejaVuSans-Bold.ttf"),
+        windows!("arialbd.ttf"),
     ],
     &[
         ("/System/Library/Fonts/Menlo.ttc", 0),
         ("/System/Library/Fonts/Monaco.ttf", 0),
         (DEJAVU_MONO, 0),
-        ("C:\\Windows\\Fonts\\consola.ttf", 0),
+        windows!("consola.ttf"),
+        wine!("TTF\\DejaVuSansMono.ttf"),
+        wine!("truetype\\dejavu\\DejaVuSansMono.ttf"),
+        windows!("lucon.ttf"),
+        windows!("cour.ttf"),
     ],
 ];
 
@@ -60,8 +93,11 @@ pub const FALLBACKS: &[Source] = &[
     ("/System/Library/Fonts/Apple Symbols.ttf", 0),
     ("/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0),
     (DEJAVU, 0),
-    ("C:\\Windows\\Fonts\\segoeui.ttf", 0),
-    ("C:\\Windows\\Fonts\\seguisym.ttf", 0),
+    windows!("segoeui.ttf"),
+    windows!("seguisym.ttf"),
+    wine!("TTF\\DejaVuSans.ttf"),
+    wine!("truetype\\dejavu\\DejaVuSans.ttf"),
+    wine!("noto\\NotoSansSymbols2-Regular.ttf"),
 ];
 
 /// One of them.
