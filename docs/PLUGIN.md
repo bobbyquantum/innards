@@ -1,7 +1,8 @@
 # An instrument inside other music programs
 
 A trial. `crates/plugin` takes one instrument of innards, prism, to other
-programs as a plugin. So far that is an Audio Unit, the kind that macOS brings.
+programs as a plugin: as an Audio Unit, the kind that macOS brings, and as a
+VST3, the kind that Windows programs use.
 It has no window: the other program shows the knobs its own way.
 
     cargo mac plugin
@@ -14,13 +15,22 @@ builds `out/plugin/innards-test.component`. Copy it into
 
 A plugin that was only just copied may take macOS some seconds to notice.
 
+On Windows
+
+    cargo web plugin
+
+builds `out/plugin/innards-test.vst3`, a folder that belongs into
+`C:\Program Files\Common Files\VST3`. GitHub does that for the branch `windows`
+and has Steinberg's `validator` check it: see `.github/workflows/windows.yml`.
+
 ## How it is made
 
 | | |
 |---|---|
 | `player.rs` | The instrument: knobs, notes, presets, and what a song keeps of it. Knows nothing about plugins, so any other kind can use it. |
 | `au.rs` | The same as an Audio Unit. The shapes and numbers come from Apple's headers. |
-| `tests/host.rs` | Opens and plays it with the calls that other programs use. |
+| `vst3.rs` | The same as a VST3. The shapes and numbers come from the crate `vst3`, which is made from Steinberg's headers. |
+| `tests/host.rs`, `tests/vst3.rs` | Open and play it with the calls that other programs use. |
 
 * The thread that makes sound never waits and never asks for memory. If somebody
   resets the plugin at that very moment, one buffer is silent.
@@ -35,4 +45,4 @@ A plugin that was only just copied may take macOS some seconds to notice.
 * A window, and with it the wiring.
 * Knobs that can be chosen, for patches that somebody has rewired.
 * Other instruments, samples and effects.
-* VST3, which Windows needs. innards has never been built for Windows.
+* A try in Sonar, Reason and other programs. So far only checkers have opened it.

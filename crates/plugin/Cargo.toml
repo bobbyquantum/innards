@@ -15,6 +15,7 @@ innards-song.workspace = true
 crossbeam-queue.workspace = true
 ron.workspace = true
 serde.workspace = true
+vst3 = "0.3.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"

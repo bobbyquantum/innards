@@ -28,6 +28,38 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo test --locked --release --no-fail-fast
 
+  # The trial of a plugin, and what Steinberg's own checker says about it.
+  plugin:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo web plugin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: innards-plugin
+          path: out/plugin
+          retention-days: 14
+      - name: Steinberg's validator
+        run: |
+          git clone --depth 1 --branch v3.8.1_build_84 https://github.com/steinbergmedia/vst3sdk.git ../vst3sdk
+          cd ../vst3sdk
+          if ((git rev-parse HEAD) -ne "3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96") { throw "this is another one" }
+          git submodule update --init --depth 1 base cmake pluginterfaces public.sdk
+          cmake -S . -B build -A x64 -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF -DSMTG_CREATE_PLUGIN_LINK=OFF -DSMTG_RUN_VST_VALIDATOR=OFF
+          cmake --build build --config Release --target validator --parallel
+          mkdir ../validator
+          Get-ChildItem build -Recurse -Filter validator.exe | Copy-Item -Destination ../validator/
+          copy LICENSE.txt ../validator/
+          mkdir "$env:GITHUB_WORKSPACE/out/validator"
+          copy ../validator/* "$env:GITHUB_WORKSPACE/out/validator/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: validator
+          path: out/validator
+          retention-days: 14
+      - run: out/validator/validator.exe -e out/plugin/innards-test.vst3
+
   build:
     runs-on: windows-latest
     timeout-minutes: 45

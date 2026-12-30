@@ -1,5 +1,6 @@
 //! `cargo mac plugin`: the trial of an instrument for other music programs,
-//! as an Audio Unit. See docs/PLUGIN.md.
+//! as an Audio Unit. `cargo web plugin` on Windows: the same as a VST3. See
+//! docs/PLUGIN.md.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -55,6 +56,34 @@ pub fn build(root: &Path) -> Result<()> {
     println!("Built {}", bundle.display());
     println!("      it belongs into ~/Library/Audio/Plug-Ins/Components");
     println!("      then try `auval -v {TYPE} {SUBTYPE} {MAKER}`");
+    Ok(())
+}
+
+/// A folder that Windows and music programs take for one plugin.
+pub fn build_for_windows(root: &Path) -> Result<()> {
+    ensure!(cfg!(windows), "this one can only be built on Windows");
+    let bundle = root.join("out/plugin/innards-test.vst3");
+    let _ = fs::remove_dir_all(&bundle);
+    let (programs, resources) = (bundle.join("Contents/x86_64-win"), bundle.join("Contents/Resources"));
+    fs::create_dir_all(&programs)?;
+    fs::create_dir_all(&resources)?;
+
+    let cargo = env::var_os("CARGO").unwrap_or("cargo".into());
+    let to = env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
+    // The same as in .cargo/config.toml, which doesn't count any more if there
+    // are others.
+    let mut flags = remap(root)?;
+    flags.extend(["-Ctarget-feature=+crt-static".into(), "-Ctarget-cpu=x86-64-v3".into()]);
+    let mut build = Command::new(cargo);
+    build.current_dir(root).args(["build", "--release", "--locked", "-p", "innards-plugin", "--lib"]);
+    build.env("CARGO_TARGET_DIR", &to).env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f")).env("INNARDS_BUILD", build_name(root));
+    ensure!(build.status()?.success(), "the plugin doesn't compile");
+    fs::copy(to.join("release/innards_plugin.dll"), programs.join("innards-test.vst3"))?;
+    fs::copy(root.join("LICENSE"), resources.join("LICENSE.txt"))?;
+    fs::write(resources.join("licences.txt"), licences::collect(root, "innards-plugin", "x86_64-pc-windows-msvc")?)?;
+    says_nothing_of_home(&files(&bundle)?)?;
+    println!("Built {}", bundle.display());
+    println!("      it belongs into C:\\Program Files\\Common Files\\VST3");
     Ok(())
 }
 
