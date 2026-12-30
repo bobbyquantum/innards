@@ -1386,15 +1386,19 @@ dependencies = [
 name = "innards-plugin"
 version = "0.9.5"
 dependencies = [
+ "anyhow",
  "core-foundation 0.10.1",
  "core-foundation-sys",
  "crossbeam-queue",
+ "innards",
  "innards-devices",
  "innards-engine",
  "innards-song",
+ "innards-ui",
  "ron",
  "serde",
  "vst3",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

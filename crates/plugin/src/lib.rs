@@ -5,10 +5,15 @@
 //! * `au` — the same as an Audio Unit, the kind of plugin that macOS brings.
 //! * [`vst3`] — the same as a VST3, which Windows needs.
 //!
-//! A trial: one instrument, and no window of its own. See docs/PLUGIN.md.
+//! * [`face`] — the front panel, with `view` and `window` to show it.
+//!
+//! A trial: only one instrument. See docs/PLUGIN.md.
 
+pub mod face;
 pub mod player;
+mod view;
 pub mod vst3;
+mod window;
 
 #[cfg(target_os = "macos")]
 pub mod au;

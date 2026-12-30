@@ -3,7 +3,8 @@
 A trial. `crates/plugin` takes one instrument of innards, prism, to other
 programs as a plugin: as an Audio Unit, the kind that macOS brings, and as a
 VST3, the kind that Windows programs use.
-It has no window: the other program shows the knobs its own way.
+On Windows it has a window with the front panel, drawn by innards itself. The
+Audio Unit has none yet: there the other program shows the knobs its own way.
 
     cargo mac plugin
 
@@ -42,7 +43,7 @@ and has Steinberg's `validator` check it: see `.github/workflows/windows.yml`.
 
 ## What is missing
 
-* A window, and with it the wiring.
+* The window on a Mac, and the wiring in it.
 * Knobs that can be chosen, for patches that somebody has rewired.
 * Other instruments, samples and effects.
 * A try in Sonar and Reason. So far REAPER 7.86 has played the VST3, on Linux with

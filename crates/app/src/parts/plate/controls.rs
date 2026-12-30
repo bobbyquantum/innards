@@ -181,6 +181,10 @@ pub fn menu(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, i: usize, resp: &Response
             entry = m.item_with(Icon::Pencil, "Type a value…", "");
         }
         reset = m.item_with(Icon::Undo, &format!("Back to {default}"), "");
+        if cx.alone {
+            // The other program has its own ways to turn a knob.
+            return;
+        }
         m.separator();
         let t = desk.p.track(cx.track);
         automation = lanes::knob_rows(m, t.and_then(|t| t.lane(&target)));

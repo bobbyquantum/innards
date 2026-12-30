@@ -1,25 +1,29 @@
 //! The instrument as a VST3, the kind of plugin that Windows uses.
 //!
 //! One object is both halves that VST3 knows, the one with the sound and the
-//! one with the knobs. The other program shows the knobs in its own way.
+//! one with the knobs. The other program can show the knobs in its own way, or
+//! the front panel in a window: see `view.rs`.
 
 // The names are Steinberg's. His numbers have a sign on Windows and none on a
 // Mac, so what looks needless on one is needed on the other.
 #![allow(non_snake_case, non_upper_case_globals, clippy::unnecessary_cast)]
 
-use std::ffi::{c_char, c_void};
+use std::ffi::{CStr, c_char, c_void};
+use std::ops::Deref;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use innards_engine::{Clock, ParamSpec, Unit as Measure};
+use innards_engine::{Clock, ParamSpec, Unit as Measure, VoiceMode};
 use innards_song::pedal::{PEDAL, WHEEL};
 use vst3::Steinberg::Vst::*;
 use vst3::Steinberg::*;
 use vst3::{Class, ComPtr, ComRef, ComWrapper, uid};
 
+use crate::face::{Look, Owner};
 use crate::player::{Desk, Hands, Kind, Panel, fitting};
+use crate::view::View;
 
 /// A trial has an id of its own, so that songs made with it don't get mixed up
 /// with the real one.
@@ -71,9 +75,20 @@ struct Sound {
     sides: [Vec<f32>; 2],
 }
 
-struct Instrument {
-    kind: &'static Arc<Kind>,
-    panel: Arc<Panel>,
+/// What the other program holds in its hands. The window has a hold on the
+/// same.
+struct Instrument(Arc<Core>);
+
+impl Deref for Instrument {
+    type Target = Core;
+    fn deref(&self) -> &Core {
+        &self.0
+    }
+}
+
+pub(crate) struct Core {
+    pub(crate) kind: &'static Arc<Kind>,
+    pub(crate) panel: Arc<Panel>,
     control: Mutex<Control>,
     sound: Mutex<Option<Sound>>,
     /// Where the other program sees the knobs, 0 to 1: ours, the one for
@@ -95,10 +110,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-type Done = Result<(), tresult>;
+pub(crate) type Done = Result<(), tresult>;
 
 /// Nothing that goes wrong in here may end the other program.
-fn safely(f: impl FnOnce() -> Done) -> tresult {
+pub(crate) fn safely(f: impl FnOnce() -> Done) -> tresult {
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(Ok(())) => kResultOk,
         Ok(Err(e)) => e,
@@ -108,7 +123,7 @@ fn safely(f: impl FnOnce() -> Done) -> tresult {
 
 /// # Safety
 /// `p` is null or as the header says.
-unsafe fn to<'a, T>(p: *mut T) -> Result<&'a mut T, tresult> {
+pub(crate) unsafe fn to<'a, T>(p: *mut T) -> Result<&'a mut T, tresult> {
     unsafe { p.as_mut() }.ok_or(kInvalidArgument)
 }
 
@@ -174,11 +189,11 @@ enum Which {
     Touched(usize),
 }
 
-impl Instrument {
-    fn new(kind: &'static Arc<Kind>) -> Instrument {
+impl Core {
+    fn new(kind: &'static Arc<Kind>) -> Core {
         let desk = Desk::new(kind.clone());
         let shown = (0..kind.knobs.len() + 1 + TOUCHED.len()).map(|_| AtomicU64::new(0)).collect();
-        let me = Instrument {
+        let me = Core {
             kind,
             panel: desk.panel.clone(),
             control: Mutex::new(Control { desk, rate: 44_100.0, most: 1024 }),
@@ -493,6 +508,82 @@ unsafe fn read_all(s: *mut IBStream) -> Result<Vec<u8>, tresult> {
     Ok(all)
 }
 
+/// The front panel's way to the instrument. All of it is called by the thread
+/// that has the windows, as the other program does with everything here that
+/// isn't sound.
+pub(crate) struct Link(pub Arc<Core>);
+
+impl Link {
+    fn host(&self) -> Option<ComPtr<IComponentHandler>> {
+        // Not while it is locked: the other program may answer at once.
+        lock(&self.0.host).as_ref().map(|h| h.0.clone())
+    }
+
+    fn id(&self, knob: usize) -> u32 {
+        self.0.kind.knobs[knob].id & OURS
+    }
+}
+
+// SAFETY for all calls in here: the other program gave us this to be told.
+impl Owner for Link {
+    fn look(&mut self) -> Option<Look> {
+        let c = self.0.control.try_lock().ok()?;
+        let knobs = (0..self.0.kind.knobs.len()).map(|i| self.0.shown(Which::Ours(i))).collect();
+        Some(Look { knobs, preset: c.desk.preset_number(), voice: c.desk.voice })
+    }
+
+    fn grab(&mut self, knob: usize) {
+        if let Some(h) = self.host() {
+            unsafe { h.beginEdit(self.id(knob)) };
+        }
+    }
+
+    fn turn(&mut self, knob: usize, x: f64) {
+        self.0.show(Which::Ours(knob), x);
+        if let Some(h) = self.host() {
+            unsafe { h.performEdit(self.id(knob), x) };
+        }
+        // While it plays, the other program passes it on to the sound.
+        if !self.0.active.load(Ordering::Acquire) {
+            self.0.turn(Which::Ours(knob), x, 0);
+        }
+    }
+
+    fn let_go(&mut self, knob: usize) {
+        if let Some(h) = self.host() {
+            unsafe { h.endEdit(self.id(knob)) };
+        }
+    }
+
+    fn pick(&mut self, preset: usize) {
+        self.0.pick(preset);
+        if let Some(h) = self.host() {
+            let x = self.0.shown(Which::Preset);
+            unsafe {
+                h.beginEdit(PRESET);
+                h.performEdit(PRESET, x);
+                h.endEdit(PRESET);
+            }
+        }
+    }
+
+    fn set_voice(&mut self, voice: VoiceMode) {
+        {
+            let mut c = lock(&self.0.control);
+            self.0.make_room(&c.desk);
+            c.desk.set_voice(voice);
+        }
+        // This is no knob, so nobody else can know that there is something to save.
+        if let Some(h) = self.host().and_then(|h| h.cast::<IComponentHandler2>()) {
+            unsafe { h.setDirty(1) };
+        }
+    }
+
+    fn heard(&mut self) -> Option<([u8; 3], usize)> {
+        self.0.panel.heard()
+    }
+}
+
 impl Class for Instrument {
     type Interfaces = (IComponent, IAudioProcessor, IProcessContextRequirements, IEditController, IUnitInfo, IMidiMapping);
 }
@@ -512,7 +603,7 @@ impl IPluginBaseTrait for Instrument {
     }
 }
 
-impl Instrument {
+impl Core {
     fn start(&self) -> Done {
         if self.active.load(Ordering::Acquire) {
             return Ok(());
@@ -811,8 +902,14 @@ impl IEditControllerTrait for Instrument {
         })
     }
 
-    unsafe fn createView(&self, _name: *const c_char) -> *mut IPlugView {
-        null_mut()
+    unsafe fn createView(&self, name: *const c_char) -> *mut IPlugView {
+        // SAFETY: a name that ends with a zero, or null.
+        let is_panel = !name.is_null() && unsafe { CStr::from_ptr(name) } == c"editor";
+        if !cfg!(windows) || !is_panel {
+            return null_mut();
+        }
+        let make = || Some(ComWrapper::new(View::new(self.0.clone())?).to_com_ptr::<IPlugView>()?.into_raw());
+        catch_unwind(AssertUnwindSafe(make)).ok().flatten().unwrap_or(null_mut())
     }
 }
 
@@ -956,7 +1053,7 @@ impl IPluginFactoryTrait for Factory {
             if class.is_null() || interface.is_null() || unsafe { *(class as *const TUID) } != ID {
                 return Err(kInvalidArgument);
             }
-            let new = ComWrapper::new(Instrument::new(kind().ok_or(kInternalError)?));
+            let new = ComWrapper::new(Instrument(Arc::new(Core::new(kind().ok_or(kInternalError)?))));
             let new = new.to_com_ptr::<FUnknown>().ok_or(kInternalError)?;
             // SAFETY: it was only just made.
             match unsafe { ((*(*new.as_ptr()).vtbl).queryInterface)(new.as_ptr(), interface as *const TUID, out) } {

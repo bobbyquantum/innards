@@ -41,6 +41,7 @@ innards-devices = { path = "crates/devices" }
 innards-song = { path = "crates/song" }
 innards-content = { path = "crates/content" }
 innards-ui = { path = "crates/ui" }
+innards = { path = "crates/app" }
 crossbeam-queue = "0.3.14"
 ron = "0.12.3"
 serde = { version = "1.0.229", features = ["derive", "rc"] }

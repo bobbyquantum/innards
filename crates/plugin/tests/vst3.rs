@@ -125,20 +125,23 @@ impl IEventListTrait for Notes {
     }
 }
 
-/// Is told when many knobs were set at once.
+/// Is told what is done in the window, and when many knobs were set at once.
 #[derive(Default)]
-struct Ear(Cell<i32>);
+struct Ear(Cell<i32>, RefCell<Vec<(&'static str, u32, f64)>>);
 impl Class for Ear {
     type Interfaces = (IComponentHandler,);
 }
 impl IComponentHandlerTrait for Ear {
-    unsafe fn beginEdit(&self, _: u32) -> tresult {
+    unsafe fn beginEdit(&self, id: u32) -> tresult {
+        self.1.borrow_mut().push(("begin", id, 0.0));
         kResultOk
     }
-    unsafe fn performEdit(&self, _: u32, _: f64) -> tresult {
+    unsafe fn performEdit(&self, id: u32, x: f64) -> tresult {
+        self.1.borrow_mut().push(("turn", id, x));
         kResultOk
     }
-    unsafe fn endEdit(&self, _: u32) -> tresult {
+    unsafe fn endEdit(&self, id: u32) -> tresult {
+        self.1.borrow_mut().push(("end", id, 0.0));
         kResultOk
     }
     unsafe fn restartComponent(&self, news: i32) -> tresult {
@@ -372,4 +375,98 @@ fn typed_values() {
     assert_eq!(read(&beats, "1/8 dotted"), Some(0.75));
     assert_eq!(read(&beats, "2.00 beats"), Some(2.0));
     assert_eq!(read(&beats, "2 bars"), Some(8.0));
+}
+
+/// The window is opened in one of ours, and a knob in it turned with the mouse.
+#[cfg(windows)]
+#[test]
+fn its_own_window() {
+    use std::ptr::null;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use innards_plugin::face::{Face, Nobody};
+    use innards_plugin::player::Kind;
+    use innards_ui::Headless;
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+    // Where the knob is: in the same panel without a window.
+    let kind = Arc::new(Kind::new("prism", 48_000.0).unwrap());
+    let nobody = Nobody::new(&kind, None);
+    let mut face = Face::new(kind, nobody);
+    let mut h = Headless::new(1000, 800, 1.0).unwrap();
+    h.frame(&mut face);
+    let full = face.size(h.ui());
+    h.resize(full.x as u32, full.y as u32);
+    h.frame(&mut face);
+    let at = h.find("cutoff").unwrap().center();
+
+    let name: Vec<u16> = "STATIC\0".encode_utf16().collect();
+    let frame = unsafe { CreateWindowExW(0, name.as_ptr(), null(), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 1300, 900, null_mut(), null_mut(), null_mut(), null()) };
+    assert!(!frame.is_null());
+    let wait = |ms| {
+        let end = Instant::now() + Duration::from_millis(ms);
+        while Instant::now() < end {
+            unsafe {
+                let mut m: MSG = std::mem::zeroed();
+                while PeekMessageW(&mut m, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    DispatchMessageW(&m);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+
+    let p = Plugin::ready();
+    let ear = ComWrapper::new(Ear::default());
+    unsafe {
+        assert_eq!(p.knobs.setComponentHandler(ear.as_com_ref::<IComponentHandler>().unwrap().as_ptr()), kResultOk);
+        for round in 0..2 {
+            let view = ComPtr::from_raw(p.knobs.createView(c"editor".as_ptr())).unwrap();
+            assert_eq!(view.isPlatformTypeSupported(kPlatformTypeHWND), kResultTrue);
+            assert_ne!(view.isPlatformTypeSupported(kPlatformTypeNSView), kResultTrue);
+            let mut r: ViewRect = std::mem::zeroed();
+            assert_eq!(view.getSize(&mut r), kResultOk);
+            assert_eq!((r.right, r.bottom), (full.x as i32, full.y as i32));
+            assert_eq!(view.attached(frame as *mut c_void, kPlatformTypeHWND), kResultOk);
+            let child: HWND = GetWindow(frame, GW_CHILD);
+            assert!(!child.is_null());
+            wait(500);
+            // A little larger in the second round.
+            let zoom = if round == 0 { 1.0 } else { 1.25 };
+            r.right = (full.x * zoom) as i32;
+            assert_eq!(view.checkSizeConstraint(&mut r), kResultOk);
+            assert!((r.bottom as f32 / r.right as f32 - full.y / full.x).abs() < 0.01);
+            assert_eq!(view.onSize(&mut r), kResultOk);
+            wait(200);
+
+            ear.1.borrow_mut().clear();
+            let before = p.value(p.id("cutoff"));
+            let mouse = |msg, up: f32| {
+                let (x, y) = ((at.x * zoom) as isize, ((at.y - up) * zoom) as isize);
+                SendMessageW(child, msg, 0, y << 16 | x & 0xffff);
+                wait(60);
+            };
+            mouse(WM_MOUSEMOVE, 0.0);
+            mouse(WM_LBUTTONDOWN, 0.0);
+            let way = if round == 0 { 1.0 } else { -1.0 };
+            for i in 1..=6 {
+                p.play(512, &[(60, 0.8, 0)], &[]);
+                mouse(WM_MOUSEMOVE, way * i as f32 * 8.0);
+            }
+            mouse(WM_LBUTTONUP, way * 48.0);
+            wait(200);
+            let told = ear.1.borrow();
+            let id = p.id("cutoff");
+            assert!(told.iter().all(|t| t.1 == id) && told.len() > 3, "{told:?}");
+            assert_eq!((told[0].0, told[told.len() - 1].0), ("begin", "end"), "{told:?}");
+            let after = p.value(id);
+            assert!((after - before) as f32 * way > 0.05, "{before} became {after}");
+            drop(told);
+            assert_eq!(view.removed(), kResultOk);
+            wait(100);
+        }
+        DestroyWindow(frame);
+    }
 }

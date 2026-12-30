@@ -16,6 +16,10 @@ use serde::{Deserialize, Serialize};
 
 /// Notes and turns of knobs that can wait for one buffer.
 const WAITING: usize = 4096;
+/// Messages that can wait for a picture of what is played.
+const SEEN: usize = 1024;
+/// Everybody lets go of all keys.
+const NO_KEYS: ([u8; 3], usize) = ([0xb0, 123, 0], 3);
 
 /// A knob as other programs see it.
 pub struct Knob {
@@ -92,6 +96,10 @@ pub struct Panel {
     all: AtomicBool,
     /// More was played than fits, so nobody knows which keys are still down.
     lost: AtomicBool,
+    /// The same messages once more for somebody who watches, if anybody does.
+    seen: ArrayQueue<([u8; 3], usize)>,
+    watched: AtomicBool,
+    missed: AtomicBool,
 }
 
 impl Panel {
@@ -101,6 +109,9 @@ impl Panel {
             said: ArrayQueue::new(WAITING),
             all: AtomicBool::new(true),
             lost: AtomicBool::new(false),
+            seen: ArrayQueue::new(SEEN),
+            watched: AtomicBool::new(false),
+            missed: AtomicBool::new(false),
         }
     }
 
@@ -124,6 +135,28 @@ impl Panel {
         if self.said.push((frame, Said::Midi(bytes, n as u8))).is_err() {
             self.lost.store(true, Ordering::Release);
         }
+        self.show((bytes, n));
+    }
+
+    fn show(&self, msg: ([u8; 3], usize)) {
+        if self.watched.load(Ordering::Relaxed) && self.seen.push(msg).is_err() {
+            self.missed.store(true, Ordering::Release);
+        }
+    }
+
+    /// From now on, or no longer, [`Self::heard`] tells what is played.
+    pub fn watch(&self, on: bool) {
+        self.watched.store(on, Ordering::Relaxed);
+        while self.seen.pop().is_some() {}
+    }
+
+    /// The next message that was played, and how long it is.
+    pub fn heard(&self) -> Option<([u8; 3], usize)> {
+        if self.missed.swap(false, Ordering::AcqRel) {
+            while self.seen.pop().is_some() {}
+            return Some(NO_KEYS);
+        }
+        self.seen.pop()
     }
 }
 
@@ -182,6 +215,18 @@ impl Desk {
 
     pub fn stop(&mut self) {
         self.host = None;
+        self.panel.show(NO_KEYS);
+    }
+
+    /// How notes share the instrument.
+    pub fn set_voice(&mut self, voice: VoiceMode) {
+        self.voice = voice;
+        if let Some(h) = &mut self.host
+            && h.voice_mode() != voice
+        {
+            // It was compiled before, and still is if this fails.
+            let _ = h.set_voice_mode(&self.kind.patch, voice);
+        }
     }
 
     /// Samples by which it is late.
@@ -201,13 +246,7 @@ impl Desk {
             at.store(v.to_bits(), Ordering::Relaxed);
         }
         self.panel.all.store(true, Ordering::Release);
-        self.voice = voice;
-        if let Some(h) = &mut self.host
-            && h.voice_mode() != voice
-        {
-            // It was compiled before, and still is if this fails.
-            let _ = h.set_voice_mode(&self.kind.patch, voice);
-        }
+        self.set_voice(voice);
     }
 
     pub fn load_preset(&mut self, i: usize) -> bool {
@@ -356,6 +395,7 @@ impl Hands {
     /// Stop everything that sounds, at once.
     pub fn reset(&mut self) {
         while self.panel.said.pop().is_some() {}
+        self.panel.show(NO_KEYS);
         // Turns of knobs were among them.
         self.panel.all.store(true, Ordering::Release);
         self.pedal = Pedal::default();
