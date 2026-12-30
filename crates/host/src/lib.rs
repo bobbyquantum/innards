@@ -30,7 +30,101 @@ pub fn home() -> PathBuf {
     if WEB {
         return PathBuf::from("/");
     }
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default()
+}
+
+/// Where innards keeps what the user has no need to look at.
+pub fn own_folder() -> PathBuf {
+    if WEB {
+        return home().join("library");
+    }
+    if cfg!(windows) {
+        let data = std::env::var_os("APPDATA").map(PathBuf::from);
+        return data.unwrap_or_else(|| home().join("AppData/Roaming")).join("innards");
+    }
+    home().join("Library/Application Support/innards")
+}
+
+/// `name` as a file can be called here, without the dots that would hide it.
+/// May be empty. Windows allows less than others.
+pub fn file_name(name: &str) -> String {
+    name_for(name, cfg!(windows))
+}
+
+fn name_for(name: &str, windows: bool) -> String {
+    let taboo = if windows { "/:\\<>\"|?*" } else { "/:\\" };
+    let name: String = name.chars().map(|c| if taboo.contains(c) || c.is_control() { '-' } else { c }).collect();
+    let name = name.trim().trim_start_matches('.').trim_start();
+    if !windows {
+        return name.into();
+    }
+    let name = name.trim_end_matches(['.', ' ']);
+    // These have been devices since the days of DOS, whatever their ending.
+    let first = name.split('.').next().unwrap_or_default().trim_end().to_uppercase();
+    let numbered = |s: &str| first.strip_prefix(s).is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit());
+    let device = matches!(&first[..], "CON" | "PRN" | "AUX" | "NUL") || numbered("COM") || numbered("LPT");
+    if device { format!("{name}-").replacen('.', "-", 1) } else { name.into() }
+}
+
+/// Other programs that only do a small job for us. On Windows each would open
+/// a black window for a moment.
+#[cfg(not(target_family = "wasm"))]
+pub fn helper(program: &str) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut c = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        c.creation_flags(CREATE_NO_WINDOW);
+    }
+    c
+}
+
+/// What the program is called that shows files and folders.
+pub fn file_browser() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Finder"
+    } else if cfg!(windows) {
+        "Explorer"
+    } else {
+        "the file manager"
+    }
+}
+
+/// Show a folder there, or the folder of a file with the file picked out. If
+/// that fails there is nothing useful to say.
+#[cfg(not(target_family = "wasm"))]
+pub fn show_file(path: &std::path::Path) {
+    let folder = path.is_dir();
+    #[cfg(windows)]
+    let c = {
+        use std::os::windows::process::CommandExt;
+        // It wants its own kind of quotes, and only backslashes.
+        let at = path.to_string_lossy().replace('/', "\\");
+        let mut c = helper("explorer");
+        c.raw_arg(if folder { format!("\"{at}\"") } else { format!("/select,\"{at}\"") });
+        c
+    };
+    #[cfg(not(windows))]
+    let c = {
+        let mut c = helper(if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
+        match (folder, cfg!(target_os = "macos")) {
+            (true, _) => c.arg(path),
+            (false, true) => c.arg("-R").arg(path),
+            (false, false) => c.arg(path.parent().unwrap_or(path)),
+        };
+        c
+    };
+    let _ = start(c);
+}
+#[cfg(target_family = "wasm")]
+pub fn show_file(_path: &std::path::Path) {}
+
+#[cfg(not(target_family = "wasm"))]
+fn start(mut c: std::process::Command) -> std::io::Result<()> {
+    // Somebody has to see it end, or the system keeps it on its list.
+    c.spawn().map(|mut c| work::spawn(move || _ = c.wait()))
 }
 
 /// How well the songs are kept that the program saves by itself.
@@ -59,13 +153,14 @@ pub fn process_id() -> u32 {
 }
 
 /// Where an address sends whoever opens it, without going there. Takes up to ten
-/// seconds, so not for the thread that draws. Every Mac has `curl`.
+/// seconds, so not for the thread that draws. Every Mac has `curl`, and so has
+/// every Windows since 2018.
 #[cfg(not(target_family = "wasm"))]
 pub fn leads_to(url: &str) -> Option<String> {
     let program = if cfg!(target_os = "macos") { "/usr/bin/curl" } else { "curl" };
     // `-q` first: without the user's own settings for it.
     let args = ["-q", "-sS", "--proto", "=https", "--max-time", "10", "-o", if cfg!(windows) { "NUL" } else { "/dev/null" }];
-    let out = std::process::Command::new(program).args(args).args(["-w", "%{redirect_url}", url]).output().ok()?;
+    let out = helper(program).args(args).args(["-w", "%{redirect_url}", url]).output().ok()?;
     let to = String::from_utf8(out.stdout).ok()?;
     (out.status.success() && !to.trim().is_empty()).then(|| to.trim().into())
 }
@@ -83,16 +178,16 @@ pub fn visit(url: &str) -> bool {
     }
     #[cfg(not(target_family = "wasm"))]
     {
-        let program = if cfg!(target_os = "macos") {
-            "open"
-        } else if cfg!(windows) {
-            "explorer"
+        let mut c = if cfg!(windows) {
+            // Explorer itself stumbles over what comes after a `?`.
+            let mut c = helper("rundll32");
+            c.arg("url.dll,FileProtocolHandler");
+            c
         } else {
-            "xdg-open"
+            helper(if cfg!(target_os = "macos") { "open" } else { "xdg-open" })
         };
-        let child = std::process::Command::new(program).arg(url).spawn();
-        // Somebody has to see it end, or the system keeps it on its list.
-        child.map(|mut c| work::spawn(move || _ = c.wait())).is_ok()
+        c.arg(url);
+        start(c).is_ok()
     }
 }
 
@@ -102,4 +197,25 @@ pub fn has_command_key() -> bool {
     return web::has_command_key();
     #[cfg(not(target_family = "wasm"))]
     return cfg!(target_os = "macos");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_that_files_can_have() {
+        for windows in [false, true] {
+            assert_eq!(name_for(" Somewhere Magic · Afterglow III ", windows), "Somewhere Magic · Afterglow III");
+            assert_eq!(name_for("AC/DC: live", windows), "AC-DC- live");
+            assert_eq!(name_for("..hidden", windows), "hidden");
+            assert_eq!(name_for(" .. ", windows), "");
+        }
+        assert_eq!(name_for("Why? \"Because\"...", false), "Why? \"Because\"...");
+        assert_eq!(name_for("Why? \"Because\"...", true), "Why- -Because-");
+        assert_eq!(name_for("Aux", true), "Aux-");
+        assert_eq!(name_for("con.song", true), "con-song-");
+        assert_eq!(name_for("Com4", true), "Com4-");
+        assert_eq!(name_for("Conga", true), "Conga");
+    }
 }

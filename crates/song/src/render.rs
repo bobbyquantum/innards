@@ -386,7 +386,7 @@ impl Files {
         if let Some((dir, _)) = &f.stems {
             fs::create_dir_all(dir).map_err(|e| plain(&e))?;
             for (i, t) in p.tracks.iter().enumerate() {
-                let mut name = t.name.replace(['/', ':', '\0'], "-");
+                let mut name = innards_host::file_name(&t.name);
                 name.truncate(name.floor_char_boundary(100));
                 let wav = Wav::create(&dir.join(format!("{:02} {name}.wav", i + 1)), sample_rate, true)?;
                 f.parts.push((Part::Stem(t.id), wav));

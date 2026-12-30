@@ -5,6 +5,11 @@ jobs = 3
 web = "run -p innards-pack --"
 mac = "run -p innards-pack -- mac"
 
+[target.x86_64-pc-windows-msvc]
+# Nothing has to be installed first; and processors since 2013, which every PC
+# with Windows 11 has. It takes far less of them for the same sound.
+rustflags = ["-C", "target-feature=+crt-static", "-C", "target-cpu=x86-64-v3"]
+
 [target.wasm32-unknown-unknown]
 # Sound needs vectors: without them everything takes twice as long.
 rustflags = ["-C", "target-feature=+simd128"]

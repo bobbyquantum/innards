@@ -1,3 +1,6 @@
+// Without it a double-click would open a black window, too.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -5,7 +8,22 @@ use innards::parts::nodeface;
 use innards::{Desk, Shell, cli, film, mishap, shot};
 use innards_ui::{App, WindowOptions, run_window};
 
+/// A program with windows of its own has no terminal on Windows, not even if
+/// it is started from one. This takes the one it was started from.
+#[cfg(windows)]
+fn take_terminal() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn AttachConsole(process: u32) -> i32;
+    }
+    const PARENT: u32 = u32::MAX;
+    // SAFETY: takes a number. Without a terminal there it does nothing.
+    unsafe { AttachConsole(PARENT) };
+}
+
 fn main() -> std::process::ExitCode {
+    #[cfg(windows)]
+    take_terminal();
     let Err(e) = start() else { return std::process::ExitCode::SUCCESS };
     let words = |e: &(dyn std::error::Error + 'static)| e.downcast_ref().map_or_else(|| e.to_string(), innards_dsp::words::plain);
     eprintln!("{}", e.chain().map(words).collect::<Vec<_>>().join(": "));

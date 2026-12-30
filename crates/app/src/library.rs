@@ -34,7 +34,7 @@ pub struct Saved {
 impl Library {
     /// The user's own library.
     pub fn user() -> Self {
-        Self { root: innards_host::home().join(if innards_host::WEB { "library" } else { "Library/Application Support/innards" }) }
+        Self { root: innards_host::own_folder() }
     }
 
     /// Somewhere else (tests).
@@ -102,9 +102,8 @@ impl Library {
 
     /// What a device would be called and where it would be kept.
     fn place_for(&self, name: &str) -> Option<Saved> {
-        let name: String = name.chars().map(|c| if "/:\\".contains(c) { '-' } else { c }).collect();
-        let name = name.trim().trim_start_matches('.');
-        (!name.is_empty()).then(|| Saved { name: name.into(), path: self.devices_dir().join(format!("{name}.device")) })
+        let name = innards_host::file_name(name);
+        (!name.is_empty()).then(|| Saved { path: self.devices_dir().join(format!("{name}.device")), name })
     }
 
     /// The device that [`Self::save_device`] would replace.

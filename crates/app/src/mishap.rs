@@ -41,7 +41,12 @@ pub fn watched(studio: impl FnOnce() -> Result<()>) -> Result<()> {
         Err(_) => anyhow!("Something in innards broke. Unsaved work was copied not long ago; it will be offered when you start again"),
     };
     if in_bundle(&env::current_exe().unwrap_or_default()) {
-        let more = format!("{e:#}.\n\nMore about it is in Library/Logs/innards.log in your home folder. Please report it: {}/issues", crate::links::HOME_IS);
+        let at = file();
+        let at = match at.strip_prefix(innards_host::home()) {
+            Ok(rest) => format!("{} in your home folder", rest.display()),
+            Err(_) => at.display().to_string(),
+        };
+        let more = format!("{e:#}.\n\nMore about it is in {at}. Please report it: {}/issues", crate::links::HOME_IS);
         rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("innards had to stop").set_description(more).show();
     }
     Err(e)
@@ -50,7 +55,9 @@ pub fn watched(studio: impl FnOnce() -> Result<()>) -> Result<()> {
 /// Started as an app rather than as a command?
 fn in_bundle(program: &Path) -> bool {
     use std::io::IsTerminal;
-    program.parent().is_some_and(|p| p.ends_with("Contents/MacOS")) && !std::io::stderr().is_terminal()
+    // On Windows there is no telling, but only commands have a terminal.
+    let app = cfg!(windows) || program.parent().is_some_and(|p| p.ends_with("Contents/MacOS"));
+    app && !std::io::stderr().is_terminal()
 }
 
 fn write_down(file: &Path, what: &str) {

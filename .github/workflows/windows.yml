@@ -1,0 +1,44 @@
+# Builds and tests innards on Windows, and keeps the program for a while to try.
+name: Windows
+
+on:
+  push:
+    branches: [windows]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  look:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo clippy --locked --all-targets
+
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked --release --no-fail-fast
+
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --locked --release -p innards --bin innards
+      - run: |
+          mkdir out/innards
+          copy target/release/innards.exe out/innards/
+          copy LICENSE out/innards/LICENSE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: innards-windows
+          path: out/innards
+          retention-days: 14

@@ -134,9 +134,8 @@ impl Packs {
 
 /// A name for a file.
 pub fn file_name(name: &str) -> String {
-    let name: String = name.chars().map(|c| if "/:\\".contains(c) || c.is_control() { '-' } else { c }).take(80).collect();
-    let name = name.trim().trim_start_matches('.').trim();
-    if name.is_empty() { "Pack".into() } else { name.into() }
+    let name = innards_host::file_name(&name.chars().take(80).collect::<String>());
+    if name.is_empty() { "Pack".into() } else { name }
 }
 
 pub fn maker(l: &Library) -> String {

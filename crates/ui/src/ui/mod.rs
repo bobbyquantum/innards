@@ -8,6 +8,7 @@ mod input;
 mod popup;
 mod response;
 #[cfg_attr(target_family = "wasm", path = "system_clipboard_web.rs")]
+#[cfg_attr(windows, path = "system_clipboard_windows.rs")]
 mod system_clipboard;
 mod toast;
 mod tooltip;

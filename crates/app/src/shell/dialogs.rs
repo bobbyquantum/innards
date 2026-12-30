@@ -556,11 +556,10 @@ impl Shell {
                 }
                 line(ui, &mut row, "Songs", "In this browser");
             } else {
-                if Button::new("Show").tip("Show in Finder", "").show(ui, row.take_right(96.0)).clicked {
-                    // If that fails there is nothing useful to say.
-                    if !desk.is_offline() {
-                        let _ = std::process::Command::new("open").arg(&songs).spawn();
-                    }
+                let tip = format!("Show in {}", innards_host::file_browser());
+                let show = Button::new("Show").tip(&tip, "").show(ui, row.take_right(96.0)).clicked;
+                if show && !desk.is_offline() {
+                    innards_host::show_file(&songs);
                 }
                 line(ui, &mut row, "Songs folder", &short_path(&songs));
             }

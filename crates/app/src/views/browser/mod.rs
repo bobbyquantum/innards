@@ -536,7 +536,7 @@ impl Browser {
             if thing.mark().is_some() && m.item_with(Icon::Star, "Favourite on / off", "") {
                 act = Some(2);
             }
-            if !innards_host::WEB && matches!(thing, Thing::Own { .. } | Thing::File(_) | Thing::Pack(_)) && m.item_with(Icon::Folder, "Show in Finder", "") {
+            if !innards_host::WEB && matches!(thing, Thing::Own { .. } | Thing::File(_) | Thing::Pack(_)) && m.item_with(Icon::Folder, &format!("Show in {}", innards_host::file_browser()), "") {
                 act = Some(3);
             }
         });
@@ -554,11 +554,10 @@ impl Browser {
             }
             Some(2) => _ = thing.mark().map(|m| self.toggle_star(desk, m)),
             Some(3) => {
-                if let Thing::Own { path, .. } | Thing::File(path) | Thing::Pack(path) = thing {
-                    // If that fails there is nothing useful to say.
-                    if !desk.is_offline() {
-                        let _ = std::process::Command::new("open").arg("-R").arg(path).spawn();
-                    }
+                if let Thing::Own { path, .. } | Thing::File(path) | Thing::Pack(path) = thing
+                    && !desk.is_offline()
+                {
+                    innards_host::show_file(path);
                 }
             }
             _ => {}

@@ -60,6 +60,8 @@ pub const FALLBACKS: &[Source] = &[
     ("/System/Library/Fonts/Apple Symbols.ttf", 0),
     ("/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0),
     (DEJAVU, 0),
+    ("C:\\Windows\\Fonts\\segoeui.ttf", 0),
+    ("C:\\Windows\\Fonts\\seguisym.ttf", 0),
 ];
 
 /// One of them.

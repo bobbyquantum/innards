@@ -169,7 +169,18 @@ fn raise_priority() {
     // SAFETY: plain libc call that only affects the calling thread.
     unsafe { pthread_set_qos_class_self_np(USER_INTERACTIVE, 0) };
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+fn raise_priority() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentThread() -> *mut std::ffi::c_void;
+        fn SetThreadPriority(thread: *mut std::ffi::c_void, priority: i32) -> i32;
+    }
+    const HIGHEST: i32 = 2;
+    // SAFETY: only affects the calling thread.
+    unsafe { SetThreadPriority(GetCurrentThread(), HIGHEST) };
+}
+#[cfg(not(any(target_os = "macos", windows)))]
 fn raise_priority() {}
 
 /// Ask for the scheduling that the sound card's own thread has. Without it a
@@ -209,7 +220,20 @@ fn meet_deadlines() -> bool {
         thread_policy_set(pthread_mach_thread_np(pthread_self()), TIME_CONSTRAINT, &wish, 4) == 0
     }
 }
-#[cfg(not(target_os = "macos"))]
+/// The class of threads that Windows has for this.
+#[cfg(windows)]
+fn meet_deadlines() -> bool {
+    #[link(name = "avrt")]
+    unsafe extern "system" {
+        fn AvSetMmThreadCharacteristicsW(task: *const u16, index: *mut u32) -> *mut std::ffi::c_void;
+    }
+    let task: Vec<u16> = "Pro Audio\0".encode_utf16().collect();
+    let mut index = 0;
+    // SAFETY: a text that ends in zero. It only affects the calling thread,
+    // for as long as that lives.
+    !unsafe { AvSetMmThreadCharacteristicsW(task.as_ptr(), &mut index) }.is_null()
+}
+#[cfg(not(any(target_os = "macos", windows)))]
 fn meet_deadlines() -> bool {
     false
 }

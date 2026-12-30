@@ -4,7 +4,7 @@
 
 use std::io::{IsTerminal, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use innards_dsp::Sample;
@@ -92,7 +92,7 @@ fn film(song: &str, out: &Path, sound: &Path, size: (u32, u32), zoom: f32, from:
     shell.show.film();
     ensure!(view.pixel_size() == size, "this size and zoom don't go together: {:?}", view.pixel_size());
 
-    let mut ffmpeg = Command::new("ffmpeg")
+    let mut ffmpeg = innards_host::helper("ffmpeg")
         .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-y"])
         .args(["-f", "rawvideo", "-pix_fmt", "rgba", "-s", &format!("{}x{}", size.0, size.1), "-r", &RATE.to_string(), "-i", "pipe:0"])
         .args(["-ss", &from.to_string(), "-t", &long.to_string(), "-i"])
