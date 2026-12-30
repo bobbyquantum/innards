@@ -45,4 +45,5 @@ and has Steinberg's `validator` check it: see `.github/workflows/windows.yml`.
 * A window, and with it the wiring.
 * Knobs that can be chosen, for patches that somebody has rewired.
 * Other instruments, samples and effects.
-* A try in Sonar, Reason and other programs. So far only checkers have opened it.
+* A try in Sonar and Reason. So far REAPER 7.86 has played the VST3, on Linux with
+  Wine: notes, pedal, automation, presets, and a project saved and opened again.
