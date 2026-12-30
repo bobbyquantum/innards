@@ -191,6 +191,24 @@ pub fn visit(url: &str) -> bool {
     }
 }
 
+/// A Windows program on Wine, which is Linux underneath?
+pub fn on_wine() -> bool {
+    #[cfg(windows)]
+    {
+        use std::ffi::{CStr, c_char, c_void};
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetModuleHandleA(name: *const c_char) -> *mut c_void;
+            fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
+        }
+        let (system, theirs): (&CStr, &CStr) = (c"ntdll.dll", c"wine_get_version");
+        // SAFETY: names that end in zero, and a module that is always there.
+        return unsafe { !GetProcAddress(GetModuleHandleA(system.as_ptr()), theirs.as_ptr()).is_null() };
+    }
+    #[cfg(not(windows))]
+    false
+}
+
 /// A keyboard with ⌘ and ⌥.
 pub fn has_command_key() -> bool {
     #[cfg(target_family = "wasm")]

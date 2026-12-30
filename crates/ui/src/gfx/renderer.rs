@@ -29,6 +29,13 @@ const BLOOM: f32 = 1.35;
 const BLOOM_SPREAD: f64 = 0.62;
 const GRAIN: f32 = 0.0075;
 
+/// What may be used to draw. Wine doesn't know enough of Direct3D 12 yet, and
+/// leaves Vulkan to the system.
+#[cfg(not(target_family = "wasm"))]
+pub fn backends() -> wgpu::Backends {
+    if innards_host::on_wine() { wgpu::Backends::VULKAN } else { wgpu::Backends::all() }
+}
+
 /// Create a device suitable for the renderer. `surface` must be presentable
 /// if given.
 pub async fn open_device(

@@ -141,7 +141,7 @@ impl Shell<'_> {
         }
         let window = Arc::new(el.create_window(attrs)?);
         let px = window.inner_size();
-        self.surface = Some(pollster::block_on(Surface::open(window.clone(), (px.width, px.height), wgpu::Backends::all()))?);
+        self.surface = Some(pollster::block_on(Surface::open(window.clone(), (px.width, px.height), crate::gfx::renderer::backends()))?);
         window.request_redraw();
         self.window = Some(window);
         Ok(())
