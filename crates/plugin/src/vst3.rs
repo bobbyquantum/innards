@@ -10,7 +10,7 @@
 use std::ffi::{c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use innards_engine::{Clock, ParamSpec, Unit as Measure};
@@ -81,6 +81,8 @@ struct Instrument {
     /// and to the sound, and the two don't come at the same time.
     shown: Box<[AtomicU64]>,
     active: AtomicBool,
+    /// The section that somebody looks at in the other program.
+    selected: AtomicI32,
     host: Mutex<Option<Host>>,
 }
 
@@ -183,6 +185,7 @@ impl Instrument {
             sound: Mutex::new(None),
             shown,
             active: AtomicBool::new(false),
+            selected: AtomicI32::new(kRootUnitId),
             host: Mutex::new(None),
         };
         me.show_all(None);
@@ -716,7 +719,8 @@ impl IEditControllerTrait for Instrument {
                     p.id = TOUCHED[i].1;
                     p.stepCount = 0;
                     p.defaultNormalizedValue = if TOUCHED[i].0 == BEND { 0.5 } else { 0.0 };
-                    p.flags = kIsHidden as i32;
+                    // Hidden ones have to say this too. A keyboard still turns them.
+                    p.flags = (kIsHidden | kIsReadOnly) as i32;
                     TOUCHED[i].2
                 }
             };
@@ -870,10 +874,14 @@ impl IUnitInfoTrait for Instrument {
     }
 
     unsafe fn getSelectedUnit(&self) -> UnitID {
-        kRootUnitId
+        self.selected.load(Ordering::Relaxed)
     }
 
-    unsafe fn selectUnit(&self, _unit: UnitID) -> tresult {
+    unsafe fn selectUnit(&self, unit: UnitID) -> tresult {
+        if !(0..=self.kind.sections.len() as i32).contains(&unit) {
+            return kInvalidArgument;
+        }
+        self.selected.store(unit, Ordering::Relaxed);
         kResultOk
     }
 
