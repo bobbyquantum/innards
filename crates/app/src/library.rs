@@ -48,7 +48,9 @@ impl Library {
 
     /// Where new songs are saved unless the user picks another folder.
     pub fn songs_folder() -> PathBuf {
-        innards_host::home().join(if innards_host::WEB { "songs" } else { "Music/innards" })
+        let home = innards_host::home();
+        // One by one: the file panels of Windows refuse a folder with a "/" in it.
+        if innards_host::WEB { home.join("songs") } else { home.join("Music").join("innards") }
     }
 
     /// The songs folder, made if needed so that file panels can start there.
