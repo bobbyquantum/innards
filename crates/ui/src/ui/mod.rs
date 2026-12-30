@@ -8,6 +8,7 @@ mod input;
 mod popup;
 mod response;
 #[cfg_attr(target_family = "wasm", path = "system_clipboard_web.rs")]
+#[cfg_attr(windows, path = "system_clipboard_windows.rs")]
 mod system_clipboard;
 mod toast;
 mod tooltip;
@@ -572,7 +573,7 @@ impl Ui {
     pub fn titlebar_buttons(&self) -> Rect {
         self.titlebar
     }
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(target_os = "macos")]
     pub(crate) fn set_titlebar(&mut self, r: Rect) {
         self.titlebar = r;
     }

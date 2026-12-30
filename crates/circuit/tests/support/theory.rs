@@ -78,9 +78,7 @@ pub fn gain_db(c: &Circuit, at: impl Fn(&str) -> f64, out: usize, hz: f64) -> f6
     for (node, amps) in sources {
         y[node][n].0 += amps;
     }
-    for v in &mut y[0] {
-        *v = C(0.0, 0.0);
-    }
+    y[0].fill(C(0.0, 0.0));
     y[0][0] = C(1.0, 0.0);
     // Gauss–Jordan.
     for k in 0..n {

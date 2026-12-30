@@ -76,8 +76,7 @@ impl Kept {
 
 /// What can be in the name of a folder.
 fn clean(name: &str) -> String {
-    let name: String = name.chars().map(|c| if "/:\\".contains(c) { '-' } else { c }).collect();
-    name.trim().trim_start_matches('.').to_string()
+    innards_host::file_name(name)
 }
 
 fn song_at(dir: &Path, name: &str) -> PathBuf {

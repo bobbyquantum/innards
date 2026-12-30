@@ -676,7 +676,7 @@ pub fn replace(path: &Path, write: impl FnOnce(&Path) -> Result<(), String>) -> 
     tmp.push(format!(".{}.tmp", innards_host::process_id()));
     let tmp = Path::new(&tmp);
     let done = write(tmp).and_then(|_| {
-        let put = || fs::settle(&fs::File::open(tmp)?).and_then(|_| fs::rename(tmp, path));
+        let put = || fs::settle(tmp).and_then(|_| fs::rename(tmp, path));
         put().map_err(|e: std::io::Error| plain(&e))
     });
     if done.is_err() {
@@ -935,9 +935,7 @@ mod tests {
         let samples = dir.0.join("samples");
         let set = |read_only| {
             for d in [&samples, &dir.0] {
-                let mut m = std::fs::metadata(d).unwrap().permissions();
-                std::os::unix::fs::PermissionsExt::set_mode(&mut m, if read_only { 0o555 } else { 0o755 });
-                std::fs::set_permissions(d, m).unwrap();
+                innards_host::fs::forbid(d, read_only);
             }
         };
         set(true);

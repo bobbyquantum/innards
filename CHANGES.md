@@ -3,6 +3,14 @@
 innards shows this file under “What's new”: a heading for each version, its
 date, and one line for each thing worth knowing. Newest first.
 
+## 0.9.5
+
+30 December 2026
+
+- **innards for Windows.** One program with everything in it, and nothing to install.
+- **Zipped songs open.** A song or a pack inside another zip file opens as it is, so you can send one where only zip files are allowed.
+- **A video of your song.** `innards film` in a terminal makes a video of the visualiser with the sound of the song. It needs ffmpeg.
+
 ## 0.9.4
 
 27 December 2026

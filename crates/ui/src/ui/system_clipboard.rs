@@ -13,12 +13,7 @@ pub struct SystemClipboard {
 
 #[cfg(target_os = "macos")]
 const TOOLS: (&[&str], &[&str]) = (&["pbpaste"], &["pbcopy"]);
-#[cfg(target_os = "windows")]
-const TOOLS: (&[&str], &[&str]) = (
-    &["powershell", "-NoProfile", "-Command", "Get-Clipboard"],
-    &["clip"],
-);
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(target_os = "macos"))]
 const TOOLS: (&[&str], &[&str]) = (
     &["xclip", "-selection", "clipboard", "-o"],
     &["xclip", "-selection", "clipboard"],

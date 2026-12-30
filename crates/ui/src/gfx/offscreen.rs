@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 
-use super::{Feed, Renderer, open_device, texture};
+use super::{Feed, Renderer, backends, open_device, texture};
 use crate::gfx::painter::Painter;
 
 impl Renderer {
@@ -43,7 +43,9 @@ impl Offscreen {
 
     /// `None`: as the device can.
     fn fed_by(feed: Option<Feed>) -> Result<Self> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let mut with = wgpu::InstanceDescriptor::new_without_display_handle();
+        with.backends = backends();
+        let instance = wgpu::Instance::new(with);
         let (_, device, queue) = pollster::block_on(open_device(&instance, None))?;
         let feed = feed.unwrap_or(Feed::of(&device));
         Ok(Self {

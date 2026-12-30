@@ -386,7 +386,7 @@ impl Files {
         if let Some((dir, _)) = &f.stems {
             fs::create_dir_all(dir).map_err(|e| plain(&e))?;
             for (i, t) in p.tracks.iter().enumerate() {
-                let mut name = t.name.replace(['/', ':', '\0'], "-");
+                let mut name = innards_host::file_name(&t.name);
                 name.truncate(name.floor_char_boundary(100));
                 let wav = Wav::create(&dir.join(format!("{:02} {name}.wav", i + 1)), sample_rate, true)?;
                 f.parts.push((Part::Stem(t.id), wav));
@@ -411,7 +411,7 @@ impl Files {
         for (_, wav) in self.parts.drain(..) {
             wav.finish()?;
         }
-        let put = |from: &Path, to: &Path| fs::settle(&File::open(from)?).and_then(|_| fs::rename(from, to));
+        let put = |from: &Path, to: &Path| fs::settle(from).and_then(|_| fs::rename(from, to));
         let all = || {
             if let Some((from, to)) = &self.stems {
                 fs::create_dir_all(to)?;
@@ -460,7 +460,7 @@ mod tests {
     fn all(dir: &Path) -> Vec<String> {
         fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) {
             for e in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
-                out.push(e.strip_prefix(root).unwrap().display().to_string());
+                out.push(e.strip_prefix(root).unwrap().display().to_string().replace('\\', "/"));
                 if e.is_dir() {
                     walk(&e, root, out);
                 }

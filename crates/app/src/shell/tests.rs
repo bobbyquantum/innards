@@ -1195,7 +1195,10 @@ fn a_pack_in_the_making_is_not_forgotten() {
     h.click_on("Save it…");
     settle(&mut shell, &mut h);
     assert!(h.find("Save it…").is_some() && named(&shell).as_deref() == Some("Night organ"));
-    shell.answer("/dev/null/nowhere".into());
+    let file = shell.desk.library.root().join("no folder");
+    std::fs::create_dir_all(shell.desk.library.root()).expect("temp");
+    std::fs::write(&file, "x").expect("temp");
+    shell.answer(file.join("nowhere"));
     h.click_on("Save it…");
     settle(&mut shell, &mut h);
     assert!(h.find("Save it…").is_some() && named(&shell).as_deref() == Some("Night organ"));
