@@ -460,7 +460,7 @@ mod tests {
     fn all(dir: &Path) -> Vec<String> {
         fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) {
             for e in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
-                out.push(e.strip_prefix(root).unwrap().display().to_string());
+                out.push(e.strip_prefix(root).unwrap().display().to_string().replace('\\', "/"));
                 if e.is_dir() {
                     walk(&e, root, out);
                 }
