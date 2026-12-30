@@ -34,6 +34,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      # Neither of these two is among those that `cargo test` takes by itself.
+      - run: cargo test --locked --release --no-fail-fast -p innards-plugin -p innards-pack
+      - run: cargo clippy --locked --release --all-targets -p innards-plugin -p innards-pack -- -A clippy::chunks_exact_to_as_chunks
       - run: cargo web plugin
       - uses: actions/upload-artifact@v4
         with:
