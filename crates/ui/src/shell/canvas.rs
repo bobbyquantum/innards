@@ -85,6 +85,8 @@ impl<T: Into<wgpu::SurfaceTarget<'static>> + Clone> Canvas<T> {
 
 /// Put such a picture into a window of ours.
 #[cfg(windows)]
+// What tells windows apart is only a number, though it is called a pointer.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub fn paint(window: *mut std::ffi::c_void, picture: &[u8], (w, h): (u32, u32)) {
     use windows_sys::Win32::Graphics::Gdi::*;
     // SAFETY: all zero is a header without anything in it.
