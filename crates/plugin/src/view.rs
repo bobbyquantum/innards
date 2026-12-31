@@ -9,14 +9,17 @@ use innards_ui::{Vec2, ui::Event, vec2};
 use vst3::Class;
 use vst3::Steinberg::*;
 
+use innards::library::Library;
+use innards_ui::ui::{Key, Mods};
+
 use crate::face::{Face, size_of};
 use crate::vst3::{Core, Link, safely, to};
-use crate::window::Window;
+use crate::window::{Keys, Window, key_event};
 
 /// Systems that there is a window for.
 pub(crate) const HAS_WINDOW: bool = cfg!(any(windows, target_os = "macos"));
-/// How much smaller or larger than drawn it may be.
-const ZOOM: std::ops::RangeInclusive<f32> = 0.6..=3.0;
+/// Smaller than this nothing can be read, in points.
+const LEAST: Vec2 = vec2(560.0, 380.0);
 /// A step of the wheel, in points, as for a window of our own.
 const STEP: f32 = 40.0;
 
@@ -26,6 +29,8 @@ pub(crate) struct View {
     full: Vec2,
     /// Of the window, in pixels; on a Mac in points.
     size: Cell<(i32, i32)>,
+    /// Pixels per point, as the other program says; on a Mac always 1.
+    scale: Cell<f32>,
     window: RefCell<Option<Window>>,
 }
 
@@ -34,24 +39,56 @@ impl View {
         // It takes a moment, and is the same every time.
         static FULL: OnceLock<Option<Vec2>> = OnceLock::new();
         let full = (*FULL.get_or_init(|| size_of(core.kind)))?;
-        Some(View { core, full, size: Cell::new((full.x as i32, full.y as i32)), window: RefCell::new(None) })
+        Some(View { core, full, size: Cell::new((full.x as i32, full.y as i32)), scale: Cell::new(1.0), window: RefCell::new(None) })
     }
 
-    fn zoomed(&self, by: f32) -> (i32, i32) {
-        let s = self.full * by.clamp(*ZOOM.start(), *ZOOM.end());
+    fn pixels(&self, points: Vec2) -> (i32, i32) {
+        let s = points * self.scale.get();
         (s.x.round() as i32, s.y.round() as i32)
     }
+}
 
-    /// Pixels per point in a window of this size: all of it is seen.
-    fn scale(&self, (w, h): (i32, i32)) -> f32 {
-        (w as f32 / self.full.x).min(h as f32 / self.full.y).max(0.1)
-    }
+/// A key as VST3 names it: a letter, or else a number for what has none.
+fn key(letter: char16, code: int16) -> Option<Key> {
+    use VirtualKeyCodes_::*;
+    let named = [
+        (KEY_BACK, Key::Backspace),
+        (KEY_ESCAPE, Key::Escape),
+        (KEY_DELETE, Key::Delete),
+        (KEY_LEFT, Key::Left),
+        (KEY_RIGHT, Key::Right),
+        (KEY_UP, Key::Up),
+        (KEY_DOWN, Key::Down),
+        (KEY_F2, Key::F(2)),
+    ];
+    let named = named.into_iter().find(|n| n.0 as i64 == code as i64 && code != 0).map(|n| n.1);
+    let letter = || char::from_u32(letter as u32).filter(|c| c.is_ascii_graphic()).map(|c| Key::Char(c.to_ascii_lowercase()));
+    named.or_else(letter)
+}
+
+fn mods(with: int16) -> Mods {
+    use KeyModifier_::*;
+    let has = |m: KeyModifier| with as i64 & m as i64 != 0;
+    // The one that most shortcuts have: Ctrl on Windows, ⌘ on a Mac.
+    Mods { shift: has(kShiftKey), alt: has(kAlternateKey), cmd: has(kCommandKey), ctrl: has(kControlKey) }
 }
 
 fn is_ours(kind: FIDString) -> bool {
     let ours = if cfg!(target_os = "macos") { kPlatformTypeNSView } else { kPlatformTypeHWND };
     // SAFETY: names that end with a zero, or null.
     HAS_WINDOW && !kind.is_null() && unsafe { CStr::from_ptr(kind) == CStr::from_ptr(ours) }
+}
+
+impl View {
+    fn key(&self, letter: char16, code: int16, with: int16, pressed: bool) -> tresult {
+        safely(|| {
+            let w = self.window.borrow();
+            let w = w.as_ref().filter(|w| w.keys() == Keys::Some).ok_or(kResultFalse)?;
+            let e = key(letter, code).and_then(|k| key_event(Keys::Some, k, mods(with), pressed)).ok_or(kResultFalse)?;
+            w.push(e);
+            Ok(())
+        })
+    }
 }
 
 impl Class for View {
@@ -69,10 +106,11 @@ impl IPlugViewTrait for View {
                 return Err(kInvalidArgument);
             }
             let size = self.size.get();
-            let face = Face::new(self.core.kind.clone(), Link(self.core.clone()));
+            let mut face = Face::new(self.core.kind.clone(), Link(self.core.clone()));
+            face.use_library(Library::user());
             self.core.panel.watch(true);
             // SAFETY: the other program keeps its window until `removed`.
-            match unsafe { Window::open(face, parent, size, self.scale(size)) } {
+            match unsafe { Window::open(face, parent, size, self.scale.get()) } {
                 Ok(w) => {
                     *self.window.borrow_mut() = Some(w);
                     Ok(())
@@ -90,7 +128,9 @@ impl IPlugViewTrait for View {
         safely(|| {
             self.core.panel.watch(false);
             // It ends after it is no longer borrowed: Windows calls back.
-            let _window = self.window.borrow_mut().take();
+            let window = self.window.borrow_mut().take();
+            drop(window);
+            self.core.stop_listening();
             Ok(())
         })
     }
@@ -104,14 +144,14 @@ impl IPlugViewTrait for View {
         })
     }
 
-    // Keys come to the window by themselves while something is typed there.
-    // All others are for the other program: space plays its song.
-    unsafe fn onKeyDown(&self, _key: char16, _code: int16, _with: int16) -> tresult {
-        kResultFalse
+    // Some programs ask here first, others leave keys to the window. While
+    // something is typed only the window knows what the letters are.
+    unsafe fn onKeyDown(&self, letter: char16, code: int16, with: int16) -> tresult {
+        self.key(letter, code, with, true)
     }
 
-    unsafe fn onKeyUp(&self, _key: char16, _code: int16, _with: int16) -> tresult {
-        kResultFalse
+    unsafe fn onKeyUp(&self, letter: char16, code: int16, with: int16) -> tresult {
+        self.key(letter, code, with, false)
     }
 
     unsafe fn getSize(&self, out: *mut ViewRect) -> tresult {
@@ -128,7 +168,7 @@ impl IPlugViewTrait for View {
             let size = ((r.right - r.left).clamp(1, 16_000), (r.bottom - r.top).clamp(1, 16_000));
             self.size.set(size);
             if let Some(w) = &*self.window.borrow() {
-                w.resize(size, self.scale(size));
+                w.resize(size, self.scale.get());
             }
             Ok(())
         })
@@ -147,16 +187,13 @@ impl IPlugViewTrait for View {
         kResultTrue
     }
 
-    /// The panel keeps its shape.
+    /// Any shape will do: the panel is as large as fits, and the wiring uses
+    /// all of it.
     unsafe fn checkSizeConstraint(&self, r: *mut ViewRect) -> tresult {
         safely(|| {
             let r = unsafe { to(r) }?;
-            let new = vec2((r.right - r.left) as f32 / self.full.x, (r.bottom - r.top) as f32 / self.full.y);
-            let now = self.scale(self.size.get());
-            // Follow the side that somebody pulls at.
-            let by = if (new.x - now).abs() >= (new.y - now).abs() { new.x } else { new.y };
-            let (w, h) = self.zoomed(by);
-            (r.right, r.bottom) = (r.left + w, r.top + h);
+            let (w, h) = self.pixels(LEAST);
+            (r.right, r.bottom) = (r.right.max(r.left + w), r.bottom.max(r.top + h));
             Ok(())
         })
     }
@@ -171,8 +208,13 @@ impl IPlugViewContentScaleSupportTrait for View {
                 return Err(kInvalidArgument);
             }
             // A Mac counts in points anyway.
-            if self.window.borrow().is_none() && !cfg!(target_os = "macos") {
-                self.size.set(self.zoomed(by));
+            if !cfg!(target_os = "macos") {
+                self.scale.set(by.clamp(0.5, 4.0));
+                match &*self.window.borrow() {
+                    // It gets another size as well, if that is wanted.
+                    Some(w) => w.resize(self.size.get(), self.scale.get()),
+                    None => self.size.set(self.pixels(self.full)),
+                }
             }
             Ok(())
         })

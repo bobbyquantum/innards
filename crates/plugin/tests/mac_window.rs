@@ -58,6 +58,29 @@ mod mac {
         }
     }
 
+    /// Somebody's stream.
+    #[derive(Default)]
+    struct Stream(RefCell<Vec<u8>>);
+    impl Class for Stream {
+        type Interfaces = (IBStream,);
+    }
+    impl IBStreamTrait for Stream {
+        unsafe fn read(&self, _: *mut c_void, _: i32, _: *mut i32) -> tresult {
+            kNotImplemented
+        }
+        unsafe fn write(&self, from: *mut c_void, n: i32, done: *mut i32) -> tresult {
+            self.0.borrow_mut().extend_from_slice(unsafe { std::slice::from_raw_parts(from as *const u8, n as usize) });
+            unsafe { *done = n };
+            kResultOk
+        }
+        unsafe fn seek(&self, _: i64, _: i32, _: *mut i64) -> tresult {
+            kNotImplemented
+        }
+        unsafe fn tell(&self, _: *mut i64) -> tresult {
+            kNotImplemented
+        }
+    }
+
     fn wait(ms: u64) {
         autoreleasepool(|_| unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, ms as f64 / 1000.0, 0) });
     }
@@ -114,6 +137,23 @@ mod mac {
         h.resize(full.x as u32, full.y as u32);
         h.frame(&mut face);
         let (cutoff, presets) = (h.find("cutoff").unwrap().center(), h.find("presets").unwrap().center());
+        let open = h.find("Open the wiring").unwrap().center();
+        h.click(open);
+        h.frame(&mut face);
+        for _ in 0..40 {
+            h.wait(16);
+            h.frame(&mut face);
+        }
+        let chorus = h.find("chorus").unwrap();
+        let chorus = Vec2 { x: chorus.center().x, y: chorus.y + 5.0 };
+        // Where something of the panel is in a window of another size: it has
+        // the same margin around it, and is in the middle.
+        let place = |p: Vec2, w: i32, h: i32, by: f32| {
+            let (w, h) = (w as f32, h as f32);
+            let s = Vec2 { x: full.x - 20.0, y: full.y - 20.0 };
+            let k = ((w - 20.0) / s.x).min((h - 20.0) / s.y);
+            Vec2 { x: (w - s.x * k) * 0.5 + (p.x - 10.0) * k, y: (h - s.y * k) * 0.5 + (p.y - 10.0 + by) * k }
+        };
 
         unsafe {
             let _: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
@@ -143,8 +183,14 @@ mod mac {
                 let all: *mut AnyObject = msg_send![content, subviews];
                 let ours: *mut AnyObject = msg_send![all, lastObject];
                 assert!(!ours.is_null());
-                r.right = (full.x * zoom) as i32;
+                // Any size will do, but not a tiny one.
+                (r.right, r.bottom) = (10, 10);
                 assert_eq!(view.checkSizeConstraint(&mut r), kResultOk);
+                assert!(r.right > 400 && r.bottom > 300);
+                (r.right, r.bottom) = ((full.x * zoom) as i32, (full.y * zoom) as i32);
+                let asked = (r.right, r.bottom);
+                assert_eq!(view.checkSizeConstraint(&mut r), kResultOk);
+                assert_eq!((r.right, r.bottom), asked);
                 assert_eq!(view.onSize(&mut r), kResultOk);
                 let now: CGRect = msg_send![ours, frame];
                 assert_eq!((now.size.width as i32, now.size.height as i32), (r.right, r.bottom));
@@ -153,7 +199,7 @@ mod mac {
                 // Turn a knob.
                 ear.0.borrow_mut().clear();
                 let way = if round == 0 { -1.0 } else { 1.0 };
-                let at = |y: f32| Vec2 { x: cutoff.x * zoom, y: (cutoff.y + y) * zoom };
+                let at = |y: f32| place(cutoff, r.right, r.bottom, y);
                 mouse(window, ours, MOVED, at(0.0));
                 mouse(window, ours, DOWN, at(0.0));
                 for i in 1..=6 {
@@ -174,7 +220,7 @@ mod mac {
                     b.as_bool()
                 };
                 assert!(!asks(ours));
-                let there = Vec2 { x: presets.x * zoom, y: presets.y * zoom };
+                let there = place(presets, r.right, r.bottom, 0.0);
                 mouse(window, ours, MOVED, there);
                 mouse(window, ours, DOWN, there);
                 mouse(window, ours, UP, there);
@@ -196,6 +242,49 @@ mod mac {
                 assert!(told.iter().any(|t| t.0 == "all"), "{told:?}");
                 let x = told.iter().find(|t| t.0 == "turn").unwrap();
                 assert_eq!((x.2 * kind.presets.len() as f64).round() as usize, 4 + round, "{wanted}: {told:?}");
+
+                // Into the wiring, where some keys are ours and others aren't.
+                (r.right, r.bottom) = (full.x as i32, full.y as i32);
+                assert_eq!(view.onSize(&mut r), kResultOk);
+                wait(200);
+                let click = |at: Vec2| {
+                    mouse(window, ours, MOVED, at);
+                    mouse(window, ours, DOWN, at);
+                    mouse(window, ours, UP, at);
+                };
+                let state = || {
+                    let s = ComWrapper::new(Stream::default());
+                    assert_eq!(whole.getState(s.as_com_ref::<IBStream>().unwrap().as_ptr()), kResultOk);
+                    s.0.take()
+                };
+                let first = || -> bool {
+                    let first: *mut AnyObject = msg_send![window, firstResponder];
+                    first == ours
+                };
+                click(open);
+                wait(700);
+                assert!(first(), "the wiring has no keys");
+                let stock = state();
+                click(chorus);
+                wait(100);
+                // Space plays the other program's song; so says the view.
+                assert_ne!(view.onKeyDown(b' ' as _, 0, 0), kResultTrue);
+                ear.0.take();
+                type_key(window, ours, c"\x7f", 51);
+                wait(200);
+                let cut = state();
+                assert!(cut.len() > stock.len() + 1000, "no wiring was saved");
+                // As a program does that asks the view first.
+                assert_eq!(view.onKeyDown(b'z' as _, 0, KeyModifier_::kCommandKey as i16), kResultTrue);
+                assert_eq!(view.onKeyUp(b'z' as _, 0, KeyModifier_::kCommandKey as i16), kResultTrue);
+                wait(200);
+                assert_eq!(state(), stock);
+                type_key(window, ours, c"\x1b", 53);
+                wait(100);
+                type_key(window, ours, c"\x1b", 53);
+                wait(700);
+                assert!(!first(), "the panel keeps the keys");
+                assert_ne!(view.onKeyDown(b'z' as _, 0, KeyModifier_::kCommandKey as i16), kResultTrue);
 
                 assert_eq!(view.removed(), kResultOk);
                 drop(view);

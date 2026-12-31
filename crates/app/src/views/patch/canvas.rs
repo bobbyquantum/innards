@@ -592,6 +592,13 @@ impl PatchView {
             if knob && !many && m.item_with(Icon::Tag, "Turn into a number", "") {
                 todo.push(Do::KnobToNumber(n.id));
             }
+            if let (NodeKind::Prim(Prim::Param(s)), Some(all), false) = (&n.kind, &desk.spares, many) {
+                let there = innards_song::param_specs(&here.root);
+                if let Some(act) = crate::parts::spares::row(m, all, &s.name, |n| there.iter().any(|t| t.name == n)) {
+                    todo.push(Do::Spare(s.name.clone(), act));
+                }
+                m.separator();
+            }
             if !many && n.kind.num_outputs() > 0 && m.item_with(Icon::Headphones, "Listen here", "h") {
                 todo.push(Do::Listen(Port { node: n.id, port: 0 }));
             }

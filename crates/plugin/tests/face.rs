@@ -2,9 +2,10 @@
 
 use std::sync::Arc;
 
+use innards::Place;
 use innards_plugin::face::{Face, Nobody};
-use innards_plugin::player::Kind;
-use innards_ui::{Headless, vec2};
+use innards_plugin::player::{Inside, Kind};
+use innards_ui::{Headless, Vec2, vec2};
 
 fn open(preset: Option<usize>) -> (Headless, Face<Nobody>) {
     let kind = Arc::new(Kind::new("prism", 48_000.0).unwrap());
@@ -105,4 +106,170 @@ fn pictures() {
     h.wait(400);
     h.frame(&mut face);
     h.screenshot(&to.join("playing.png")).unwrap();
+}
+
+fn go(h: &mut Headless, face: &mut Face<Nobody>, ms: u32) {
+    for _ in 0..ms / 16 {
+        h.wait(16);
+        h.frame(face);
+    }
+}
+
+/// As [`open`], and then into the wiring.
+fn open_inside() -> (Headless, Face<Nobody>) {
+    let (mut h, mut face) = open(None);
+    h.click_on("Open the wiring");
+    go(&mut h, &mut face, 600);
+    assert!(face.is_inside());
+    assert!(face.owner.told.is_empty(), "{:?}", face.owner.told);
+    (h, face)
+}
+
+fn has(face: &Face<Nobody>, label: &str) -> bool {
+    face.owner.look.inside.patch.nodes.iter().any(|n| n.label == label)
+}
+
+/// Where a part can be picked: its head.
+fn head(h: &Headless, name: &str) -> Vec2 {
+    let r = h.find(name).unwrap_or_else(|| panic!("no {name}"));
+    vec2(r.center().x, r.y + 5.0)
+}
+
+#[test]
+fn in_and_out_again() {
+    let (mut h, mut face) = open(None);
+    // Beside the knobs: twice on the panel itself.
+    let at = h.find("Open the wiring").unwrap().center() - vec2(300.0, 0.0);
+    h.double_click(at);
+    go(&mut h, &mut face, 600);
+    assert!(face.is_inside());
+    let at = head(&h, "filter");
+    h.double_click(at);
+    go(&mut h, &mut face, 600);
+    assert!(matches!(face.place(), Place::Patch { path, .. } if path.len() == 1), "{:?}", face.place());
+    h.key("escape");
+    go(&mut h, &mut face, 600);
+    assert!(matches!(face.place(), Place::Patch { path, .. } if path.is_empty()), "{:?}", face.place());
+    h.click_on("Front panel");
+    go(&mut h, &mut face, 600);
+    assert!(!face.is_inside());
+    // Nothing was changed on the way.
+    assert!(face.owner.told.is_empty(), "{:?}", face.owner.told);
+    let at = h.find("cutoff").unwrap().center();
+    h.drag(at, at + vec2(0.0, -60.0));
+    go(&mut h, &mut face, 100);
+    assert!(face.owner.told.len() > 3);
+}
+
+#[test]
+fn a_change_of_the_wiring_is_told_and_can_be_undone() {
+    let (mut h, mut face) = open_inside();
+    let stock = face.owner.look.inside.patch.clone();
+    let at = head(&h, "chorus");
+    h.click(at);
+    go(&mut h, &mut face, 50);
+    h.key("delete");
+    go(&mut h, &mut face, 100);
+    assert_eq!(std::mem::take(&mut face.owner.told), ["rewire", "changed"]);
+    assert!(!has(&face, "chorus"));
+    h.key("cmd+z");
+    go(&mut h, &mut face, 100);
+    assert!(Arc::ptr_eq(&stock, &face.owner.look.inside.patch));
+    h.key("cmd+shift+z");
+    go(&mut h, &mut face, 100);
+    assert!(!has(&face, "chorus"));
+    // Knobs that turn elsewhere meanwhile are no steps.
+    face.owner.look.knobs[3] = 0.4;
+    go(&mut h, &mut face, 100);
+    h.click_on("As it came");
+    go(&mut h, &mut face, 100);
+    assert!(Arc::ptr_eq(&stock, &face.owner.look.inside.patch));
+    h.click_on("Undo");
+    go(&mut h, &mut face, 100);
+    assert!(!has(&face, "chorus"));
+    h.click_on("Undo");
+    go(&mut h, &mut face, 100);
+    assert!(has(&face, "chorus") && face.owner.look.knobs[3] == 0.4);
+}
+
+#[test]
+fn a_new_knob_gets_a_spare_one() {
+    let (mut h, mut face) = open_inside();
+    let kind = Kind::new("prism", 48_000.0).unwrap();
+    let at = head(&h, "lfo 2");
+    h.click(at);
+    go(&mut h, &mut face, 50);
+    h.key("delete");
+    go(&mut h, &mut face, 100);
+    // Nothing is in there now.
+    let at = h.find("amp.lfo").unwrap().center();
+    h.move_to(at);
+    go(&mut h, &mut face, 50);
+    h.key("p");
+    go(&mut h, &mut face, 700);
+    let inside = face.owner.look.inside.clone();
+    let name = inside.spares[0].clone().expect("a spare knob");
+    assert!(inside.spares[1..].iter().all(Option::is_none));
+    face.owner.told.clear();
+    // Turned elsewhere, it moves on the panel, and nobody is told again.
+    face.owner.look.knobs[kind.knobs.len()] = 1.0;
+    go(&mut h, &mut face, 100);
+    let spec = innards_song::param_specs(&inside.patch).into_iter().find(|s| s.name == name).unwrap();
+    assert_eq!(face.device().unwrap().params[&name], spec.max);
+    assert!(face.owner.told.is_empty(), "{:?}", face.owner.told);
+    // Back to nobody.
+    h.click_on("Spare knobs 1/16");
+    go(&mut h, &mut face, 300);
+    h.click_on(&format!("1  {name}"));
+    go(&mut h, &mut face, 300);
+    assert!(face.owner.look.inside.spares.iter().all(Option::is_none));
+    h.key("escape");
+    go(&mut h, &mut face, 300);
+}
+
+#[test]
+fn another_wiring_from_elsewhere_is_shown() {
+    let (mut h, mut face) = open_inside();
+    let at = head(&h, "chorus");
+    h.double_click(at);
+    go(&mut h, &mut face, 600);
+    let old = face.owner.look.inside.clone();
+    let mut p = (*old.patch).clone();
+    let id = p.nodes.iter().find(|n| n.label == "chorus").unwrap().id;
+    p.remove_healing(&[id]);
+    face.owner.look.inside = Arc::new(Inside { patch: Arc::new(p), ..(*old).clone() });
+    go(&mut h, &mut face, 600);
+    // There is no such place any more.
+    assert!(matches!(face.place(), Place::Patch { path, .. } if path.is_empty()), "{:?}", face.place());
+    assert!(h.find("chorus").is_none());
+    assert!(face.owner.told.is_empty(), "{:?}", face.owner.told);
+}
+
+/// `cargo test -p innards-plugin --test face -- --ignored` leaves pictures.
+#[test]
+#[ignore]
+fn pictures_inside() {
+    let to = std::env::temp_dir().join("innards-face");
+    std::fs::create_dir_all(&to).unwrap();
+    let (mut h, mut face) = open_inside();
+    let at = head(&h, "lfo 2");
+    h.click(at);
+    go(&mut h, &mut face, 50);
+    h.key("delete");
+    go(&mut h, &mut face, 100);
+    let at = h.find("amp.lfo").unwrap().center();
+    h.move_to(at);
+    go(&mut h, &mut face, 50);
+    h.key("p");
+    face.owner.notes.extend([48u8, 60, 63, 67].map(|k| ([0x90, k, 100], 3)));
+    go(&mut h, &mut face, 900);
+    h.screenshot(&to.join("inside.png")).unwrap();
+    h.click_on("Spare knobs 1/16");
+    go(&mut h, &mut face, 300);
+    h.screenshot(&to.join("spares.png")).unwrap();
+    h.key("escape");
+    go(&mut h, &mut face, 100);
+    h.resize(700, 480);
+    go(&mut h, &mut face, 200);
+    h.screenshot(&to.join("small.png")).unwrap();
 }

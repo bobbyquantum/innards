@@ -10,6 +10,7 @@ pub mod links;
 pub mod luggage;
 pub mod midi_file;
 mod moves;
+pub mod spares;
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -321,6 +322,8 @@ pub struct Desk {
     /// What this version brought.
     pub news: crate::news::News,
     pub updates: crate::updates::Updates,
+    /// There is no song around the one instrument in here, but another program.
+    pub spares: Option<spares::Spares>,
     /// Goes last.
     scratch: Option<Scratch>,
     /// Seconds since looking for an output in vain.
@@ -402,6 +405,7 @@ impl Desk {
             leftovers: Vec::new(),
             news: crate::news::News::look(&library),
             updates: Default::default(),
+            spares: None,
             scratch: None,
             searched: 0.0,
             p: Project::default(),
@@ -853,6 +857,29 @@ impl Desk {
     }
     pub fn can_redo(&self) -> Option<&str> {
         self.history.can_redo()
+    }
+
+    /// Somebody else has turned knobs of a device, or put another one in its
+    /// place, and only tells us. That is no step to undo. Steps before it are
+    /// kept unless `afresh`: then they are about something that is gone.
+    pub fn follow(&mut self, device: u64, afresh: bool, f: impl Fn(&mut Device)) {
+        let Some(track) = self.p.device(device).map(|d| d.0.id) else { return };
+        if afresh {
+            self.forget_hands();
+            self.history.clear();
+        }
+        self.history.look(&mut self.p, &[track], &|t: &mut Track| {
+            if let Some(d) = t.instrument.iter_mut().chain(&mut t.inserts).find(|d| d.id == device) {
+                f(d);
+            }
+        });
+        if afresh { self.after_time_travel() } else { self.sync() }
+    }
+
+    /// The wiring of a device as it is heard: see [`Self::listen_to`].
+    pub fn heard_wiring(&self, device: u64) -> Option<Arc<Patch>> {
+        self.listen.as_ref().filter(|l| l.device == device)?;
+        Some(self.with_listening()?.device(device)?.1.patch.clone())
     }
 
     fn after_time_travel(&mut self) {

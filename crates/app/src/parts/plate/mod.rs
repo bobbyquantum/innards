@@ -77,9 +77,6 @@ pub struct Plate {
     plans: Vec<((u32, bool), Arc<Plan>)>,
     views: Vec<views::State>,
     head: head::State,
-    /// It is all there is: no chain that it could be moved in, no wiring to
-    /// open, nothing to bypass it with. So it is as a plugin elsewhere.
-    pub alone: bool,
 }
 
 /// Automation of a knob.
@@ -104,7 +101,8 @@ pub struct Cx<'a> {
     pub values: Vec<f32>,
     pub lanes: Vec<Option<Automation>>,
     pub voice: VoiceMode,
-    /// See [`Plate::alone`].
+    /// There is no chain that it could be moved in, and nothing to bypass it
+    /// with. See [`crate::desk::spares`].
     pub alone: bool,
     pub hand: &'a mut Hand,
 }
@@ -207,7 +205,7 @@ impl Plate {
             values: a.specs.iter().zip(&lanes).map(|(s, l)| l.as_ref().and_then(|l| l.now).unwrap_or(set(s))).collect(),
             lanes,
             voice: d.voice,
-            alone: self.alone,
+            alone: desk.spares.is_some(),
             a: &a,
             hand,
         };
@@ -223,7 +221,7 @@ impl Plate {
         if ground.pressed {
             act = Some(Act::Select);
         }
-        if ground.double_clicked && !self.alone {
+        if ground.double_clicked {
             act = Some(Act::Open);
         }
         if ground.drag_started {
@@ -239,7 +237,7 @@ impl Plate {
         let edge = theme::BONE_FAINT.alpha(0.75).mix(theme::BONE, ui.animate_bool(ui.id("selected"), selected));
         ui.p.plate(r, theme::R_PLATE, theme::PLATE_HI.alpha(0.2), hair.max(0.75), edge);
         ui.p.hline(head.x + 12.0, head.right() - 12.0, head.bottom(), hair, theme::EDGE);
-        if !self.alone {
+        if !cx.alone {
             ui.context_menu(&ground, |m| act = head::device_menu(m, desk, cx.id).or(act));
         }
 
@@ -309,7 +307,7 @@ impl Plate {
                 return problems::calm(ui, desk, cx.id, peak);
             }
         }
-        if resp.clicked && !self.alone {
+        if resp.clicked {
             crate::parts::dive(ui, desk, Place::Patch { device: cx.id, path: vec![] }, r);
         }
     }

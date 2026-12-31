@@ -250,14 +250,18 @@ impl Plate {
         let mut act = None;
         let mut x = r.inset_xy(8.0, 5.0);
         ui.p.fill(r.inset_xy(1.0, 1.0), innards_ui::Radii::top(theme::R_PLATE - 1.0), theme::PLATE.alpha(0.72));
-        if self.alone {
+        if cx.alone {
             x.take_left(4.0);
+            let open = x.take_right(24.0);
+            if Button::icon(Icon::DiveIn).id("open").tip("Open the wiring", "See what it is made of, and change it. Or double-click the panel.").show(ui, open).clicked {
+                act = Some(Act::Open);
+            }
             voices(ui, desk, cx, &d, x.take_right(66.0).inset_xy(3.0, 1.0));
             let w = ui.p.text_width(&crate::parts::title(&d.name), &theme::strong()).ceil() + 2.0;
             ui.p.text_in(x.take_left(w), Align::Left, &crate::parts::title(&d.name), &theme::strong());
             x.take_left(8.0);
             self.preset_button(ui, desk, cx, &d, x);
-            return None;
+            return act;
         }
         let power = x.take_left(24.0);
         let b = Button::icon(Icon::Power).id("power").on(cx.on).hue(cx.hue);

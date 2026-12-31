@@ -107,7 +107,8 @@ struct TrackShape {
     devices: Vec<(u64, bool, Option<u64>, usize)>,
 }
 
-fn silent_patch() -> Arc<Patch> {
+/// What is heard in place of a wiring that can't be.
+pub fn silent_patch() -> Arc<Patch> {
     let mut b = PatchBuilder::new("silence");
     let z = b.konst(0.0);
     b.output("left", z);

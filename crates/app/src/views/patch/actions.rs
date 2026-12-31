@@ -68,6 +68,8 @@ pub(super) enum Do {
     ResetInput(Port),
     FreeNumber(Port),
     KnobToNumber(NodeId),
+    /// About the knob that another program sees in its place.
+    Spare(String, crate::parts::spares::Act),
     /// An effect behind this synth becomes part of its voice.
     Fetch(u64),
     /// A part goes from behind the voices into them, or (`false`) back.
@@ -109,6 +111,7 @@ impl PatchView {
                 });
                 l.expect = id.map(|i| [i].into());
             }
+            Do::Spare(name, act) => crate::parts::spares::act(desk, here.device, &name, act),
             Do::Stock(id, at) => {
                 if let Some(s) = innards_devices::patch(id) {
                     self.place(desk, here, l, Pick::Kind(NodeKind::Sub(s)), Purpose::Place, at);

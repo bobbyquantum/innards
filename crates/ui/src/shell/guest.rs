@@ -115,6 +115,11 @@ impl<A: App> Guest<A> {
         self.next = Some(0.0);
     }
 
+    /// A menu or the like is open.
+    pub fn has_popup(&self) -> bool {
+        self.driver.ui.any_popup_open()
+    }
+
     /// Is there anything new to draw?
     pub fn is_due(&self) -> bool {
         self.woken.load(Ordering::Relaxed) || self.next.is_some_and(|t| t <= self.now())

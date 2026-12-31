@@ -31,6 +31,7 @@ mod trail;
 pub mod zip;
 
 pub use model::{
+    param_specs,
     AudioClip, Clip, Content, Device, Group, Key, Lane, Marker, Note, PPQ, Point, Project, SCALES, Send,
     Strip, Target, Tick, Track, TrackKind, beats,
 };
@@ -43,7 +44,7 @@ pub use pool::Flush;
 pub use rig::{AudioSide, MAX_FRAMES};
 pub use innards_engine::Event;
 pub use model::{MASTER, NOTE_NAMES, note_name, proper_name};
-pub use studio::{LiveSender, Meter, Recorded, Studio, side_chain_loops};
+pub use studio::{LiveSender, Meter, Recorded, Studio, side_chain_loops, silent_patch};
 pub use tempo::{TempoMap, TempoPoint};
 
 #[cfg(test)]

@@ -363,6 +363,53 @@ fn presets_are_a_list() {
     assert!(p.loud(40) > 0.01);
 }
 
+/// A knob that somebody added inside goes by the name of a spare one.
+#[test]
+fn spare_knobs_take_the_name_of_what_they_turn() {
+    use std::sync::Arc;
+
+    use innards_engine::{NodeKind, ParamSpec, Port, Prim};
+    use innards_plugin::player::{Desk, Inside, Kind};
+
+    let kind = Arc::new(Kind::new("prism", RATE as f32).unwrap());
+    let mut d = Desk::new(kind.clone());
+    let mut patch = (*kind.patch).clone();
+    let knob = patch.add_node("wobble".into(), NodeKind::Prim(Prim::Param(ParamSpec::new("wobble", 100.0, 0.0, 100.0))), [0.0; 2]);
+    let out = patch.nodes.iter().find(|n| matches!(n.kind, NodeKind::Output(0))).unwrap().id;
+    let to = Port { node: out, port: 0 };
+    let from = patch.disconnect(to).unwrap().from;
+    let times = patch.add_node("times".into(), NodeKind::Prim(Prim::Mul), [0.0; 2]);
+    patch.connect(from, Port { node: times, port: 0 }).unwrap();
+    patch.connect(Port { node: knob, port: 0 }, Port { node: times, port: 1 }).unwrap();
+    patch.connect(Port { node: times, port: 0 }, to).unwrap();
+    let mut inside = Inside { patch: Arc::new(patch), ..(**d.inside()).clone() };
+    inside.spares[4] = Some("wobble".into());
+    inside.knobs.insert("wobble".into(), 0.0);
+    assert!(d.rewire(Arc::new(inside), None));
+    let kept = d.save();
+    let kept = [b"innards1", &(kept.len() as u32).to_le_bytes()[..], &kept].concat();
+
+    let p = Plugin::ready();
+    let ear = ComWrapper::new(Ear::default());
+    assert_eq!(unsafe { p.knobs.setComponentHandler(ear.as_com_ref::<IComponentHandler>().unwrap().as_ptr()) }, kResultOk);
+    let id = p.id("spare 5");
+    assert_eq!(p.written(id, 0.5), "50 %");
+    assert_eq!(p.restore(&kept), kResultOk);
+    assert_ne!(ear.0.get() & RestartFlags_::kParamTitlesChanged as i32, 0);
+    assert_eq!(p.id("wobble (spare 5)"), id);
+    assert_eq!((p.value(id), p.written(id, 0.5).as_str()), (0.0, "50.0"));
+    assert_eq!(p.save(), kept);
+    // Closed, then opened by a turn from outside.
+    p.play(512, &[(60, 0.8, 0)], &[]);
+    let left = |n: usize| (0..n).flat_map(|_| p.play(512, &[], &[]).0).map(|x| x[0].abs()).fold(0.0, f32::max);
+    left(10);
+    assert!(left(10) < 1e-4);
+    let (_, asked) = p.play(512, &[], &[(id, 0, 0.01)]);
+    assert_eq!(asked, 0);
+    left(10);
+    assert!(left(10) > 0.001);
+}
+
 #[test]
 fn typed_values() {
     use innards_engine::{ParamSpec, Unit};
@@ -436,16 +483,20 @@ fn its_own_window() {
             wait(500);
             // A little larger in the second round.
             let zoom = if round == 0 { 1.0 } else { 1.25 };
-            r.right = (full.x * zoom) as i32;
+            (r.right, r.bottom) = ((full.x * zoom) as i32, (full.y * zoom) as i32);
             assert_eq!(view.checkSizeConstraint(&mut r), kResultOk);
-            assert!((r.bottom as f32 / r.right as f32 - full.y / full.x).abs() < 0.01);
+            assert_eq!((r.right, r.bottom), ((full.x * zoom) as i32, (full.y * zoom) as i32));
             assert_eq!(view.onSize(&mut r), kResultOk);
             wait(200);
 
             ear.1.borrow_mut().clear();
             let before = p.value(p.id("cutoff"));
             let mouse = |msg, up: f32| {
-                let (x, y) = ((at.x * zoom) as isize, ((at.y - up) * zoom) as isize);
+                // The margin stays as wide, and the panel fills the rest.
+                let k = ((full.x * zoom - 20.0) / (full.x - 20.0)).min((full.y * zoom - 20.0) / (full.y - 20.0));
+                let x = (full.x * zoom - (full.x - 20.0) * k) * 0.5 + (at.x - 10.0) * k;
+                let y = (full.y * zoom - (full.y - 20.0) * k) * 0.5 + (at.y - 10.0 - up) * k;
+                let (x, y) = (x as isize, y as isize);
                 SendMessageW(child, msg, 0, y << 16 | x & 0xffff);
                 wait(60);
             };

@@ -18,5 +18,8 @@ impl Window {
     pub fn push(&self, e: Event) {
         self.0.push(e);
     }
+    pub fn keys(&self) -> super::Keys {
+        self.0.keys.get()
+    }
     pub fn resize(&self, _: (i32, i32), _: f32) {}
 }

@@ -20,9 +20,11 @@ pub mod pick;
 pub mod schematic;
 pub mod plate;
 pub mod probes;
+pub mod spares;
 pub mod supply;
 pub mod synonyms;
 pub mod thumb;
+pub mod travel;
 pub mod xray;
 pub mod zones;
 

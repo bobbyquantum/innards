@@ -149,13 +149,19 @@ impl Packed {
 
     /// A zip file with a file called `main` in it, or with one such zip file.
     pub(crate) fn with(at: &Path, main: &str) -> Result<Option<Self>, String> {
+        let file = BufReader::new(fs::File::open(at).map_err(|e| plain(&e))?);
+        Self::from(Box::new(file), fs::metadata(at).map_or(0, |m| m.len()), main)
+    }
+
+    /// The same from anywhere; `held` is how many bytes there are.
+    fn from(from: Box<dyn Source>, held: u64, main: &str) -> Result<Option<Self>, String> {
         let open = |from: Box<dyn Source>| zip::Reader::new(from);
-        let mut zip = open(Box::new(BufReader::new(fs::File::open(at).map_err(|e| plain(&e))?)))?;
+        let mut zip = open(from)?;
         let mut above = above(zip.names(), main);
         if above.is_none()
             && let Some(i) = wrapped(zip.names().iter().map(String::as_str))
         {
-            if zip.size(i) as u64 > zip::most(fs::metadata(at).map_or(0, |m| m.len())) {
+            if zip.size(i) as u64 > zip::most(held) {
                 return Err(DAMAGED.into());
             }
             zip = open(Box::new(Cursor::new(zip.get(i)?)))?;
@@ -707,17 +713,32 @@ pub fn load_beside(
     load_within(zip::most(held), at, other, factory)
 }
 
+/// Read what [`pack`] made.
+pub fn unpack(song: &[u8], factory: impl FnMut(&str) -> Option<Arc<Sample>>) -> Result<Project, String> {
+    let held = song.len() as u64;
+    let mut song = Packed::from(Box::new(Cursor::new(song.to_vec())), held, FILE)?.ok_or("there is no song in it")?;
+    let text = song.text(FILE)?;
+    read_within(zip::most(held), &text, [Some(Sounds::Packed(song)), None], factory)
+}
+
 /// `room` is how many bytes of sound are read at most: a small file can claim
 /// to have any number of long sounds in it, or name one of them again and again.
 fn load_within(
-    mut room: u64,
+    room: u64,
     at: &Path,
     other: Option<&Path>,
+    factory: impl FnMut(&str) -> Option<Arc<Sample>>,
+) -> Result<Project, String> {
+    read_within(room, &text_of(at)?, [Sounds::of(at), other.and_then(Sounds::of)], factory)
+}
+
+fn read_within(
+    mut room: u64,
+    text: &str,
+    mut places: [Option<Sounds>; 2],
     mut factory: impl FnMut(&str) -> Option<Arc<Sample>>,
 ) -> Result<Project, String> {
-    let text = text_of(at)?;
-    let mut places = [Sounds::of(at), other.and_then(Sounds::of)];
-    from_text(&text, |name, file| match file {
+    from_text(text, |name, file| match file {
         // Only names, no paths: a project can't reach out of its folder.
         Some(f) if Path::new(f).file_name().is_some_and(|n| n == f) => places.iter_mut().flatten().find_map(|p| {
             room = room.checked_sub(p.size(f)?)?;

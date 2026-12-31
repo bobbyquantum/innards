@@ -856,6 +856,12 @@ impl Engine {
         self.program.generation != before
     }
 
+    /// Take in edits now and not with the next call of [`Self::process`], for
+    /// whoever has to say again what is automated: see [`Self::automate`].
+    pub fn take_in(&mut self) {
+        self.poll();
+    }
+
     /// Older ones than the one at work come too late.
     fn take_mode(&mut self, (age, mode): (u64, VoiceMode)) {
         if age > self.mode_age {

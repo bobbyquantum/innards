@@ -22,7 +22,7 @@ use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
 use objc2::{class, msg_send, sel};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 
-use super::{Seen, Stage};
+use super::{Keys, Seen, Stage, key_event};
 use crate::face::Face;
 use crate::vst3::Link;
 
@@ -45,7 +45,8 @@ struct Inner {
     /// Mouse buttons that are down.
     down: Cell<u32>,
     cursor: Cell<Cursor>,
-    typing: Cell<bool>,
+    /// The keys that macOS knows we want.
+    keys: Cell<Keys>,
 }
 
 pub(crate) struct Window {
@@ -75,7 +76,7 @@ impl Window {
             dense: Cell::new(density(view)),
             down: Cell::new(0),
             cursor: Cell::new(Cursor::Default),
-            typing: Cell::new(false),
+            keys: Cell::new(Keys::None),
         });
         // From here on it is cleaned up if something fails.
         let mut window = Window { inner, timer: std::ptr::null_mut() };
@@ -105,6 +106,10 @@ impl Window {
         self.inner.stage.push(e);
     }
 
+    pub fn keys(&self) -> Keys {
+        self.inner.stage.keys.get()
+    }
+
     pub fn resize(&self, size: (i32, i32), zoom: f32) {
         // SAFETY: our own view.
         let _: () = unsafe { msg_send![self.inner.view, setFrame: frame(size)] };
@@ -123,7 +128,7 @@ impl Drop for Window {
                 CFRunLoopTimerInvalidate(self.timer);
                 CFRelease(self.timer as *const c_void);
             }
-            if self.inner.typing.get() {
+            if self.inner.keys.get() != Keys::None {
                 give_keys_back(view);
             }
             keep(view, null());
@@ -167,6 +172,16 @@ unsafe fn keep(view: *mut AnyObject, inner: *const Inner) {
     if let Some(v) = class().instance_variable(OURS) {
         // SAFETY: the class has it, with this type.
         unsafe { *v.load_ptr::<*mut c_void>(&*view) = inner as *mut c_void };
+    }
+}
+
+/// Keys go to our view at the moment.
+fn has_keys(view: *mut AnyObject) -> bool {
+    // SAFETY: our own view, and the window it is in. No window has no view.
+    unsafe {
+        let window: *mut AnyObject = msg_send![view, window];
+        let first: *mut AnyObject = if window.is_null() { std::ptr::null_mut() } else { msg_send![window, firstResponder] };
+        first == view
     }
 }
 
@@ -216,11 +231,11 @@ impl Inner {
         if wants.cursor != self.cursor.replace(wants.cursor) {
             show(wants.cursor);
         }
-        let typing = wants.typing.is_some();
-        if typing != self.typing.replace(typing) {
+        let (keys, had) = (self.stage.keys.get(), self.keys.replace(self.stage.keys.get()));
+        if keys != had && (keys == Keys::None || had == Keys::None || keys == Keys::All) {
             // SAFETY: our own view, and the window it is in.
             unsafe {
-                if typing {
+                if keys != Keys::None {
                     let window: *mut AnyObject = msg_send![self.view, window];
                     if !window.is_null() {
                         let _: Bool = msg_send![window, makeFirstResponder: self.view];
@@ -247,6 +262,15 @@ impl Inner {
         self.stage.push(Event::PointerMoved(self.at(e)));
     }
 
+    fn pinch(&self, e: &AnyObject) {
+        self.moved(e);
+        // SAFETY: a message of this kind of event.
+        let by: f64 = unsafe { msg_send![e, magnification] };
+        if by.is_finite() && by != 0.0 {
+            self.stage.push(Event::Pinch((by as f32).exp()));
+        }
+    }
+
     fn button(&self, e: &AnyObject, button: MouseButton, pressed: bool) {
         self.moved(e);
         self.stage.push(Event::Button { button, pressed });
@@ -266,15 +290,18 @@ impl Inner {
         }
     }
 
-    fn key(&self, e: &AnyObject, pressed: bool) {
+    /// False if it is for the other program.
+    fn key(&self, e: &AnyObject, pressed: bool) -> bool {
         let mods = mods(e);
         // SAFETY: messages of this kind of event.
         let (code, repeat): (u16, Bool) = unsafe { (msg_send![e, keyCode], msg_send![e, isARepeat]) };
         let plain = letters(e, sel!(charactersIgnoringModifiers));
         let key = named(code).or_else(|| plain.chars().next().filter(|c| !c.is_control()).map(|c| Key::Char(c.to_ascii_lowercase())));
-        if let Some(key) = key {
-            let position = if let Key::Char(c) = key { Some(c) } else { None };
-            self.stage.push(Event::Key(KeyEvent { key, pressed, repeat: repeat.as_bool(), mods, position }));
+        let keys = self.stage.keys.get();
+        match key.and_then(|k| key_event(keys, k, mods, pressed)) {
+            Some(Event::Key(k)) => self.stage.push(Event::Key(KeyEvent { repeat: repeat.as_bool(), ..k })),
+            _ if keys != Keys::All => return false,
+            _ => {}
         }
         let typed = letters(e, sel!(characters));
         // Arrows and the like have characters, too, that nobody can read.
@@ -282,6 +309,7 @@ impl Inner {
         if pressed && !mods.cmd && !mods.ctrl && !typed.is_empty() && typed.chars().all(readable) {
             self.stage.push(Event::Text(typed));
         }
+        true
     }
 }
 
@@ -313,6 +341,7 @@ fn named(code: u16) -> Option<Key> {
         115 => Key::Home,
         116 => Key::PageUp,
         117 => Key::Delete,
+        120 => Key::F(2),
         119 => Key::End,
         121 => Key::PageDown,
         123 => Key::Left,
@@ -381,8 +410,23 @@ told!(right_up, i, e, i.button(e, MouseButton::Secondary, false));
 told!(middle_down, i, e, i.button(e, MouseButton::Middle, true));
 told!(middle_up, i, e, i.button(e, MouseButton::Middle, false));
 told!(scrolled, i, e, i.scroll(e));
-told!(key_down, i, e, i.key(e, true));
-told!(key_up, i, e, i.key(e, false));
+told!(pinched, i, e, i.pinch(e));
+
+macro_rules! key {
+    ($name:ident, $pressed:expr, $message:ident) => {
+        extern "C-unwind" fn $name(view: &AnyObject, _: Sel, e: &AnyObject) {
+            let mut ours = false;
+            with(view, |i| ours = i.key(e, $pressed));
+            if !ours {
+                // SAFETY: what every view does with keys that it doesn't know:
+                // the one around it gets them.
+                let _: () = unsafe { msg_send![super(view, class!(NSView)), $message: e] };
+            }
+        }
+    };
+}
+key!(key_down, true, keyDown);
+key!(key_up, false, keyUp);
 told!(mods_changed, i, e, i.stage.push(Event::Mods(mods(e))));
 told!(cursor_wanted, i, _e, show(i.cursor.get()));
 
@@ -390,11 +434,11 @@ extern "C-unwind" fn yes(_: &AnyObject, _: Sel) -> Bool {
     Bool::YES
 }
 
-/// All keys but those that are typed here are for the other program.
+/// While only the panel is seen, all keys are for the other program.
 extern "C-unwind" fn wants_keys(view: &AnyObject, _: Sel) -> Bool {
-    let mut typing = false;
-    with(view, |i| typing = i.typing.get());
-    Bool::new(typing)
+    let mut some = false;
+    with(view, |i| some = i.stage.keys.get() != Keys::None);
+    Bool::new(some)
 }
 
 extern "C-unwind" fn lost_keys(view: &AnyObject, _: Sel) -> Bool {
@@ -406,11 +450,11 @@ extern "C-unwind" fn lost_keys(view: &AnyObject, _: Sel) -> Bool {
 extern "C-unwind" fn shortcut(view: &AnyObject, _: Sel, e: &AnyObject) -> Bool {
     let mut ours = false;
     with(view, |i| {
-        let known = ["a", "c", "v", "x", "z"].contains(&letters(e, sel!(charactersIgnoringModifiers)).as_str());
-        ours = i.typing.get() && mods(e).cmd && known;
-        if ours {
-            i.key(e, true);
-        }
+        // What closes windows and saves songs stays with the other program.
+        let c = letters(e, sel!(charactersIgnoringModifiers)).to_lowercase();
+        let known = c.chars().next().is_some_and(|c| Keys::Some.has(Key::Char(c), mods(e)));
+        let first = has_keys(i.view);
+        ours = first && mods(e).cmd && known && i.key(e, true);
     });
     Bool::new(ours)
 }
@@ -438,6 +482,7 @@ fn class() -> &'static AnyClass {
                 (sel!(otherMouseDown:), middle_down),
                 (sel!(otherMouseUp:), middle_up),
                 (sel!(scrollWheel:), scrolled),
+                (sel!(magnifyWithEvent:), pinched),
                 (sel!(keyDown:), key_down),
                 (sel!(keyUp:), key_up),
                 (sel!(flagsChanged:), mods_changed),

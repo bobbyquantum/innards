@@ -15,14 +15,15 @@ use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use innards_engine::{Clock, ParamSpec, Unit as Measure, VoiceMode};
+use innards::desk::spares::SPARES;
+use innards_engine::{Clock, ParamSpec, Patch, Unit as Measure, VoiceMode};
 use innards_song::pedal::{PEDAL, WHEEL};
 use vst3::Steinberg::Vst::*;
 use vst3::Steinberg::*;
 use vst3::{Class, ComPtr, ComRef, ComWrapper, uid};
 
 use crate::face::{Look, Owner};
-use crate::player::{Desk, Hands, Kind, Panel, fitting};
+use crate::player::{Desk, Hands, Inside, Kind, Panel, fitting};
 use crate::view::{HAS_WINDOW, View};
 
 /// A trial has an id of its own, so that songs made with it don't get mixed up
@@ -36,8 +37,8 @@ const RATES: std::ops::RangeInclusive<f64> = 8_000.0..=384_000.0;
 
 /// What a song keeps of it begins like this, followed by how long it is.
 const MARK: &[u8; 8] = b"innards1";
-/// Nobody turns enough knobs for more.
-const MOST_KEPT: usize = 1 << 20;
+/// Somebody's own sounds may be in it.
+const MOST_KEPT: usize = 1 << 28;
 
 /// Knob numbers of ours stay below; the upper half belongs to the other program.
 const OURS: u32 = 0x7FFF_FFFF;
@@ -54,6 +55,8 @@ const TOUCHED: [(i16, u32, &str); 6] = [
     (BEND, 0x6963_0081, "pitch bend"),
 ];
 const BEND: i16 = 129;
+/// The first of the spare knobs; the others follow.
+const SPARE: u32 = 0x6963_0100;
 /// The one list of presets.
 const LIST: i32 = 1;
 
@@ -92,10 +95,12 @@ pub(crate) struct Core {
     control: Mutex<Control>,
     sound: Mutex<Option<Sound>>,
     /// Where the other program sees the knobs, 0 to 1: ours, the one for
-    /// presets, then what is touched. It says twice where it turns a knob, here
+    /// presets, what is touched, then the spare ones. It says twice where it turns a knob, here
     /// and to the sound, and the two don't come at the same time.
     shown: Box<[AtomicU64]>,
     active: AtomicBool,
+    /// Something was played since somebody last asked.
+    played: AtomicBool,
     /// The section that somebody looks at in the other program.
     selected: AtomicI32,
     host: Mutex<Option<Host>>,
@@ -187,12 +192,13 @@ enum Which {
     Ours(usize),
     Preset,
     Touched(usize),
+    Spare(usize),
 }
 
 impl Core {
     fn new(kind: &'static Arc<Kind>) -> Core {
         let desk = Desk::new(kind.clone());
-        let shown = (0..kind.knobs.len() + 1 + TOUCHED.len()).map(|_| AtomicU64::new(0)).collect();
+        let shown = (0..kind.knobs.len() + 1 + TOUCHED.len() + SPARES).map(|_| AtomicU64::new(0)).collect();
         let me = Core {
             kind,
             panel: desk.panel.clone(),
@@ -200,6 +206,7 @@ impl Core {
             sound: Mutex::new(None),
             shown,
             active: AtomicBool::new(false),
+            played: AtomicBool::new(false),
             selected: AtomicI32::new(kRootUnitId),
             host: Mutex::new(None),
         };
@@ -215,13 +222,18 @@ impl Core {
         match i {
             _ if i < n => Some(Which::Ours(i)),
             _ if i == n => Some(Which::Preset),
-            _ => (i - n - 1 < TOUCHED.len()).then(|| Which::Touched(i - n - 1)),
+            // At the end: some programs know a knob by its place.
+            _ if i - n - 1 < TOUCHED.len() => Some(Which::Touched(i - n - 1)),
+            _ => Some(i - n - 1 - TOUCHED.len()).filter(|i| *i < SPARES).map(Which::Spare),
         }
     }
 
     fn which(&self, id: u32) -> Result<Which, tresult> {
         if id == PRESET {
             return Ok(Which::Preset);
+        }
+        if (SPARE..SPARE + SPARES as u32).contains(&id) {
+            return Ok(Which::Spare((id - SPARE) as usize));
         }
         let touched = TOUCHED.iter().position(|t| t.1 == id).map(Which::Touched);
         let ours = || self.kind.knobs.iter().position(|k| k.id & OURS == id).map(Which::Ours);
@@ -234,6 +246,7 @@ impl Core {
             Which::Ours(i) => i,
             Which::Preset => n,
             Which::Touched(i) => n + 1 + i,
+            Which::Spare(i) => n + 1 + TOUCHED.len() + i,
         }]
     }
 
@@ -251,6 +264,18 @@ impl Core {
             self.show(Which::Ours(i), k.spec.to_unit(self.panel.value(i)) as f64);
         }
         self.show(Which::Preset, preset.map_or(0.0, |p| (p + 1) as f64 / self.kind.presets.len() as f64));
+        self.show_spares();
+    }
+
+    fn show_spares(&self) {
+        for i in 0..SPARES {
+            self.show(Which::Spare(i), self.panel.value(self.kind.knobs.len() + i) as f64);
+        }
+    }
+
+    /// What a spare knob turns at the moment.
+    fn spare(&self, i: usize) -> Option<ParamSpec> {
+        lock(&self.control).desk.spare(i)
     }
 
     /// 0 is somebody's own sound, then come the presets.
@@ -269,6 +294,7 @@ impl Core {
                 spec.format(spec.from_unit(x as f32))
             }
             Which::Preset => self.preset_name(self.preset(x)).unwrap_or_default().into(),
+            Which::Spare(i) => self.spare(i).map_or_else(|| format!("{:.0} %", x * 100.0), |s| s.format(s.from_unit(x as f32))),
             Which::Touched(i) if TOUCHED[i].0 == BEND => format!("{:.0}%", x * 200.0 - 100.0),
             Which::Touched(_) => format!("{:.0}%", x * 100.0),
         }
@@ -279,7 +305,8 @@ impl Core {
         match w {
             Which::Ours(i) => self.kind.knobs[i].spec.from_unit(x as f32) as f64,
             Which::Preset => self.preset(x) as f64,
-            Which::Touched(_) => x,
+            // What it turns may change, so it has no other scale.
+            Which::Touched(_) | Which::Spare(_) => x,
         }
     }
 
@@ -290,7 +317,7 @@ impl Core {
                 fitting(spec, v as f32).map_or(0.0, |v| spec.to_unit(v) as f64)
             }
             Which::Preset => (v / self.kind.presets.len().max(1) as f64).clamp(0.0, 1.0),
-            Which::Touched(_) => v.clamp(0.0, 1.0),
+            Which::Touched(_) | Which::Spare(_) => v.clamp(0.0, 1.0),
         }
     }
 
@@ -300,6 +327,7 @@ impl Core {
         let x = if x.is_finite() { x.clamp(0.0, 1.0) } else { return };
         match w {
             Which::Ours(i) => self.panel.turn(i, self.kind.knobs[i].spec.from_unit(x as f32), frame),
+            Which::Spare(i) => self.panel.turn(self.kind.knobs.len() + i, x as f32, frame),
             Which::Preset => {}
             Which::Touched(i) => {
                 let seven = (x * 127.0).round() as u8;
@@ -339,13 +367,64 @@ impl Core {
             self.show_all(Some(preset));
             before != c.desk.latency()
         };
-        // Not while anything is locked: it may want to look at once.
-        let host = lock(&self.host).as_ref().map(|h| h.0.clone());
-        if let Some(h) = host {
-            let news = RestartFlags_::kParamValuesChanged | if late { RestartFlags_::kLatencyChanged } else { 0 };
-            // SAFETY: it gave us this to be told.
-            unsafe { h.restartComponent(news as i32) };
+        self.announce(RestartFlags_::kParamValuesChanged as i32 | if late { RestartFlags_::kLatencyChanged as i32 } else { 0 });
+    }
+
+    /// All of it is heard again: nobody is left to say so once the window is
+    /// closed.
+    pub fn stop_listening(&self) {
+        for _ in 0..50 {
+            let inside = {
+                let c = lock(&self.control);
+                if !c.desk.listens() {
+                    return;
+                }
+                c.desk.inside().clone()
+            };
+            if self.rewire(inside, None) {
+                return;
+            }
+            // The next buffer makes room.
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+
+    /// Not while anything is locked: the other program may want to look at once.
+    fn announce(&self, news: i32) {
+        let host = lock(&self.host).as_ref().map(|h| h.0.clone());
+        if let Some(h) = host.filter(|_| news != 0) {
+            // SAFETY: it gave us this to be told.
+            unsafe { h.restartComponent(news) };
+        }
+    }
+
+    fn rewire(&self, inside: Arc<Inside>, heard: Option<Arc<Patch>>) -> bool {
+        let news = {
+            let mut c = lock(&self.control);
+            if !c.desk.is_free() {
+                // The sound takes what waits by itself. Taking it here would
+                // make a hole in it.
+                if self.active.load(Ordering::Acquire) && self.played.swap(false, Ordering::AcqRel) {
+                    return false;
+                }
+                self.make_room(&c.desk);
+            }
+            let (before, spares) = (c.desk.latency(), c.desk.inside().spares.clone());
+            if !c.desk.rewire(inside, heard) {
+                return false;
+            }
+            let mut news = 0;
+            if c.desk.inside().spares != spares {
+                self.show_spares();
+                news |= RestartFlags_::kParamTitlesChanged as i32 | RestartFlags_::kParamValuesChanged as i32;
+            }
+            if c.desk.latency() != before {
+                news |= RestartFlags_::kLatencyChanged as i32;
+            }
+            news
+        };
+        self.announce(news);
+        true
     }
 
     /// # Safety
@@ -419,6 +498,7 @@ impl Core {
         if n == 0 {
             return Ok(());
         }
+        self.played.store(true, Ordering::Release);
         // SAFETY: there are as many as it says.
         let outs = if d.outputs.is_null() { &mut [][..] } else { unsafe { std::slice::from_raw_parts_mut(d.outputs, d.numOutputs.max(0) as usize) } };
         // SAFETY: may be missing.
@@ -457,19 +537,25 @@ impl Core {
     }
 
     fn save(&self) -> Vec<u8> {
-        let text = lock(&self.control).desk.save();
-        [&MARK[..], &(text.len() as u32).to_le_bytes(), text.as_bytes()].concat()
+        let kept = lock(&self.control).desk.save();
+        [&MARK[..], &(kept.len() as u32).to_le_bytes(), &kept].concat()
     }
 
     fn restore(&self, kept: &[u8]) -> Done {
         let rest = kept.strip_prefix(MARK).ok_or(kResultFalse)?;
         let (len, rest) = rest.split_first_chunk::<4>().ok_or(kResultFalse)?;
-        let text = rest.get(..u32::from_le_bytes(*len) as usize).ok_or(kResultFalse)?;
-        let text = std::str::from_utf8(text).map_err(|_| kResultFalse)?;
-        let mut c = lock(&self.control);
-        self.make_room(&c.desk);
-        c.desk.restore(text).map_err(|_| kResultFalse)?;
-        self.show_all(c.desk.preset_number());
+        let kept = rest.get(..u32::from_le_bytes(*len) as usize).ok_or(kResultFalse)?;
+        let named = {
+            let mut c = lock(&self.control);
+            self.make_room(&c.desk);
+            let spares = c.desk.inside().spares.clone();
+            c.desk.restore(kept).map_err(|_| kResultFalse)?;
+            self.show_all(c.desk.preset_number());
+            spares != c.desk.inside().spares
+        };
+        if named {
+            self.announce(RestartFlags_::kParamTitlesChanged as i32);
+        }
         Ok(())
     }
 }
@@ -520,7 +606,22 @@ impl Link {
     }
 
     fn id(&self, knob: usize) -> u32 {
-        self.0.kind.knobs[knob].id & OURS
+        match self.0.kind.knobs.get(knob) {
+            Some(k) => k.id & OURS,
+            None => SPARE + (knob - self.0.kind.knobs.len()) as u32,
+        }
+    }
+
+    fn which(&self, knob: usize) -> Which {
+        knob.checked_sub(self.0.kind.knobs.len()).map_or(Which::Ours(knob), Which::Spare)
+    }
+
+    /// Nobody else can know that there is something new to save.
+    fn say_dirty(&self) {
+        if let Some(h) = self.host().and_then(|h| h.cast::<IComponentHandler2>()) {
+            // SAFETY: the other program gave us this to be told.
+            unsafe { h.setDirty(1) };
+        }
     }
 }
 
@@ -528,8 +629,8 @@ impl Link {
 impl Owner for Link {
     fn look(&mut self) -> Option<Look> {
         let c = self.0.control.try_lock().ok()?;
-        let knobs = (0..self.0.kind.knobs.len()).map(|i| self.0.shown(Which::Ours(i))).collect();
-        Some(Look { knobs, preset: c.desk.preset_number(), voice: c.desk.voice })
+        let knobs = (0..self.0.kind.knobs.len() + SPARES).map(|i| self.0.shown(self.which(i))).collect();
+        Some(Look { knobs, preset: c.desk.preset_number(), voice: c.desk.voice, inside: c.desk.inside().clone() })
     }
 
     fn grab(&mut self, knob: usize) {
@@ -539,13 +640,13 @@ impl Owner for Link {
     }
 
     fn turn(&mut self, knob: usize, x: f64) {
-        self.0.show(Which::Ours(knob), x);
+        self.0.show(self.which(knob), x);
         if let Some(h) = self.host() {
             unsafe { h.performEdit(self.id(knob), x) };
         }
         // While it plays, the other program passes it on to the sound.
         if !self.0.active.load(Ordering::Acquire) {
-            self.0.turn(Which::Ours(knob), x, 0);
+            self.0.turn(self.which(knob), x, 0);
         }
     }
 
@@ -573,10 +674,19 @@ impl Owner for Link {
             self.0.make_room(&c.desk);
             c.desk.set_voice(voice);
         }
-        // This is no knob, so nobody else can know that there is something to save.
-        if let Some(h) = self.host().and_then(|h| h.cast::<IComponentHandler2>()) {
-            unsafe { h.setDirty(1) };
-        }
+        self.say_dirty();
+    }
+
+    fn rewire(&mut self, inside: Arc<Inside>, heard: Option<Arc<Patch>>) -> bool {
+        self.0.rewire(inside, heard)
+    }
+
+    fn changed(&mut self) {
+        self.say_dirty();
+    }
+
+    fn trouble(&mut self) -> Option<String> {
+        self.0.control.try_lock().ok()?.desk.trouble.take()
     }
 
     fn heard(&mut self) -> Option<([u8; 3], usize)> {
@@ -789,6 +899,7 @@ impl IEditControllerTrait for Instrument {
             // Every value is written out with its unit.
             wide("", &mut p.units);
             p.unitId = kRootUnitId;
+            let named;
             let title = match w {
                 Which::Ours(i) => {
                     let k = &self.kind.knobs[i];
@@ -813,6 +924,17 @@ impl IEditControllerTrait for Instrument {
                     // Hidden ones have to say this too. A keyboard still turns them.
                     p.flags = (kIsHidden | kIsReadOnly) as i32;
                     TOUCHED[i].2
+                }
+                Which::Spare(i) => {
+                    p.id = SPARE + i as u32;
+                    p.stepCount = 0;
+                    p.defaultNormalizedValue = 0.0;
+                    p.flags = kCanAutomate as i32;
+                    named = match self.spare(i) {
+                        Some(s) => format!("{} (spare {})", s.name, i + 1),
+                        None => format!("spare {}", i + 1),
+                    };
+                    &named
                 }
             };
             wide(title, &mut p.title);
@@ -844,6 +966,10 @@ impl IEditControllerTrait for Instrument {
                     read(spec, &text).map(|v| spec.to_unit(v) as f64)
                 }
                 Which::Preset => (0..=self.kind.presets.len()).find(|i| self.preset_name(*i) == Some(text.trim())).map(|i| self.unplain(w, i as f64)),
+                Which::Spare(i) => match self.spare(i) {
+                    Some(s) => read(&s, &text).map(|v| s.to_unit(v) as f64),
+                    None => text.trim().trim_end_matches('%').trim().parse::<f64>().ok().map(|v| (v / 100.0).clamp(0.0, 1.0)),
+                },
                 Which::Touched(i) => {
                     let v = text.trim().trim_end_matches('%').parse::<f64>().ok().filter(|v| v.is_finite());
                     v.map(|v| if TOUCHED[i].0 == BEND { v / 200.0 + 0.5 } else { v / 100.0 }.clamp(0.0, 1.0))
@@ -884,7 +1010,7 @@ impl IEditControllerTrait for Instrument {
             self.show(w, x);
             // While it plays, the sound hears of it at the right moment. This
             // here comes too late then and would turn the knob back.
-            if !self.active.load(Ordering::Acquire) && matches!(w, Which::Ours(_)) {
+            if !self.active.load(Ordering::Acquire) && matches!(w, Which::Ours(_) | Which::Spare(_)) {
                 self.turn(w, x, 0);
             }
             Ok(())

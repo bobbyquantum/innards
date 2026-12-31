@@ -5,7 +5,8 @@
 //! * `au` — the same as an Audio Unit, the kind of plugin that macOS brings.
 //! * [`vst3`] — the same as a VST3, which Windows needs.
 //!
-//! * [`face`] — the front panel, with `view` and `window` to show it.
+//! * [`face`] — the front panel and the wiring behind it, with `view` and
+//!   `window` to show them.
 //!
 //! A trial: only one instrument. See docs/PLUGIN.md.
 

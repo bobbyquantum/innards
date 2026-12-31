@@ -8,7 +8,7 @@ use innards_ui::{Align, Edit, Icon, Paint, Placement, Rect, Response, Sense, Ui,
 use super::Cx;
 use super::layout::{Control, Item, is_note, knob_size};
 use crate::desk::Desk;
-use crate::parts::{lanes, links};
+use crate::parts::{lanes, links, spares};
 
 pub fn range(s: &ParamSpec) -> ValueRange {
     match s.curve {
@@ -173,7 +173,7 @@ pub fn menu(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, i: usize, resp: &Response
     let s = &cx.a.specs[i];
     let typing = resp.id.with("type a value");
     let target = Target::Param { device: cx.id, name: s.name.clone() };
-    let (mut entry, mut reset, mut automation, mut link) = (false, false, None, None);
+    let (mut entry, mut reset, mut automation, mut link, mut spare) = (false, false, None, None, None);
     let default = read(s, s.default);
     ui.context_menu(resp, |m| {
         m.heading(&s.name);
@@ -181,8 +181,9 @@ pub fn menu(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, i: usize, resp: &Response
             entry = m.item_with(Icon::Pencil, "Type a value…", "");
         }
         reset = m.item_with(Icon::Undo, &format!("Back to {default}"), "");
-        if cx.alone {
+        if let Some(all) = &desk.spares {
             // The other program has its own ways to turn a knob.
+            spare = spares::row(m, all, &s.name, |n| cx.a.spec(n).is_some());
             return;
         }
         m.separator();
@@ -198,6 +199,9 @@ pub fn menu(ui: &mut Ui, desk: &mut Desk, cx: &mut Cx, i: usize, resp: &Response
     type_value(ui, desk, cx, i, typing);
     if reset {
         cx.turn(desk, i, s.default, Edit::ONCE);
+    }
+    if let Some(act) = spare {
+        spares::act(desk, cx.id, &s.name, act);
     }
     if let Some(act) = automation {
         lanes::knob_act(desk, cx.track, &target, act);

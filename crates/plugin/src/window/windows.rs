@@ -19,7 +19,7 @@ use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-use super::{Seen, Stage};
+use super::{Keys, Seen, Stage, key_event};
 use crate::face::Face;
 use crate::vst3::Link;
 
@@ -37,8 +37,9 @@ struct Inner {
     down: Cell<u32>,
     inside: Cell<bool>,
     cursor: Cell<Cursor>,
-    typing: Cell<bool>,
-    /// Who had the keyboard before something was typed here.
+    /// The keys that Windows knows we want.
+    keys: Cell<Keys>,
+    /// Who had the keyboard before us.
     before: Cell<HWND>,
     /// The first half of a character that needs two.
     half: Cell<u16>,
@@ -103,7 +104,7 @@ impl Window {
             down: Cell::new(0),
             inside: Cell::new(false),
             cursor: Cell::new(Cursor::Default),
-            typing: Cell::new(false),
+            keys: Cell::new(Keys::None),
             before: Cell::new(null_mut()),
             half: Cell::new(0),
         });
@@ -122,6 +123,10 @@ impl Window {
 
     pub fn push(&self, e: Event) {
         self.inner.stage.push(e);
+    }
+
+    pub fn keys(&self) -> Keys {
+        self.inner.stage.keys.get()
     }
 
     pub fn resize(&self, size: (i32, i32), scale: f32) {
@@ -150,12 +155,15 @@ impl Inner {
         if wants.cursor != self.cursor.replace(wants.cursor) && self.inside.get() {
             show(wants.cursor);
         }
-        let typing = wants.typing.is_some();
-        if typing != self.typing.replace(typing) {
+        let (keys, had) = (self.stage.keys.get(), self.keys.replace(self.stage.keys.get()));
+        if keys != had && (keys == Keys::None || had == Keys::None || keys == Keys::All) {
             // SAFETY: windows of this thread, or gone, which it says.
             unsafe {
-                if typing {
-                    self.before.set(SetFocus(hwnd));
+                if keys != Keys::None {
+                    let before = SetFocus(hwnd);
+                    if before != hwnd {
+                        self.before.set(before);
+                    }
                 } else if GetFocus() == hwnd {
                     SetFocus(self.before.replace(null_mut()));
                 }
@@ -179,7 +187,7 @@ impl Inner {
         unsafe {
             if was == 0 && now != 0 {
                 SetCapture(hwnd);
-                if self.typing.get() {
+                if self.keys.get() != Keys::None {
                     SetFocus(hwnd);
                 }
             } else if was != 0 && now == 0 {
@@ -268,17 +276,21 @@ impl Inner {
                 show(self.cursor.get());
                 return Some(1);
             }
-            WM_GETDLGCODE if self.typing.get() => return Some((DLGC_WANTALLKEYS | DLGC_WANTCHARS) as LRESULT),
-            WM_KEYDOWN | WM_KEYUP if self.typing.get() => {
-                if let Some(key) = key(w as u16) {
-                    let pressed = msg == WM_KEYDOWN;
-                    let repeat = pressed && l >> 30 & 1 == 1;
-                    let position = if let Key::Char(c) = key { Some(c) } else { None };
-                    self.push(Event::Key(KeyEvent { key, pressed, repeat, mods: mods(), position }));
+            WM_GETDLGCODE if self.stage.keys.get() != Keys::None => return Some((DLGC_WANTALLKEYS | DLGC_WANTCHARS) as LRESULT),
+            WM_KEYDOWN | WM_KEYUP if self.stage.keys.get() != Keys::None => {
+                let (keys, pressed) = (self.stage.keys.get(), msg == WM_KEYDOWN);
+                match key(w as u16).and_then(|k| key_event(keys, k, mods(), pressed)) {
+                    Some(Event::Key(k)) => self.push(Event::Key(KeyEvent { repeat: pressed && l >> 30 & 1 == 1, ..k })),
+                    _ if keys == Keys::All => {}
+                    // For the program around us, which sees it only this way.
+                    // SAFETY: our own window, and the one it is in.
+                    _ => unsafe {
+                        PostMessageW(GetParent(hwnd), msg, w, l);
+                    },
                 }
             }
-            WM_CHAR if self.typing.get() => self.typed(w as u16),
-            WM_KILLFOCUS if self.typing.get() => self.push(Event::FocusLost),
+            WM_CHAR if self.stage.keys.get() == Keys::All => self.typed(w as u16),
+            WM_KILLFOCUS if self.keys.get() != Keys::None => self.push(Event::FocusLost),
             _ => return None,
         }
         Some(0)
@@ -340,6 +352,7 @@ fn key(k: VIRTUAL_KEY) -> Option<Key> {
         VK_END => Key::End,
         VK_PRIOR => Key::PageUp,
         VK_NEXT => Key::PageDown,
+        VK_F2 => Key::F(2),
         // Digits and letters have the numbers of their characters.
         0x30..=0x39 | 0x41..=0x5A => Key::Char((k as u8 as char).to_ascii_lowercase()),
         _ => return None,

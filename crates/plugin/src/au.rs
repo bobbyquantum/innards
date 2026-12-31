@@ -531,7 +531,7 @@ fn value(u: &Unit, id: u32, scope: u32, element: u32) -> Result<Value, Status> {
     use property::*;
     let kind = &u.common.kind;
     Ok(match id {
-        CLASS_INFO => Value::Object(class_info(&lock(&u.control))),
+        CLASS_INFO => Value::Object(class_info(&mut lock(&u.control))),
         SAMPLE_RATE => bytes(&[lock(&u.control).rate]),
         PARAMETER_LIST if scope == GLOBAL => bytes(&kind.knobs.iter().map(|k| k.id).collect::<Vec<_>>()),
         PARAMETER_LIST => Value::Bytes(Vec::new()),
@@ -662,9 +662,9 @@ fn clump_name(u: &Unit, c: &mut ClumpName) -> Result<(), Status> {
 }
 
 /// All that a song in another program keeps, in the shape that Apple wants.
-fn class_info(c: &Control) -> *const c_void {
+fn class_info(c: &mut Control) -> *const c_void {
     let number = |x: u32| CFNumber::from(x as i32).as_CFType();
-    let data = CFData::from_buffer(c.desk.save().as_bytes()).as_CFType();
+    let data = CFData::from_buffer(&c.desk.save()).as_CFType();
     let mut pairs = vec![
         ("version", number(0)),
         ("type", number(TYPE)),
@@ -700,8 +700,7 @@ unsafe fn restore(c: &mut Control, at: *const c_void) -> Result<(), Status> {
     }
     let name = get("name").and_then(|v| v.downcast::<CFString>()).map(|s| s.to_string());
     let data = get("data").and_then(|v| v.downcast::<CFData>()).ok_or(WRONG_VALUE)?;
-    let text = std::str::from_utf8(data.bytes()).map_err(|_| WRONG_VALUE)?;
-    c.desk.restore(text).map_err(|_| WRONG_VALUE)?;
+    c.desk.restore(data.bytes()).map_err(|_| WRONG_VALUE)?;
     // Its number counts only as long as it is still the same one.
     let n = number("preset-number").filter(|n| Some(*n as usize) == c.desk.preset_number()).unwrap_or(-1);
     c.preset = (n, name.unwrap_or_else(|| "Untitled".into()));

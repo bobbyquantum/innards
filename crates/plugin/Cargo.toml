@@ -11,7 +11,9 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 anyhow.workspace = true
 innards.workspace = true
+innards-content.workspace = true
 innards-devices.workspace = true
+innards-dsp.workspace = true
 innards-engine.workspace = true
 innards-song.workspace = true
 innards-ui.workspace = true
