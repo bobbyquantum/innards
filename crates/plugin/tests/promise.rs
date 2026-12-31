@@ -17,9 +17,12 @@ fn open() -> Desk {
     Desk::new(Arc::new(Kind::new("prism", 48_000.0).unwrap()))
 }
 
-/// How the instruments are found again.
+/// How the instruments are found again. On Windows the first half of an ID has
+/// its bytes in another order, as in all of its own.
 fn ids() -> String {
-    offers().iter().map(|o| format!("{} {}\n", o.id.map(|b| format!("{:02x}", b as u8)).concat(), o.device)).collect()
+    let order = if cfg!(windows) { [3, 2, 1, 0, 5, 4, 7, 6] } else { [0, 1, 2, 3, 4, 5, 6, 7] };
+    let id = |o: &innards_plugin::vst3::Offer| order.into_iter().chain(8..16).map(|i| format!("{:02x}", o.id[i] as u8)).collect::<String>();
+    offers().iter().map(|o| format!("{} {}\n", id(o), o.device)).collect()
 }
 
 /// Everything that automation needs to mean the same: the number of a knob,

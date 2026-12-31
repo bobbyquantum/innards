@@ -665,7 +665,7 @@ fn short_path(p: &Path) -> String {
         return "this browser".into();
     }
     match p.strip_prefix(innards_host::home()).ok().filter(|_| p.is_absolute()) {
-        Some(rest) => format!("~/{}", rest.display()),
+        Some(rest) => format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display()),
         None => p.display().to_string(),
     }
 }
