@@ -128,6 +128,7 @@ pub fn command(args: &[String]) -> Result<()> {
     }
     let mut shell = Shell::new(open(&args[0], &o)?);
     shell.desk.plugin.look();
+    shell.desk.look_at_endings();
     if args[0] == "show" {
         shell.show.open();
     }

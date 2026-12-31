@@ -324,6 +324,9 @@ pub struct Desk {
     pub updates: crate::updates::Updates,
     #[cfg(not(target_family = "wasm"))]
     pub plugin: crate::plugin::Plugin,
+    /// Does a double-click on a song open this innards? Only Windows has to be
+    /// told, so elsewhere nobody asks. See `endings.rs`.
+    pub opens_files: Option<bool>,
     /// There is no song around the one instrument in here, but another program.
     pub spares: Option<spares::Spares>,
     /// Goes last.
@@ -409,6 +412,7 @@ impl Desk {
             updates: Default::default(),
             #[cfg(not(target_family = "wasm"))]
             plugin: Default::default(),
+            opens_files: None,
             spares: None,
             scratch: None,
             searched: 0.0,

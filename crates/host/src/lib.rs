@@ -7,6 +7,8 @@
 //! is worked off between frames ([`work`]). Everybody else can go on as if
 //! nothing had changed.
 
+#[cfg(windows)]
+pub mod endings;
 pub mod fs;
 pub mod work;
 #[cfg(target_family = "wasm")]

@@ -509,7 +509,7 @@ impl Shell {
         #[cfg(target_family = "wasm")]
         let more = 0.0;
         #[cfg(not(target_family = "wasm"))]
-        let more = if desk.plugin.is_here() { 28.0 } else { 0.0 };
+        let more = if desk.plugin.is_here() { 28.0 } else { 0.0 } + if desk.opens_files.is_some() { 28.0 } else { 0.0 };
         // Nobody has letter keys on a phone.
         let letters = self.shape == super::small::Shape::Full;
         ui.modal("Settings", vec2(560.0, if letters { 580.0 } else { 376.0 } + if innards_host::WEB { 84.0 } else { 28.0 } + more), &mut open, |ui, mut r| {
@@ -566,6 +566,10 @@ impl Shell {
                     innards_host::show_file(&songs);
                 }
                 line(ui, &mut row, "Songs folder", &short_path(&songs));
+            }
+            #[cfg(not(target_family = "wasm"))]
+            if let Some(on) = desk.opens_files {
+                double_click(ui, r.take_top(28.0), desk, on);
             }
             r.take_top(14.0);
             heading(ui, &mut r, "This version");
@@ -757,6 +761,21 @@ fn updates(ui: &mut Ui, mut row: Rect, desk: &mut crate::Desk) {
         }
     }
     line(ui, &mut row, "Updates", &desk.updates.text());
+}
+
+/// What Windows does with songs.
+#[cfg(not(target_family = "wasm"))]
+fn double_click(ui: &mut Ui, mut row: Rect, desk: &mut crate::Desk, on: bool) {
+    let b = Button::new(if on { "Stop" } else { "Open here" }).id("double click");
+    let b = if on {
+        b.tip("Windows forgets it", "Your songs stay as they are.")
+    } else {
+        b.tip("Open songs with a double-click", "Songs, instruments and transplants. If you move innards later, press this once more.")
+    };
+    if b.show(ui, row.take_right(96.0)).clicked {
+        desk.open_files_here(!on);
+    }
+    line(ui, &mut row, "Double-click", if on { "Opens songs in innards" } else { "Windows doesn't know songs yet" });
 }
 
 /// innards inside other music programs.

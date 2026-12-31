@@ -44,6 +44,8 @@ it on the icon in the Dock. If innards ever fails to start, `Library/Logs/innard
    it where you like. There is nothing to install.
 2. Open it. It isn't signed with a paid certificate, so Windows may say that it
    protected your PC. Press *More info*, then *Run anyway*.
+3. If you like, press *Open here* in the settings. Then a double-click on a song or
+   a transplant opens it.
 
 **In other music programs**: *Plugin* in the settings of innards puts prism, one of
 its synths, where programs that take VST3 look for instruments. There it is called

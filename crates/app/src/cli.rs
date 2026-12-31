@@ -36,6 +36,7 @@ innards — music studio with guts
   innards film SONG OUT.mp4        video of the visualiser (see innards film --help)
   innards plugin install           have other music programs play innards; on Windows
                                    as an administrator. `remove` takes it away again
+  innards double-click on          have Windows open songs here, or `off`
 ";
 
 /// What to say to arguments that make no sense.

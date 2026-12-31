@@ -462,6 +462,22 @@ fn the_plugin_for_other_programs_is_in_the_settings() {
 }
 
 #[test]
+fn windows_is_told_about_songs_in_the_settings() {
+    let (mut shell, mut h) = home("double-click", 0);
+    let mut look = |on: Option<bool>| {
+        shell.desk.opens_files = on;
+        h.key("cmd+,").frame(&mut shell).wait(400).frame(&mut shell).wait(100).frame(&mut shell);
+        let (there, below) = (["Open here", "Stop"].map(|n| h.find(n)), at(&h, "Keyboard shortcuts"));
+        assert!(there.iter().flatten().all(|r| r.bottom() <= below.y), "{there:?} {below:?}");
+        h.key("escape").frame(&mut shell).wait(400).frame(&mut shell);
+        there.map(|r| r.is_some())
+    };
+    assert_eq!(look(None), [false, false]);
+    assert_eq!(look(Some(false)), [true, false]);
+    assert_eq!(look(Some(true)), [false, true]);
+}
+
+#[test]
 fn following_is_switched_beside_the_transport() {
     for (w, h) in [(1440, 900), (1000, 640)] {
         let mut desk = Desk::offline();

@@ -12,6 +12,8 @@ mod chirps;
 mod delay;
 pub mod desk;
 pub mod early;
+#[cfg(not(target_family = "wasm"))]
+pub mod endings;
 pub mod fixture;
 pub mod gm;
 mod handover;

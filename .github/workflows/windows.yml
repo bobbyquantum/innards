@@ -93,6 +93,25 @@ jobs:
           Try-It plugin install
           Try-It plugin remove
           if (Test-Path $there) { throw "it is still there" }
+      - name: Open a song by its name
+        run: |
+          $exe = (Resolve-Path out/windows/innards.exe).Path
+          function Try-It { $p = Start-Process $exe -ArgumentList $args -Wait -PassThru -NoNewWindow; if ($p.ExitCode) { throw "$args -> $($p.ExitCode)" } }
+          mkdir "out/a folder" | Out-Null
+          $song = "$pwd/out/a folder/one & two é.innards"
+          Set-Content $song "not a song, but it has the name of one"
+          Try-It double-click on
+          # As Explorer does it.
+          Start-Process $song
+          $seen = $null
+          for ($i = 0; $i -lt 40 -and !$seen; $i++) { Start-Sleep -Milliseconds 250; $seen = Get-CimInstance Win32_Process -Filter "Name = 'innards.exe'" | Select-Object -First 1 }
+          if (!$seen) { throw "nothing was opened" }
+          "opened: $($seen.CommandLine)"
+          Stop-Process -Id $seen.ProcessId -Force -ErrorAction SilentlyContinue
+          if (!$seen.CommandLine.Contains("one & two é.innards")) { throw "but not with the song" }
+          Try-It double-click off
+          if (Test-Path "HKCU:/Software/Classes/.innards") { if ((Get-Item "HKCU:/Software/Classes/.innards").GetValue("")) { throw "Windows still knows it" } }
+          Try-It double-click on
       - name: What Explorer sees
         run: |
           $exe = Resolve-Path out/windows/innards.exe
@@ -107,6 +126,7 @@ jobs:
           # It has no terminal of its own, so PowerShell only waits if it is asked to.
           function Try-It { $p = Start-Process $exe -ArgumentList $args -Wait -PassThru -NoNewWindow -RedirectStandardError out/look/said.txt; Get-Content out/look/said.txt; "$args -> $($p.ExitCode)"; if ($p.ExitCode) { $script:bad = 1 } }
           Try-It shot home out/look/home.png --size 1200x750
+          Try-It shot home out/look/settings.png --size 1200x800 --do key:cmd+, --do wait:0.6
           Try-It shot song out/look/song.png --demo mouths --size 1200x750
           Try-It shot patch out/look/patch.png --demo synthwave --size 1200x750
           Try-It render synthwave out/look/synthwave.wav
