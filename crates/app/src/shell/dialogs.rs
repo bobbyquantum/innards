@@ -787,7 +787,7 @@ fn plugin(ui: &mut Ui, mut row: Rect, desk: &mut crate::Desk) {
     let mut job = None;
     if there != There::Ours {
         let (name, about) = match there {
-            There::Nothing => ("Install", "An instrument for other music programs"),
+            There::Nothing => ("Install", "The instruments of innards, for other music programs"),
             _ => ("Update", "Put the one in that came with this innards"),
         };
         let tip = if cfg!(windows) {
