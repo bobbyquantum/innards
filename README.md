@@ -47,9 +47,10 @@ it on the icon in the Dock. If innards ever fails to start, `Library/Logs/innard
 3. If you like, press *Open here* in the settings. Then a double-click on a song or
    a transplant opens it.
 
-**In other music programs**: *Plugin* in the settings of innards puts prism, one of
-its synths, where programs that take VST3 look for instruments. There it is called
-“innards prism”, with its wiring inside as here. Whoever wants only that finds a zip
+**In other music programs**: *Plugin* in the settings of innards puts its
+instruments where programs that take VST3 look for them: “innards prism”, “innards
+grand” and 59 more, with their wiring inside as here. The voices sing vowels there, as
+notes in other programs have no words. Whoever wants only that finds a zip
 file with the latest release: put the folder in it into
 `C:\Program Files\Common Files\VST3`, or into `~/Library/Audio/Plug-Ins/VST3` on a Mac.
 

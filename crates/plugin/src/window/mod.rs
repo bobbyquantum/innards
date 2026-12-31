@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use anyhow::Result;
-use innards_ui::shell::guest::{Guest, Place, Wants};
+use innards_ui::shell::guest::{Guest, Memory, Place, Wants};
 use innards_ui::ui::{Event, Key, KeyEvent, Mods};
 
 use crate::face::Face;
@@ -74,7 +74,15 @@ enum Seen {
 
 impl Stage {
     fn open(&self, face: Face<Link>, place: Place, size: (u32, u32), scale: f32) -> Result<()> {
-        let panel = Guest::open(face, place, size, scale)?;
+        // Under Wine a window inside of another one stays empty with some
+        // graphics cards, and nobody is told. The variable is for tests, and
+        // for whoever sees nothing on Windows.
+        let memory = match cfg!(windows) {
+            false => Memory::Never,
+            true if innards_host::on_wine() || std::env::var_os("INNARDS_PAINT").is_some() => Memory::Always,
+            true => Memory::IfNeeded,
+        };
+        let panel = Guest::open(face, place, size, scale, memory)?;
         *self.panel.borrow_mut() = Some(panel);
         Ok(())
     }
@@ -88,6 +96,16 @@ impl Stage {
             && let Some(p) = &mut *p
         {
             p.resize(size, scale);
+        }
+    }
+
+    /// Hands over the last picture, if it is on us to paint it.
+    #[cfg(windows)]
+    fn paint(&self, how: impl FnOnce(&[u8], (u32, u32))) {
+        if let Ok(p) = self.panel.try_borrow()
+            && let Some((picture, size)) = p.as_ref().and_then(|p| p.picture())
+        {
+            how(picture, size);
         }
     }
 

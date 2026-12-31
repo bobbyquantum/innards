@@ -36,7 +36,7 @@ struct Kind {
 }
 
 fn vst3() -> Kind {
-    Kind { folder: FOLDER, program: "innards", id: "vst3", title: innards::plugin::NAME, doors: &DOORS, more: String::new() }
+    Kind { folder: FOLDER, program: "innards", id: "vst3", title: "innards", doors: &DOORS, more: String::new() }
 }
 
 pub fn build(root: &Path) -> Result<()> {

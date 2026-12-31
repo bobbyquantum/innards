@@ -209,6 +209,9 @@ fn instrument() -> Arc<Patch> {
     b.build()
 }
 
+/// How far the valves are off their middle.
+const LEAN: f32 = 0.12;
+
 /// A clean amplifier with a tank of springs in the bottom of the cabinet.
 fn amplifier() -> Arc<Patch> {
     let mut b = B::new("amplifier");
@@ -223,8 +226,10 @@ fn amplifier() -> Arc<Patch> {
     for (name, x) in [("left", l), ("right", r)] {
         let hot = b.mul(x, push);
         // Valves clip one side before the other.
-        let lean = b.offset(hot, 0.12);
+        let lean = b.offset(hot, LEAN);
         let bent = b.tanh(lean);
+        // At rest nothing comes out, or it would begin with a thump.
+        let bent = b.offset(bent, -LEAN.tanh());
         let y = b.mul(bent, back);
         let clean = b.part(&format!("no offset {name}"), "dcblock", 0, &[("in", y)], &[]);
         warm.push(b.part(&format!("tone {name}"), "eqband", 2, &[("in", clean.first()), ("gain", tone)], &[("freq", 2600.0)]).first());

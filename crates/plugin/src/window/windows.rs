@@ -13,7 +13,7 @@ use innards_ui::shell::guest::Place;
 use innards_ui::ui::{Cursor, Event, Key, KeyEvent, Mods, MouseButton};
 use innards_ui::{Vec2, vec2};
 use windows_sys::Win32::Foundation::{HMODULE, HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{ScreenToClient, ValidateRect};
+use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::*;
 use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
@@ -152,6 +152,7 @@ impl Inner {
 
     fn frame(&self, hwnd: HWND) {
         let Seen::Drawn(wants) = self.stage.frame() else { return };
+        self.paint(hwnd);
         if wants.cursor != self.cursor.replace(wants.cursor) && self.inside.get() {
             show(wants.cursor);
         }
@@ -169,6 +170,29 @@ impl Inner {
                 }
             }
         }
+    }
+
+    /// Where the graphics don't reach the window, the picture is put there by
+    /// hand.
+    fn paint(&self, hwnd: HWND) {
+        self.stage.paint(|picture, (w, h)| {
+            // SAFETY: all zero is a header without anything in it.
+            let mut about: BITMAPINFO = unsafe { std::mem::zeroed() };
+            about.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+            // From the top.
+            (about.bmiHeader.biWidth, about.bmiHeader.biHeight) = (w as i32, -(h as i32));
+            (about.bmiHeader.biPlanes, about.bmiHeader.biBitCount) = (1, 32);
+            about.bmiHeader.biCompression = BI_RGB;
+            assert_eq!(picture.len(), w as usize * h as usize * 4);
+            // SAFETY: our own window, and as many pixels as the header says.
+            unsafe {
+                let to = GetDC(hwnd);
+                if !to.is_null() {
+                    SetDIBitsToDevice(to, 0, 0, w, h, 0, 0, 0, h, picture.as_ptr().cast(), &about, DIB_RGB_COLORS);
+                    ReleaseDC(hwnd, to);
+                }
+            }
+        });
     }
 
     fn at(&self, l: LPARAM) -> Vec2 {
@@ -236,6 +260,7 @@ impl Inner {
             WM_PAINT => {
                 // SAFETY: our own window.
                 unsafe { ValidateRect(hwnd, null()) };
+                self.paint(hwnd);
                 self.push(Event::Mods(mods()));
             }
             WM_ERASEBKGND => return Some(1),

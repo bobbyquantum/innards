@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use innards_engine::file;
 use innards_plugin::player::{Desk, Inside, Kind};
-use innards_plugin::vst3::ID;
+use innards_plugin::vst3::{ID, offers};
 
 fn old(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/old").join(name)
@@ -15,6 +15,11 @@ fn old(name: &str) -> PathBuf {
 
 fn open() -> Desk {
     Desk::new(Arc::new(Kind::new("prism", 48_000.0).unwrap()))
+}
+
+/// How the instruments are found again.
+fn ids() -> String {
+    offers().iter().map(|o| format!("{} {}\n", o.id.map(|b| format!("{:02x}", b as u8)).concat(), o.device)).collect()
 }
 
 /// Everything that automation needs to mean the same: the number of a knob,
@@ -43,6 +48,32 @@ fn used() -> Desk {
 #[test]
 fn it_is_found_again() {
     assert_eq!(ID, vst3::uid(0x0ADB_8723, 0xFB04_454F, 0x870E_2E19, 0xDD99_CE2D));
+}
+
+#[test]
+fn so_are_all_others() {
+    let now = ids();
+    for line in std::fs::read_to_string(old("0.9.5 ids.txt")).unwrap().lines() {
+        assert!(now.lines().any(|n| n == line), "this instrument is gone or has another id: {line}");
+    }
+}
+
+/// Of every instrument, as [`knobs`] has it.
+fn all_knobs() -> String {
+    let of = |o: &innards_plugin::vst3::Offer| {
+        let d = Desk::new(Arc::new(Kind::new(o.device, 48_000.0).unwrap()));
+        knobs(&d).iter().map(|k| format!("{} | {k}\n", o.device)).collect::<String>()
+    };
+    offers().iter().map(of).collect()
+}
+
+#[test]
+fn automation_turns_the_same_knobs_of_all_others() {
+    let now = all_knobs();
+    let now: std::collections::HashSet<&str> = now.lines().collect();
+    for line in std::fs::read_to_string(old("0.9.5 all knobs.txt")).unwrap().lines() {
+        assert!(now.contains(line), "this knob is gone or turns differently: {line}");
+    }
 }
 
 #[test]
@@ -76,15 +107,36 @@ fn the_wiring_that_songs_leave_out_is_still_that_one() {
     assert!(file::save(&then) == file::save(&open().kind.patch));
 }
 
+/// The wiring of every instrument, in one number each.
+fn wirings() -> String {
+    let number = |text: &str| text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
+    offers().iter().map(|o| format!("{:016x} {}\n", number(&file::save(&innards_devices::patch(o.device).unwrap())), o.device)).collect()
+}
+
+/// The same for all others. If every one of them is different, only the way in
+/// which wirings are written has changed; then keep new numbers. On a Mac only,
+/// where these come from: the last digit of a sine is another one elsewhere.
+#[cfg(target_os = "macos")]
+#[test]
+fn nor_has_the_wiring_of_others_changed() {
+    let now = wirings();
+    for line in std::fs::read_to_string(old("0.9.5 wirings.txt")).unwrap().lines() {
+        assert!(now.lines().any(|n| n == line), "songs that didn't change this instrument will sound different: {line}");
+    }
+}
+
 /// For a new version that saves something new, under its own name.
 #[test]
 #[ignore = "writes files"]
 fn keep() {
     let v = env!("CARGO_PKG_VERSION");
     std::fs::create_dir_all(old("")).unwrap();
-    for (name, data) in [("knobs.txt", (knobs(&open()).join("\n") + "\n").into_bytes()), ("song.bin", used().save()), ("wiring.ron", file::save(&open().kind.patch).into_bytes())] {
+    for (name, data) in [("ids.txt", ids().into_bytes()), ("wirings.txt", wirings().into_bytes()), ("all knobs.txt", all_knobs().into_bytes()), ("knobs.txt", (knobs(&open()).join("\n") + "\n").into_bytes()), ("song.bin", used().save()), ("wiring.ron", file::save(&open().kind.patch).into_bytes())] {
         let to = old(&format!("{v} {name}"));
-        assert!(!to.exists(), "{} is there already, and stays as it is", to.display());
+        if to.exists() {
+            eprintln!("{} is there already, and stays as it is", to.display());
+            continue;
+        }
         std::fs::write(to, data).unwrap();
     }
 }

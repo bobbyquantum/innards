@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::ptr::null_mut;
 
-use innards_plugin::vst3::{GetPluginFactory, ID, read};
+use innards_plugin::vst3::{GetPluginFactory, ID, offers, read};
 use vst3::Steinberg::Vst::*;
 use vst3::Steinberg::*;
 use vst3::{Class, ComPtr, ComWrapper, Interface};
@@ -164,19 +164,24 @@ fn text(s: &[TChar]) -> String {
 
 impl Plugin {
     fn open() -> Plugin {
+        Plugin::open_as(&ID)
+    }
+    fn open_as(id: &TUID) -> Plugin {
         unsafe {
             let factory = ComPtr::from_raw(GetPluginFactory()).unwrap();
-            assert_eq!(factory.countClasses(), 1);
             let mut p = null_mut();
             let iid = IComponent::IID;
-            assert_eq!(factory.createInstance(ID.as_ptr(), iid.as_ptr() as FIDString, &mut p), kResultOk);
+            assert_eq!(factory.createInstance(id.as_ptr(), iid.as_ptr() as FIDString, &mut p), kResultOk);
             let whole = ComPtr::from_raw(p as *mut IComponent).unwrap();
             assert_eq!(whole.initialize(null_mut()), kResultOk);
             Plugin { sound: whole.cast().unwrap(), knobs: whole.cast().unwrap(), units: whole.cast().unwrap(), whole }
         }
     }
     fn ready() -> Plugin {
-        let p = Plugin::open();
+        Plugin::ready_as(&ID)
+    }
+    fn ready_as(id: &TUID) -> Plugin {
+        let p = Plugin::open_as(id);
         let mut s = ProcessSetup { processMode: 0, symbolicSampleSize: 0, maxSamplesPerBlock: 512, sampleRate: RATE };
         unsafe {
             assert_eq!(p.sound.setupProcessing(&mut s), kResultOk);
@@ -253,6 +258,81 @@ impl Drop for Plugin {
             assert_eq!(self.whole.terminate(), kResultOk);
         }
     }
+}
+
+#[test]
+fn all_instruments_are_on_the_list() {
+    let factory = unsafe { ComPtr::from_raw(GetPluginFactory()).unwrap() }.cast::<IPluginFactory3>().unwrap();
+    let mut names = std::collections::BTreeSet::new();
+    unsafe {
+        let n = factory.countClasses();
+        assert!(n > 60 && n as usize == offers().len());
+        for (i, o) in offers().iter().enumerate() {
+            let (mut a, mut b, mut c) = std::mem::zeroed::<(PClassInfo, PClassInfo2, PClassInfoW)>();
+            assert_eq!(factory.getClassInfo(i as i32, &mut a), kResultOk);
+            assert_eq!(factory.getClassInfo2(i as i32, &mut b), kResultOk);
+            assert_eq!(factory.getClassInfoUnicode(i as i32, &mut c), kResultOk);
+            assert!(a.cid == o.id && b.cid == o.id && c.cid == o.id);
+            let said = std::ffi::CStr::from_ptr(b.name.as_ptr()).to_str().unwrap();
+            assert_eq!((said, text(&c.name)), (o.name.as_str(), o.name.clone()));
+            assert!(std::ffi::CStr::from_ptr(b.subCategories.as_ptr()).to_str().unwrap().starts_with("Instrument|"));
+            assert!(names.insert(said.to_string()), "two are called {said}");
+        }
+        let mut none = std::mem::zeroed::<PClassInfo>();
+        assert!([-1, n].iter().all(|i| factory.getClassInfo(*i, &mut none) != kResultOk));
+    }
+    assert!(["innards prism", "innards grand", "innards studio kit"].iter().all(|n| names.contains(*n)), "{names:?}");
+}
+
+/// Each of them, a few at a time, as some take a while.
+fn each_plays_and_is_kept(part: usize) {
+    for o in offers().iter().skip(part).step_by(4) {
+        let p = Plugin::ready_as(&o.id);
+        // Some hum or hiss a little, as what they are made after does.
+        let rest = p.loud(200);
+        if rest > 0.0 {
+            eprintln!("{} at rest: {:.0} dB", o.name, 20.0 * rest.log10());
+        }
+        assert!(rest < 1e-3, "{} sounds by itself: {rest}", o.name);
+        let keys = [36, 48, 60];
+        let mut loudest: f32 = 0.0;
+        for k in keys {
+            let (first, asked) = p.play(512, &[(k, 0.8, 0)], &[]);
+            assert_eq!(asked, 0, "{} asked for memory while it played", o.name);
+            loudest = first.iter().flatten().fold(loudest, |m, x| m.max(x.abs())).max(p.loud(60));
+            p.play(512, &[(k, 0.0, 0)], &[]);
+        }
+        assert!((0.01..4.0).contains(&loudest), "{}: {loudest}", o.name);
+        // The first knob that it lets others see.
+        let id = p.info().iter().find(|i| i.flags & ParameterInfo_::ParameterFlags_::kCanAutomate as i32 != 0).unwrap().id;
+        p.set(id, 0.75);
+        p.play(512, &[], &[(id, 0, 0.75)]);
+        let (at, kept) = (p.value(id), p.save());
+        assert!(kept.len() < 20_000, "{} keeps {} bytes of what everybody has", o.name, kept.len());
+        let q = Plugin::ready_as(&o.id);
+        assert_eq!(q.restore(&kept), kResultOk, "{}", o.name);
+        let title = text(&p.info().iter().find(|i| i.id == id).unwrap().title);
+        assert_eq!((q.written(id, q.value(id)), String::from_utf8_lossy(&q.save()).into_owned()), (p.written(id, at), String::from_utf8_lossy(&kept).into_owned()), "{}: {title}, {at} became {}", o.name, q.value(id));
+        q.play(512, &[(48, 0.8, 0)], &[]);
+        assert!(q.loud(60) > 0.003, "{} is silent after it was opened again", o.name);
+    }
+}
+
+#[test]
+fn each_plays_and_is_kept_1() {
+    each_plays_and_is_kept(0);
+}
+#[test]
+fn each_plays_and_is_kept_2() {
+    each_plays_and_is_kept(1);
+}
+#[test]
+fn each_plays_and_is_kept_3() {
+    each_plays_and_is_kept(2);
+}
+#[test]
+fn each_plays_and_is_kept_4() {
+    each_plays_and_is_kept(3);
 }
 
 #[test]
@@ -436,6 +516,7 @@ fn its_own_window() {
     use innards_plugin::player::Kind;
     use innards_ui::Headless;
     use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
     // Where the knob is: in the same panel without a window.
@@ -500,6 +581,13 @@ fn its_own_window() {
                 SendMessageW(child, msg, 0, y << 16 | x & 0xffff);
                 wait(60);
             };
+            // Painted by hand, it can be read back like any other window.
+            if std::env::var_os("INNARDS_PAINT").is_some() {
+                let dc = GetDC(child);
+                let seen: std::collections::HashSet<u32> = (0..r.right).step_by(9).flat_map(|x| (0..r.bottom).step_by(9).map(move |y| GetPixel(dc, x, y))).collect();
+                ReleaseDC(child, dc);
+                assert!(seen.len() > 50, "the window stays empty: {seen:?}");
+            }
             mouse(WM_MOUSEMOVE, 0.0);
             mouse(WM_LBUTTONDOWN, 0.0);
             let way = if round == 0 { 1.0 } else { -1.0 };

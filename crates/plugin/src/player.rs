@@ -39,6 +39,8 @@ pub struct Kind {
     /// Its id in innards.
     pub device: &'static str,
     pub patch: Arc<Patch>,
+    /// Sounds that it came with.
+    pub samples: SamplePool,
     /// In the order of the front panel.
     pub knobs: Vec<Knob>,
     pub sections: Vec<String>,
@@ -59,7 +61,15 @@ impl Kind {
         let def = innards_devices::find(device).ok_or("no such instrument")?;
         let patch = innards_devices::patch(device).ok_or("no such instrument")?;
         let voice = patch.meta.voice.unwrap_or_default();
-        let (host, _) = Host::new(&patch, CompileOptions::new(sample_rate, 1), voice).map_err(|e| e.0)?;
+        let (mut names, mut samples) = (Vec::new(), SamplePool::default());
+        mentioned(&patch, &mut names);
+        for n in names {
+            if let Some(s) = innards_content::factory::get(&n) {
+                samples.insert(n, s);
+            }
+        }
+        let options = CompileOptions { samples: samples.clone(), ..CompileOptions::new(sample_rate, 1) };
+        let (host, _) = Host::new(&patch, options, voice).map_err(|e| e.0)?;
         let meta = &patch.meta.sections;
         let place = |name: &str| {
             let of = |s: &innards_engine::Section| s.params.iter().position(|p| p == name);
@@ -71,7 +81,7 @@ impl Kind {
         knobs.sort_by_key(|k| (place(&k.spec.name).unwrap_or((usize::MAX, 0)), k.spec.name.clone()));
         let (latency, tail) = (host.latency(), host.info().doze);
         let sections = meta.iter().map(|s| s.title.clone()).collect();
-        Ok(Kind { device, knobs, sections, presets: (def.presets)(), voice, latency, tail, patch })
+        Ok(Kind { device, samples, knobs, sections, presets: (def.presets)(), voice, latency, tail, patch })
     }
 
     pub fn knob(&self, id: u32) -> Option<usize> {
@@ -97,7 +107,7 @@ pub struct Inside {
 
 impl Inside {
     pub fn stock(kind: &Kind) -> Self {
-        Self { patch: kind.patch.clone(), knobs: BTreeMap::new(), spares: vec![None; SPARES], samples: SamplePool::default() }
+        Self { patch: kind.patch.clone(), knobs: BTreeMap::new(), spares: vec![None; SPARES], samples: kind.samples.clone() }
     }
 
     /// Nothing to tell apart. Where a spare knob is in charge it counts, and
@@ -534,7 +544,7 @@ impl Desk {
         let (mut patch, mut samples) = (self.inside.patch.clone(), self.inside.samples.clone());
         let mut lost = false;
         if self.wiring() != wiring {
-            (patch, samples) = (self.kind.patch.clone(), SamplePool::default());
+            (patch, samples) = (self.kind.patch.clone(), self.kind.samples.clone());
             if !wiring.is_empty() {
                 match read_wiring(wiring) {
                     Ok(w) => (patch, samples) = w,

@@ -12,8 +12,8 @@ use innards_ui::Waker;
 
 use crate::desk::Desk;
 
-/// What programs know it by.
-pub const NAME: &str = "innards prism";
+/// One of the instruments in it, as other programs call it.
+pub const ONE: &str = "innards prism";
 /// The folder that is the plugin.
 pub const FOLDER: &str = "innards.vst3";
 /// A file in it that says which version it is.
@@ -326,7 +326,7 @@ impl Desk {
         self.plugin.working = None;
         self.plugin.look();
         match (job, done) {
-            (Job::Install, Ok(())) => self.notice(format!("Have your music program look for new plugins, then pick “{NAME}”")),
+            (Job::Install, Ok(())) => self.notice(format!("Have your music program look for new plugins, then pick an instrument, such as “{ONE}”")),
             (Job::Remove, Ok(())) => self.notice("The plugin is gone. Songs that use it keep what they know about it"),
             (_, Err(e)) => self.complain(format!("The plugin is as it was: {e}")),
         }

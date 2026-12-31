@@ -1,9 +1,12 @@
 # An instrument inside other music programs
 
-`crates/plugin` takes one instrument of innards, prism, to other programs as a
-plugin: as a VST3, the kind that Windows programs use and many on a Mac. It has a
+`crates/plugin` takes the instruments of innards to other programs as a plugin: as
+a VST3, the kind that Windows programs use and many on a Mac. It is one library, and
+each instrument in it has an entry of its own on the list of the other program. All
+devices that play from keys alone are there by themselves, see `offers` in `vst3.rs`:
+nothing has to be done for a new one, except `keep` in `tests/promise.rs`. Each has a
 window with the front panel, drawn by innards itself, and behind it the wiring.
-There is also a trial of the same as an Audio Unit, the kind that macOS brings. It
+There is also a trial with prism as an Audio Unit, the kind that macOS brings. It
 has no window yet, so nobody gets it.
 
 ## How people get it
@@ -50,14 +53,14 @@ A plugin that was only just copied may take macOS some seconds to notice.
 Songs in other programs rely on it, so `tests/promise.rs` holds on to it with files
 from the versions that are out there.
 
-* **The id** in `vst3.rs`. Every further instrument gets one of its own, in the same
-  library and the same folder.
+* **The ids** in `vst3.rs`. That of prism was drawn by lot; all others are made from
+  what the device is called in innards (`"kit.eight"`), so that must stay as well.
 * **The names of the knobs**: their numbers are made from them. And what the way from
   0 to 1 is on each.
 * **What a song keeps** has to be read for ever.
-* **The wiring of prism.** Songs that didn't change it don't have it in them, only the
-  version they are from. If prism ever changes, `Desk::restore` has to bring back the
-  old wiring for songs from before.
+* **The wiring of the instruments.** Songs that didn't change it don't have it in them,
+  only the version they are from. If one ever changes, `Desk::restore` has to bring
+  back the old wiring for songs from before.
 
 ## The inside
 
@@ -102,12 +105,21 @@ the same views as in innards, with the sound of the moment in its cables. Esc or
   other defaults leaves old songs as they were.
 * The Audio Unit has the code of a trial, `tst1`. The real one needs another.
 
+## Under Wine
+
+There a window inside of another one can stay empty: with the driver of a real
+graphics card nothing arrives in it, and nobody is told. So under Wine the picture is
+drawn in memory, and `window/windows.rs` paints it into the window. The same happens on
+Windows if the window can't be drawn to, or if the variable `INNARDS_PAINT` is set.
+
 ## What is missing
+
+* Words for the voices, which sing vowels without them.
 
 * A window for the Audio Unit. It plays a wiring that was saved, but there is no
   way to change it.
 * The tempo of the song in the pictures: they run at 120.
-* Other instruments, and effects.
+* Effects, and those voices that need another track to listen to.
 * A try in Sonar and Reason. So far REAPER 7.86 has played the VST3. On a Mac:
   the window, a changed wiring, a spare knob that is automated, and all of that
   saved and opened again. On Linux with Wine: notes, pedal, automation, presets.

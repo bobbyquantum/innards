@@ -34,23 +34,30 @@ fn read_buffer(device: &wgpu::Device, buf: &wgpu::Buffer) -> Result<Vec<u8>> {
 pub struct Offscreen {
     pub renderer: Renderer,
     texture: Option<(wgpu::Texture, (u32, u32))>,
+    format: wgpu::TextureFormat,
 }
 
 impl Offscreen {
     pub fn new() -> Result<Self> {
-        Self::fed_by(None)
+        Self::fed_by(None, wgpu::TextureFormat::Rgba8Unorm)
+    }
+
+    /// Blue comes first in its pixels, as Windows has it.
+    pub fn blue_first() -> Result<Self> {
+        Self::fed_by(None, wgpu::TextureFormat::Bgra8Unorm)
     }
 
     /// `None`: as the device can.
-    fn fed_by(feed: Option<Feed>) -> Result<Self> {
+    fn fed_by(feed: Option<Feed>, format: wgpu::TextureFormat) -> Result<Self> {
         let mut with = wgpu::InstanceDescriptor::new_without_display_handle();
         with.backends = backends();
         let instance = wgpu::Instance::new(with);
         let (_, device, queue) = pollster::block_on(open_device(&instance, None))?;
         let feed = feed.unwrap_or(Feed::of(&device));
         Ok(Self {
-            renderer: Renderer::fed_by(feed, device, queue, wgpu::TextureFormat::Rgba8Unorm),
+            renderer: Renderer::fed_by(feed, device, queue, format),
             texture: None,
+            format,
         })
     }
 
@@ -63,8 +70,7 @@ impl Offscreen {
     pub fn draw(&mut self, p: &mut Painter, size: (u32, u32)) {
         if self.texture.as_ref().is_none_or(|(_, s)| *s != size) {
             let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
-            let format = wgpu::TextureFormat::Rgba8Unorm;
-            self.texture = Some((texture(&self.renderer.device, size, format, usage), size));
+            self.texture = Some((texture(&self.renderer.device, size, self.format, usage), size));
         }
         if let Some((t, _)) = &self.texture {
             let view = t.create_view(&Default::default());
@@ -72,7 +78,7 @@ impl Offscreen {
         }
     }
 
-    /// Draw a frame and return tightly packed RGBA pixels.
+    /// Draw a frame and return its pixels, tightly packed.
     pub fn pixels(&mut self, p: &mut Painter, size: (u32, u32)) -> Result<Vec<u8>> {
         self.draw(p, size);
         let (w, h) = size;
@@ -165,6 +171,17 @@ mod tests {
         p.with_layer(5, |p| p.frosted(rect(100.0, 90.0, 260.0, 220.0), 12.0, rgb(0x1a1a33).alpha(0.4), blue));
     }
 
+    #[test]
+    fn blue_can_come_first() {
+        let picture = |mut o: Offscreen| {
+            let mut p = Painter::new().expect("fonts");
+            draw(&mut p, 10);
+            o.pixels(&mut p, SIZE).expect("a picture")
+        };
+        let (a, b) = (picture(Offscreen::new().unwrap()), picture(Offscreen::blue_first().unwrap()));
+        assert!(a.chunks(4).zip(b.chunks(4)).all(|(a, b)| [a[2], a[1], a[0], a[3]] == b));
+    }
+
     /// WebGL2 gets its lists from textures. That shows nowhere on a computer
     /// that has WebGPU, so somebody has to look.
     #[test]
@@ -172,7 +189,7 @@ mod tests {
         for many in [10, 30_000] {
             let picture = |feed| {
                 let mut p = Painter::new().expect("fonts");
-                let mut o = Offscreen::fed_by(Some(feed)).expect("graphics");
+                let mut o = Offscreen::fed_by(Some(feed), wgpu::TextureFormat::Rgba8Unorm).expect("graphics");
                 // The second picture has the lists in their new places.
                 draw(&mut p, 10);
                 o.draw(&mut p, SIZE);

@@ -2,8 +2,9 @@
 //! a window of its own.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::ffi::{CStr, c_void};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use innards_ui::{Vec2, ui::Event, vec2};
 use vst3::Class;
@@ -13,7 +14,7 @@ use innards::library::Library;
 use innards_ui::ui::{Key, Mods};
 
 use crate::face::{Face, size_of};
-use crate::vst3::{Core, Link, safely, to};
+use crate::vst3::{Core, Link, lock, safely, to};
 use crate::window::{Keys, Window, key_event};
 
 /// Systems that there is a window for.
@@ -37,8 +38,10 @@ pub(crate) struct View {
 impl View {
     pub fn new(core: Arc<Core>) -> Option<View> {
         // It takes a moment, and is the same every time.
-        static FULL: OnceLock<Option<Vec2>> = OnceLock::new();
-        let full = (*FULL.get_or_init(|| size_of(core.kind)))?;
+        static FULL: Mutex<BTreeMap<&str, Vec2>> = Mutex::new(BTreeMap::new());
+        let known = lock(&FULL).get(core.kind.device).copied();
+        let full = known.or_else(|| size_of(core.kind))?;
+        lock(&FULL).insert(core.kind.device, full);
         Some(View { core, full, size: Cell::new((full.x as i32, full.y as i32)), scale: Cell::new(1.0), window: RefCell::new(None) })
     }
 

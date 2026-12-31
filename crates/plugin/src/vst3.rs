@@ -8,6 +8,7 @@
 // Mac, so what looks needless on one is needed on the other.
 #![allow(non_snake_case, non_upper_case_globals, clippy::unnecessary_cast)]
 
+use std::collections::BTreeMap;
 use std::ffi::{CStr, c_char, c_void};
 use std::ops::Deref;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -26,13 +27,11 @@ use crate::face::{Look, Owner};
 use crate::player::{Desk, Hands, Inside, Kind, Panel, fitting};
 use crate::view::{HAS_WINDOW, View};
 
-/// Songs in other programs find the plugin by this. It must never change. The
-/// trial before 0.9.5 had another one.
+/// Songs in other programs find prism by this. It must never change. The trial
+/// before 0.9.5 had another one.
 pub const ID: TUID = uid(0x0ADB_8723, 0xFB04_454F, 0x870E_2E19, 0xDD99_CE2D);
-pub const NAME: &str = innards::plugin::NAME;
 const MAKER: &str = "innards";
 const PAGE: &str = "https://innards.quantum.observer";
-const DEVICE: &str = "prism";
 const RATES: std::ops::RangeInclusive<f64> = 8_000.0..=384_000.0;
 
 /// What a song keeps of it begins like this, followed by how long it is.
@@ -60,9 +59,58 @@ const SPARE: u32 = 0x6963_0100;
 /// The one list of presets.
 const LIST: i32 = 1;
 
-fn kind() -> Option<&'static Arc<Kind>> {
-    static KIND: OnceLock<Option<Arc<Kind>>> = OnceLock::new();
-    KIND.get_or_init(|| Kind::new(DEVICE, 44_100.0).ok().map(Arc::new)).as_ref()
+/// An instrument as other programs list it.
+pub struct Offer {
+    /// Its id in innards.
+    pub device: &'static str,
+    pub id: TUID,
+    pub name: String,
+    /// Where it belongs, in words that VST3 knows.
+    sort: &'static str,
+}
+
+/// The other instruments have the first half in common with prism. The second
+/// is made from their id in innards, which never changes either.
+const fn id_of(device: &str) -> TUID {
+    // FNV-1a.
+    let (name, mut h, mut i) = (device.as_bytes(), 0xcbf2_9ce4_8422_2325u64, 0);
+    while i < name.len() {
+        h = (h ^ name[i] as u64).wrapping_mul(0x0100_0000_01b3);
+        i += 1;
+    }
+    uid(0x0ADB_8723, 0xFB04_454F, (h >> 32) as u32, h as u32)
+}
+
+/// Everything that plays from keys alone. Other programs ask for this while
+/// they start, so nothing is made ready to play here.
+pub fn offers() -> &'static [Offer] {
+    static ALL: OnceLock<Vec<Offer>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let all = innards_devices::devices().filter_map(|d| {
+            let p = innards_devices::patch(d.id).filter(|p| p.inputs.is_empty())?;
+            let sort = match p.meta.category.as_str() {
+                "drums" => "Instrument|Drum",
+                "keys" => "Instrument|Piano",
+                "sampler" => "Instrument|Sampler",
+                _ => "Instrument|Synth",
+            };
+            let id = if d.id == "prism" { ID } else { id_of(d.id) };
+            Some(Offer { device: d.id, id, name: format!("{MAKER} {}", p.name.to_lowercase()), sort })
+        });
+        all.collect()
+    })
+}
+
+/// What there is to know about an instrument; the first time it takes up to a
+/// second or so, as long as its sounds take to make.
+fn kind(device: &'static str) -> Option<&'static Arc<Kind>> {
+    static KNOWN: Mutex<BTreeMap<&str, &Arc<Kind>>> = Mutex::new(BTreeMap::new());
+    let mut known = lock(&KNOWN);
+    if !known.contains_key(device) {
+        let new = Kind::new(device, 44_100.0).ok()?;
+        known.insert(device, Box::leak(Box::new(Arc::new(new))));
+    }
+    known.get(device).copied()
 }
 
 /// Behind the lock of those who aren't in a hurry.
@@ -111,7 +159,7 @@ struct Host(ComPtr<IComponentHandler>);
 // away; the lock is there because Rust can't know that.
 unsafe impl Send for Host {}
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -1140,9 +1188,12 @@ impl Class for Factory {
 }
 
 const CATEGORY: &str = "Audio Module Class";
-const SORT: &str = "Instrument|Synth";
 const SDK: &str = "VST 3.8.0";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn nth(index: i32) -> Result<&'static Offer, tresult> {
+    usize::try_from(index).ok().and_then(|i| offers().get(i)).ok_or(kInvalidArgument)
+}
 
 impl IPluginFactoryTrait for Factory {
     unsafe fn getFactoryInfo(&self, out: *mut PFactoryInfo) -> tresult {
@@ -1157,16 +1208,16 @@ impl IPluginFactoryTrait for Factory {
     }
 
     unsafe fn countClasses(&self) -> i32 {
-        1
+        catch_unwind(|| offers().len() as i32).unwrap_or(0)
     }
 
     unsafe fn getClassInfo(&self, index: i32, out: *mut PClassInfo) -> tresult {
         safely(|| {
-            let c = unsafe { to(out) }.ok().filter(|_| index == 0).ok_or(kInvalidArgument)?;
-            c.cid = ID;
+            let (c, o) = (unsafe { to(out) }?, nth(index)?);
+            c.cid = o.id;
             c.cardinality = PClassInfo_::ClassCardinality_::kManyInstances as i32;
             narrow(CATEGORY, &mut c.category);
-            narrow(NAME, &mut c.name);
+            narrow(&o.name, &mut c.name);
             Ok(())
         })
     }
@@ -1176,10 +1227,12 @@ impl IPluginFactoryTrait for Factory {
             let out = unsafe { to(out) }?;
             *out = null_mut();
             // SAFETY: both are ids, although they are called strings.
-            if class.is_null() || interface.is_null() || unsafe { *(class as *const TUID) } != ID {
+            if class.is_null() || interface.is_null() {
                 return Err(kInvalidArgument);
             }
-            let new = ComWrapper::new(Instrument(Arc::new(Core::new(kind().ok_or(kInternalError)?))));
+            let class = unsafe { *(class as *const TUID) };
+            let offer = offers().iter().find(|o| o.id == class).ok_or(kInvalidArgument)?;
+            let new = ComWrapper::new(Instrument(Arc::new(Core::new(kind(offer.device).ok_or(kInternalError)?))));
             let new = new.to_com_ptr::<FUnknown>().ok_or(kInternalError)?;
             // SAFETY: it was only just made.
             match unsafe { ((*(*new.as_ptr()).vtbl).queryInterface)(new.as_ptr(), interface as *const TUID, out) } {
@@ -1193,13 +1246,13 @@ impl IPluginFactoryTrait for Factory {
 impl IPluginFactory2Trait for Factory {
     unsafe fn getClassInfo2(&self, index: i32, out: *mut PClassInfo2) -> tresult {
         safely(|| {
-            let c = unsafe { to(out) }.ok().filter(|_| index == 0).ok_or(kInvalidArgument)?;
-            c.cid = ID;
+            let (c, o) = (unsafe { to(out) }?, nth(index)?);
+            c.cid = o.id;
             c.cardinality = PClassInfo_::ClassCardinality_::kManyInstances as i32;
             c.classFlags = 0;
             narrow(CATEGORY, &mut c.category);
-            narrow(NAME, &mut c.name);
-            narrow(SORT, &mut c.subCategories);
+            narrow(&o.name, &mut c.name);
+            narrow(o.sort, &mut c.subCategories);
             narrow(MAKER, &mut c.vendor);
             narrow(VERSION, &mut c.version);
             narrow(SDK, &mut c.sdkVersion);
@@ -1211,13 +1264,13 @@ impl IPluginFactory2Trait for Factory {
 impl IPluginFactory3Trait for Factory {
     unsafe fn getClassInfoUnicode(&self, index: i32, out: *mut PClassInfoW) -> tresult {
         safely(|| {
-            let c = unsafe { to(out) }.ok().filter(|_| index == 0).ok_or(kInvalidArgument)?;
-            c.cid = ID;
+            let (c, o) = (unsafe { to(out) }?, nth(index)?);
+            c.cid = o.id;
             c.cardinality = PClassInfo_::ClassCardinality_::kManyInstances as i32;
             c.classFlags = 0;
             narrow(CATEGORY, &mut c.category);
-            narrow(SORT, &mut c.subCategories);
-            wide(NAME, &mut c.name);
+            narrow(o.sort, &mut c.subCategories);
+            wide(&o.name, &mut c.name);
             wide(MAKER, &mut c.vendor);
             wide(VERSION, &mut c.version);
             wide(SDK, &mut c.sdkVersion);

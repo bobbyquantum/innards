@@ -36,6 +36,10 @@ jobs:
       - uses: actions/checkout@v4
       # Neither of these two is among those that `cargo test` takes by itself.
       - run: cargo test --locked --release --no-fail-fast -p innards-plugin -p innards-pack
+      # The window as under Wine, where the picture is painted by hand.
+      - run: cargo test --locked --release -p innards-plugin --test vst3 its_own_window
+        env:
+          INNARDS_PAINT: 1
       - run: cargo clippy --locked --release --all-targets -p innards-plugin -p innards-pack -- -A clippy::chunks_exact_to_as_chunks
       - run: cargo web plugin
       - uses: actions/upload-artifact@v4
@@ -126,7 +130,7 @@ jobs:
           # It has no terminal of its own, so PowerShell only waits if it is asked to.
           function Try-It { $p = Start-Process $exe -ArgumentList $args -Wait -PassThru -NoNewWindow -RedirectStandardError out/look/said.txt; Get-Content out/look/said.txt; "$args -> $($p.ExitCode)"; if ($p.ExitCode) { $script:bad = 1 } }
           Try-It shot home out/look/home.png --size 1200x750
-          Try-It shot home out/look/settings.png --size 1200x800 --do key:cmd+, --do wait:0.6
+          Try-It shot home out/look/settings.png --size 1200x800 --do 'key:cmd+,' --do wait:0.6
           Try-It shot song out/look/song.png --demo mouths --size 1200x750
           Try-It shot patch out/look/patch.png --demo synthwave --size 1200x750
           Try-It render synthwave out/look/synthwave.wav
