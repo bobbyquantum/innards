@@ -116,11 +116,12 @@ itself, or if the variable `INNARDS_PAINT` is set.
 ## What is missing
 
 * Words for the voices, which sing vowels without them.
-
 * A window for the Audio Unit. It plays a wiring that was saved, but there is no
   way to change it.
 * The tempo of the song in the pictures: they run at 120.
 * Effects, and those voices that need another track to listen to.
 * A try in Sonar and Reason. So far REAPER 7.86 has played the VST3. On a Mac:
   the window, a changed wiring, a spare knob that is automated, and all of that
-  saved and opened again. On Linux with Wine: notes, pedal, automation, presets.
+  saved and opened again. On Linux with
+  Wine: the window and its wiring, with an NVIDIA card, too; notes, pedal, automation,
+  presets.

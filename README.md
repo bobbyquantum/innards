@@ -26,7 +26,7 @@ What it can't do there is in [docs/WEB.md](docs/WEB.md#what-is-different-from-th
 **On a Mac** with Apple silicon (M1 or later) and macOS 11 or later. On an Intel
 Mac, use the page in a browser.
 
-1. Download `innards-0.9.4.dmg` from the
+1. Download `innards-0.9.5.dmg` from the
    [latest release](https://github.com/BobbyQuantum/innards/releases/latest), open it and drag innards into Applications.
 2. Open innards. If the image wasn't signed with a paid Apple account, macOS says
    that it can't check it, and only offers to throw it away. Press *Done*.
@@ -46,6 +46,8 @@ it on the icon in the Dock. If innards ever fails to start, `Library/Logs/innard
    protected your PC. Press *More info*, then *Run anyway*.
 3. If you like, press *Open here* in the settings. Then a double-click on a song or
    a transplant opens it.
+
+If it ever fails to start, `%APPDATA%\innards\innards.log` says why.
 
 **In other music programs**: *Plugin* in the settings of innards puts its
 instruments where programs that take VST3 look for them: “innards prism”, “innards
@@ -171,14 +173,16 @@ sounds come from this program, including the samples and the singers.
 | undo / redo | `⌘Z` / `⇧⌘Z` | visualiser | `⇧⌘F` |
 | hear yourself through a track | `⇧H` | all keys | `?` |
 
-`⌘K` finds every command, device, sound and song by name.
+`⌘K` finds every command, device, sound and song by name. On Windows it is `Ctrl`
+instead of `⌘`.
 
 ## Where things are kept
 
 A song is one file in `Music/innards` with everything in it: the notes, the wiring
 of every device and your own sounds. It is a zip file with one readable text file
 plus WAV files, so it can be looked into without innards, too.
-Your own devices and unsaved work live in `Library/Application Support/innards`.
+Your own devices and unsaved work live in `Library/Application Support/innards`, on
+Windows in `%APPDATA%\innards`.
 Unsaved work is copied every 15 seconds and offered again after a crash.
 
 A song you save today opens in every later version and sounds the same. How that
@@ -272,6 +276,7 @@ and save it under a new name. In code: [docs/DEVICES.md](docs/DEVICES.md).
 | `content` | samples and demo songs, all made by code |
 | `ui` | the interface toolkit, drawn on the GPU |
 | `app` | the studio itself |
+| `plugin` | the instruments for other music programs |
 
 Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first, then
 [docs/DESIGN.md](docs/DESIGN.md) for how it should look and feel.
