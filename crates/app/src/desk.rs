@@ -322,6 +322,8 @@ pub struct Desk {
     /// What this version brought.
     pub news: crate::news::News,
     pub updates: crate::updates::Updates,
+    #[cfg(not(target_family = "wasm"))]
+    pub plugin: crate::plugin::Plugin,
     /// There is no song around the one instrument in here, but another program.
     pub spares: Option<spares::Spares>,
     /// Goes last.
@@ -405,6 +407,8 @@ impl Desk {
             leftovers: Vec::new(),
             news: crate::news::News::look(&library),
             updates: Default::default(),
+            #[cfg(not(target_family = "wasm"))]
+            plugin: Default::default(),
             spares: None,
             scratch: None,
             searched: 0.0,
@@ -517,6 +521,8 @@ impl Desk {
     /// Call once per frame with the seconds since the last one.
     pub fn tick(&mut self, dt: f32) {
         self.studio.collect();
+        #[cfg(not(target_family = "wasm"))]
+        self.follow_plugin();
         for id in self.studio.crashed() {
             let name = self.p.device(id).map_or(String::new(), |d| d.1.name.clone());
             self.complain(format!("{name} ran into a bug and is switched off until it is changed"));

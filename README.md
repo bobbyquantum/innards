@@ -37,6 +37,20 @@ Mac, use the page in a browser.
 After that a double-click on a song or a transplant opens it, and so does dropping
 it on the icon in the Dock. If innards ever fails to start, `Library/Logs/innards.log` says why.
 
+**On Windows** 10 or later, on a processor from about 2013 or later (one with AVX2).
+
+1. Download `innards.exe` from the
+   [latest release](https://github.com/BobbyQuantum/innards/releases/latest) and put
+   it where you like. There is nothing to install.
+2. Open it. It isn't signed with a paid certificate, so Windows may say that it
+   protected your PC. Press *More info*, then *Run anyway*.
+
+**In other music programs**: *Plugin* in the settings of innards puts prism, one of
+its synths, where programs that take VST3 look for instruments. There it is called
+“innards prism”, with its wiring inside as here. Whoever wants only that finds a zip
+file with the latest release: put the folder in it into
+`C:\Program Files\Common Files\VST3`, or into `~/Library/Audio/Plug-Ins/VST3` on a Mac.
+
 *Check for updates* in the settings asks GitHub whether there is a newer version, and
 leads to it. innards never asks by itself.
 
@@ -46,10 +60,11 @@ leads to it. innards never asks by itself.
 cargo run --release      # innards itself
 cargo mac                # the app and its disk image, into out/mac/
 cargo web serve          # the page, at a local address
+cargo web windows        # on Windows: innards.exe, into out/windows/
 ```
 
 The first build takes a few minutes. Written in Rust for macOS on Apple
-silicon; other systems have never been tried, apart from browsers. How a version
+silicon and for Windows; Linux only runs the Windows version, with Wine. How a version
 goes out into the world is in [docs/RELEASE.md](docs/RELEASE.md).
 
 ## Start here

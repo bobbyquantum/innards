@@ -1,7 +1,7 @@
 # A release, step by step
 
-Everybody gets a version in three places: the page, the Mac app, and the source on
-GitHub. In this order, so that nothing is announced that isn't there yet.
+Everybody gets a version in four places: the page, the apps for Mac and Windows, and
+the source on GitHub. In this order, so that nothing is announced that isn't there yet.
 
 ## 1. Get it ready
 
@@ -52,7 +52,20 @@ asks again for the microphone. With a paid account at Apple that goes away:
 does macOS look at it closely; drag the app to Applications; double-click a song;
 drop one on the icon in the Dock; record a few seconds.
 
-## 3. The page
+## 3. Windows
+
+    git push origin HEAD:windows
+
+has GitHub build and test it on Windows. When all is well, take the files home:
+
+    gh run download RUN -n innards-windows -D out/windows
+    gh run download RUN -n innards-plugin -D out/plugin
+
+That is `innards.exe`, with the plugin in it, and the zip file with only the plugin.
+`cargo mac plugin` makes the same zip file for Macs. The commit has to be the one that
+the Mac app is built from: *What's new* in the settings names it.
+
+## 4. The page
 
     cargo web
     cargo web serve only 8140
@@ -70,11 +83,13 @@ browsers have put aside, they ask the server first. If the service worker itself
 blame, set `OFF = true` in `crates/web/page/offline.js` and publish that; every
 browser that comes back throws away what it kept. Songs stay where they are.
 
-## 4. GitHub
+## 5. GitHub
 
     git tag v1.2.3
     git push origin main v1.2.3
-    gh release create v1.2.3 out/mac/innards-1.2.3.dmg --title "innards 1.2.3" --notes-file notes.md
+    gh release create v1.2.3 out/mac/innards-1.2.3.dmg out/windows/innards.exe \
+      out/plugin/innards-plugin-1.2.3-mac.zip out/plugin/innards-plugin-1.2.3-windows.zip \
+      out/windows/licences.txt --title "innards 1.2.3" --notes-file notes.md
 
 *Check for updates* in the Mac app asks where `releases/latest` on GitHub leads to, and
 compares the number in the tag. So the tag is always `v1.2.3`, and a version that not

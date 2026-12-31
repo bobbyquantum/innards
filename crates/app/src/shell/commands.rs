@@ -50,6 +50,10 @@ impl Shell {
             self.desk.check_for_updates(ui.waker());
             self.dialogs.settings_open = true;
         }
+        #[cfg(not(target_family = "wasm"))]
+        if self.desk.plugin.is_here() && ui.command(app("Plugin for other music programs").icon(Icon::Settings)) {
+            self.dialogs.settings_open = true;
+        }
         if ui.command(app("Report an issue").icon(Icon::Warning)) {
             self.desk.visit(&links::report());
         }

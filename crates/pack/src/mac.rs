@@ -7,7 +7,7 @@ use std::{env, fs};
 
 use anyhow::{Result, ensure};
 
-use crate::{build_name, files, finder, icon, licences, remap, run, says_nothing_of_home};
+use crate::{build_name, files, finder, icon, licences, plugin, remap, run, says_nothing_of_home};
 
 /// The oldest macOS it runs on: the first one for Apple's own processors.
 pub const OLDEST: &str = "11.0";
@@ -65,6 +65,11 @@ pub fn build(root: &Path) -> Result<()> {
     icon::write(&fs::read_to_string(root.join("crates/web/page/icon.svg"))?, &resources.join("innards.icns"))?;
     fs::copy(root.join("LICENSE"), resources.join("LICENSE"))?;
     fs::write(resources.join("licences.txt"), licences::collect(root, "innards", targets[0])?)?;
+    // Signed before the app, which vouches for it. innards puts a copy where
+    // other music programs look for it.
+    let plugins = inside.join("PlugIns");
+    fs::create_dir_all(&plugins)?;
+    plugin::for_the_app(root, &plugins, &work)?;
     says_nothing_of_home(&files(&app)?)?;
 
     let signer = env::var(SIGN).ok().filter(|s| !s.is_empty());
@@ -110,7 +115,7 @@ fn other(target: &str) -> &str {
 }
 
 /// This Mac's own first, and the other one if Rust can build for it.
-fn targets() -> Vec<&'static str> {
+pub fn targets() -> Vec<&'static str> {
     let out = Command::new("rustc").args(["--print", "sysroot"]).output();
     let root = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
     let there = |t: &&str| Path::new(&root).join("lib/rustlib").join(t).join("lib").is_dir();

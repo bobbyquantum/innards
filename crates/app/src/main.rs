@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use innards::parts::nodeface;
-use innards::{Desk, Shell, cli, film, mishap, shot};
+use innards::{Desk, Shell, cli, film, mishap, plugin, shot};
 use innards_ui::{App, WindowOptions, run_window};
 
 /// A program with windows of its own has no terminal on Windows, not even if
@@ -50,6 +50,7 @@ fn start() -> Result<()> {
         ["midi", ..] => cli::midi(&args[1..]),
         ["rehearse", ..] => cli::rehearse(&args[1..]),
         ["shot", ..] => shot::command(&args[1..]),
+        ["plugin", word] => plugin::command(word),
         ["film", ..] => film::command(&args[1..]),
         [_, ..] if args.iter().all(|a| Path::new(a).exists()) => {
             // They are remembered, and the next start may be from elsewhere.
@@ -81,6 +82,7 @@ fn window(files: &[PathBuf]) -> Result<()> {
 fn run(begin: impl FnOnce(&mut Shell)) -> Result<()> {
     mishap::watched(|| {
         let mut shell = Shell::new(Desk::live());
+        shell.desk.mind_plugin();
         begin(&mut shell);
         nodeface::layouts::in_background();
         run_window(&mut shell, WindowOptions::default())

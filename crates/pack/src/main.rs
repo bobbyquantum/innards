@@ -9,6 +9,7 @@ mod licences;
 mod mac;
 mod plugin;
 mod serve;
+mod windows;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -33,12 +34,13 @@ fn main() -> Result<()> {
         ["serve", "only", port] => serve::serve(&dist, port.parse().context("a port is a number")?),
         ["mac"] => mac::build(&root),
         ["mac", "plugin"] => plugin::build(&root),
-        ["plugin"] => plugin::build_for_windows(&root),
+        ["plugin"] => plugin::build_for_windows(&root).map(|_| ()),
+        ["windows"] => windows::build(&root),
         ["mac", "icon"] => {
             let svg = fs::read_to_string(root.join("crates/web/page/icon.svg"))?;
             icon::write_for_windows(&svg, &root.join("crates/app/innards.ico"))
         }
-        _ => bail!("cargo mac                     build the app and its disk image into out/mac/\ncargo mac plugin              build the trial plugin into out/plugin/\ncargo web plugin              the same on Windows, as a VST3\ncargo mac icon                draw the icon for Windows again, after changing icon.svg\ncargo web                     build the page into dist/\ncargo web serve               build it and serve it on this computer\ncargo web serve only [port]   serve what was built before"),
+        _ => bail!("cargo mac                     build the app and its disk image into out/mac/\ncargo mac plugin              build the plugin into out/plugin/\ncargo web plugin              the same on Windows, as a VST3\ncargo web windows             on Windows: innards.exe with the plugin in it, into out/windows/\ncargo mac icon                draw the icon for Windows again, after changing icon.svg\ncargo web                     build the page into dist/\ncargo web serve               build it and serve it on this computer\ncargo web serve only [port]   serve what was built before"),
     }
 }
 

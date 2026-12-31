@@ -74,16 +74,30 @@ pub struct Writer<W> {
 
 impl<W: Write> Writer<W> {
     pub fn new(to: W) -> Self {
-        Self { to, at: 0, names: BTreeSet::new(), count: 0, list: Vec::new() }
+        Self::behind(to, 0)
+    }
+
+    /// Goes on in a file that has `at` bytes of something else already.
+    pub fn behind(to: W, at: u64) -> Self {
+        Self { to, at, names: BTreeSet::new(), count: 0, list: Vec::new() }
     }
 
     pub fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String> {
+        // Text gets a lot smaller.
+        self.put_with(name, data, name.ends_with(".ron").then_some(6))
+    }
+
+    /// As small as it gets, which takes a while.
+    pub fn put_packed(&mut self, name: &str, data: &[u8]) -> Result<(), String> {
+        self.put_with(name, data, Some(9))
+    }
+
+    fn put_with(&mut self, name: &str, data: &[u8], effort: Option<u8>) -> Result<(), String> {
         if data.len() as u64 >= LONG as u64 {
             return Err(TOO_MUCH.into());
         }
         let (whole, sum) = (data.len() as u32, checksum(data));
-        // Text gets a lot smaller.
-        let packed = name.ends_with(".ron").then(|| miniz_oxide::deflate::compress_to_vec(data, 6)).filter(|p| p.len() < data.len());
+        let packed = effort.map(|e| miniz_oxide::deflate::compress_to_vec(data, e)).filter(|p| p.len() < data.len());
         let packing = if packed.is_some() { 8 } else { 0 };
         self.add(name, packing, sum, whole, packed.as_deref().unwrap_or(data))
     }

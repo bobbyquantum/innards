@@ -44,6 +44,10 @@ fn main() {
     let to = PathBuf::from(env::var_os("OUT_DIR").expect("cargo says where")).join("innards.res");
     fs::write(&to, res).expect("a file for the linker");
     println!("cargo:rustc-link-arg-bins={}", to.display());
+    // Libraries of Windows come from Windows, and not from the folder that the
+    // program was downloaded to: there might be others of the same name, and
+    // sometimes it has the rights of an administrator.
+    println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
 }
 
 fn add(res: &mut Vec<u8>, kind: u16, id: u16, data: &[u8]) {

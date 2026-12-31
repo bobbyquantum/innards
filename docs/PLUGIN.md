@@ -1,31 +1,62 @@
 # An instrument inside other music programs
 
-A trial. `crates/plugin` takes one instrument of innards, prism, to other
-programs as a plugin: as an Audio Unit, the kind that macOS brings, and as a
-VST3, the kind that Windows programs use and many on a Mac.
-The VST3 has a window with the front panel, drawn by innards itself, and behind
-it the wiring. The Audio Unit has none yet: there the other program shows the
-knobs its own way.
+`crates/plugin` takes one instrument of innards, prism, to other programs as a
+plugin: as a VST3, the kind that Windows programs use and many on a Mac. It has a
+window with the front panel, drawn by innards itself, and behind it the wiring.
+There is also a trial of the same as an Audio Unit, the kind that macOS brings. It
+has no window yet, so nobody gets it.
 
-    cargo mac plugin
+## How people get it
 
-builds `out/plugin/innards-test.vst3`, which belongs into
-`~/Library/Audio/Plug-Ins/VST3`, and `out/plugin/innards-test.component`. Copy
-the latter into `~/Library/Audio/Plug-Ins/Components` and have Apple's checker
-look at it:
+innards brings it along. *Plugin* in the settings puts it where other programs look
+for one, says if it is from another version than innards itself, and removes it.
+
+| | where innards has it | where it goes |
+|---|---|---|
+| Mac | `innards.app/Contents/PlugIns/innards.vst3` | `~/Library/Audio/Plug-Ins/VST3` |
+| Windows | behind the end of `innards.exe`, as a zip file | `C:\Program Files\Common Files\VST3` |
+
+* On Windows that folder belongs to an administrator, so innards starts itself once
+  more, as `innards plugin install`, and Windows asks the user for permission. That
+  copy takes no other words, so nobody can have it write anything else. There is a
+  folder for one user alone, too, but not all programs look into it.
+* The new one is complete before the old one goes. On Windows that fails while a
+  music program has it open; then the old one stays, and innards says so.
+* `Contents/Resources/version.txt` in it is what innards compares.
+* For those who only want the plugin there is a zip file with the folder in it.
+* The code for all of this is `crates/app/src/plugin.rs`.
+
+## Building it
+
+    cargo mac              # the app, with the plugin in it
+    cargo mac plugin       # only the plugin: a folder and a zip file in out/plugin/
+    cargo web windows      # on Windows: innards.exe with the plugin in it
+    cargo web plugin       # on Windows: only the plugin
+
+GitHub does the latter two for the branch `windows` and has Steinberg's `validator`
+check the result: see `.github/workflows/windows.yml`.
+
+`cargo mac plugin` also builds the Audio Unit, `out/plugin/innards-test.component`.
+Copy it into `~/Library/Audio/Plug-Ins/Components` and have Apple's checker look at it:
 
     auval -v aumu tst1 Inrd
     auval -oop -v aumu tst1 Inrd     # in a process of its own
 
 A plugin that was only just copied may take macOS some seconds to notice.
 
-On Windows
+## What must stay as it is
 
-    cargo web plugin
+Songs in other programs rely on it, so `tests/promise.rs` holds on to it with files
+from the versions that are out there.
 
-builds `out/plugin/innards-test.vst3`, a folder that belongs into
-`C:\Program Files\Common Files\VST3`. GitHub does that for the branch `windows`
-and has Steinberg's `validator` check it: see `.github/workflows/windows.yml`.
+* **The id** in `vst3.rs`. Every further instrument gets one of its own, in the same
+  library and the same folder.
+* **The names of the knobs**: their numbers are made from them. And what the way from
+  0 to 1 is on each.
+* **What a song keeps** has to be read for ever.
+* **The wiring of prism.** Songs that didn't change it don't have it in them, only the
+  version they are from. If prism ever changes, `Desk::restore` has to bring back the
+  old wiring for songs from before.
 
 ## The inside
 
@@ -66,11 +97,9 @@ the same views as in innards, with the sound of the moment in its cables. Esc or
 
 * The thread that makes sound never waits and never asks for memory. If somebody
   resets the plugin at that very moment, one buffer is silent.
-* A knob is known by a number made from its name. Renaming a knob in innards
-  breaks its automation in other programs' songs.
 * All knobs are saved, also those at their default, so that a later innards with
   other defaults leaves old songs as they were.
-* The trial has its own code, `tst1`. The real one needs another.
+* The Audio Unit has the code of a trial, `tst1`. The real one needs another.
 
 ## What is missing
 

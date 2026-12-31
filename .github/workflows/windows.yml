@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo test --locked --release --no-fail-fast
 
-  # The trial of a plugin, and what Steinberg's own checker says about it.
+  # The plugin, and what Steinberg's own checker says about it.
   plugin:
     runs-on: windows-latest
     timeout-minutes: 45
@@ -41,7 +41,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: innards-plugin
-          path: out/plugin
+          path: out/plugin/*.zip
           retention-days: 14
       - name: Steinberg's validator
         run: |
@@ -61,21 +61,41 @@ jobs:
           name: validator
           path: out/validator
           retention-days: 14
-      - run: out/validator/validator.exe -e out/plugin/innards-test.vst3
+      - run: out/validator/validator.exe -e out/plugin/innards.vst3
 
   build:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - run: cargo build --locked --release -p innards --bin innards
-      - run: |
-          mkdir out/innards
-          copy target/release/innards.exe out/innards/
-          copy LICENSE out/innards/LICENSE.txt
+      # innards.exe with the plugin in it, into out/windows.
+      - run: cargo web windows
+      - name: The plugin goes where programs look for it, and away again
+        run: |
+          $exe = "out/windows/innards.exe"
+          $there = "$env:CommonProgramFiles/VST3/innards.vst3"
+          function Try-It { $p = Start-Process $exe -ArgumentList $args -Wait -PassThru -NoNewWindow; if ($p.ExitCode) { throw "$args -> $($p.ExitCode)" } }
+          Try-It plugin install
+          Try-It plugin install
+          Get-ChildItem $there -Recurse -File | Format-Table Length, FullName
+          Get-Content "$there/Contents/Resources/version.txt"
+          if (!(Test-Path "$there/Contents/x86_64-win/innards.vst3")) { throw "it isn't there" }
+          # Another program has it open.
+          Add-Type -Name K -Namespace W -MemberDefinition '[DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)] public static extern System.IntPtr LoadLibraryW(string f); [DllImport("kernel32")] public static extern bool FreeLibrary(System.IntPtr h);'
+          $open = [W.K]::LoadLibraryW((Resolve-Path "$there/Contents/x86_64-win/innards.vst3"))
+          if ($open -eq [System.IntPtr]::Zero) { throw "Windows doesn't open it" }
+          $p = Start-Process $exe -ArgumentList plugin, remove -Wait -PassThru -NoNewWindow
+          "while it is open: $($p.ExitCode)"
+          Get-ChildItem "$env:CommonProgramFiles/VST3" | Format-Table Name
+          if (!$p.ExitCode -and (Test-Path $there)) { throw "it said that it is gone" }
+          if ($p.ExitCode -and !(Test-Path "$there/Contents/Resources/version.txt")) { throw "only half of it is left" }
+          [void][W.K]::FreeLibrary($open)
+          Try-It plugin install
+          Try-It plugin remove
+          if (Test-Path $there) { throw "it is still there" }
       - name: What Explorer sees
         run: |
-          $exe = Resolve-Path out/innards/innards.exe
+          $exe = Resolve-Path out/windows/innards.exe
           (Get-Item $exe).VersionInfo | Format-List
           Add-Type -AssemblyName System.Drawing
           [System.Drawing.Icon]::ExtractAssociatedIcon($exe).ToBitmap().Save("$pwd/out/icon.png")
@@ -83,7 +103,7 @@ jobs:
         run: |
           mkdir out/look
           move out/icon.png out/look/
-          $exe = "target/release/innards.exe"
+          $exe = "out/windows/innards.exe"
           # It has no terminal of its own, so PowerShell only waits if it is asked to.
           function Try-It { $p = Start-Process $exe -ArgumentList $args -Wait -PassThru -NoNewWindow -RedirectStandardError out/look/said.txt; Get-Content out/look/said.txt; "$args -> $($p.ExitCode)"; if ($p.ExitCode) { $script:bad = 1 } }
           Try-It shot home out/look/home.png --size 1200x750
@@ -100,5 +120,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: innards-windows
-          path: out/innards
+          path: out/windows
           retention-days: 14

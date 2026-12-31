@@ -25,6 +25,8 @@ pub mod news;
 pub mod notes;
 pub mod packs;
 pub mod parts;
+#[cfg(not(target_family = "wasm"))]
+pub mod plugin;
 pub mod recovery;
 mod saving;
 pub mod shell;

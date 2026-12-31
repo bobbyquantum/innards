@@ -5,9 +5,10 @@ date, and one line for each thing worth knowing. Newest first.
 
 ## 0.9.5
 
-30 December 2026
+31 December 2026
 
 - **innards for Windows.** One program with everything in it, and nothing to install.
+- **Inside other music programs.** “Plugin” in the settings puts the synth prism where programs that take VST3 look for instruments. Double-click it there, and rewire it while your song plays.
 - **Zipped songs open.** A song or a pack inside another zip file opens as it is, so you can send one where only zip files are allowed.
 - **A video of your song.** `innards film` in a terminal makes a video of the visualiser with the sound of the song. It needs ffmpeg.
 

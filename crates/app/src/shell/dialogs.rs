@@ -506,9 +506,13 @@ impl Shell {
         let (mut sheet, mut again, mut news) = (false, false, false);
         #[cfg(target_family = "wasm")]
         let mut details = false;
+        #[cfg(target_family = "wasm")]
+        let more = 0.0;
+        #[cfg(not(target_family = "wasm"))]
+        let more = if desk.plugin.is_here() { 28.0 } else { 0.0 };
         // Nobody has letter keys on a phone.
         let letters = self.shape == super::small::Shape::Full;
-        ui.modal("Settings", vec2(560.0, if letters { 580.0 } else { 376.0 } + if innards_host::WEB { 84.0 } else { 28.0 }), &mut open, |ui, mut r| {
+        ui.modal("Settings", vec2(560.0, if letters { 580.0 } else { 376.0 } + if innards_host::WEB { 84.0 } else { 28.0 } + more), &mut open, |ui, mut r| {
             again = ui.command(Command::new("Close settings").shortcut("cmd+,").hidden());
             heading(ui, &mut r, "Sound");
             let ms = |frames: usize| frames as f32 / desk.studio.sample_rate() * 1000.0;
@@ -570,6 +574,10 @@ impl Shell {
             line(ui, &mut row, "innards", &crate::news::version());
             if !innards_host::WEB {
                 updates(ui, r.take_top(28.0), desk);
+            }
+            #[cfg(not(target_family = "wasm"))]
+            if desk.plugin.is_here() {
+                plugin(ui, r.take_top(28.0), desk);
             }
             let mut row = r.take_top(28.0);
             if Button::new("Report an issue").tip("Say what is wrong", "Opens a form on GitHub with this version filled in. Nothing is sent before you send it.").show(ui, row.take_right(120.0)).clicked {
@@ -737,7 +745,7 @@ fn updates(ui: &mut Ui, mut row: Rect, desk: &mut crate::Desk) {
     let at = row.take_right(150.0);
     if let Updates::Newer(v) = &desk.updates {
         let b = Button::new("Download").id("download update").primary();
-        let tip = format!("Opens the page of {v} on GitHub, with the disk image and what is new. Your songs stay where they are.");
+        let tip = format!("Opens the page of {v} on GitHub, with the program and what is new. Your songs stay where they are.");
         if b.tip("Get the new version", &tip).show(ui, at).clicked {
             desk.visit(links::LATEST);
         }
@@ -749,6 +757,40 @@ fn updates(ui: &mut Ui, mut row: Rect, desk: &mut crate::Desk) {
         }
     }
     line(ui, &mut row, "Updates", &desk.updates.text());
+}
+
+/// innards inside other music programs.
+#[cfg(not(target_family = "wasm"))]
+fn plugin(ui: &mut Ui, mut row: Rect, desk: &mut crate::Desk) {
+    use crate::plugin::{Job, There};
+    let there = desk.plugin.there().clone();
+    let idle = !desk.plugin.is_working();
+    let mut job = None;
+    if there != There::Ours {
+        let (name, about) = match there {
+            There::Nothing => ("Install", "An instrument for other music programs"),
+            _ => ("Update", "Put the one in that came with this innards"),
+        };
+        let tip = if cfg!(windows) {
+            "Puts a VST3 where they look for it, for which Windows asks your permission. Close them before."
+        } else {
+            "Puts a VST3 where they look for it."
+        };
+        if Button::new(name).id("install plugin").enabled(idle).tip(about, tip).show(ui, row.take_right(96.0)).clicked {
+            job = Some(Job::Install);
+        }
+        row.take_right(8.0);
+    }
+    if there != There::Nothing {
+        let b = Button::new("Remove").id("remove plugin").enabled(idle).tip("Take it away again", "Songs in other programs that use it stay as they are, but are silent there.");
+        if b.show(ui, row.take_right(96.0)).clicked {
+            job = Some(Job::Remove);
+        }
+    }
+    if let Some(j) = job {
+        desk.work_on_plugin(j, ui.waker());
+    }
+    line(ui, &mut row, "Plugin", &desk.plugin.text());
 }
 
 fn heading(ui: &mut Ui, r: &mut Rect, text: &str) {

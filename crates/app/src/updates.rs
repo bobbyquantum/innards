@@ -68,7 +68,7 @@ impl Updates {
 }
 
 /// `1.2.3`, and nothing else.
-fn number(v: &str) -> Option<[u32; 3]> {
+pub(crate) fn number(v: &str) -> Option<[u32; 3]> {
     let mut parts = v.split('.').map(|n| n.parse().ok());
     let n = [parts.next()??, parts.next()??, parts.next()??];
     parts.next().is_none().then_some(n)

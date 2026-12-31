@@ -442,6 +442,26 @@ fn a_newer_version_is_looked_for_when_somebody_asks() {
 }
 
 #[test]
+fn the_plugin_for_other_programs_is_in_the_settings() {
+    use crate::plugin::{Plugin, There};
+    let (mut shell, mut h) = home("plugin", 0);
+    let mut look = |there: Option<There>| {
+        shell.desk.plugin = there.map_or_else(Plugin::default, |t| Plugin::pretend("0.9.6 abc", t));
+        h.key("cmd+,").frame(&mut shell).wait(400).frame(&mut shell).wait(100).frame(&mut shell);
+        let on = ["Install", "Update", "Remove"].map(|n| h.find(n).is_some());
+        let (a, b, c) = (at(&h, "Check for updates"), at(&h, "Report an issue"), at(&h, "Keyboard shortcuts"));
+        assert!(b.y >= a.bottom() && c.y >= b.bottom(), "{a:?} {b:?} {c:?}");
+        h.key("escape").frame(&mut shell).wait(400).frame(&mut shell);
+        on
+    };
+    // Built without it, as for a test.
+    assert_eq!(look(None), [false; 3]);
+    assert_eq!(look(Some(There::Nothing)), [true, false, false]);
+    assert_eq!(look(Some(There::Ours)), [false, false, true]);
+    assert_eq!(look(Some(There::Other("0.9.5 fff".into()))), [false, true, true]);
+}
+
+#[test]
 fn following_is_switched_beside_the_transport() {
     for (w, h) in [(1440, 900), (1000, 640)] {
         let mut desk = Desk::offline();

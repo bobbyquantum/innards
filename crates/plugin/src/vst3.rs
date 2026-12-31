@@ -26,10 +26,10 @@ use crate::face::{Look, Owner};
 use crate::player::{Desk, Hands, Inside, Kind, Panel, fitting};
 use crate::view::{HAS_WINDOW, View};
 
-/// A trial has an id of its own, so that songs made with it don't get mixed up
-/// with the real one.
-pub const ID: TUID = uid(0x696E_6172, 0x6473_4170, 0x9D3C_51B7, 0x7473_7431);
-pub const NAME: &str = "innards: prism (test)";
+/// Songs in other programs find the plugin by this. It must never change. The
+/// trial before 0.9.5 had another one.
+pub const ID: TUID = uid(0x0ADB_8723, 0xFB04_454F, 0x870E_2E19, 0xDD99_CE2D);
+pub const NAME: &str = innards::plugin::NAME;
 const MAKER: &str = "innards";
 const PAGE: &str = "https://innards.quantum.observer";
 const DEVICE: &str = "prism";

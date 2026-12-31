@@ -36,8 +36,8 @@ const fn code(s: &[u8; 4]) -> u32 {
 
 /// An instrument that is played by notes.
 pub const TYPE: u32 = code(b"aumu");
-/// Songs in other programs find the plugin by these two. This one is a trial;
-/// the real one will need another.
+/// Songs in other programs find the plugin by these two. This one is a trial
+/// as long as it has no window; the real one will need another.
 pub const SUBTYPE: u32 = code(b"tst1");
 pub const MAKER: u32 = code(b"Inrd");
 pub const NAME: &str = "innards: prism (test)";

@@ -45,6 +45,66 @@ pub fn own_folder() -> PathBuf {
     home().join("Library/Application Support/innards")
 }
 
+/// Where programs on Windows put what others use, too. Asked from Windows
+/// itself: a variable could lead somewhere else.
+pub fn common_files() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        use windows_sys::Win32::System::Com::CoTaskMemFree;
+        use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramFilesCommon, SHGetKnownFolderPath};
+        let mut name = std::ptr::null_mut();
+        // SAFETY: the name ends with a zero, is only read before it is given
+        // back, and has to be given back even if there is none.
+        return unsafe {
+            let done = SHGetKnownFolderPath(&FOLDERID_ProgramFilesCommon, 0, std::ptr::null_mut(), &mut name);
+            let path = (done == 0 && !name.is_null()).then(|| {
+                let len = (0..).take_while(|i| *name.add(*i) != 0).count();
+                PathBuf::from(std::ffi::OsString::from_wide(std::slice::from_raw_parts(name, len)))
+            });
+            CoTaskMemFree(name.cast());
+            path
+        };
+    }
+    #[cfg(not(windows))]
+    None
+}
+
+/// Start this program once more with the rights of an administrator, which
+/// Windows asks the user for, and wait until it has ended.
+pub fn as_administrator(_args: &str) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::io::Error;
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
+        use windows_sys::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
+        let wide = |s: &std::ffi::OsStr| s.encode_wide().chain([0]).collect::<Vec<u16>>();
+        let (how, program, args) = (wide("runas".as_ref()), wide(std::env::current_exe()?.as_os_str()), wide(_args.as_ref()));
+        // SAFETY: only numbers and pointers, for which zero is allowed. The
+        // names live until the call is over.
+        return unsafe {
+            let mut what: SHELLEXECUTEINFOW = std::mem::zeroed();
+            what.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+            what.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+            (what.lpVerb, what.lpFile, what.lpParameters) = (how.as_ptr(), program.as_ptr(), args.as_ptr());
+            what.nShow = SW_HIDE;
+            if ShellExecuteExW(&mut what) == 0 {
+                return Err(Error::last_os_error());
+            }
+            if !what.hProcess.is_null() {
+                WaitForSingleObject(what.hProcess, INFINITE);
+                CloseHandle(what.hProcess);
+            }
+            Ok(())
+        };
+    }
+    #[cfg(not(windows))]
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
 /// `name` as a file can be called here, without the dots that would hide it.
 /// May be empty. Windows allows less than others.
 pub fn file_name(name: &str) -> String {
