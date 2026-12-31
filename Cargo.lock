@@ -1396,7 +1396,6 @@ dependencies = [
  "innards-devices",
  "innards-dsp",
  "innards-engine",
- "innards-host",
  "innards-song",
  "innards-ui",
  "objc2 0.6.5",
@@ -1433,6 +1432,7 @@ dependencies = [
  "pollster 1.0.3",
  "web-sys",
  "wgpu",
+ "windows-sys 0.61.2",
  "winit",
 ]
 

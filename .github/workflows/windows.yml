@@ -116,6 +116,33 @@ jobs:
           Try-It double-click off
           if (Test-Path "HKCU:/Software/Classes/.innards") { if ((Get-Item "HKCU:/Software/Classes/.innards").GetValue("")) { throw "Windows still knows it" } }
           Try-It double-click on
+      # Once drawn by the graphics, once painted by hand as where they can't.
+      - name: Something is in the window
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -Name W -Namespace U -MemberDefinition '[StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; } [DllImport("user32")] public static extern bool GetWindowRect(System.IntPtr h, out R r); [DllImport("user32")] public static extern bool SetForegroundWindow(System.IntPtr h); [DllImport("user32")] public static extern bool SetWindowPos(System.IntPtr h, System.IntPtr a, int x, int y, int w, int g, uint f);'
+          mkdir out/window | Out-Null
+          foreach ($how in "drawn", "painted") {
+            if ($how -eq "painted") { $env:INNARDS_PAINT = "1" }
+            $p = Start-Process (Resolve-Path out/windows/innards.exe).Path -PassThru
+            for ($i = 0; $i -lt 60 -and !$p.HasExited -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 500; $p.Refresh() }
+            Start-Sleep 8
+            if ($p.HasExited) { Get-Content "$env:APPDATA/innards/innards.log" -ErrorAction SilentlyContinue; throw "${how}: innards ended with $($p.ExitCode)" }
+            $h = $p.MainWindowHandle
+            [U.W]::SetWindowPos($h, [IntPtr]::new(-1), 0, 0, 1000, 700, 0x40) | Out-Null
+            [U.W]::SetForegroundWindow($h) | Out-Null
+            Start-Sleep 3
+            $r = New-Object U.W+R
+            [U.W]::GetWindowRect($h, [ref]$r) | Out-Null
+            $b = New-Object System.Drawing.Bitmap ($r.r - $r.l), ($r.b - $r.t)
+            [System.Drawing.Graphics]::FromImage($b).CopyFromScreen($r.l, $r.t, 0, 0, $b.Size)
+            $b.Save("$pwd/out/window/$how.png")
+            $seen = @{}
+            for ($x = 20; $x -lt $b.Width - 20; $x += 9) { for ($y = 60; $y -lt $b.Height - 20; $y += 9) { $seen[$b.GetPixel($x, $y).ToArgb()] = 1 } }
+            "${how}: $($p.MainWindowTitle), $($b.Size), $($seen.Count) colours"
+            Stop-Process -Id $p.Id -Force
+            if ($seen.Count -lt 50) { throw "${how}: the window is empty" }
+          }
       - name: What Explorer sees
         run: |
           $exe = Resolve-Path out/windows/innards.exe
@@ -126,6 +153,7 @@ jobs:
         run: |
           mkdir out/look
           move out/icon.png out/look/
+          move out/window/*.png out/look/
           $exe = "out/windows/innards.exe"
           # It has no terminal of its own, so PowerShell only waits if it is asked to.
           function Try-It { $p = Start-Process $exe -ArgumentList $args -Wait -PassThru -NoNewWindow -RedirectStandardError out/look/said.txt; Get-Content out/look/said.txt; "$args -> $($p.ExitCode)"; if ($p.ExitCode) { $script:bad = 1 } }

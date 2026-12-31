@@ -36,20 +36,34 @@ pub fn backends() -> wgpu::Backends {
     if innards_host::on_wine() { wgpu::Backends::VULKAN } else { wgpu::Backends::all() }
 }
 
-/// Create a device suitable for the renderer. `surface` must be presentable
-/// if given.
-pub async fn open_device(
-    instance: &wgpu::Instance,
-    surface: Option<&wgpu::Surface<'_>>,
-) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
-    let adapter = instance
-        .request_adapter(&wgpu::RequestAdapterOptions {
-            compatible_surface: surface,
-            power_preference: wgpu::PowerPreference::LowPower,
-            ..Default::default()
-        })
-        .await
-        .context("no graphics adapter")?;
+/// Which of several graphics cards is asked first. Under Wine that is the one
+/// that also drives the display: others often can't show anything there.
+fn wanted() -> wgpu::PowerPreference {
+    if innards_host::on_wine() { wgpu::PowerPreference::HighPerformance } else { wgpu::PowerPreference::LowPower }
+}
+
+/// The graphics that suit best. `surface` must be presentable if given.
+pub async fn best_adapter(instance: &wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Result<wgpu::Adapter> {
+    let wanted = wgpu::RequestAdapterOptions { compatible_surface: surface, power_preference: wanted(), ..Default::default() };
+    instance.request_adapter(&wanted).await.context("no graphics adapter")
+}
+
+/// All that say they can show something in this window, real ones first.
+#[cfg(not(target_family = "wasm"))]
+pub async fn all_adapters(instance: &wgpu::Instance, surface: &wgpu::Surface<'_>) -> Vec<wgpu::Adapter> {
+    let mut all = instance.enumerate_adapters(backends()).await;
+    all.retain(|a| a.is_surface_supported(surface));
+    all.sort_by_key(|a| match a.get_info().device_type {
+        wgpu::DeviceType::DiscreteGpu => 0,
+        wgpu::DeviceType::IntegratedGpu => 1,
+        wgpu::DeviceType::Cpu => 3,
+        _ => 2,
+    });
+    all
+}
+
+/// Create a device suitable for the renderer.
+pub async fn open_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue)> {
     let mut timing = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
     if innards_host::WEB {
         // Nobody could wait for the result there.
@@ -69,7 +83,7 @@ pub async fn open_device(
             ..Default::default()
         })
         .await?;
-    Ok((adapter, device, queue))
+    Ok((device, queue))
 }
 
 /// Shapes, clips and values.

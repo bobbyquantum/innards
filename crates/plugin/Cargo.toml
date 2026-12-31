@@ -15,7 +15,6 @@ innards-content.workspace = true
 innards-devices.workspace = true
 innards-dsp.workspace = true
 innards-engine.workspace = true
-innards-host.workspace = true
 innards-song.workspace = true
 innards-ui.workspace = true
 crossbeam-queue.workspace = true

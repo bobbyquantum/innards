@@ -109,8 +109,9 @@ the same views as in innards, with the sound of the moment in its cables. Esc or
 
 There a window inside of another one can stay empty: with the driver of a real
 graphics card nothing arrives in it, and nobody is told. So under Wine the picture is
-drawn in memory, and `window/windows.rs` paints it into the window. The same happens on
-Windows if the window can't be drawn to, or if the variable `INNARDS_PAINT` is set.
+drawn in memory, and `paint` in `shell/canvas.rs` puts it into the window. The same
+happens on Windows if no graphics card can draw to the window, also to that of innards
+itself, or if the variable `INNARDS_PAINT` is set.
 
 ## What is missing
 

@@ -4,6 +4,8 @@
 #[cfg(not(target_family = "wasm"))]
 mod awake;
 #[cfg(not(target_family = "wasm"))]
+pub mod canvas;
+#[cfg(not(target_family = "wasm"))]
 pub mod guest;
 #[cfg(not(target_family = "wasm"))]
 mod headless;

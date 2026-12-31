@@ -15,7 +15,8 @@ use winit::window::{CursorIcon, Fullscreen, Theme, Window, WindowId};
 
 use crate::geom::{Vec2, vec2};
 use crate::shell::awake::Awake;
-use crate::shell::surface::{Shown, Surface};
+use crate::shell::canvas::{Canvas, Memory};
+use crate::shell::surface::Shown;
 use crate::shell::{App, Driver};
 use crate::ui::{Cursor, Event, Key, KeyEvent, Mods, MouseButton, SystemClipboard, Waker, latin};
 
@@ -47,6 +48,8 @@ impl Default for WindowOptions {
 /// How long to wait for the pointer position after a file drop.
 const DROP_PATIENCE: Duration = Duration::from_millis(120);
 
+/// Between two frames that are painted by hand.
+const BEAT: Duration = Duration::from_millis(12);
 /// Before the next try to draw when the system refused.
 const BREATH: Duration = Duration::from_millis(50);
 /// Frames of a window that nobody can see: nothing waits for a display then,
@@ -58,7 +61,7 @@ struct Shell<'a> {
     options: WindowOptions,
     driver: Driver,
     window: Option<Arc<Window>>,
-    surface: Option<Surface<Arc<Window>>>,
+    canvas: Option<Canvas<Arc<Window>>>,
     start: Instant,
     mods: ModifiersState,
     wake_at: Option<Instant>,
@@ -96,7 +99,7 @@ pub fn run_window(app: &mut dyn App, options: WindowOptions) -> Result<()> {
         options,
         driver,
         window: None,
-        surface: None,
+        canvas: None,
         start: Instant::now(),
         mods: ModifiersState::empty(),
         wake_at: None,
@@ -141,7 +144,7 @@ impl Shell<'_> {
         }
         let window = Arc::new(el.create_window(attrs)?);
         let px = window.inner_size();
-        self.surface = Some(pollster::block_on(Surface::open(window.clone(), (px.width, px.height), crate::gfx::renderer::backends()))?);
+        self.canvas = Some(Canvas::open(window.clone(), (px.width, px.height), Memory::here(false))?);
         window.request_redraw();
         self.window = Some(window);
         Ok(())
@@ -167,7 +170,14 @@ impl Shell<'_> {
         let now = 1.0 + self.start.elapsed().as_secs_f64();
         self.driver.ui.set_full_screen(Some(window.fullscreen().is_some()));
         self.driver.run(self.app, size, scale, now);
-        let shown = self.surface.as_mut().map_or(Shown::Yes, |s| s.present(&mut self.driver, || window.pre_present_notify()));
+        let shown = self.canvas.as_mut().map_or(Shown::Yes, |c| c.present(&mut self.driver, (px.width, px.height), || window.pre_present_notify()));
+        #[cfg(windows)]
+        if let Some((picture, size)) = self.canvas.as_ref().and_then(|c| c.picture())
+            && let Ok(handle) = wgpu::rwh::HasWindowHandle::window_handle(&*window)
+            && let wgpu::rwh::RawWindowHandle::Win32(h) = handle.as_raw()
+        {
+            crate::shell::canvas::paint(h.hwnd.get() as _, picture, size);
+        }
         self.obey(el, &window);
         self.next_frame(&window, now, shown);
     }
@@ -175,6 +185,8 @@ impl Shell<'_> {
     fn next_frame(&mut self, window: &Window, now: f64, shown: Shown) {
         let wanted = self.driver.ui.out.redraw_at.map(|at| Duration::from_secs_f64((at - now).max(0.0)));
         let wait = match shown {
+            // Nothing waits for the display then.
+            Shown::Yes if self.canvas.as_ref().is_some_and(|c| c.picture().is_some()) => wanted.map(|w| w.max(BEAT)),
             Shown::Yes => wanted,
             // Not at once: it may go on like this for a while.
             Shown::Again => Some(BREATH),
@@ -307,8 +319,8 @@ impl ApplicationHandler for Shell<'_> {
         match e {
             WindowEvent::CloseRequested => self.close(el),
             WindowEvent::Resized(s) => {
-                if let Some(g) = &mut self.surface {
-                    g.resize(s.width, s.height);
+                if let Some(c) = &mut self.canvas {
+                    c.resize((s.width, s.height));
                 }
                 // At once: content follows the edge without lag.
                 self.redraw(el);

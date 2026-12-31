@@ -16,6 +16,9 @@ pollster = "1.0.3"
 wgpu = "30.0.2"
 winit = "0.30.13"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi"] }
+
 # In a browser the page has the window, and draws text.
 [target.'cfg(target_family = "wasm")'.dependencies]
 wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl", "webgpu", "webgl"] }

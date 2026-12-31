@@ -1,9 +1,9 @@
 //! Where the picture is shown: a window, or a canvas in a page.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use crate::gfx::Renderer;
-use crate::gfx::renderer::open_device;
+use crate::gfx::renderer::{best_adapter, open_device};
 use crate::shell::Driver;
 
 /// What became of a frame.
@@ -32,11 +32,35 @@ impl<T: Into<wgpu::SurfaceTarget<'static>> + Clone> Surface<T> {
         with.backends = backends;
         let instance = wgpu::Instance::new(with);
         let surface = instance.create_surface(window.clone())?;
-        let (adapter, device, queue) = open_device(&instance, Some(&surface)).await?;
-        let caps = surface.get_capabilities(&adapter);
+        let first = match best_adapter(&instance, Some(&surface)).await {
+            Ok(a) => Self::set_up(&a, &surface, size).await,
+            Err(e) => Err(e),
+        };
+        // Some say they can and then refuse. Another one may do it.
+        #[cfg(not(target_family = "wasm"))]
+        let first = match first {
+            Err(why) => {
+                let mut found = Err(why);
+                for a in crate::gfx::renderer::all_adapters(&instance, &surface).await {
+                    if let Ok(done) = Self::set_up(&a, &surface, size).await {
+                        found = Ok(done);
+                        break;
+                    }
+                }
+                found
+            }
+            done => done,
+        };
+        let (config, renderer) = first?;
+        Ok(Self { window, instance, surface, config, renderer })
+    }
+
+    async fn set_up(adapter: &wgpu::Adapter, surface: &wgpu::Surface<'static>, size: (u32, u32)) -> Result<(wgpu::SurfaceConfiguration, Renderer)> {
+        let (device, queue) = open_device(adapter).await?;
+        let caps = surface.get_capabilities(adapter);
         // Colours are already encoded: the target must not encode again.
         let plain = caps.formats.iter().copied().find(|f| !f.is_srgb());
-        let format = plain.unwrap_or(caps.formats[0]);
+        let format = plain.or(caps.formats.first().copied()).context("no colours to show")?;
         // Tag the content as sRGB where possible, so that wide displays
         // don't oversaturate it.
         let srgb = wgpu::SurfaceColorSpaces::SRGB;
@@ -56,14 +80,15 @@ impl<T: Into<wgpu::SurfaceTarget<'static>> + Clone> Surface<T> {
             view_formats: vec![],
             color_space,
         };
+        // Without this a refusal would end the program.
+        #[cfg(not(target_family = "wasm"))]
+        let trouble = device.push_error_scope(wgpu::ErrorFilter::Validation);
         surface.configure(&device, &config);
-        Ok(Self {
-            window,
-            instance,
-            surface,
-            config,
-            renderer: Renderer::new(device, queue, format),
-        })
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(e) = trouble.pop().await {
+            return Err(anyhow::Error::msg(e.to_string()).context(format!("{} doesn't reach the window", adapter.get_info().name)));
+        }
+        Ok((config, Renderer::new(device, queue, format)))
     }
 
     /// Tells when the graphics are gone for good, which a browser does after
@@ -85,7 +110,7 @@ impl<T: Into<wgpu::SurfaceTarget<'static>> + Clone> Surface<T> {
     }
 
     /// Calls `soon` just before the frame is shown.
-    pub fn present(&mut self, driver: &mut Driver, soon: impl FnOnce()) -> Shown {
+    pub(crate) fn present(&mut self, driver: &mut Driver, soon: impl FnOnce()) -> Shown {
         use wgpu::CurrentSurfaceTexture as T;
         let frame = match self.surface.get_current_texture() {
             T::Success(f) | T::Suboptimal(f) => f,

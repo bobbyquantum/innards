@@ -4,7 +4,8 @@ use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use anyhow::Result;
-use innards_ui::shell::guest::{Guest, Memory, Place, Wants};
+use innards_ui::shell::canvas::Memory;
+use innards_ui::shell::guest::{Guest, Place, Wants};
 use innards_ui::ui::{Event, Key, KeyEvent, Mods};
 
 use crate::face::Face;
@@ -74,15 +75,7 @@ enum Seen {
 
 impl Stage {
     fn open(&self, face: Face<Link>, place: Place, size: (u32, u32), scale: f32) -> Result<()> {
-        // Under Wine a window inside of another one stays empty with some
-        // graphics cards, and nobody is told. The variable is for tests, and
-        // for whoever sees nothing on Windows.
-        let memory = match cfg!(windows) {
-            false => Memory::Never,
-            true if innards_host::on_wine() || std::env::var_os("INNARDS_PAINT").is_some() => Memory::Always,
-            true => Memory::IfNeeded,
-        };
-        let panel = Guest::open(face, place, size, scale, memory)?;
+        let panel = Guest::open(face, place, size, scale, Memory::here(true))?;
         *self.panel.borrow_mut() = Some(panel);
         Ok(())
     }

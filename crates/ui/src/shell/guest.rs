@@ -12,8 +12,8 @@ use anyhow::{Context, Result};
 use wgpu::rwh;
 
 use crate::geom::{Rect, vec2};
-use crate::gfx::renderer::Offscreen;
-use crate::shell::surface::{Shown, Surface};
+use crate::shell::canvas::{Canvas, Memory};
+use crate::shell::surface::Shown;
 use crate::shell::{App, Driver};
 use crate::ui::{Cursor, Event, SystemClipboard, Waker};
 
@@ -67,28 +67,11 @@ impl rwh::HasDisplayHandle for Place {
     }
 }
 
-/// Where the pictures go.
-enum Canvas {
-    Window(Box<Surface<Place>>),
-    /// For whoever has the window to paint it there, see [`Guest::picture`].
-    Memory { drawer: Box<Offscreen>, picture: Vec<u8>, size: (u32, u32) },
-}
-
-/// May pictures be drawn in memory? It takes longer, but always works.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Memory {
-    /// Nobody would paint them.
-    Never,
-    /// If the window can't be drawn to.
-    IfNeeded,
-    Always,
-}
-
 /// An [`App`] in a [`Place`].
 pub struct Guest<A> {
     pub app: A,
     driver: Driver,
-    canvas: Canvas,
+    canvas: Canvas<Place>,
     /// In physical pixels, and how many of them are one of ours.
     size: (u32, u32),
     scale: f32,
@@ -112,14 +95,7 @@ impl<A: App> Guest<A> {
         let flag = woken.clone();
         let waker = Waker(Arc::new(move || flag.store(true, Ordering::Relaxed)));
         let driver = Driver::new(Box::<SystemClipboard>::default(), waker)?;
-        let window = || pollster::block_on(Surface::open(place, size, crate::gfx::renderer::backends())).map(|s| Canvas::Window(Box::new(s)));
-        let drawn = || Ok(Canvas::Memory { drawer: Box::new(Offscreen::blue_first()?), picture: Vec::new(), size });
-        let canvas = match memory {
-            Memory::Never => window(),
-            Memory::IfNeeded => window().or_else(|_| drawn()),
-            Memory::Always => drawn(),
-        };
-        let canvas = canvas.context("nothing to draw with")?;
+        let canvas = Canvas::open(place, size, memory).context("nothing to draw with")?;
         Ok(Self { app, driver, canvas, size, scale, start: Instant::now(), next: Some(0.0), woken })
     }
 
@@ -130,9 +106,7 @@ impl<A: App> Guest<A> {
     pub fn resize(&mut self, size: (u32, u32), scale: f32) {
         if (size, scale) != (self.size, self.scale) {
             (self.size, self.scale) = (size, scale);
-            if let Canvas::Window(s) = &mut self.canvas {
-                s.resize(size.0, size.1);
-            }
+            self.canvas.resize(size);
             self.next = Some(0.0);
         }
     }
@@ -152,13 +126,9 @@ impl<A: App> Guest<A> {
         self.woken.load(Ordering::Relaxed) || self.next.is_some_and(|t| t <= self.now())
     }
 
-    /// The last picture and its size, if somebody else has to paint it. Four
-    /// bytes for a pixel, blue first, row by row from the top.
+    /// See [`Canvas::picture`].
     pub fn picture(&self) -> Option<(&[u8], (u32, u32))> {
-        match &self.canvas {
-            Canvas::Memory { picture, size, .. } if !picture.is_empty() => Some((picture, *size)),
-            _ => None,
-        }
+        self.canvas.picture()
     }
 
     pub fn frame(&mut self) -> Wants {
@@ -166,19 +136,7 @@ impl<A: App> Guest<A> {
         let now = self.now();
         let size = vec2(self.size.0 as f32 / self.scale, self.size.1 as f32 / self.scale);
         self.driver.run(&mut self.app, size, self.scale, now);
-        let shown = match &mut self.canvas {
-            Canvas::Window(s) => s.present(&mut self.driver, || ()),
-            Canvas::Memory { drawer, picture, size } => {
-                let new = (self.size.0.max(1), self.size.1.max(1));
-                match drawer.pixels(&mut self.driver.ui.p, new) {
-                    Ok(p) => {
-                        (*picture, *size) = (p, new);
-                        Shown::Yes
-                    }
-                    Err(_) => Shown::Again,
-                }
-            }
-        };
+        let shown = self.canvas.present(&mut self.driver, self.size, || ());
         let out = &self.driver.ui.out;
         self.next = match shown {
             Shown::Yes => out.redraw_at,

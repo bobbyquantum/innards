@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use anyhow::{Context, Result, ensure};
+use innards_ui::shell::canvas;
 use innards_ui::shell::guest::Place;
 use innards_ui::ui::{Cursor, Event, Key, KeyEvent, Mods, MouseButton};
 use innards_ui::{Vec2, vec2};
@@ -175,24 +176,7 @@ impl Inner {
     /// Where the graphics don't reach the window, the picture is put there by
     /// hand.
     fn paint(&self, hwnd: HWND) {
-        self.stage.paint(|picture, (w, h)| {
-            // SAFETY: all zero is a header without anything in it.
-            let mut about: BITMAPINFO = unsafe { std::mem::zeroed() };
-            about.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
-            // From the top.
-            (about.bmiHeader.biWidth, about.bmiHeader.biHeight) = (w as i32, -(h as i32));
-            (about.bmiHeader.biPlanes, about.bmiHeader.biBitCount) = (1, 32);
-            about.bmiHeader.biCompression = BI_RGB;
-            assert_eq!(picture.len(), w as usize * h as usize * 4);
-            // SAFETY: our own window, and as many pixels as the header says.
-            unsafe {
-                let to = GetDC(hwnd);
-                if !to.is_null() {
-                    SetDIBitsToDevice(to, 0, 0, w, h, 0, 0, 0, h, picture.as_ptr().cast(), &about, DIB_RGB_COLORS);
-                    ReleaseDC(hwnd, to);
-                }
-            }
-        });
+        self.stage.paint(|picture, size| canvas::paint(hwnd, picture, size));
     }
 
     fn at(&self, l: LPARAM) -> Vec2 {
