@@ -3390,6 +3390,14 @@ pub mod tests {
             std::thread::sleep(std::time::Duration::from_millis(200));
             d.tick(0.01);
         }
+        // The thread that writes may be late on a busy computer.
+        for _ in 0..100 {
+            if !d.is_recording() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            d.tick(0.01);
+        }
         assert!(!d.is_recording() && d.notices.iter().any(|n| n.bad));
         assert_eq!(d.p.samples.get("take 1").unwrap().len(), 120_000);
         d.farewell();

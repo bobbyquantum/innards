@@ -406,12 +406,13 @@ fn its_own_window() {
     let frame = unsafe { CreateWindowExW(0, name.as_ptr(), null(), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 1300, 900, null_mut(), null_mut(), null_mut(), null()) };
     assert!(!frame.is_null());
     let wait = |ms| {
-        let end = Instant::now() + Duration::from_millis(ms);
+        let (end, late) = (Instant::now() + Duration::from_millis(ms), Instant::now() + Duration::from_secs(60));
         while Instant::now() < end {
             unsafe {
                 let mut m: MSG = std::mem::zeroed();
                 while PeekMessageW(&mut m, null_mut(), 0, 0, PM_REMOVE) != 0 {
                     DispatchMessageW(&m);
+                    assert!(Instant::now() < late, "the window keeps us from everything else");
                 }
             }
             std::thread::sleep(Duration::from_millis(2));

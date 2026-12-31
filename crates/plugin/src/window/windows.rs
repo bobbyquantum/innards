@@ -217,7 +217,14 @@ impl Inner {
     /// What Windows says; `None` if it shall do as always.
     fn hear(&self, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         match msg {
-            WM_TIMER if w == TIMER => self.frame(hwnd),
+            WM_TIMER if w == TIMER => {
+                self.frame(hwnd);
+                // Counts from now on: where a picture takes longer than that,
+                // the next one would be due already, and the other program
+                // would never get to the end of its messages.
+                // SAFETY: our own window, or gone, which it says.
+                unsafe { SetTimer(hwnd, TIMER, BEAT, None) };
+            }
             WM_PAINT => {
                 // SAFETY: our own window.
                 unsafe { ValidateRect(hwnd, null()) };
