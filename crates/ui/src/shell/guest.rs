@@ -1,7 +1,9 @@
 //! The app in a window that belongs to another program, which also owns the
 //! loop: it says what happens and when there is time for a frame.
 
+use std::ffi::c_void;
 use std::num::NonZeroIsize;
+use std::ptr::NonNull;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -38,6 +40,15 @@ impl Place {
         let mut h = rwh::Win32WindowHandle::new(NonZeroIsize::new(hwnd)?);
         h.hinstance = NonZeroIsize::new(instance);
         Some(Place { window: h.into(), display: rwh::WindowsDisplayHandle::new().into() })
+    }
+
+    /// An NSView of macOS. Only for the main thread.
+    ///
+    /// # Safety
+    /// As above.
+    pub unsafe fn mac(view: *mut c_void) -> Option<Place> {
+        let h = rwh::AppKitWindowHandle::new(NonNull::new(view)?);
+        Some(Place { window: h.into(), display: rwh::AppKitDisplayHandle::new().into() })
     }
 }
 

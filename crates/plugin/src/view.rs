@@ -13,6 +13,8 @@ use crate::face::{Face, size_of};
 use crate::vst3::{Core, Link, safely, to};
 use crate::window::Window;
 
+/// Systems that there is a window for.
+pub(crate) const HAS_WINDOW: bool = cfg!(any(windows, target_os = "macos"));
 /// How much smaller or larger than drawn it may be.
 const ZOOM: std::ops::RangeInclusive<f32> = 0.6..=3.0;
 /// A step of the wheel, in points, as for a window of our own.
@@ -22,7 +24,7 @@ pub(crate) struct View {
     core: Arc<Core>,
     /// Of the panel, in points.
     full: Vec2,
-    /// Of the window, in pixels.
+    /// Of the window, in pixels; on a Mac in points.
     size: Cell<(i32, i32)>,
     window: RefCell<Option<Window>>,
 }
@@ -47,8 +49,9 @@ impl View {
 }
 
 fn is_ours(kind: FIDString) -> bool {
-    // SAFETY: a name that ends with a zero, or null.
-    cfg!(windows) && !kind.is_null() && unsafe { CStr::from_ptr(kind) == CStr::from_ptr(kPlatformTypeHWND) }
+    let ours = if cfg!(target_os = "macos") { kPlatformTypeNSView } else { kPlatformTypeHWND };
+    // SAFETY: names that end with a zero, or null.
+    HAS_WINDOW && !kind.is_null() && unsafe { CStr::from_ptr(kind) == CStr::from_ptr(ours) }
 }
 
 impl Class for View {
@@ -167,7 +170,8 @@ impl IPlugViewContentScaleSupportTrait for View {
             if !by.is_finite() || by <= 0.0 {
                 return Err(kInvalidArgument);
             }
-            if self.window.borrow().is_none() {
+            // A Mac counts in points anyway.
+            if self.window.borrow().is_none() && !cfg!(target_os = "macos") {
                 self.size.set(self.zoomed(by));
             }
             Ok(())

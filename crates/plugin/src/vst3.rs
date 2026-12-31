@@ -23,7 +23,7 @@ use vst3::{Class, ComPtr, ComRef, ComWrapper, uid};
 
 use crate::face::{Look, Owner};
 use crate::player::{Desk, Hands, Kind, Panel, fitting};
-use crate::view::View;
+use crate::view::{HAS_WINDOW, View};
 
 /// A trial has an id of its own, so that songs made with it don't get mixed up
 /// with the real one.
@@ -905,7 +905,7 @@ impl IEditControllerTrait for Instrument {
     unsafe fn createView(&self, name: *const c_char) -> *mut IPlugView {
         // SAFETY: a name that ends with a zero, or null.
         let is_panel = !name.is_null() && unsafe { CStr::from_ptr(name) } == c"editor";
-        if !cfg!(windows) || !is_panel {
+        if !HAS_WINDOW || !is_panel {
             return null_mut();
         }
         let make = || Some(ComWrapper::new(View::new(self.0.clone())?).to_com_ptr::<IPlugView>()?.into_raw());

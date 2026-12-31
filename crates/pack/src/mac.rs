@@ -11,6 +11,15 @@ use crate::{build_name, files, finder, icon, licences, remap, run, says_nothing_
 
 /// The oldest macOS it runs on: the first one for Apple's own processors.
 pub const OLDEST: &str = "11.0";
+/// How everything for a Mac is linked.
+///
+/// Recording what other programs play needs macOS 14.2, and is there because
+/// the sound library can do it. innards never does. A weak link lets it start
+/// on a Mac that lacks it.
+///
+/// What only a debugger needs is left out by the linker. Rust would take it out
+/// afterwards, and sometimes leaves a file that macOS doesn't open.
+pub const LINKED: [&str; 3] = ["-Clink-arg=-Wl,-weak_framework,CoreAudio", "-Cstrip=none", "-Clink-arg=-Wl,-S"];
 /// Whose signature: the name of a "Developer ID Application" identity in the
 /// keychain.
 pub const SIGN: &str = "INNARDS_SIGN";
@@ -113,10 +122,7 @@ fn compile(root: &Path, target: &str, name: &str) -> Result<PathBuf> {
     let cargo = env::var_os("CARGO").unwrap_or("cargo".into());
     let to = env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
     let mut flags = remap(root)?;
-    // Recording what other programs play needs macOS 14.2, and is there because
-    // the sound library can do it. innards never does. A weak link lets the
-    // program start on a Mac that lacks it.
-    flags.push("-Clink-arg=-Wl,-weak_framework,CoreAudio".into());
+    flags.extend(LINKED.map(String::from));
     let mut build = Command::new(cargo);
     build.current_dir(root).args(["build", "--release", "-p", "innards", "--bin", "innards", "--target", target]);
     build.env("CARGO_TARGET_DIR", &to).env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"));

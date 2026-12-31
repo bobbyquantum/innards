@@ -1395,6 +1395,8 @@ dependencies = [
  "innards-engine",
  "innards-song",
  "innards-ui",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
  "ron",
  "serde",
  "vst3",
