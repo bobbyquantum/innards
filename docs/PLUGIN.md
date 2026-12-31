@@ -20,8 +20,9 @@ for one, says if it is from another version than innards itself, and removes it.
   more, as `innards plugin install`, and Windows asks the user for permission. That
   copy takes no other words, so nobody can have it write anything else. There is a
   folder for one user alone, too, but not all programs look into it.
-* The new one is complete before the old one goes. On Windows that fails while a
-  music program has it open; then the old one stays, and innards says so.
+* The new one is complete before the old one goes, and if anything fails the old one
+  stays. A music program that has it open goes on with the old one until it is started
+  again. On Windows the old one then stays behind as `innards.old`, until the next time.
 * `Contents/Resources/version.txt` in it is what innards compares.
 * For those who only want the plugin there is a zip file with the folder in it.
 * The code for all of this is `crates/app/src/plugin.rs`.
